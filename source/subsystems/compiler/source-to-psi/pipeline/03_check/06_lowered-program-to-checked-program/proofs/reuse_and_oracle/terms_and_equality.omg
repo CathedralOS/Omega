@@ -1,0 +1,1273 @@
+// Constructors, equality, ordering, lifting, and leaf collection for proof reuse.
+
+use model.omg;
+
+// --- 3. Constructors, Equality, Ordering, Lifting, and Leaf Collection ---
+
+public machine scalar_type_boolean(
+) -> |model|::ScalarTypeDesc {
+    |model|::ScalarTypeDesc {
+        kind: |model|::SCALAR_KIND_BOOLEAN,
+        integer_sign: |model|::INT_SIGN_UNSIGNED,
+        integer_carrier: |model|::INT_CARRIER_FIXED,
+        width_kind: |model|::INT_WIDTH_FIXED,
+        fixed_bits: 0u64,
+        width_owner_machine_id: 0u64,
+        width_parameter_value_id: 0u64,
+        float_format: |model|::FLOAT_FORMAT_BINARY32
+    }
+}
+
+public machine scalar_type_fixed_integer(
+    integer_sign: u8,
+    fixed_bits: u64
+) -> |model|::ScalarTypeDesc {
+    |model|::ScalarTypeDesc {
+        kind: |model|::SCALAR_KIND_INTEGER,
+        integer_sign: integer_sign,
+        integer_carrier: |model|::INT_CARRIER_FIXED,
+        width_kind: |model|::INT_WIDTH_FIXED,
+        fixed_bits: fixed_bits,
+        width_owner_machine_id: 0u64,
+        width_parameter_value_id: 0u64,
+        float_format: |model|::FLOAT_FORMAT_BINARY32
+    }
+}
+
+public machine scalar_type_parameterized_integer(
+    integer_sign: u8,
+    width_owner_machine_id: u64,
+    width_parameter_value_id: u64
+) -> |model|::ScalarTypeDesc {
+    |model|::ScalarTypeDesc {
+        kind: |model|::SCALAR_KIND_INTEGER,
+        integer_sign: integer_sign,
+        integer_carrier: |model|::INT_CARRIER_FIXED,
+        width_kind: |model|::INT_WIDTH_PARAMETER,
+        fixed_bits: 0u64,
+        width_owner_machine_id: width_owner_machine_id,
+        width_parameter_value_id: width_parameter_value_id,
+        float_format: |model|::FLOAT_FORMAT_BINARY32
+    }
+}
+
+public machine scalar_type_ieee_float(
+    float_format: u8
+) -> |model|::ScalarTypeDesc {
+    |model|::ScalarTypeDesc {
+        kind: |model|::SCALAR_KIND_IEEE_FLOAT,
+        integer_sign: |model|::INT_SIGN_UNSIGNED,
+        integer_carrier: |model|::INT_CARRIER_FIXED,
+        width_kind: |model|::INT_WIDTH_FIXED,
+        fixed_bits: 0u64,
+        width_owner_machine_id: 0u64,
+        width_parameter_value_id: 0u64,
+        float_format: float_format
+    }
+}
+
+public machine integer_literal_unsigned(
+    unsigned_value: u64
+) -> |model|::IntegerLiteralValue {
+    |model|::IntegerLiteralValue {
+        is_signed: false,
+        signed_value: 0i64,
+        unsigned_value: unsigned_value
+    }
+}
+
+public machine integer_literal_signed(
+    signed_value: i64
+) -> |model|::IntegerLiteralValue {
+    |model|::IntegerLiteralValue {
+        is_signed: true,
+        signed_value: signed_value,
+        unsigned_value: 0u64
+    }
+}
+
+public machine scalar_types_equal(
+    left_type: |model|::ScalarTypeDesc,
+    right_type: |model|::ScalarTypeDesc
+) -> bool8 {
+    match left_type.kind == right_type.kind {
+        false -> false,
+        true ->
+            match left_type.kind == |model|::SCALAR_KIND_BOOLEAN {
+                true -> true,
+                false ->
+                    match left_type.kind == |model|::SCALAR_KIND_IEEE_FLOAT {
+                        true -> left_type.float_format == right_type.float_format,
+                        false ->
+                            left_type.integer_sign == right_type.integer_sign && left_type.integer_carrier == right_type.integer_carrier && left_type.width_kind == right_type.width_kind
+                                && left_type.fixed_bits == right_type.fixed_bits && left_type.width_owner_machine_id == right_type.width_owner_machine_id
+                                && left_type.width_parameter_value_id == right_type.width_parameter_value_id
+                    }
+            }
+    }
+}
+
+public machine integer_literals_equal(
+    left_literal: |model|::IntegerLiteralValue,
+    right_literal: |model|::IntegerLiteralValue
+) -> bool8 {
+    left_literal.is_signed == right_literal.is_signed && left_literal.signed_value == right_literal.signed_value && left_literal.unsigned_value == right_literal.unsigned_value
+}
+
+public machine float_comparison_is_symmetric(
+    comparison_kind: u8
+) -> bool8 {
+    comparison_kind == |model|::FLOAT_CMP_EQUAL || comparison_kind == |model|::FLOAT_CMP_NOT_EQUAL
+}
+
+// Mirrors `IntegerType::new(sign, bits)` validity (`1 <= bits <= 4096`) and literal fit.
+public machine integer_literal_fits_type(
+    scalar_type: |model|::ScalarTypeDesc,
+    literal_value: |model|::IntegerLiteralValue
+) -> bool8 {
+    match scalar_type.kind == |model|::SCALAR_KIND_INTEGER && scalar_type.width_kind == |model|::INT_WIDTH_FIXED {
+        false -> false,
+        true ->
+            match scalar_type.fixed_bits >= 1u64 && scalar_type.fixed_bits <= |model|::MAXIMUM_FIXED_INTEGER_WIDTH {
+                false -> false,
+                true ->
+                    match scalar_type.integer_sign == |model|::INT_SIGN_UNSIGNED {
+                        true -> !literal_value.is_signed,
+                        false -> true
+                    }
+            }
+    }
+}
+
+public machine instantiation_state_init_into(
+    state: @mutable |model|::InstantiationState,
+    owner_machine_id: u64,
+    authored_formal_count: u64,
+    rigid_value_parameter_count: u64
+) {
+    state.owner_machine_id = owner_machine_id;
+    state.authored_formal_count = authored_formal_count;
+    match rigid_value_parameter_count <= |model|::MAX_VALUE_PARAMETERS {
+        true -> {
+            state.rigid_value_parameter_count = rigid_value_parameter_count;
+        },
+        false -> {
+            state.rigid_value_parameter_count = |model|::MAX_VALUE_PARAMETERS;
+        }
+    };
+}
+
+public machine instantiation_state_new(
+    owner_machine_id: u64,
+    authored_formal_count: u64,
+    rigid_value_parameter_count: u64
+) -> |model|::InstantiationState {
+    mutable state: |model|::InstantiationState;
+    instantiation_state_init_into(@mutable state, owner_machine_id, authored_formal_count, rigid_value_parameter_count);
+    state
+}
+
+machine compare_u64(
+    left_value: u64,
+    right_value: u64
+) -> u8 {
+    match left_value < right_value {
+        true -> |model|::CMP_LESS,
+        false ->
+            match left_value > right_value {
+                true -> |model|::CMP_GREATER,
+                false -> |model|::CMP_EQUAL
+            }
+    }
+}
+
+machine compare_u8(
+    left_value: u8,
+    right_value: u8
+) -> u8 {
+    match left_value < right_value {
+        true -> |model|::CMP_LESS,
+        false ->
+            match left_value > right_value {
+                true -> |model|::CMP_GREATER,
+                false -> |model|::CMP_EQUAL
+            }
+    }
+}
+
+machine compare_i64(
+    left_value: i64,
+    right_value: i64
+) -> u8 {
+    match left_value < right_value {
+        true -> |model|::CMP_LESS,
+        false ->
+            match left_value > right_value {
+                true -> |model|::CMP_GREATER,
+                false -> |model|::CMP_EQUAL
+            }
+    }
+}
+
+machine compare_bool(
+    left_value: bool8,
+    right_value: bool8
+) -> u8 {
+    match left_value == right_value {
+        true -> |model|::CMP_EQUAL,
+        false ->
+            match left_value {
+                false -> |model|::CMP_LESS,
+                true -> |model|::CMP_GREATER
+            }
+    }
+}
+
+machine compare_scalar_types(
+    left_type: |model|::ScalarTypeDesc,
+    right_type: |model|::ScalarTypeDesc
+) -> u8 {
+    let kind_cmp: u8 = compare_u8(left_type.kind, right_type.kind);
+    let sign_cmp: u8 = compare_u8(left_type.integer_sign, right_type.integer_sign);
+    let carrier_cmp: u8 = compare_u8(left_type.integer_carrier, right_type.integer_carrier);
+    let width_kind_cmp: u8 = compare_u8(left_type.width_kind, right_type.width_kind);
+    let bits_cmp: u8 = compare_u64(left_type.fixed_bits, right_type.fixed_bits);
+    let owner_cmp: u8 = compare_u64(left_type.width_owner_machine_id, right_type.width_owner_machine_id);
+    let param_cmp: u8 = compare_u64(left_type.width_parameter_value_id, right_type.width_parameter_value_id);
+    match {
+        kind_cmp != |model|::CMP_EQUAL -> kind_cmp,
+        sign_cmp != |model|::CMP_EQUAL -> sign_cmp,
+        carrier_cmp != |model|::CMP_EQUAL -> carrier_cmp,
+        width_kind_cmp != |model|::CMP_EQUAL -> width_kind_cmp,
+        bits_cmp != |model|::CMP_EQUAL -> bits_cmp,
+        owner_cmp != |model|::CMP_EQUAL -> owner_cmp,
+        param_cmp != |model|::CMP_EQUAL -> param_cmp,
+        _ -> compare_u8(left_type.float_format, right_type.float_format)
+    }
+}
+
+machine compare_integer_literals(
+    left_literal: |model|::IntegerLiteralValue,
+    right_literal: |model|::IntegerLiteralValue
+) -> u8 {
+    let signed_cmp: u8 = compare_bool(left_literal.is_signed, right_literal.is_signed);
+    match signed_cmp != |model|::CMP_EQUAL {
+        true -> signed_cmp,
+        false ->
+            match left_literal.is_signed {
+                true -> compare_i64(left_literal.signed_value, right_literal.signed_value),
+                false -> compare_u64(left_literal.unsigned_value, right_literal.unsigned_value)
+            }
+    }
+}
+
+// Returns the scalar type of a `ScalarTermNode` (1:1 with `ScalarTerm::scalar_type`).
+public machine scalar_term_node_type(
+    term_node: |model|::ScalarTermNode
+) -> |model|::ScalarTypeDesc {
+    match term_node.kind == |model|::SCALAR_TERM_BOOLEAN {
+        true -> scalar_type_boolean(),
+        false ->
+            match term_node.kind == |model|::SCALAR_TERM_IEEE_FLOAT_LITERAL {
+                true -> scalar_type_ieee_float(term_node.float_format),
+                false -> term_node.scalar_type
+            }
+    }
+}
+
+data CompareStep [copy] {
+    done: bool8;
+    cmp: u8;
+    next_depth: u64;
+}
+
+machine compare_scalar_term_one(
+    left_arena: @[|model|::ScalarTermNode],
+    right_arena: @[|model|::ScalarTermNode],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    top_index: u64
+) -> CompareStep
+    requires top_index < left_stack.length
+    requires top_index < right_stack.length
+    ensures result.next_depth <= left_stack.length
+    ensures result.next_depth <= right_stack.length {
+    let left_id: u64 = left_stack[top_index];
+    let right_id: u64 = right_stack[top_index];
+    match left_id < left_arena.length && right_id < right_arena.length {
+        false -> CompareStep {
+                done: true,
+                cmp: compare_u64(left_id, right_id),
+                next_depth: top_index
+            },
+        true -> {
+            let left_node: |model|::ScalarTermNode = left_arena[left_id];
+            let right_node: |model|::ScalarTermNode = right_arena[right_id];
+            let kind_cmp: u8 = compare_u8(left_node.kind, right_node.kind);
+            match {
+                kind_cmp != |model|::CMP_EQUAL -> CompareStep { done: true, cmp: kind_cmp, next_depth: top_index },
+                left_node.kind == |model|::SCALAR_TERM_VALUE -> {
+                    let id_cmp: u8 = compare_u64(left_node.value_id, right_node.value_id);
+                    let cmp: u8 = match id_cmp != |model|::CMP_EQUAL {
+                        true -> id_cmp,
+                        false -> compare_scalar_types(left_node.scalar_type, right_node.scalar_type)
+                    };
+                    CompareStep {
+                        done: cmp != |model|::CMP_EQUAL,
+                        cmp: cmp,
+                        next_depth: top_index
+                    }
+                },
+                left_node.kind == |model|::SCALAR_TERM_INTEGER -> {
+                    let type_cmp: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
+                    let cmp: u8 = match type_cmp != |model|::CMP_EQUAL {
+                        true -> type_cmp,
+                        false -> compare_integer_literals(left_node.integer_value, right_node.integer_value)
+                    };
+                    CompareStep {
+                        done: cmp != |model|::CMP_EQUAL,
+                        cmp: cmp,
+                        next_depth: top_index
+                    }
+                },
+                left_node.kind == |model|::SCALAR_TERM_BOOLEAN -> {
+                    let bool_cmp: u8 = compare_bool(left_node.boolean_value, right_node.boolean_value);
+                    CompareStep {
+                        done: bool_cmp != |model|::CMP_EQUAL,
+                        cmp: bool_cmp,
+                        next_depth: top_index
+                    }
+                },
+                left_node.kind == |model|::SCALAR_TERM_IEEE_FLOAT_LITERAL -> {
+                    let fmt_cmp: u8 = compare_u8(left_node.float_format, right_node.float_format);
+                    let cmp: u8 = match fmt_cmp != |model|::CMP_EQUAL {
+                        true -> fmt_cmp,
+                        false -> compare_u64(left_node.float_bits, right_node.float_bits)
+                    };
+                    CompareStep {
+                        done: cmp != |model|::CMP_EQUAL,
+                        cmp: cmp,
+                        next_depth: top_index
+                    }
+                },
+                _ -> {
+                    let type_cmp: u8 = compare_scalar_types(left_node.scalar_type, right_node.scalar_type);
+                    match type_cmp != |model|::CMP_EQUAL {
+                        true -> CompareStep { done: true, cmp: type_cmp, next_depth: top_index },
+                        false ->
+                            match top_index + 1u64 < left_stack.length && top_index + 1u64 < right_stack.length {
+                                false -> CompareStep { done: true, cmp: |model|::CMP_LESS, next_depth: top_index },
+                                true -> {
+                                    left_stack[top_index] = left_node.right_term;
+                                    right_stack[top_index] = right_node.right_term;
+                                    left_stack[top_index + 1u64] = left_node.left_term;
+                                    right_stack[top_index + 1u64] = right_node.left_term;
+                                    CompareStep {
+                                        done: false,
+                                        cmp: |model|::CMP_EQUAL,
+                                        next_depth: top_index + 2u64
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_scalar_term_step(
+    left_arena: @[|model|::ScalarTermNode],
+    right_arena: @[|model|::ScalarTermNode],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_depth: u64,
+    remaining_steps: u64
+) -> u8
+    requires stack_depth <= left_stack.length
+    requires stack_depth <= right_stack.length
+    terminates by remaining_steps {
+    match stack_depth == 0u64 {
+        true -> |model|::CMP_EQUAL,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> |model|::CMP_LESS,
+                false -> {
+                    let step: CompareStep = compare_scalar_term_one(left_arena, right_arena, left_stack, right_stack, stack_depth - 1u64);
+                    match step.done {
+                        true -> step.cmp,
+                        false -> compare_scalar_term_step(left_arena, right_arena, left_stack, right_stack, step.next_depth, remaining_steps - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine compare_scalar_terms_slice(
+    left_arena: @[|model|::ScalarTermNode],
+    left_root: u64,
+    right_arena: @[|model|::ScalarTermNode],
+    right_root: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    max_steps: u64
+) -> u8 {
+    match left_stack.length == 0u64 || right_stack.length == 0u64 {
+        true -> |model|::CMP_LESS,
+        false -> {
+            left_stack[0u64] = left_root;
+            right_stack[0u64] = right_root;
+            compare_scalar_term_step(left_arena, right_arena, left_stack, right_stack, 1u64, max_steps)
+        }
+    }
+}
+
+public machine scalar_terms_equal_slice(
+    left_arena: @[|model|::ScalarTermNode],
+    left_root: u64,
+    right_arena: @[|model|::ScalarTermNode],
+    right_root: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    max_steps: u64
+) -> bool8 {
+    compare_scalar_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == |model|::CMP_EQUAL
+}
+
+public machine local_compare_scalar_terms(
+    left_arena: @[|model|::ScalarTermNode],
+    left_root: u64,
+    right_arena: @[|model|::ScalarTermNode],
+    right_root: u64
+) -> u8 {
+    mutable left_stack: [u64; 32];
+    mutable right_stack: [u64; 32];
+    compare_scalar_terms_slice(
+        left_arena,
+        left_root,
+        right_arena,
+        right_root,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        |model|::MAX_TRANSPORT_WORK_STEPS
+    )
+}
+
+machine compare_math_term_one(
+    left_arena: @[|model|::IntegerMathTermNode],
+    right_arena: @[|model|::IntegerMathTermNode],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    top_index: u64
+) -> CompareStep
+    requires top_index < left_stack.length
+    requires top_index < right_stack.length
+    ensures result.next_depth <= left_stack.length
+    ensures result.next_depth <= right_stack.length {
+    let left_id: u64 = left_stack[top_index];
+    let right_id: u64 = right_stack[top_index];
+    match left_id < left_arena.length && right_id < right_arena.length {
+        false -> CompareStep {
+                done: true,
+                cmp: compare_u64(left_id, right_id),
+                next_depth: top_index
+            },
+        true -> {
+            let left_node: |model|::IntegerMathTermNode = left_arena[left_id];
+            let right_node: |model|::IntegerMathTermNode = right_arena[right_id];
+            let kind_cmp: u8 = compare_u8(left_node.kind, right_node.kind);
+            match {
+                kind_cmp != |model|::CMP_EQUAL -> CompareStep { done: true, cmp: kind_cmp, next_depth: top_index },
+                left_node.kind == |model|::MATH_TERM_LITERAL -> {
+                    let lit_cmp: u8 = compare_integer_literals(left_node.literal_value, right_node.literal_value);
+                    CompareStep {
+                        done: lit_cmp != |model|::CMP_EQUAL,
+                        cmp: lit_cmp,
+                        next_depth: top_index
+                    }
+                },
+                left_node.kind == |model|::MATH_TERM_VALUE -> {
+                    let type_cmp: u8 = compare_scalar_types(left_node.source_type, right_node.source_type);
+                    let cmp: u8 = match type_cmp != |model|::CMP_EQUAL {
+                        true -> type_cmp,
+                        false -> compare_u64(left_node.value_id, right_node.value_id)
+                    };
+                    CompareStep {
+                        done: cmp != |model|::CMP_EQUAL,
+                        cmp: cmp,
+                        next_depth: top_index
+                    }
+                },
+                _ ->
+                    match top_index + 1u64 < left_stack.length && top_index + 1u64 < right_stack.length {
+                        false -> CompareStep { done: true, cmp: |model|::CMP_LESS, next_depth: top_index },
+                        true -> {
+                            left_stack[top_index] = left_node.right_term;
+                            right_stack[top_index] = right_node.right_term;
+                            left_stack[top_index + 1u64] = left_node.left_term;
+                            right_stack[top_index + 1u64] = right_node.left_term;
+                            CompareStep {
+                                done: false,
+                                cmp: |model|::CMP_EQUAL,
+                                next_depth: top_index + 2u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine compare_math_term_step(
+    left_arena: @[|model|::IntegerMathTermNode],
+    right_arena: @[|model|::IntegerMathTermNode],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_depth: u64,
+    remaining_steps: u64
+) -> u8
+    requires stack_depth <= left_stack.length
+    requires stack_depth <= right_stack.length
+    terminates by remaining_steps {
+    match stack_depth == 0u64 {
+        true -> |model|::CMP_EQUAL,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> |model|::CMP_LESS,
+                false -> {
+                    let step: CompareStep = compare_math_term_one(left_arena, right_arena, left_stack, right_stack, stack_depth - 1u64);
+                    match step.done {
+                        true -> step.cmp,
+                        false -> compare_math_term_step(left_arena, right_arena, left_stack, right_stack, step.next_depth, remaining_steps - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine compare_math_terms_slice(
+    left_arena: @[|model|::IntegerMathTermNode],
+    left_root: u64,
+    right_arena: @[|model|::IntegerMathTermNode],
+    right_root: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    max_steps: u64
+) -> u8 {
+    match left_stack.length == 0u64 || right_stack.length == 0u64 {
+        true -> |model|::CMP_LESS,
+        false -> {
+            left_stack[0u64] = left_root;
+            right_stack[0u64] = right_root;
+            compare_math_term_step(left_arena, right_arena, left_stack, right_stack, 1u64, max_steps)
+        }
+    }
+}
+
+public machine math_terms_equal_slice(
+    left_arena: @[|model|::IntegerMathTermNode],
+    left_root: u64,
+    right_arena: @[|model|::IntegerMathTermNode],
+    right_root: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    max_steps: u64
+) -> bool8 {
+    compare_math_terms_slice(left_arena, left_root, right_arena, right_root, left_stack, right_stack, max_steps) == |model|::CMP_EQUAL
+}
+
+public machine local_compare_math_terms(
+    left_arena: @[|model|::IntegerMathTermNode],
+    left_root: u64,
+    right_arena: @[|model|::IntegerMathTermNode],
+    right_root: u64
+) -> u8 {
+    mutable left_stack: [u64; 32];
+    mutable right_stack: [u64; 32];
+    compare_math_terms_slice(
+        left_arena,
+        left_root,
+        right_arena,
+        right_root,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        |model|::MAX_TRANSPORT_WORK_STEPS
+    )
+}
+
+machine scalar_term_list_equal_step(
+    left_terms: @[|model|::ScalarTermNode],
+    left_children: @[u64],
+    left_start: u64,
+    right_terms: @[|model|::ScalarTermNode],
+    right_children: @[u64],
+    right_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    max_steps: u64
+) -> bool8
+    requires left_start <= left_children.length
+    requires right_start <= right_children.length
+    requires child_count <= left_children.length - left_start
+    requires child_count <= right_children.length - right_start
+    requires child_offset <= child_count
+    terminates by child_count - child_offset {
+    match child_offset < child_count {
+        false -> true,
+        true -> {
+            let left_term_id: u64 = left_children[left_start + child_offset];
+            let right_term_id: u64 = right_children[right_start + child_offset];
+            match scalar_terms_equal_slice(left_terms, left_term_id, right_terms, right_term_id, left_stack, right_stack, max_steps) {
+                false -> false,
+                true ->
+                    scalar_term_list_equal_step(
+                        left_terms,
+                        left_children,
+                        left_start,
+                        right_terms,
+                        right_children,
+                        right_start,
+                        child_count,
+                        child_offset + 1u64,
+                        left_stack,
+                        right_stack,
+                        max_steps
+                    )
+            }
+        }
+    }
+}
+
+machine push_prop_children_pair_step(
+    left_children: @[u64],
+    left_start: u64,
+    right_children: @[u64],
+    right_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_depth: u64
+) -> u64
+    requires left_start <= left_children.length
+    requires right_start <= right_children.length
+    requires child_count <= left_children.length - left_start
+    requires child_count <= right_children.length - right_start
+    requires child_offset <= child_count
+    requires stack_depth <= left_stack.length
+    requires stack_depth <= right_stack.length
+    ensures (result <= left_stack.length && result <= right_stack.length) || result == |model|::INVALID_INDEX
+    terminates by child_count - child_offset {
+    match child_offset < child_count {
+        false -> stack_depth,
+        true ->
+            match stack_depth < left_stack.length && stack_depth < right_stack.length {
+                false -> |model|::INVALID_INDEX,
+                true -> {
+                    left_stack[stack_depth] = left_children[left_start + child_offset];
+                    right_stack[stack_depth] = right_children[right_start + child_offset];
+                    push_prop_children_pair_step(
+                        left_children,
+                        left_start,
+                        right_children,
+                        right_start,
+                        child_count,
+                        child_offset + 1u64,
+                        left_stack,
+                        right_stack,
+                        stack_depth + 1u64
+                    )
+                }
+            }
+    }
+}
+
+data PropEqStep [copy] {
+    matched: bool8;
+    next_depth: u64;
+}
+
+machine propositions_equal_one(
+    left_terms: @[|model|::ScalarTermNode],
+    left_maths: @[|model|::IntegerMathTermNode],
+    left_props: @[|model|::PropositionNode],
+    left_children: @[u64],
+    right_terms: @[|model|::ScalarTermNode],
+    right_maths: @[|model|::IntegerMathTermNode],
+    right_props: @[|model|::PropositionNode],
+    right_children: @[u64],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    top_index: u64,
+    remaining_steps: u64
+) -> PropEqStep
+    requires top_index < left_stack.length
+    requires top_index < right_stack.length
+    ensures result.next_depth <= left_stack.length
+    ensures result.next_depth <= right_stack.length {
+    let left_stack_len: u64 = left_stack.length;
+    let right_stack_len: u64 = right_stack.length;
+    let left_id: u64 = left_stack[top_index];
+    let right_id: u64 = right_stack[top_index];
+    match left_id < left_props.length && right_id < right_props.length {
+        false -> PropEqStep { matched: false, next_depth: top_index },
+        true -> {
+            let left_prop: |model|::PropositionNode = left_props[left_id];
+            let right_prop: |model|::PropositionNode = right_props[right_id];
+            let is_scalar_rel: bool8 = left_prop.kind == |model|::PROP_EQUAL || left_prop.kind == |model|::PROP_LESS_THAN || left_prop.kind == |model|::PROP_LESS_OR_EQUAL;
+            let is_math_rel: bool8 = left_prop.kind == |model|::PROP_INT_MATH_EQUAL || left_prop.kind == |model|::PROP_INT_MATH_LESS_THAN || left_prop.kind == |model|::PROP_INT_MATH_LESS_OR_EQUAL;
+            let is_float_exact: bool8 = left_prop.kind == |model|::PROP_IEEE_FLOAT_INT_EXACT || left_prop.kind == |model|::PROP_INT_IEEE_FLOAT_EXACT;
+            let is_nary: bool8 = left_prop.kind == |model|::PROP_CONJUNCTION || left_prop.kind == |model|::PROP_DISJUNCTION;
+            match {
+                left_prop.kind != right_prop.kind -> PropEqStep { matched: false, next_depth: top_index },
+                left_prop.kind == |model|::PROP_TRUTH || left_prop.kind == |model|::PROP_FALSEHOOD -> PropEqStep { matched: true, next_depth: top_index },
+                is_scalar_rel -> {
+                    let ok: bool8 = scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.left_index,
+                        right_terms,
+                        right_prop.left_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    ) && scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.right_index,
+                        right_terms,
+                        right_prop.right_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    );
+                    PropEqStep { matched: ok, next_depth: top_index }
+                },
+                left_prop.kind == |model|::PROP_SCALAR_IEEE_FLOAT_COMPARISON -> {
+                    let ok: bool8 = left_prop.float_cmp_kind == right_prop.float_cmp_kind && left_prop.float_format == right_prop.float_format
+                        && scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.left_index,
+                        right_terms,
+                        right_prop.left_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    ) && scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.right_index,
+                        right_terms,
+                        right_prop.right_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    );
+                    PropEqStep { matched: ok, next_depth: top_index }
+                },
+                is_math_rel -> {
+                    let ok: bool8 = math_terms_equal_slice(
+                        left_maths,
+                        left_prop.left_index,
+                        right_maths,
+                        right_prop.left_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    ) && math_terms_equal_slice(
+                        left_maths,
+                        left_prop.right_index,
+                        right_maths,
+                        right_prop.right_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    );
+                    PropEqStep { matched: ok, next_depth: top_index }
+                },
+                left_prop.kind == |model|::PROP_DECLARATION_IDENTITY ->
+                    match left_prop.is_float_meaning == right_prop.is_float_meaning && left_prop.operation_identity == right_prop.operation_identity
+                            && left_prop.float_format == right_prop.float_format && left_prop.child_count == right_prop.child_count && left_prop.child_start <= left_children.length
+                            && right_prop.child_start <= right_children.length && left_prop.child_count <= left_children.length - left_prop.child_start
+                            && left_prop.child_count <= right_children.length - right_prop.child_start {
+                        false -> PropEqStep { matched: false, next_depth: top_index },
+                        true ->
+                            PropEqStep {
+                                matched: scalar_term_list_equal_step(
+                                    left_terms,
+                                    left_children,
+                                    left_prop.child_start,
+                                    right_terms,
+                                    right_children,
+                                    right_prop.child_start,
+                                    left_prop.child_count,
+                                    0u64,
+                                    @mutable left_stack[top_index..left_stack_len],
+                                    @mutable right_stack[top_index..right_stack_len],
+                                    remaining_steps
+                                ),
+                                next_depth: top_index
+                            }
+                    },
+                left_prop.kind == |model|::PROP_FLOAT_INT_CONVERSION -> {
+                    let ok: bool8 = left_prop.operation_identity == right_prop.operation_identity && scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.left_index,
+                        right_terms,
+                        right_prop.left_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    ) && scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.right_index,
+                        right_terms,
+                        right_prop.right_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    );
+                    PropEqStep { matched: ok, next_depth: top_index }
+                },
+                is_float_exact -> {
+                    let ok: bool8 = scalar_types_equal(left_prop.target_scalar_type, right_prop.target_scalar_type) && scalar_terms_equal_slice(
+                        left_terms,
+                        left_prop.left_index,
+                        right_terms,
+                        right_prop.left_index,
+                        @mutable left_stack[top_index..left_stack_len],
+                        @mutable right_stack[top_index..right_stack_len],
+                        remaining_steps
+                    );
+                    PropEqStep { matched: ok, next_depth: top_index }
+                },
+                left_prop.kind == |model|::PROP_IMPLICATION ->
+                    match top_index + 1u64 < left_stack.length && top_index + 1u64 < right_stack.length {
+                        false -> PropEqStep { matched: false, next_depth: top_index },
+                        true -> {
+                            left_stack[top_index] = left_prop.right_index;
+                            right_stack[top_index] = right_prop.right_index;
+                            left_stack[top_index + 1u64] = left_prop.left_index;
+                            right_stack[top_index + 1u64] = right_prop.left_index;
+                            PropEqStep { matched: true, next_depth: top_index + 2u64 }
+                        }
+                    },
+                is_nary ->
+                    match left_prop.child_count == right_prop.child_count && left_prop.child_start <= left_children.length && right_prop.child_start <= right_children.length
+                            && left_prop.child_count <= left_children.length - left_prop.child_start && left_prop.child_count <= right_children.length - right_prop.child_start {
+                        false -> PropEqStep { matched: false, next_depth: top_index },
+                        true -> {
+                            let next_depth: u64 = push_prop_children_pair_step(
+                                left_children,
+                                left_prop.child_start,
+                                right_children,
+                                right_prop.child_start,
+                                left_prop.child_count,
+                                0u64,
+                                left_stack,
+                                right_stack,
+                                top_index
+                            );
+                            match next_depth != |model|::INVALID_INDEX && next_depth <= left_stack.length && next_depth <= right_stack.length {
+                                false -> PropEqStep { matched: false, next_depth: top_index },
+                                true -> PropEqStep { matched: true, next_depth: next_depth }
+                            }
+                        }
+                    },
+                _ -> PropEqStep { matched: false, next_depth: top_index }
+            }
+        }
+    }
+}
+
+machine propositions_equal_step(
+    left_terms: @[|model|::ScalarTermNode],
+    left_maths: @[|model|::IntegerMathTermNode],
+    left_props: @[|model|::PropositionNode],
+    left_children: @[u64],
+    right_terms: @[|model|::ScalarTermNode],
+    right_maths: @[|model|::IntegerMathTermNode],
+    right_props: @[|model|::PropositionNode],
+    right_children: @[u64],
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    stack_depth: u64,
+    remaining_steps: u64
+) -> bool8
+    requires stack_depth <= left_stack.length
+    requires stack_depth <= right_stack.length
+    terminates by remaining_steps {
+    match stack_depth == 0u64 {
+        true -> true,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> false,
+                false -> {
+                    let step: PropEqStep = propositions_equal_one(
+                        left_terms,
+                        left_maths,
+                        left_props,
+                        left_children,
+                        right_terms,
+                        right_maths,
+                        right_props,
+                        right_children,
+                        left_stack,
+                        right_stack,
+                        stack_depth - 1u64,
+                        remaining_steps
+                    );
+                    match step.matched {
+                        false -> false,
+                        true ->
+                            propositions_equal_step(
+                                left_terms,
+                                left_maths,
+                                left_props,
+                                left_children,
+                                right_terms,
+                                right_maths,
+                                right_props,
+                                right_children,
+                                left_stack,
+                                right_stack,
+                                step.next_depth,
+                                remaining_steps - 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public machine propositions_equal_slice(
+    left_terms: @[|model|::ScalarTermNode],
+    left_maths: @[|model|::IntegerMathTermNode],
+    left_props: @[|model|::PropositionNode],
+    left_children: @[u64],
+    left_root: u64,
+    right_terms: @[|model|::ScalarTermNode],
+    right_maths: @[|model|::IntegerMathTermNode],
+    right_props: @[|model|::PropositionNode],
+    right_children: @[u64],
+    right_root: u64,
+    left_stack: @mutable [u64],
+    right_stack: @mutable [u64],
+    max_steps: u64
+) -> bool8 {
+    match left_stack.length == 0u64 || right_stack.length == 0u64 {
+        true -> false,
+        false -> {
+            left_stack[0u64] = left_root;
+            right_stack[0u64] = right_root;
+            propositions_equal_step(
+                left_terms,
+                left_maths,
+                left_props,
+                left_children,
+                right_terms,
+                right_maths,
+                right_props,
+                right_children,
+                left_stack,
+                right_stack,
+                1u64,
+                max_steps
+            )
+        }
+    }
+}
+
+public machine local_propositions_equal(
+    left_terms: @[|model|::ScalarTermNode],
+    left_maths: @[|model|::IntegerMathTermNode],
+    left_props: @[|model|::PropositionNode],
+    left_children: @[u64],
+    left_root: u64,
+    right_terms: @[|model|::ScalarTermNode],
+    right_maths: @[|model|::IntegerMathTermNode],
+    right_props: @[|model|::PropositionNode],
+    right_children: @[u64],
+    right_root: u64
+) -> bool8 {
+    mutable left_stack: [u64; 32];
+    mutable right_stack: [u64; 32];
+    propositions_equal_slice(
+        left_terms,
+        left_maths,
+        left_props,
+        left_children,
+        left_root,
+        right_terms,
+        right_maths,
+        right_props,
+        right_children,
+        right_root,
+        @mutable left_stack[..],
+        @mutable right_stack[..],
+        |model|::MAX_TRANSPORT_WORK_STEPS
+    )
+}
+
+// Mirrors `specialization.rs::leaf_terms`: collects Value, Integer, Boolean, and
+// IeeeFloatLiteral leaf terms in fixed structural order; returns `INVALID_INDEX`
+// on unsupported clause or term forms.
+public data LeafCollectResult [copy] {
+    succeeded: bool8;
+    leaf_count: u64;
+}
+
+machine append_leaf_term(
+    terms: @[|model|::ScalarTermNode],
+    term_id: u64,
+    out_leaves: @mutable [u64],
+    leaf_count: u64
+) -> LeafCollectResult
+    requires leaf_count <= out_leaves.length
+    ensures result.leaf_count <= out_leaves.length {
+    match term_id < terms.length && leaf_count < out_leaves.length {
+        false -> LeafCollectResult { succeeded: false, leaf_count: leaf_count },
+        true -> {
+            let term_node: |model|::ScalarTermNode = terms[term_id];
+            let is_leaf: bool8 = term_node.kind == |model|::SCALAR_TERM_VALUE || term_node.kind == |model|::SCALAR_TERM_INTEGER || term_node.kind == |model|::SCALAR_TERM_BOOLEAN
+                || term_node.kind == |model|::SCALAR_TERM_IEEE_FLOAT_LITERAL;
+            match is_leaf {
+                false -> LeafCollectResult { succeeded: false, leaf_count: leaf_count },
+                true -> {
+                    out_leaves[leaf_count] = term_id;
+                    LeafCollectResult { succeeded: true, leaf_count: leaf_count + 1u64 }
+                }
+            }
+        }
+    }
+}
+
+machine append_leaf_term_list_step(
+    terms: @[|model|::ScalarTermNode],
+    children: @[u64],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    out_leaves: @mutable [u64],
+    leaf_count: u64
+) -> LeafCollectResult
+    requires child_start <= children.length
+    requires child_count <= children.length - child_start
+    requires child_offset <= child_count
+    requires leaf_count <= out_leaves.length
+    ensures result.leaf_count <= out_leaves.length
+    terminates by child_count - child_offset {
+    match child_offset < child_count {
+        false -> LeafCollectResult { succeeded: true, leaf_count: leaf_count },
+        true -> {
+            let step: LeafCollectResult = append_leaf_term(terms, children[child_start + child_offset], out_leaves, leaf_count);
+            match step.succeeded {
+                false -> step,
+                true -> append_leaf_term_list_step(terms, children, child_start, child_count, child_offset + 1u64, out_leaves, step.leaf_count)
+            }
+        }
+    }
+}
+
+machine push_reverse_prop_children_step(
+    children: @[u64],
+    child_start: u64,
+    remaining_children: u64,
+    work_stack: @mutable [u64],
+    stack_depth: u64
+) -> u64
+    requires child_start <= children.length
+    requires remaining_children <= children.length - child_start
+    requires stack_depth <= work_stack.length
+    ensures result <= work_stack.length || result == |model|::INVALID_INDEX
+    terminates by remaining_children {
+    match remaining_children == 0u64 {
+        true -> stack_depth,
+        false ->
+            match stack_depth < work_stack.length {
+                false -> |model|::INVALID_INDEX,
+                true -> {
+                    let next_remaining: u64 = remaining_children - 1u64;
+                    let child_index: u64 = child_start + next_remaining;
+                    match child_index < children.length {
+                        false -> |model|::INVALID_INDEX,
+                        true -> {
+                            work_stack[stack_depth] = children[child_index];
+                            push_reverse_prop_children_step(children, child_start, next_remaining, work_stack, stack_depth + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data LeafStepAction [copy] {
+    succeeded: bool8;
+    next_depth: u64;
+    next_leaf_count: u64;
+}
+
+machine collect_leaf_terms_one(
+    terms: @[|model|::ScalarTermNode],
+    props: @[|model|::PropositionNode],
+    children: @[u64],
+    work_stack: @mutable [u64],
+    top_index: u64,
+    out_leaves: @mutable [u64],
+    leaf_count: u64
+) -> LeafStepAction
+    requires top_index < work_stack.length
+    requires leaf_count <= out_leaves.length
+    ensures result.next_depth <= work_stack.length
+    ensures result.next_leaf_count <= out_leaves.length {
+    let prop_id: u64 = work_stack[top_index];
+    match prop_id < props.length {
+        false -> LeafStepAction {
+                succeeded: false,
+                next_depth: top_index,
+                next_leaf_count: leaf_count
+            },
+        true -> {
+            let prop_node: |model|::PropositionNode = props[prop_id];
+            let is_two_terms: bool8 = prop_node.kind == |model|::PROP_FLOAT_INT_CONVERSION || prop_node.kind == |model|::PROP_EQUAL || prop_node.kind == |model|::PROP_LESS_THAN
+                || prop_node.kind == |model|::PROP_LESS_OR_EQUAL;
+            let is_one_term: bool8 = prop_node.kind == |model|::PROP_IEEE_FLOAT_INT_EXACT || prop_node.kind == |model|::PROP_INT_IEEE_FLOAT_EXACT;
+            let is_nary: bool8 = prop_node.kind == |model|::PROP_CONJUNCTION || prop_node.kind == |model|::PROP_DISJUNCTION;
+            match {
+                prop_node.kind == |model|::PROP_TRUTH || prop_node.kind == |model|::PROP_FALSEHOOD ->
+                    LeafStepAction {
+                        succeeded: true,
+                        next_depth: top_index,
+                        next_leaf_count: leaf_count
+                    },
+                prop_node.kind == |model|::PROP_DECLARATION_IDENTITY && prop_node.is_float_meaning ->
+                    match prop_node.child_start <= children.length && prop_node.child_count <= children.length - prop_node.child_start {
+                        false -> LeafStepAction {
+                                succeeded: false,
+                                next_depth: top_index,
+                                next_leaf_count: leaf_count
+                            },
+                        true -> {
+                            let appended: LeafCollectResult = append_leaf_term_list_step(
+                                terms,
+                                children,
+                                prop_node.child_start,
+                                prop_node.child_count,
+                                0u64,
+                                out_leaves,
+                                leaf_count
+                            );
+                            LeafStepAction {
+                                succeeded: appended.succeeded,
+                                next_depth: top_index,
+                                next_leaf_count: appended.leaf_count
+                            }
+                        }
+                    },
+                is_two_terms -> {
+                    let first_step: LeafCollectResult = append_leaf_term(terms, prop_node.left_index, out_leaves, leaf_count);
+                    match first_step.succeeded {
+                        false -> LeafStepAction {
+                                succeeded: false,
+                                next_depth: top_index,
+                                next_leaf_count: first_step.leaf_count
+                            },
+                        true -> {
+                            let second_step: LeafCollectResult = append_leaf_term(terms, prop_node.right_index, out_leaves, first_step.leaf_count);
+                            LeafStepAction {
+                                succeeded: second_step.succeeded,
+                                next_depth: top_index,
+                                next_leaf_count: second_step.leaf_count
+                            }
+                        }
+                    }
+                },
+                is_one_term -> {
+                    let single_step: LeafCollectResult = append_leaf_term(terms, prop_node.left_index, out_leaves, leaf_count);
+                    LeafStepAction {
+                        succeeded: single_step.succeeded,
+                        next_depth: top_index,
+                        next_leaf_count: single_step.leaf_count
+                    }
+                },
+                is_nary ->
+                    match prop_node.child_start <= children.length && prop_node.child_count <= children.length - prop_node.child_start {
+                        false -> LeafStepAction {
+                                succeeded: false,
+                                next_depth: top_index,
+                                next_leaf_count: leaf_count
+                            },
+                        true -> {
+                            let next_depth: u64 = push_reverse_prop_children_step(children, prop_node.child_start, prop_node.child_count, work_stack, top_index);
+                            match next_depth != |model|::INVALID_INDEX && next_depth <= work_stack.length {
+                                false -> LeafStepAction {
+                                        succeeded: false,
+                                        next_depth: top_index,
+                                        next_leaf_count: leaf_count
+                                    },
+                                true -> LeafStepAction {
+                                        succeeded: true,
+                                        next_depth: next_depth,
+                                        next_leaf_count: leaf_count
+                                    }
+                            }
+                        }
+                    },
+                _ -> LeafStepAction {
+                        succeeded: false,
+                        next_depth: top_index,
+                        next_leaf_count: leaf_count
+                    }
+            }
+        }
+    }
+}
+
+machine collect_leaf_terms_step(
+    terms: @[|model|::ScalarTermNode],
+    props: @[|model|::PropositionNode],
+    children: @[u64],
+    work_stack: @mutable [u64],
+    stack_depth: u64,
+    out_leaves: @mutable [u64],
+    leaf_count: u64,
+    remaining_steps: u64
+) -> LeafCollectResult
+    requires stack_depth <= work_stack.length
+    requires leaf_count <= out_leaves.length
+    ensures result.leaf_count <= out_leaves.length
+    terminates by remaining_steps {
+    match stack_depth == 0u64 {
+        true -> LeafCollectResult { succeeded: true, leaf_count: leaf_count },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> LeafCollectResult { succeeded: false, leaf_count: leaf_count },
+                false -> {
+                    let act: LeafStepAction = collect_leaf_terms_one(terms, props, children, work_stack, stack_depth - 1u64, out_leaves, leaf_count);
+                    match act.succeeded {
+                        false -> LeafCollectResult { succeeded: false, leaf_count: act.next_leaf_count },
+                        true ->
+                            collect_leaf_terms_step(terms, props, children, work_stack, act.next_depth, out_leaves, act.next_leaf_count, remaining_steps - 1u64)
+                    }
+                }
+            }
+    }
+}
+
+public machine collect_proposition_leaf_terms_slice(
+    terms: @[|model|::ScalarTermNode],
+    props: @[|model|::PropositionNode],
+    children: @[u64],
+    prop_root: u64,
+    out_leaves: @mutable [u64],
+    work_stack: @mutable [u64],
+    max_steps: u64
+) -> LeafCollectResult
+    ensures result.leaf_count <= out_leaves.length {
+    match work_stack.length == 0u64 {
+        true -> LeafCollectResult { succeeded: false, leaf_count: 0u64 },
+        false -> {
+            work_stack[0u64] = prop_root;
+            collect_leaf_terms_step(terms, props, children, work_stack, 1u64, out_leaves, 0u64, max_steps)
+        }
+    }
+}

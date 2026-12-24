@@ -1,0 +1,1890 @@
+// Proof DAG transport using `TransportedProofIndex`.
+
+use transport_and_oracle_tables.omg as tables;
+use model.omg;
+use terms_and_equality.omg;
+use term_transport.omg;
+
+// --- Proof DAG Transport using `|tables|::TransportedProofIndex` ---
+
+machine proof_rule_is_unsupported(
+    rule_kind: u8
+) -> bool8 {
+    rule_kind == |model|::PROOF_RULE_INTEGER_CAST_BOUND || rule_kind == |model|::PROOF_RULE_INTEGER_CORRELATED_FORBIDDEN_ROOTS
+}
+
+machine proof_rule_has_first_child(
+    rule_kind: u8
+) -> bool8 {
+    rule_kind == |model|::PROOF_RULE_VALUE_EQUALITY_TRANSPORT || rule_kind == |model|::PROOF_RULE_PREDICATE_DENOTATION || rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION
+        || rule_kind == |model|::PROOF_RULE_CONJUNCTION_ELIMINATION || rule_kind == |model|::PROOF_RULE_DISJUNCTION_INTRODUCTION || rule_kind == |model|::PROOF_RULE_DISJUNCTION_ELIMINATION
+        || rule_kind == |model|::PROOF_RULE_IMPLICATION_INTRODUCTION || rule_kind == |model|::PROOF_RULE_IMPLICATION_ELIMINATION || rule_kind == |model|::PROOF_RULE_EQUALITY_TRANSITIVITY
+        || rule_kind == |model|::PROOF_RULE_EQUALITY_SYMMETRY || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_WEAKENING || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_DISCRETENESS
+        || rule_kind == |model|::PROOF_RULE_INTEGER_POWER_OF_TWO_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_MATH_ORDER_TRANSLATION || rule_kind == |model|::PROOF_RULE_INTEGER_MULTIPLY_ORDER
+        || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_ANTISYMMETRY || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_ADD_ORDER
+        || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ANTITONE || rule_kind == |model|::PROOF_RULE_INTEGER_LESS_OR_EQUAL_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_STRICT_ORDER_TRANSITIVITY
+        || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_SUBSTITUTION || rule_kind == |model|::PROOF_RULE_INTEGER_AFFINE_BOUND || rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND
+        || rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND
+}
+
+machine proof_rule_has_second_child(
+    rule_kind: u8
+) -> bool8 {
+    rule_kind == |model|::PROOF_RULE_IMPLICATION_ELIMINATION || rule_kind == |model|::PROOF_RULE_EQUALITY_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_MULTIPLY_ORDER
+        || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_ANTISYMMETRY || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ORDER || rule_kind == |model|::PROOF_RULE_INTEGER_ADD_ORDER
+        || rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ANTITONE || rule_kind == |model|::PROOF_RULE_INTEGER_LESS_OR_EQUAL_TRANSITIVITY || rule_kind == |model|::PROOF_RULE_INTEGER_STRICT_ORDER_TRANSITIVITY
+        || rule_kind == |model|::PROOF_RULE_INTEGER_ORDER_SUBSTITUTION || rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND
+        || rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND
+}
+
+machine proof_rule_has_third_child(
+    rule_kind: u8
+) -> bool8 {
+    rule_kind == |model|::PROOF_RULE_INTEGER_SUBTRACT_ANTITONE
+}
+
+machine proof_rule_has_child_list(
+    rule_kind: u8
+) -> bool8 {
+    rule_kind == |model|::PROOF_RULE_VALUE_EQUALITY_TRANSPORT || rule_kind == |model|::PROOF_RULE_CONJUNCTION_INTRODUCTION || rule_kind == |model|::PROOF_RULE_IEEE_FLOAT_ORDER_CHAIN
+        || rule_kind == |model|::PROOF_RULE_FLOAT_MEANING_NORMALIZATION || rule_kind == |model|::PROOF_RULE_DISJUNCTION_ELIMINATION || rule_kind == |model|::PROOF_RULE_INTEGER_MATH_REMAINDER_ZERO
+}
+
+machine lookup_explicit_assumption_step(
+    substitutions: @[|model|::ExplicitAssumptionSubstitution],
+    source_index: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= substitutions.length
+    ensures result < substitutions.length || result == |model|::INVALID_INDEX
+    terminates by substitutions.length - entry_index {
+    match entry_index < substitutions.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match substitutions[entry_index].source_assumption_index == source_index {
+                true -> entry_index,
+                false -> lookup_explicit_assumption_step(substitutions, source_index, entry_index + 1u64)
+            }
+    }
+}
+
+machine lookup_explicit_axiom_step(
+    mappings: @[|model|::ExplicitAxiomMapping],
+    source_index: u64,
+    entry_index: u64
+) -> u64
+    requires entry_index <= mappings.length
+    ensures result < mappings.length || result == |model|::INVALID_INDEX
+    terminates by mappings.length - entry_index {
+    match entry_index < mappings.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match mappings[entry_index].source_axiom_index == source_index {
+                true -> entry_index,
+                false -> lookup_explicit_axiom_step(mappings, source_index, entry_index + 1u64)
+            }
+    }
+}
+
+data AxiomRemapResult [copy] {
+    status: u8;
+    mapped_index: u64;
+}
+
+public machine add_bounded_indices(
+    left_index: u64,
+    right_index: u64
+) -> u64
+    requires left_index <= |model|::MAX_PROOF_ARENA_CAPACITY
+    requires right_index <= |model|::MAX_PROOF_ARENA_CAPACITY {
+    left_index + right_index
+}
+
+machine transport_remap_axiom(
+    policy: |model|::TransportPolicy,
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_axiom_index: u64
+) -> AxiomRemapResult {
+    match policy.forbid_axioms {
+        true -> AxiomRemapResult { status: |model|::STATUS_FOREIGN_IDENTITY, mapped_index: 0u64 },
+        false -> {
+            let slot: u64 = lookup_explicit_axiom_step(explicit_axioms, source_axiom_index, 0u64);
+            match slot < explicit_axioms.length {
+                true -> AxiomRemapResult {
+                        status: |model|::STATUS_OK,
+                        mapped_index: explicit_axioms[slot].target_axiom_index
+                    },
+                false ->
+                    match source_axiom_index <= |model|::MAX_PROOF_ARENA_CAPACITY && policy.axiom_index_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                        true -> AxiomRemapResult {
+                                status: |model|::STATUS_OK,
+                                mapped_index: source_axiom_index + policy.axiom_index_offset
+                            },
+                        false -> AxiomRemapResult {
+                                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                mapped_index: 0u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine remap_def_axioms_step(
+    policy: |model|::TransportPolicy,
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_def_axioms: @[u64],
+    start_index: u64,
+    axiom_count: u64,
+    axiom_offset: u64,
+    dest_def_axioms: @mutable [u64],
+    dest_count: u64
+) -> AxiomRemapResult
+    requires start_index <= source_def_axioms.length
+    requires axiom_count <= source_def_axioms.length - start_index
+    requires axiom_offset <= axiom_count
+    requires dest_count <= dest_def_axioms.length
+    ensures result.mapped_index <= dest_def_axioms.length
+    terminates by axiom_count - axiom_offset {
+    match axiom_offset < axiom_count {
+        false -> AxiomRemapResult { status: |model|::STATUS_OK, mapped_index: dest_count },
+        true ->
+            match dest_count < dest_def_axioms.length {
+                false -> AxiomRemapResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        mapped_index: dest_count
+                    },
+                true -> {
+                    let remapped: AxiomRemapResult = transport_remap_axiom(policy, explicit_axioms, source_def_axioms[start_index + axiom_offset]);
+                    match remapped.status == |model|::STATUS_OK {
+                        false -> AxiomRemapResult { status: remapped.status, mapped_index: dest_count },
+                        true -> {
+                            dest_def_axioms[dest_count] = remapped.mapped_index;
+                            remap_def_axioms_step(
+                                policy,
+                                explicit_axioms,
+                                source_def_axioms,
+                                start_index,
+                                axiom_count,
+                                axiom_offset + 1u64,
+                                dest_def_axioms,
+                                dest_count + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine remap_lit_axioms_step(
+    policy: |model|::TransportPolicy,
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    start_index: u64,
+    axiom_count: u64,
+    axiom_offset: u64,
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    dest_count: u64
+) -> AxiomRemapResult
+    requires start_index <= source_lit_axioms.length
+    requires axiom_count <= source_lit_axioms.length - start_index
+    requires axiom_offset <= axiom_count
+    requires dest_count <= dest_lit_axioms.length
+    ensures result.mapped_index <= dest_lit_axioms.length
+    terminates by axiom_count - axiom_offset {
+    match axiom_offset < axiom_count {
+        false -> AxiomRemapResult { status: |model|::STATUS_OK, mapped_index: dest_count },
+        true ->
+            match dest_count < dest_lit_axioms.length {
+                false -> AxiomRemapResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        mapped_index: dest_count
+                    },
+                true -> {
+                    let slot: |model|::AffineLiteralAxiomSlot = source_lit_axioms[start_index + axiom_offset];
+                    match slot.present {
+                        false -> {
+                            dest_lit_axioms[dest_count] = |model|::AffineLiteralAxiomSlot { present: false, axiom_index: 0u64 };
+                            remap_lit_axioms_step(
+                                policy,
+                                explicit_axioms,
+                                source_lit_axioms,
+                                start_index,
+                                axiom_count,
+                                axiom_offset + 1u64,
+                                dest_lit_axioms,
+                                dest_count + 1u64
+                            )
+                        },
+                        true -> {
+                            let remapped: AxiomRemapResult = transport_remap_axiom(policy, explicit_axioms, slot.axiom_index);
+                            match remapped.status == |model|::STATUS_OK {
+                                false -> AxiomRemapResult { status: remapped.status, mapped_index: dest_count },
+                                true -> {
+                                    dest_lit_axioms[dest_count] = |model|::AffineLiteralAxiomSlot { present: true, axiom_index: remapped.mapped_index };
+                                    remap_lit_axioms_step(
+                                        policy,
+                                        explicit_axioms,
+                                        source_lit_axioms,
+                                        start_index,
+                                        axiom_count,
+                                        axiom_offset + 1u64,
+                                        dest_lit_axioms,
+                                        dest_count + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine push_proof_child_list_step(
+    source_proof_children: @[u64],
+    child_start: u64,
+    remaining_children: u64,
+    work_stack: @mutable [|model|::WorkFrame],
+    stack_depth: u64
+) -> u64
+    requires child_start <= source_proof_children.length
+    requires remaining_children <= source_proof_children.length - child_start
+    requires stack_depth <= work_stack.length
+    ensures result <= work_stack.length || result == |model|::INVALID_INDEX
+    terminates by remaining_children {
+    match remaining_children == 0u64 {
+        true -> stack_depth,
+        false ->
+            match stack_depth < work_stack.length {
+                false -> |model|::INVALID_INDEX,
+                true -> {
+                    let next_remaining: u64 = remaining_children - 1u64;
+                    let child_index: u64 = child_start + next_remaining;
+                    match child_index < source_proof_children.length {
+                        false -> |model|::INVALID_INDEX,
+                        true -> {
+                            work_stack[stack_depth] = |model|::WorkFrame {
+                                node_index: source_proof_children[child_index],
+                                phase: |model|::WORK_PHASE_ENTER
+                            };
+                            push_proof_child_list_step(source_proof_children, child_start, next_remaining, work_stack, stack_depth + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine emit_mapped_proof_children_step(
+    source_proof_children: @[u64],
+    child_start: u64,
+    child_count: u64,
+    child_offset: u64,
+    transport_entries: @[|tables|::TransportedProofEntry],
+    transport_entry_count: u64,
+    transport_buckets: @[u32],
+    dest_proof_children: @mutable [u64],
+    dest_child_count: u64
+) -> u64
+    requires child_start <= source_proof_children.length
+    requires child_count <= source_proof_children.length - child_start
+    requires child_offset <= child_count
+    requires transport_entry_count <= transport_entries.length
+    requires dest_child_count <= dest_proof_children.length
+    ensures result <= dest_proof_children.length || result == |model|::INVALID_INDEX
+    terminates by child_count - child_offset {
+    match child_offset < child_count {
+        false -> dest_child_count,
+        true ->
+            match dest_child_count < dest_proof_children.length {
+                false -> |model|::INVALID_INDEX,
+                true -> {
+                    let source_child_id: u64 = source_proof_children[child_start + child_offset];
+                    let looked_up: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+                        transport_entries,
+                        transport_entry_count,
+                        transport_buckets,
+                        source_child_id
+                    );
+                    match looked_up.found {
+                        false -> |model|::INVALID_INDEX,
+                        true -> {
+                            dest_proof_children[dest_child_count] = looked_up.transported_node_id as u64;
+                            emit_mapped_proof_children_step(
+                                source_proof_children,
+                                child_start,
+                                child_count,
+                                child_offset + 1u64,
+                                transport_entries,
+                                transport_entry_count,
+                                transport_buckets,
+                                dest_proof_children,
+                                dest_child_count + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+data ProofChildResolveResult [copy] {
+    status: u8;
+    proof: |model|::ProofNodeRecord;
+    proof_child_count: u64;
+}
+
+data BuiltProofNode [copy] {
+    status: u8;
+    use_existing_proof: bool8;
+    existing_proof_id: u64;
+    proof: |model|::ProofNodeRecord;
+    counts: |model|::ArenaCounts;
+}
+
+data ProofEmitResult [copy] {
+    ok: bool8;
+    proof_id: u64;
+    proof_count: u64;
+}
+
+machine transport_resolve_proof_children(
+    source_node: |model|::ProofNodeRecord,
+    conclusion_prop_index: u64,
+    source_proof_children: @[u64],
+    transport_entries: @[|tables|::TransportedProofEntry],
+    transport_entry_count: u64,
+    transport_buckets: @[u32],
+    dest_proof_children: @mutable [u64],
+    dest_proof_child_count: u64
+) -> ProofChildResolveResult
+    requires transport_entry_count <= transport_entries.length
+    requires dest_proof_child_count <= dest_proof_children.length
+    ensures result.proof_child_count <= dest_proof_children.length {
+    mutable built_status: u8 = |model|::STATUS_OK;
+    mutable built_proof: |model|::ProofNodeRecord = source_node;
+    built_proof.conclusion_prop_index = conclusion_prop_index;
+    match proof_rule_has_first_child(source_node.rule_kind) {
+        true -> {
+            let first_child_lookup: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+                transport_entries,
+                transport_entry_count,
+                transport_buckets,
+                source_node.first_child_proof
+            );
+            match first_child_lookup.found {
+                true -> {
+                    built_proof.first_child_proof = first_child_lookup.transported_node_id as u64;
+                },
+                false -> {
+                    built_status = |model|::STATUS_UNMAPPED_NODE;
+                }
+            };
+        },
+        false -> {}
+    };
+    match built_status == |model|::STATUS_OK && (proof_rule_has_second_child(source_node.rule_kind) || (source_node.rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION
+            && source_node.has_optional_child)) {
+        true -> {
+            let second_child_lookup: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+                transport_entries,
+                transport_entry_count,
+                transport_buckets,
+                source_node.second_child_proof
+            );
+            match second_child_lookup.found {
+                true -> {
+                    built_proof.second_child_proof = second_child_lookup.transported_node_id as u64;
+                },
+                false -> {
+                    built_status = |model|::STATUS_UNMAPPED_NODE;
+                }
+            };
+        },
+        false -> {}
+    };
+    match built_status == |model|::STATUS_OK && proof_rule_has_third_child(source_node.rule_kind) {
+        true -> {
+            let third_child_lookup: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+                transport_entries,
+                transport_entry_count,
+                transport_buckets,
+                source_node.third_child_proof
+            );
+            match third_child_lookup.found {
+                true -> {
+                    built_proof.third_child_proof = third_child_lookup.transported_node_id as u64;
+                },
+                false -> {
+                    built_status = |model|::STATUS_UNMAPPED_NODE;
+                }
+            };
+        },
+        false -> {}
+    };
+    match built_status == |model|::STATUS_OK && proof_rule_has_child_list(source_node.rule_kind) {
+        false -> ProofChildResolveResult {
+                status: built_status,
+                proof: built_proof,
+                proof_child_count: dest_proof_child_count
+            },
+        true ->
+            match source_node.child_list_start <= source_proof_children.length {
+                false -> ProofChildResolveResult {
+                        status: |model|::STATUS_UNMAPPED_NODE,
+                        proof: built_proof,
+                        proof_child_count: dest_proof_child_count
+                    },
+                true ->
+                    match source_node.child_list_count <= source_proof_children.length - source_node.child_list_start {
+                        false ->
+                            ProofChildResolveResult {
+                                status: |model|::STATUS_UNMAPPED_NODE,
+                                proof: built_proof,
+                                proof_child_count: dest_proof_child_count
+                            },
+                        true -> {
+                            let out_list_start: u64 = dest_proof_child_count;
+                            let after_list: u64 = emit_mapped_proof_children_step(
+                                source_proof_children,
+                                source_node.child_list_start,
+                                source_node.child_list_count,
+                                0u64,
+                                transport_entries,
+                                transport_entry_count,
+                                transport_buckets,
+                                dest_proof_children,
+                                out_list_start
+                            );
+                            match after_list <= dest_proof_children.length {
+                                true -> {
+                                    built_proof.child_list_start = out_list_start;
+                                    built_proof.child_list_count = source_node.child_list_count;
+                                    ProofChildResolveResult {
+                                        status: |model|::STATUS_OK,
+                                        proof: built_proof,
+                                        proof_child_count: after_list
+                                    }
+                                },
+                                false ->
+                                    ProofChildResolveResult {
+                                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                        proof: built_proof,
+                                        proof_child_count: dest_proof_child_count
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine built_proof_err(
+    status: u8,
+    resolved_proof: |model|::ProofNodeRecord,
+    counts: |model|::ArenaCounts
+) -> BuiltProofNode
+    ensures result.counts.scalar_term_count == counts.scalar_term_count
+    ensures result.counts.math_term_count == counts.math_term_count
+    ensures result.counts.def_axiom_count == counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count {
+    BuiltProofNode {
+        status: status,
+        use_existing_proof: false,
+        existing_proof_id: 0u64,
+        proof: resolved_proof,
+        counts: counts
+    }
+}
+
+machine transport_remap_assumption_rule(
+    policy: |model|::TransportPolicy,
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    source_cited_index: u64,
+    resolved_proof: |model|::ProofNodeRecord,
+    conclusion_prop_index: u64,
+    dest_terms: @[|model|::ScalarTermNode],
+    dest_maths: @[|model|::IntegerMathTermNode],
+    dest_props: @[|model|::PropositionNode],
+    dest_prop_children: @[u64],
+    dest_proofs: @[|model|::ProofNodeRecord],
+    dest_proof_count: u64,
+    base_counts: |model|::ArenaCounts
+) -> BuiltProofNode
+    requires dest_proof_count <= dest_proofs.length
+    ensures result.counts.scalar_term_count == base_counts.scalar_term_count
+    ensures result.counts.math_term_count == base_counts.math_term_count
+    ensures result.counts.def_axiom_count == base_counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == base_counts.lit_axiom_count {
+    let substitution_slot: u64 = lookup_explicit_assumption_step(explicit_assumptions, source_cited_index, 0u64);
+    match substitution_slot < explicit_assumptions.length {
+        true -> {
+            let substitution: |model|::ExplicitAssumptionSubstitution = explicit_assumptions[substitution_slot];
+            match {
+                substitution.cited_kind == |model|::CITED_INDEX -> {
+                    mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
+                    built_proof.cited_index = substitution.target_index_or_proof_id;
+                    built_proof_err(|model|::STATUS_OK, built_proof, base_counts)
+                },
+                substitution.cited_kind == |model|::CITED_PROOF && substitution.target_index_or_proof_id < dest_proof_count -> {
+                    let replacement_concl: u64 = dest_proofs[substitution.target_index_or_proof_id].conclusion_prop_index;
+                    let concl_matches: bool8 = |terms_and_equality|::local_propositions_equal(
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        replacement_concl,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        conclusion_prop_index
+                    );
+                    match concl_matches {
+                        true ->
+                            BuiltProofNode {
+                                status: |model|::STATUS_OK,
+                                use_existing_proof: true,
+                                existing_proof_id: substitution.target_index_or_proof_id,
+                                proof: resolved_proof,
+                                counts: base_counts
+                            },
+                        false -> built_proof_err(|model|::STATUS_UNMAPPED_NODE, resolved_proof, base_counts)
+                    }
+                },
+                _ -> built_proof_err(|model|::STATUS_UNMAPPED_NODE, resolved_proof, base_counts)
+            }
+        },
+        false ->
+            match policy.evidence_assumption_count > 0u64 && source_cited_index >= policy.evidence_assumption_count {
+                true -> {
+                    let local_offset: u64 = source_cited_index - policy.evidence_assumption_count;
+                    let target_assumptions: u64 = policy.target_assumption_count;
+                    match target_assumptions <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                        false -> built_proof_err(|model|::STATUS_CAPACITY_EXCEEDED, resolved_proof, base_counts),
+                        true -> {
+                            mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
+                            built_proof.cited_index = add_bounded_indices(target_assumptions, local_offset);
+                            built_proof_err(|model|::STATUS_OK, built_proof, base_counts)
+                        }
+                    }
+                },
+                false ->
+                    match source_cited_index <= |model|::MAX_PROOF_ARENA_CAPACITY && policy.assumption_index_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                        false -> built_proof_err(|model|::STATUS_CAPACITY_EXCEEDED, resolved_proof, base_counts),
+                        true -> {
+                            mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
+                            built_proof.cited_index = source_cited_index + policy.assumption_index_offset;
+                            built_proof_err(|model|::STATUS_OK, built_proof, base_counts)
+                        }
+                    }
+            }
+    }
+}
+
+machine transport_remap_math_order_translation_rule(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    source_maths: @[|model|::IntegerMathTermNode],
+    math_addend_index: u64,
+    resolved_proof: |model|::ProofNodeRecord,
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_term_count: u64,
+    dest_math_count: u64,
+    dest_def_axiom_count: u64,
+    dest_lit_axiom_count: u64
+) -> BuiltProofNode
+    requires dest_math_count <= dest_maths.length
+    ensures result.counts.scalar_term_count == dest_term_count
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.def_axiom_count == dest_def_axiom_count
+    ensures result.counts.lit_axiom_count == dest_lit_axiom_count {
+    let moved_addend: |model|::NodeTransportResult = |term_transport|::local_transport_integer_math_term(
+        policy,
+        instantiation,
+        specialization_values,
+        call_actuals,
+        explicit_values,
+        source_maths,
+        math_addend_index,
+        dest_maths,
+        |model|::ArenaCounts {
+            scalar_term_count: 0u64,
+            math_term_count: dest_math_count,
+            proposition_count: 0u64,
+            prop_child_count: 0u64,
+            proof_node_count: 0u64,
+            proof_child_count: 0u64,
+            def_axiom_count: 0u64,
+            lit_axiom_count: 0u64,
+            transport_index_entry_count: 0u64
+        }
+    );
+    let after_addend_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: dest_term_count,
+        math_term_count: moved_addend.counts.math_term_count,
+        proposition_count: 0u64,
+        prop_child_count: 0u64,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: dest_def_axiom_count,
+        lit_axiom_count: dest_lit_axiom_count,
+        transport_index_entry_count: 0u64
+    };
+    match moved_addend.status == |model|::STATUS_OK {
+        false -> built_proof_err(moved_addend.status, resolved_proof, after_addend_counts),
+        true -> {
+            mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
+            built_proof.math_addend_index = moved_addend.result_node_index;
+            built_proof_err(|model|::STATUS_OK, built_proof, after_addend_counts)
+        }
+    }
+}
+
+machine transport_remap_affine_axioms(
+    policy: |model|::TransportPolicy,
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    source_node: |model|::ProofNodeRecord,
+    resolved_proof: |model|::ProofNodeRecord,
+    moved_root_index: u64,
+    moved_target_index: u64,
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    after_target_term_count: u64,
+    dest_math_count: u64,
+    dest_def_axiom_count: u64,
+    dest_lit_axiom_count: u64
+) -> BuiltProofNode
+    requires dest_def_axiom_count <= dest_def_axioms.length
+    requires dest_lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.scalar_term_count == after_target_term_count
+    ensures result.counts.math_term_count == dest_math_count
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
+    let base_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: after_target_term_count,
+        math_term_count: dest_math_count,
+        proposition_count: 0u64,
+        prop_child_count: 0u64,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: dest_def_axiom_count,
+        lit_axiom_count: dest_lit_axiom_count,
+        transport_index_entry_count: 0u64
+    };
+    let bounds_ok: bool8 = source_node.affine_def_axiom_start <= source_def_axioms.length && source_node.affine_lit_axiom_start <= source_lit_axioms.length
+        && source_node.affine_def_axiom_count <= source_def_axioms.length - source_node.affine_def_axiom_start && source_node.affine_lit_axiom_count <= source_lit_axioms.length - source_node.affine_lit_axiom_start;
+    match bounds_ok {
+        false -> built_proof_err(|model|::STATUS_UNMAPPED_NODE, resolved_proof, base_counts),
+        true -> {
+            let def_res: AxiomRemapResult = remap_def_axioms_step(
+                policy,
+                explicit_axioms,
+                source_def_axioms,
+                source_node.affine_def_axiom_start,
+                source_node.affine_def_axiom_count,
+                0u64,
+                dest_def_axioms,
+                dest_def_axiom_count
+            );
+            match def_res.status == |model|::STATUS_OK {
+                false -> built_proof_err(def_res.status, resolved_proof, base_counts),
+                true -> {
+                    let lit_res: AxiomRemapResult = remap_lit_axioms_step(
+                        policy,
+                        explicit_axioms,
+                        source_lit_axioms,
+                        source_node.affine_lit_axiom_start,
+                        source_node.affine_lit_axiom_count,
+                        0u64,
+                        dest_lit_axioms,
+                        dest_lit_axiom_count
+                    );
+                    match lit_res.status == |model|::STATUS_OK {
+                        false ->
+                            built_proof_err(
+                                lit_res.status,
+                                resolved_proof,
+                                |model|::ArenaCounts {
+                                    scalar_term_count: after_target_term_count,
+                                    math_term_count: dest_math_count,
+                                    proposition_count: 0u64,
+                                    prop_child_count: 0u64,
+                                    proof_node_count: 0u64,
+                                    proof_child_count: 0u64,
+                                    def_axiom_count: def_res.mapped_index,
+                                    lit_axiom_count: dest_lit_axiom_count,
+                                    transport_index_entry_count: 0u64
+                                }
+                            ),
+                        true -> {
+                            mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
+                            built_proof.affine_root_term = moved_root_index;
+                            built_proof.affine_target_term = moved_target_index;
+                            built_proof.affine_def_axiom_start = dest_def_axiom_count;
+                            built_proof.affine_def_axiom_count = source_node.affine_def_axiom_count;
+                            built_proof.affine_lit_axiom_start = dest_lit_axiom_count;
+                            built_proof.affine_lit_axiom_count = source_node.affine_lit_axiom_count;
+                            built_proof_err(
+                                |model|::STATUS_OK,
+                                built_proof,
+                                |model|::ArenaCounts {
+                                    scalar_term_count: after_target_term_count,
+                                    math_term_count: dest_math_count,
+                                    proposition_count: 0u64,
+                                    prop_child_count: 0u64,
+                                    proof_node_count: 0u64,
+                                    proof_child_count: 0u64,
+                                    def_axiom_count: def_res.mapped_index,
+                                    lit_axiom_count: lit_res.mapped_index,
+                                    transport_index_entry_count: 0u64
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transport_remap_affine_bound_rule(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    source_node: |model|::ProofNodeRecord,
+    resolved_proof: |model|::ProofNodeRecord,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    dest_term_count: u64,
+    dest_math_count: u64,
+    dest_def_axiom_count: u64,
+    dest_lit_axiom_count: u64
+) -> BuiltProofNode
+    requires dest_term_count <= dest_terms.length
+    requires dest_def_axiom_count <= dest_def_axioms.length
+    requires dest_lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count == dest_math_count
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
+    let moved_root: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+        policy,
+        instantiation,
+        specialization_values,
+        call_actuals,
+        explicit_values,
+        source_terms,
+        source_node.affine_root_term,
+        dest_terms,
+        |model|::ArenaCounts {
+            scalar_term_count: dest_term_count,
+            math_term_count: 0u64,
+            proposition_count: 0u64,
+            prop_child_count: 0u64,
+            proof_node_count: 0u64,
+            proof_child_count: 0u64,
+            def_axiom_count: 0u64,
+            lit_axiom_count: 0u64,
+            transport_index_entry_count: 0u64
+        }
+    );
+    match moved_root.status == |model|::STATUS_OK {
+        false ->
+            built_proof_err(
+                moved_root.status,
+                resolved_proof,
+                |model|::ArenaCounts {
+                    scalar_term_count: moved_root.counts.scalar_term_count,
+                    math_term_count: dest_math_count,
+                    proposition_count: 0u64,
+                    prop_child_count: 0u64,
+                    proof_node_count: 0u64,
+                    proof_child_count: 0u64,
+                    def_axiom_count: dest_def_axiom_count,
+                    lit_axiom_count: dest_lit_axiom_count,
+                    transport_index_entry_count: 0u64
+                }
+            ),
+        true -> {
+            let moved_target: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
+                policy,
+                instantiation,
+                specialization_values,
+                call_actuals,
+                explicit_values,
+                source_terms,
+                source_node.affine_target_term,
+                dest_terms,
+                |model|::ArenaCounts {
+                    scalar_term_count: moved_root.counts.scalar_term_count,
+                    math_term_count: 0u64,
+                    proposition_count: 0u64,
+                    prop_child_count: 0u64,
+                    proof_node_count: 0u64,
+                    proof_child_count: 0u64,
+                    def_axiom_count: 0u64,
+                    lit_axiom_count: 0u64,
+                    transport_index_entry_count: 0u64
+                }
+            );
+            match moved_target.status == |model|::STATUS_OK {
+                false ->
+                    built_proof_err(
+                        |model|::STATUS_UNMAPPED_NODE,
+                        resolved_proof,
+                        |model|::ArenaCounts {
+                            scalar_term_count: moved_target.counts.scalar_term_count,
+                            math_term_count: dest_math_count,
+                            proposition_count: 0u64,
+                            prop_child_count: 0u64,
+                            proof_node_count: 0u64,
+                            proof_child_count: 0u64,
+                            def_axiom_count: dest_def_axiom_count,
+                            lit_axiom_count: dest_lit_axiom_count,
+                            transport_index_entry_count: 0u64
+                        }
+                    ),
+                true ->
+                    transport_remap_affine_axioms(
+                        policy,
+                        explicit_axioms,
+                        source_def_axioms,
+                        source_lit_axioms,
+                        source_node,
+                        resolved_proof,
+                        moved_root.result_node_index,
+                        moved_target.result_node_index,
+                        dest_def_axioms,
+                        dest_lit_axioms,
+                        moved_target.counts.scalar_term_count,
+                        dest_math_count,
+                        dest_def_axiom_count,
+                        dest_lit_axiom_count
+                    )
+            }
+        }
+    }
+}
+
+machine transport_remap_proof_rule(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    source_node: |model|::ProofNodeRecord,
+    resolved_proof: |model|::ProofNodeRecord,
+    conclusion_prop_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @[|model|::PropositionNode],
+    dest_prop_children: @[u64],
+    dest_proofs: @[|model|::ProofNodeRecord],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    dest_term_count: u64,
+    dest_math_count: u64,
+    dest_proof_count: u64,
+    dest_def_axiom_count: u64,
+    dest_lit_axiom_count: u64
+) -> BuiltProofNode
+    requires dest_term_count <= dest_terms.length
+    requires dest_math_count <= dest_maths.length
+    requires dest_proof_count <= dest_proofs.length
+    requires dest_def_axiom_count <= dest_def_axioms.length
+    requires dest_lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
+    let base_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: dest_term_count,
+        math_term_count: dest_math_count,
+        proposition_count: 0u64,
+        prop_child_count: 0u64,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: dest_def_axiom_count,
+        lit_axiom_count: dest_lit_axiom_count,
+        transport_index_entry_count: 0u64
+    };
+    let is_axiom_cited: bool8 = source_node.rule_kind == |model|::PROOF_RULE_SEMANTIC_AXIOM || source_node.rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND
+        || source_node.rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND;
+    match {
+        source_node.rule_kind == |model|::PROOF_RULE_ASSUMPTION ->
+            transport_remap_assumption_rule(
+                policy,
+                explicit_assumptions,
+                source_node.cited_index,
+                resolved_proof,
+                conclusion_prop_index,
+                @dest_terms[..],
+                @dest_maths[..],
+                dest_props,
+                dest_prop_children,
+                dest_proofs,
+                dest_proof_count,
+                base_counts
+            ),
+        is_axiom_cited -> {
+            let remapped_axiom: AxiomRemapResult = transport_remap_axiom(policy, explicit_axioms, source_node.cited_index);
+            match remapped_axiom.status == |model|::STATUS_OK {
+                false -> built_proof_err(remapped_axiom.status, resolved_proof, base_counts),
+                true -> {
+                    mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
+                    built_proof.cited_index = remapped_axiom.mapped_index;
+                    built_proof_err(|model|::STATUS_OK, built_proof, base_counts)
+                }
+            }
+        },
+        source_node.rule_kind == |model|::PROOF_RULE_INTEGER_MATH_ORDER_TRANSLATION ->
+            transport_remap_math_order_translation_rule(
+                policy,
+                instantiation,
+                specialization_values,
+                call_actuals,
+                explicit_values,
+                source_maths,
+                source_node.math_addend_index,
+                resolved_proof,
+                dest_maths,
+                dest_term_count,
+                dest_math_count,
+                dest_def_axiom_count,
+                dest_lit_axiom_count
+            ),
+        source_node.rule_kind == |model|::PROOF_RULE_INTEGER_AFFINE_BOUND ->
+            transport_remap_affine_bound_rule(
+                policy,
+                instantiation,
+                specialization_values,
+                call_actuals,
+                explicit_values,
+                explicit_axioms,
+                source_terms,
+                source_def_axioms,
+                source_lit_axioms,
+                source_node,
+                resolved_proof,
+                dest_terms,
+                dest_def_axioms,
+                dest_lit_axioms,
+                dest_term_count,
+                dest_math_count,
+                dest_def_axiom_count,
+                dest_lit_axiom_count
+            ),
+        _ -> built_proof_err(|model|::STATUS_OK, resolved_proof, base_counts)
+    }
+}
+
+machine emit_transported_proof_node(
+    use_existing_proof: bool8,
+    existing_proof_id: u64,
+    built_proof: |model|::ProofNodeRecord,
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_count: u64
+) -> ProofEmitResult
+    requires dest_proof_count <= dest_proofs.length
+    ensures result.proof_count <= dest_proofs.length {
+    match use_existing_proof {
+        true -> ProofEmitResult {
+                ok: existing_proof_id <= |tables|::MAX_TABLE_ENTRIES,
+                proof_id: existing_proof_id,
+                proof_count: dest_proof_count
+            },
+        false ->
+            match dest_proof_count < dest_proofs.length && dest_proof_count <= |tables|::MAX_TABLE_ENTRIES {
+                true -> {
+                    dest_proofs[dest_proof_count] = built_proof;
+                    ProofEmitResult {
+                        ok: true,
+                        proof_id: dest_proof_count,
+                        proof_count: dest_proof_count + 1u64
+                    }
+                },
+                false -> ProofEmitResult { ok: false, proof_id: 0u64, proof_count: dest_proof_count }
+            }
+    }
+}
+
+data ProofEnterStep [copy] {
+    ok: bool8;
+    next_depth: u64;
+}
+
+machine transport_proof_dag_enter_children(
+    frame_node_index: u64,
+    source_node: |model|::ProofNodeRecord,
+    source_proof_children: @[u64],
+    work_stack: @mutable [|model|::WorkFrame],
+    top_index: u64
+) -> ProofEnterStep
+    requires top_index < work_stack.length
+    ensures result.next_depth <= work_stack.length {
+    work_stack[top_index] = |model|::WorkFrame {
+        node_index: frame_node_index,
+        phase: |model|::WORK_PHASE_BUILD
+    };
+    mutable next_depth: u64 = top_index + 1u64;
+    mutable push_ok: bool8 = true;
+    match proof_rule_has_first_child(source_node.rule_kind) {
+        true ->
+            match next_depth < work_stack.length {
+                true -> {
+                    work_stack[next_depth] = |model|::WorkFrame {
+                        node_index: source_node.first_child_proof,
+                        phase: |model|::WORK_PHASE_ENTER
+                    };
+                    next_depth = next_depth + 1u64;
+                },
+                false -> {
+                    push_ok = false;
+                }
+            },
+        false -> {}
+    };
+    let need_second: bool8 = proof_rule_has_second_child(source_node.rule_kind) || (source_node.rule_kind == |model|::PROOF_RULE_FLOAT_INTEGER_CONVERSION
+        && source_node.has_optional_child);
+    match push_ok && need_second {
+        true ->
+            match next_depth < work_stack.length {
+                true -> {
+                    work_stack[next_depth] = |model|::WorkFrame {
+                        node_index: source_node.second_child_proof,
+                        phase: |model|::WORK_PHASE_ENTER
+                    };
+                    next_depth = next_depth + 1u64;
+                },
+                false -> {
+                    push_ok = false;
+                }
+            },
+        false -> {}
+    };
+    match push_ok && proof_rule_has_third_child(source_node.rule_kind) {
+        true ->
+            match next_depth < work_stack.length {
+                true -> {
+                    work_stack[next_depth] = |model|::WorkFrame {
+                        node_index: source_node.third_child_proof,
+                        phase: |model|::WORK_PHASE_ENTER
+                    };
+                    next_depth = next_depth + 1u64;
+                },
+                false -> {
+                    push_ok = false;
+                }
+            },
+        false -> {}
+    };
+    match push_ok && proof_rule_has_child_list(source_node.rule_kind) {
+        true ->
+            match source_node.child_list_start <= source_proof_children.length && source_node.child_list_count <= source_proof_children.length - source_node.child_list_start
+                    && next_depth <= work_stack.length {
+                false -> {
+                    push_ok = false;
+                },
+                true -> {
+                    let after_list: u64 = push_proof_child_list_step(
+                        source_proof_children,
+                        source_node.child_list_start,
+                        source_node.child_list_count,
+                        work_stack,
+                        next_depth
+                    );
+                    match after_list != |model|::INVALID_INDEX && after_list <= work_stack.length {
+                        true -> {
+                            next_depth = after_list;
+                        },
+                        false -> {
+                            push_ok = false;
+                        }
+                    };
+                }
+            },
+        false -> {}
+    };
+    match push_ok && next_depth <= work_stack.length {
+        true -> ProofEnterStep { ok: true, next_depth: next_depth },
+        false -> ProofEnterStep { ok: false, next_depth: top_index }
+    }
+}
+
+machine transport_proof_dag_build_node(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
+    source_prop_children: @[u64],
+    source_proof_children: @[u64],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    frame_node_index: u64,
+    source_node: |model|::ProofNodeRecord,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    entry_counts: |model|::ArenaCounts
+) -> |model|::NodeTransportResult
+    requires entry_counts.scalar_term_count <= dest_terms.length
+    requires entry_counts.math_term_count <= dest_maths.length
+    requires entry_counts.proposition_count <= dest_props.length
+    requires entry_counts.prop_child_count <= dest_prop_children.length
+    requires entry_counts.proof_node_count <= dest_proofs.length
+    requires entry_counts.proof_child_count <= dest_proof_children.length
+    requires entry_counts.def_axiom_count <= dest_def_axioms.length
+    requires entry_counts.lit_axiom_count <= dest_lit_axioms.length
+    requires entry_counts.transport_index_entry_count <= transport_entries.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    let moved_concl: |model|::NodeTransportResult = |term_transport|::local_transport_proposition(
+        policy,
+        instantiation,
+        specialization_values,
+        call_actuals,
+        explicit_values,
+        source_terms,
+        source_maths,
+        source_props,
+        source_prop_children,
+        source_node.conclusion_prop_index,
+        dest_terms,
+        dest_maths,
+        dest_props,
+        dest_prop_children,
+        entry_counts
+    );
+    let after_concl: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: moved_concl.counts.scalar_term_count,
+        math_term_count: moved_concl.counts.math_term_count,
+        proposition_count: moved_concl.counts.proposition_count,
+        prop_child_count: moved_concl.counts.prop_child_count,
+        proof_node_count: entry_counts.proof_node_count,
+        proof_child_count: entry_counts.proof_child_count,
+        def_axiom_count: entry_counts.def_axiom_count,
+        lit_axiom_count: entry_counts.lit_axiom_count,
+        transport_index_entry_count: entry_counts.transport_index_entry_count
+    };
+    match moved_concl.status == |model|::STATUS_OK {
+        false -> |model|::NodeTransportResult {
+                status: moved_concl.status,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: after_concl
+            },
+        true -> {
+            let resolved_children: ProofChildResolveResult = transport_resolve_proof_children(
+                source_node,
+                moved_concl.result_node_index,
+                source_proof_children,
+                @transport_entries[..],
+                entry_counts.transport_index_entry_count,
+                @transport_buckets[..],
+                dest_proof_children,
+                entry_counts.proof_child_count
+            );
+            let after_children: |model|::ArenaCounts = |model|::ArenaCounts {
+                scalar_term_count: moved_concl.counts.scalar_term_count,
+                math_term_count: moved_concl.counts.math_term_count,
+                proposition_count: moved_concl.counts.proposition_count,
+                prop_child_count: moved_concl.counts.prop_child_count,
+                proof_node_count: entry_counts.proof_node_count,
+                proof_child_count: resolved_children.proof_child_count,
+                def_axiom_count: entry_counts.def_axiom_count,
+                lit_axiom_count: entry_counts.lit_axiom_count,
+                transport_index_entry_count: entry_counts.transport_index_entry_count
+            };
+            match resolved_children.status == |model|::STATUS_OK {
+                false -> |model|::NodeTransportResult {
+                        status: resolved_children.status,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: after_children
+                    },
+                true -> {
+                    let built: BuiltProofNode = transport_remap_proof_rule(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        explicit_assumptions,
+                        explicit_axioms,
+                        source_terms,
+                        source_maths,
+                        source_def_axioms,
+                        source_lit_axioms,
+                        source_node,
+                        resolved_children.proof,
+                        moved_concl.result_node_index,
+                        dest_terms,
+                        dest_maths,
+                        @dest_props[..],
+                        @dest_prop_children[..],
+                        @dest_proofs[..],
+                        dest_def_axioms,
+                        dest_lit_axioms,
+                        moved_concl.counts.scalar_term_count,
+                        moved_concl.counts.math_term_count,
+                        entry_counts.proof_node_count,
+                        entry_counts.def_axiom_count,
+                        entry_counts.lit_axiom_count
+                    );
+                    let after_built: |model|::ArenaCounts = |model|::ArenaCounts {
+                        scalar_term_count: built.counts.scalar_term_count,
+                        math_term_count: built.counts.math_term_count,
+                        proposition_count: moved_concl.counts.proposition_count,
+                        prop_child_count: moved_concl.counts.prop_child_count,
+                        proof_node_count: entry_counts.proof_node_count,
+                        proof_child_count: resolved_children.proof_child_count,
+                        def_axiom_count: built.counts.def_axiom_count,
+                        lit_axiom_count: built.counts.lit_axiom_count,
+                        transport_index_entry_count: entry_counts.transport_index_entry_count
+                    };
+                    match built.status == |model|::STATUS_OK {
+                        false -> |model|::NodeTransportResult {
+                                status: built.status,
+                                result_node_index: |model|::INVALID_INDEX,
+                                counts: after_built
+                            },
+                        true -> {
+                            let emitted: ProofEmitResult = emit_transported_proof_node(
+                                built.use_existing_proof,
+                                built.existing_proof_id,
+                                built.proof,
+                                dest_proofs,
+                                entry_counts.proof_node_count
+                            );
+                            let after_emit: |model|::ArenaCounts = |model|::ArenaCounts {
+                                scalar_term_count: built.counts.scalar_term_count,
+                                math_term_count: built.counts.math_term_count,
+                                proposition_count: moved_concl.counts.proposition_count,
+                                prop_child_count: moved_concl.counts.prop_child_count,
+                                proof_node_count: emitted.proof_count,
+                                proof_child_count: resolved_children.proof_child_count,
+                                def_axiom_count: built.counts.def_axiom_count,
+                                lit_axiom_count: built.counts.lit_axiom_count,
+                                transport_index_entry_count: entry_counts.transport_index_entry_count
+                            };
+                            match emitted.ok && emitted.proof_id <= |tables|::MAX_TABLE_ENTRIES {
+                                false ->
+                                    |model|::NodeTransportResult {
+                                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                        result_node_index: |model|::INVALID_INDEX,
+                                        counts: after_emit
+                                    },
+                                true -> {
+                                    let inserted: |tables|::TableInsertOutcome = |tables|::transported_proof_index_insert(
+                                        transport_entries,
+                                        entry_counts.transport_index_entry_count,
+                                        transport_buckets,
+                                        frame_node_index,
+                                        emitted.proof_id as u32
+                                    );
+                                    let after_insert: |model|::ArenaCounts = |model|::ArenaCounts {
+                                        scalar_term_count: built.counts.scalar_term_count,
+                                        math_term_count: built.counts.math_term_count,
+                                        proposition_count: moved_concl.counts.proposition_count,
+                                        prop_child_count: moved_concl.counts.prop_child_count,
+                                        proof_node_count: emitted.proof_count,
+                                        proof_child_count: resolved_children.proof_child_count,
+                                        def_axiom_count: built.counts.def_axiom_count,
+                                        lit_axiom_count: built.counts.lit_axiom_count,
+                                        transport_index_entry_count: inserted.entry_count
+                                    };
+                                    |model|::NodeTransportResult {
+                                        status: match inserted.inserted {
+                                            true -> |model|::STATUS_OK,
+                                            false -> |model|::STATUS_CAPACITY_EXCEEDED
+                                        },
+                                        result_node_index: match inserted.inserted {
+                                            true -> emitted.proof_id,
+                                            false -> |model|::INVALID_INDEX
+                                        },
+                                        counts: after_insert
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ProofDagStep [copy] {
+    status: u8;
+    result_node_index: u64;
+    counts: |model|::ArenaCounts;
+    next_depth: u64;
+}
+
+machine transport_proof_dag_one(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
+    source_prop_children: @[u64],
+    source_proofs: @[|model|::ProofNodeRecord],
+    source_proof_children: @[u64],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    entry_counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    top_index: u64
+) -> ProofDagStep
+    requires entry_counts.scalar_term_count <= dest_terms.length
+    requires entry_counts.math_term_count <= dest_maths.length
+    requires entry_counts.proposition_count <= dest_props.length
+    requires entry_counts.prop_child_count <= dest_prop_children.length
+    requires entry_counts.proof_node_count <= dest_proofs.length
+    requires entry_counts.proof_child_count <= dest_proof_children.length
+    requires entry_counts.def_axiom_count <= dest_def_axioms.length
+    requires entry_counts.lit_axiom_count <= dest_lit_axioms.length
+    requires entry_counts.transport_index_entry_count <= transport_entries.length
+    requires top_index < work_stack.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+    ensures result.next_depth <= work_stack.length {
+    let frame: |model|::WorkFrame = work_stack[top_index];
+    let existing_node: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+        @transport_entries[..],
+        entry_counts.transport_index_entry_count,
+        @transport_buckets[..],
+        frame.node_index
+    );
+    match {
+        existing_node.found -> ProofDagStep {
+                status: |model|::STATUS_OK,
+                result_node_index: 0u64,
+                counts: entry_counts,
+                next_depth: top_index
+            },
+        frame.node_index >= source_proofs.length ->
+            ProofDagStep {
+                status: |model|::STATUS_UNMAPPED_NODE,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: entry_counts,
+                next_depth: top_index
+            },
+        _ -> {
+            let source_node: |model|::ProofNodeRecord = source_proofs[frame.node_index];
+            match {
+                proof_rule_is_unsupported(source_node.rule_kind) ->
+                    ProofDagStep {
+                        status: |model|::STATUS_UNMAPPED_NODE,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: entry_counts,
+                        next_depth: top_index
+                    },
+                frame.phase == |model|::WORK_PHASE_ENTER -> {
+                    let entered: ProofEnterStep = transport_proof_dag_enter_children(
+                        frame.node_index,
+                        source_node,
+                        source_proof_children,
+                        work_stack,
+                        top_index
+                    );
+                    match entered.ok {
+                        false ->
+                            ProofDagStep {
+                                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                result_node_index: |model|::INVALID_INDEX,
+                                counts: entry_counts,
+                                next_depth: top_index
+                            },
+                        true -> ProofDagStep {
+                                status: |model|::STATUS_OK,
+                                result_node_index: 0u64,
+                                counts: entry_counts,
+                                next_depth: entered.next_depth
+                            }
+                    }
+                },
+                _ -> {
+                    let built: |model|::NodeTransportResult = transport_proof_dag_build_node(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        explicit_assumptions,
+                        explicit_axioms,
+                        source_terms,
+                        source_maths,
+                        source_props,
+                        source_prop_children,
+                        source_proof_children,
+                        source_def_axioms,
+                        source_lit_axioms,
+                        frame.node_index,
+                        source_node,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        dest_proofs,
+                        dest_proof_children,
+                        dest_def_axioms,
+                        dest_lit_axioms,
+                        transport_entries,
+                        transport_buckets,
+                        entry_counts
+                    );
+                    ProofDagStep {
+                        status: built.status,
+                        result_node_index: built.result_node_index,
+                        counts: built.counts,
+                        next_depth: top_index
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine transport_proof_dag_step(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
+    source_prop_children: @[u64],
+    source_proofs: @[|model|::ProofNodeRecord],
+    source_proof_children: @[u64],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    dest_term_count: u64,
+    dest_math_count: u64,
+    dest_prop_count: u64,
+    dest_prop_child_count: u64,
+    dest_proof_count: u64,
+    dest_proof_child_count: u64,
+    dest_def_axiom_count: u64,
+    dest_lit_axiom_count: u64,
+    transport_entry_count: u64,
+    work_stack: @mutable [|model|::WorkFrame],
+    stack_depth: u64,
+    remaining_steps: u64
+) -> |model|::NodeTransportResult
+    requires dest_term_count <= dest_terms.length
+    requires dest_math_count <= dest_maths.length
+    requires dest_prop_count <= dest_props.length
+    requires dest_prop_child_count <= dest_prop_children.length
+    requires dest_proof_count <= dest_proofs.length
+    requires dest_proof_child_count <= dest_proof_children.length
+    requires dest_def_axiom_count <= dest_def_axioms.length
+    requires dest_lit_axiom_count <= dest_lit_axioms.length
+    requires transport_entry_count <= transport_entries.length
+    requires stack_depth <= work_stack.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+    terminates by remaining_steps {
+    let entry_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: dest_term_count,
+        math_term_count: dest_math_count,
+        proposition_count: dest_prop_count,
+        prop_child_count: dest_prop_child_count,
+        proof_node_count: dest_proof_count,
+        proof_child_count: dest_proof_child_count,
+        def_axiom_count: dest_def_axiom_count,
+        lit_axiom_count: dest_lit_axiom_count,
+        transport_index_entry_count: transport_entry_count
+    };
+    match {
+        stack_depth == 0u64 -> |model|::NodeTransportResult {
+                status: |model|::STATUS_OK,
+                result_node_index: 0u64,
+                counts: entry_counts
+            },
+        remaining_steps == 0u64 ->
+            |model|::NodeTransportResult {
+                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: entry_counts
+            },
+        _ -> {
+            let step: ProofDagStep = transport_proof_dag_one(
+                policy,
+                instantiation,
+                specialization_values,
+                call_actuals,
+                explicit_values,
+                explicit_assumptions,
+                explicit_axioms,
+                source_terms,
+                source_maths,
+                source_props,
+                source_prop_children,
+                source_proofs,
+                source_proof_children,
+                source_def_axioms,
+                source_lit_axioms,
+                dest_terms,
+                dest_maths,
+                dest_props,
+                dest_prop_children,
+                dest_proofs,
+                dest_proof_children,
+                dest_def_axioms,
+                dest_lit_axioms,
+                transport_entries,
+                transport_buckets,
+                entry_counts,
+                work_stack,
+                stack_depth - 1u64
+            );
+            match step.status == |model|::STATUS_OK {
+                false -> |model|::NodeTransportResult {
+                        status: step.status,
+                        result_node_index: step.result_node_index,
+                        counts: step.counts
+                    },
+                true ->
+                    transport_proof_dag_step(
+                        policy,
+                        instantiation,
+                        specialization_values,
+                        call_actuals,
+                        explicit_values,
+                        explicit_assumptions,
+                        explicit_axioms,
+                        source_terms,
+                        source_maths,
+                        source_props,
+                        source_prop_children,
+                        source_proofs,
+                        source_proof_children,
+                        source_def_axioms,
+                        source_lit_axioms,
+                        dest_terms,
+                        dest_maths,
+                        dest_props,
+                        dest_prop_children,
+                        dest_proofs,
+                        dest_proof_children,
+                        dest_def_axioms,
+                        dest_lit_axioms,
+                        transport_entries,
+                        transport_buckets,
+                        step.counts.scalar_term_count,
+                        step.counts.math_term_count,
+                        step.counts.proposition_count,
+                        step.counts.prop_child_count,
+                        step.counts.proof_node_count,
+                        step.counts.proof_child_count,
+                        step.counts.def_axiom_count,
+                        step.counts.lit_axiom_count,
+                        step.counts.transport_index_entry_count,
+                        work_stack,
+                        step.next_depth,
+                        remaining_steps - 1u64
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `Transport::proof_evidence` (`transport.rs:346-796`) over a caller-owned
+// work_stack slice, preserving DAG sharing via `|tables|::TransportedProofIndex`.
+public machine transport_proof_dag_slice(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
+    source_prop_children: @[u64],
+    source_proofs: @[|model|::ProofNodeRecord],
+    source_proof_children: @[u64],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    root_proof_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    max_steps: u64
+) -> |model|::NodeTransportResult
+    requires counts.scalar_term_count <= dest_terms.length
+    requires counts.math_term_count <= dest_maths.length
+    requires counts.proposition_count <= dest_props.length
+    requires counts.prop_child_count <= dest_prop_children.length
+    requires counts.proof_node_count <= dest_proofs.length
+    requires counts.proof_child_count <= dest_proof_children.length
+    requires counts.def_axiom_count <= dest_def_axioms.length
+    requires counts.lit_axiom_count <= dest_lit_axioms.length
+    requires counts.transport_index_entry_count <= transport_entries.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    match work_stack.length == 0u64 {
+        true -> |model|::NodeTransportResult {
+                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: counts
+            },
+        false -> {
+            let cleared_entries: u64 = |tables|::table_clear_buckets(transport_buckets);
+            work_stack[0u64] = |model|::WorkFrame {
+                node_index: root_proof_index,
+                phase: |model|::WORK_PHASE_ENTER
+            };
+            let step_result: |model|::NodeTransportResult = transport_proof_dag_step(
+                policy,
+                instantiation,
+                specialization_values,
+                call_actuals,
+                explicit_values,
+                explicit_assumptions,
+                explicit_axioms,
+                source_terms,
+                source_maths,
+                source_props,
+                source_prop_children,
+                source_proofs,
+                source_proof_children,
+                source_def_axioms,
+                source_lit_axioms,
+                dest_terms,
+                dest_maths,
+                dest_props,
+                dest_prop_children,
+                dest_proofs,
+                dest_proof_children,
+                dest_def_axioms,
+                dest_lit_axioms,
+                transport_entries,
+                transport_buckets,
+                counts.scalar_term_count,
+                counts.math_term_count,
+                counts.proposition_count,
+                counts.prop_child_count,
+                counts.proof_node_count,
+                counts.proof_child_count,
+                counts.def_axiom_count,
+                counts.lit_axiom_count,
+                cleared_entries,
+                work_stack,
+                1u64,
+                max_steps
+            );
+            match step_result.status == |model|::STATUS_OK {
+                false -> |model|::NodeTransportResult {
+                        status: step_result.status,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: step_result.counts
+                    },
+                true -> {
+                    let root_lookup: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
+                        @transport_entries[..],
+                        step_result.counts.transport_index_entry_count,
+                        @transport_buckets[..],
+                        root_proof_index
+                    );
+                    match root_lookup.found {
+                        true ->
+                            |model|::NodeTransportResult {
+                                status: |model|::STATUS_OK,
+                                result_node_index: root_lookup.transported_node_id as u64,
+                                counts: step_result.counts
+                            },
+                        false ->
+                            |model|::NodeTransportResult {
+                                status: |model|::STATUS_UNMAPPED_NODE,
+                                result_node_index: |model|::INVALID_INDEX,
+                                counts: step_result.counts
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Transport::proof_evidence` (`transport.rs:346-796`), preserving DAG
+// sharing via `|tables|::TransportedProofIndex`.
+public machine local_transport_proof_dag(
+    policy: |model|::TransportPolicy,
+    instantiation: @|model|::InstantiationState,
+    specialization_values: @[|model|::ValueTableRow],
+    call_actuals: @[u64],
+    explicit_values: @[|model|::ExplicitValueMapping],
+    explicit_assumptions: @[|model|::ExplicitAssumptionSubstitution],
+    explicit_axioms: @[|model|::ExplicitAxiomMapping],
+    source_terms: @[|model|::ScalarTermNode],
+    source_maths: @[|model|::IntegerMathTermNode],
+    source_props: @[|model|::PropositionNode],
+    source_prop_children: @[u64],
+    source_proofs: @[|model|::ProofNodeRecord],
+    source_proof_children: @[u64],
+    source_def_axioms: @[u64],
+    source_lit_axioms: @[|model|::AffineLiteralAxiomSlot],
+    root_proof_index: u64,
+    dest_terms: @mutable [|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_prop_children: @mutable [u64],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    dest_proof_children: @mutable [u64],
+    dest_def_axioms: @mutable [u64],
+    dest_lit_axioms: @mutable [|model|::AffineLiteralAxiomSlot],
+    transport_entries: @mutable [|tables|::TransportedProofEntry],
+    transport_buckets: @mutable [u32],
+    counts: |model|::ArenaCounts
+) -> |model|::NodeTransportResult
+    requires counts.scalar_term_count <= dest_terms.length
+    requires counts.math_term_count <= dest_maths.length
+    requires counts.proposition_count <= dest_props.length
+    requires counts.prop_child_count <= dest_prop_children.length
+    requires counts.proof_node_count <= dest_proofs.length
+    requires counts.proof_child_count <= dest_proof_children.length
+    requires counts.def_axiom_count <= dest_def_axioms.length
+    requires counts.lit_axiom_count <= dest_lit_axioms.length
+    requires counts.transport_index_entry_count <= transport_entries.length
+    ensures result.counts.scalar_term_count <= dest_terms.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count <= dest_proof_children.length
+    ensures result.counts.def_axiom_count <= dest_def_axioms.length
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    mutable work_stack: [|model|::WorkFrame; 64];
+    transport_proof_dag_slice(
+        policy,
+        instantiation,
+        specialization_values,
+        call_actuals,
+        explicit_values,
+        explicit_assumptions,
+        explicit_axioms,
+        source_terms,
+        source_maths,
+        source_props,
+        source_prop_children,
+        source_proofs,
+        source_proof_children,
+        source_def_axioms,
+        source_lit_axioms,
+        root_proof_index,
+        dest_terms,
+        dest_maths,
+        dest_props,
+        dest_prop_children,
+        dest_proofs,
+        dest_proof_children,
+        dest_def_axioms,
+        dest_lit_axioms,
+        transport_entries,
+        transport_buckets,
+        counts,
+        @mutable work_stack[..],
+        |model|::MAX_TRANSPORT_WORK_STEPS
+    )
+}

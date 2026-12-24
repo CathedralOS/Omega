@@ -1,0 +1,2310 @@
+// Carry preservation, selection, witness validation, relation lifting, and matching.
+
+use model.omg;
+use terms_and_equality.omg;
+use term_transport.omg;
+use proof_dag_transport.omg;
+
+// --- 6. Carry Preservation, Selection, Witness Validation, Relation Lifting & Matching (`carry.rs`) ---
+
+machine rigid_binding_matches_scalar_step(
+    state: @|model|::InstantiationState,
+    binding_count: u64,
+    rigid_ordinal: u64,
+    target_scalar: |model|::ScalarTypeDesc,
+    binding_index: u64
+) -> bool8
+    requires binding_count <= |model|::MAX_RIGID_TYPE_BINDINGS
+    requires binding_index <= binding_count
+    terminates by binding_count - binding_index {
+    match binding_index < binding_count {
+        false -> false,
+        true -> {
+            let entry: |model|::RigidTypeBinding = state.type_bindings[binding_index];
+            match entry.rigid_ordinal == rigid_ordinal && entry.argument.kind == |model|::TYPE_ARG_SCALAR && |terms_and_equality|::scalar_types_equal(
+                    entry.argument.scalar_type,
+                    target_scalar
+                ) {
+                true -> true,
+                false -> rigid_binding_matches_scalar_step(state, binding_count, rigid_ordinal, target_scalar, binding_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::same_value` (`carry.rs:130-152`).
+public machine carry_same_value_row(
+    state: @|model|::InstantiationState,
+    theirs: |model|::ValueTableRow,
+    mine: |model|::ValueTableRow
+) -> bool8 {
+    let origin_matches: bool8 = !mine.has_rigid_type && mine.origin_kind == theirs.origin_kind && mine.origin_position == theirs.origin_position;
+    match origin_matches {
+        false -> false,
+        true ->
+            match theirs.has_rigid_type {
+                false -> {
+                    let resolved: |model|::ScalarTypeLookup = |term_transport|::instantiation_resolve_scalar_type(state, theirs.scalar_type);
+                    resolved.present && |terms_and_equality|::scalar_types_equal(resolved.scalar_type, mine.scalar_type)
+                },
+                true ->
+                    match state.type_binding_count <= |model|::MAX_RIGID_TYPE_BINDINGS {
+                        false -> false,
+                        true -> rigid_binding_matches_scalar_step(state, state.type_binding_count, theirs.rigid_type_ordinal, mine.scalar_type, 0u64)
+                    }
+            }
+    }
+}
+
+machine trailing_storage_observations_only_step(
+    specialization_values: @[|model|::ValueTableRow],
+    row_index: u64
+) -> bool8
+    requires row_index <= specialization_values.length
+    terminates by specialization_values.length - row_index {
+    match row_index < specialization_values.length {
+        false -> true,
+        true -> {
+            let row: |model|::ValueTableRow = specialization_values[row_index];
+            match !row.has_rigid_type && row.origin_kind == |model|::VALUE_ORIGIN_STORAGE_OBSERVATION {
+                false -> false,
+                true -> trailing_storage_observations_only_step(specialization_values, row_index + 1u64)
+            }
+        }
+    }
+}
+
+machine template_values_correspond_step(
+    state: @|model|::InstantiationState,
+    template_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    row_index: u64
+) -> bool8
+    requires row_index <= template_values.length
+    terminates by template_values.length - row_index {
+    match row_index < template_values.length {
+        false -> true,
+        true -> {
+            let theirs: |model|::ValueTableRow = template_values[row_index];
+            let moved: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(state, theirs.value_id);
+            match moved.kind == |model|::MOVED_VALUE {
+                true -> {
+                    let spec_slot: u64 = |term_transport|::find_value_row(specialization_values, moved.value_id);
+                    match spec_slot < specialization_values.length {
+                        false -> false,
+                        true ->
+                            match carry_same_value_row(state, theirs, specialization_values[spec_slot]) {
+                                false -> false,
+                                true -> template_values_correspond_step(state, template_values, specialization_values, row_index + 1u64)
+                            }
+                    }
+                },
+                false ->
+                    match theirs.origin_kind == |model|::VALUE_ORIGIN_MACHINE_PARAMETER {
+                        false -> false,
+                        true -> template_values_correspond_step(state, template_values, specialization_values, row_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine invocation_actuals_correspond_step(
+    state: @|model|::InstantiationState,
+    spec_actuals: @[|model|::InvocationActualRow],
+    spec_start: u64,
+    template_actuals: @[|model|::InvocationActualRow],
+    template_start: u64,
+    actual_count: u64,
+    actual_offset: u64
+) -> bool8
+    requires spec_start <= spec_actuals.length
+    requires actual_count <= spec_actuals.length - spec_start
+    requires template_start <= template_actuals.length
+    requires actual_count <= template_actuals.length - template_start
+    requires actual_offset <= actual_count
+    terminates by actual_count - actual_offset {
+    match actual_offset < actual_count {
+        false -> true,
+        true -> {
+            let mine: |model|::InvocationActualRow = spec_actuals[spec_start + actual_offset];
+            let theirs: |model|::InvocationActualRow = template_actuals[template_start + actual_offset];
+            match mine.kind == |model|::ACTUAL_KIND_VALUE && theirs.kind == |model|::ACTUAL_KIND_VALUE {
+                true -> {
+                    let moved: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(state, theirs.value_id);
+                    match moved.kind == |model|::MOVED_VALUE && moved.value_id == mine.value_id {
+                        false -> false,
+                        true ->
+                            invocation_actuals_correspond_step(
+                                state,
+                                spec_actuals,
+                                spec_start,
+                                template_actuals,
+                                template_start,
+                                actual_count,
+                                actual_offset + 1u64
+                            )
+                    }
+                },
+                false ->
+                    match mine.kind == theirs.kind && mine.value_id == theirs.value_id && mine.payload_tag == theirs.payload_tag {
+                        false -> false,
+                        true ->
+                            invocation_actuals_correspond_step(
+                                state,
+                                spec_actuals,
+                                spec_start,
+                                template_actuals,
+                                template_start,
+                                actual_count,
+                                actual_offset + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine invocations_correspond_step(
+    state: @|model|::InstantiationState,
+    spec_invocations: @[|model|::InvocationTableRow],
+    spec_actuals: @[|model|::InvocationActualRow],
+    template_invocations: @[|model|::InvocationTableRow],
+    template_actuals: @[|model|::InvocationActualRow],
+    invocation_count: u64,
+    invocation_index: u64
+) -> bool8
+    requires invocation_count <= spec_invocations.length
+    requires invocation_count <= template_invocations.length
+    requires invocation_index <= invocation_count
+    terminates by invocation_count - invocation_index {
+    match invocation_index < invocation_count {
+        false -> true,
+        true -> {
+            let mine: |model|::InvocationTableRow = spec_invocations[invocation_index];
+            let theirs: |model|::InvocationTableRow = template_invocations[invocation_index];
+            let site_matches: bool8 = mine.site_kind == theirs.site_kind && mine.site_operation_id == theirs.site_operation_id && mine.actual_count == theirs.actual_count
+                && mine.actual_start <= spec_actuals.length && theirs.actual_start <= template_actuals.length;
+            match site_matches {
+                false -> false,
+                true ->
+                    match mine.actual_count <= spec_actuals.length - mine.actual_start && theirs.actual_count <= template_actuals.length - theirs.actual_start {
+                        false -> false,
+                        true ->
+                            match invocation_actuals_correspond_step(
+                                    state,
+                                    spec_actuals,
+                                    mine.actual_start,
+                                    template_actuals,
+                                    theirs.actual_start,
+                                    mine.actual_count,
+                                    0u64
+                                ) {
+                                false -> false,
+                                true ->
+                                    invocations_correspond_step(
+                                        state,
+                                        spec_invocations,
+                                        spec_actuals,
+                                        template_invocations,
+                                        template_actuals,
+                                        invocation_count,
+                                        invocation_index + 1u64
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::corresponds` (`carry.rs:158-217`).
+public machine carry_verify_correspondence(
+    state: @|model|::InstantiationState,
+    template_values: @[|model|::ValueTableRow],
+    specialization_values: @[|model|::ValueTableRow],
+    template_invocations: @[|model|::InvocationTableRow],
+    template_actuals: @[|model|::InvocationActualRow],
+    spec_invocations: @[|model|::InvocationTableRow],
+    spec_actuals: @[|model|::InvocationActualRow]
+) -> u8 {
+    match template_values.length >= state.rigid_value_parameter_count {
+        false -> |model|::STATUS_FOREIGN_IDENTITY,
+        true -> {
+            let matched_count: u64 = template_values.length - state.rigid_value_parameter_count;
+            match specialization_values.length >= matched_count && spec_invocations.length == template_invocations.length {
+                false -> |model|::STATUS_FOREIGN_IDENTITY,
+                true -> {
+                    let values_ok: bool8 = trailing_storage_observations_only_step(specialization_values, matched_count) && template_values_correspond_step(
+                        state,
+                        template_values,
+                        specialization_values,
+                        0u64
+                    );
+                    let calls_ok: bool8 = invocations_correspond_step(
+                        state,
+                        spec_invocations,
+                        spec_actuals,
+                        template_invocations,
+                        template_actuals,
+                        spec_invocations.length,
+                        0u64
+                    );
+                    match values_ok && calls_ok {
+                        true -> |model|::STATUS_OK,
+                        false -> |model|::STATUS_FOREIGN_IDENTITY
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine u64_slice_contains_step(
+    items: @[u64],
+    target: u64,
+    item_index: u64
+) -> bool8
+    requires item_index <= items.length
+    terminates by items.length - item_index {
+    match item_index < items.length {
+        false -> false,
+        true ->
+            match items[item_index] == target {
+                true -> true,
+                false -> u64_slice_contains_step(items, target, item_index + 1u64)
+            }
+    }
+}
+
+machine find_invocation_row_step(
+    invocations: @[|model|::InvocationTableRow],
+    invocation_id: u64,
+    row_index: u64
+) -> u64
+    requires row_index <= invocations.length
+    ensures result < invocations.length || result == |model|::INVALID_INDEX
+    terminates by invocations.length - row_index {
+    match row_index < invocations.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match invocations[row_index].invocation_id == invocation_id {
+                true -> row_index,
+                false -> find_invocation_row_step(invocations, invocation_id, row_index + 1u64)
+            }
+    }
+}
+
+machine find_selection_for_requirement_step(
+    selections: @[|model|::SelectionRow],
+    requirement_machine_id: u64,
+    selection_index: u64
+) -> u64
+    requires selection_index <= selections.length
+    ensures result < selections.length || result == |model|::INVALID_INDEX
+    terminates by selections.length - selection_index {
+    match selection_index < selections.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match selections[selection_index].requirement_machine_id == requirement_machine_id {
+                true -> selection_index,
+                false -> find_selection_for_requirement_step(selections, requirement_machine_id, selection_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `Carry::selection` (`carry.rs:220-251`).
+public machine carry_find_selection(
+    template_invocations: @[|model|::InvocationTableRow],
+    generic_requirements: @[u64],
+    generic_applications: @[u64],
+    selections: @[|model|::SelectionRow],
+    invocation_id: u64
+) -> |model|::SelectionLookupResult {
+    let not_required: |model|::SelectionLookupResult = |model|::SelectionLookupResult {
+        status: |model|::STATUS_OK,
+        found: false,
+        selection_index: |model|::INVALID_INDEX,
+        witness_index: |model|::INVALID_INDEX
+    };
+    let foreign: |model|::SelectionLookupResult = |model|::SelectionLookupResult {
+        status: |model|::STATUS_FOREIGN_IDENTITY,
+        found: false,
+        selection_index: |model|::INVALID_INDEX,
+        witness_index: |model|::INVALID_INDEX
+    };
+    let row_slot: u64 = find_invocation_row_step(template_invocations, invocation_id, 0u64);
+    match row_slot < template_invocations.length {
+        false -> foreign,
+        true -> {
+            let row: |model|::InvocationTableRow = template_invocations[row_slot];
+            match row.callee_kind == |model|::CALLEE_KIND_DECLARED_MACHINE {
+                false -> not_required,
+                true -> {
+                    let is_requirement: bool8 = u64_slice_contains_step(generic_requirements, row.callee_machine_id, 0u64);
+                    let is_application: bool8 = u64_slice_contains_step(generic_applications, row.callee_machine_id, 0u64);
+                    match !is_requirement || is_application {
+                        true -> not_required,
+                        false -> {
+                            let sel_slot: u64 = find_selection_for_requirement_step(selections, row.callee_machine_id, 0u64);
+                            match sel_slot < selections.length {
+                                false -> foreign,
+                                true ->
+                                    |model|::SelectionLookupResult {
+                                        status: |model|::STATUS_OK,
+                                        found: true,
+                                        selection_index: sel_slot,
+                                        witness_index: selections[sel_slot].witness_index
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ForwardCheckResult [copy] {
+    forwards: bool8;
+    scalar_formal_count: u64;
+}
+
+machine witness_forwards_formals_step(
+    actuals: @[|model|::InvocationActualRow],
+    actual_start: u64,
+    actual_count: u64,
+    actual_offset: u64,
+    scalar_position: u64
+) -> ForwardCheckResult
+    requires actual_start <= actuals.length
+    requires actual_count <= actuals.length - actual_start
+    requires actual_offset <= actual_count
+    requires scalar_position <= actual_offset
+    terminates by actual_count - actual_offset {
+    match actual_offset < actual_count {
+        false -> ForwardCheckResult { forwards: true, scalar_formal_count: scalar_position },
+        true -> {
+            let entry: |model|::InvocationActualRow = actuals[actual_start + actual_offset];
+            match entry.kind == |model|::ACTUAL_KIND_VALUE {
+                false -> witness_forwards_formals_step(actuals, actual_start, actual_count, actual_offset + 1u64, scalar_position),
+                true ->
+                    match entry.value_id == scalar_position + 1u64 {
+                        false -> ForwardCheckResult { forwards: false, scalar_formal_count: scalar_position },
+                        true -> witness_forwards_formals_step(actuals, actual_start, actual_count, actual_offset + 1u64, scalar_position + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::witness` (`carry.rs:253-303`).
+public machine carry_validate_witness(
+    witness: |model|::WitnessDescriptor,
+    witness_actuals: @[|model|::InvocationActualRow]
+) -> |model|::WitnessValidationResult {
+    let foreign: |model|::WitnessValidationResult = |model|::WitnessValidationResult {
+        status: |model|::STATUS_FOREIGN_IDENTITY,
+        invocation_id: 0u64,
+        formal_count: 0u64,
+        has_result_value: false,
+        result_value_id: 0u64
+    };
+    match witness.valid_machine && witness.checked_verdicts && witness.invocation_count == 1u64 && witness.actual_start <= witness_actuals.length {
+        false -> foreign,
+        true ->
+            match witness.actual_count <= witness_actuals.length - witness.actual_start {
+                false -> foreign,
+                true -> {
+                    let forward_check: ForwardCheckResult = witness_forwards_formals_step(
+                        witness_actuals,
+                        witness.actual_start,
+                        witness.actual_count,
+                        0u64,
+                        0u64
+                    );
+                    match forward_check.forwards && forward_check.scalar_formal_count == witness.lowered_parameter_count {
+                        false -> foreign,
+                        true -> {
+                            let has_op_result: bool8 = witness.invocation_site_kind == |model|::INVOCATION_SITE_OPERATION && witness.has_result_value;
+                            |model|::WitnessValidationResult {
+                                status: |model|::STATUS_OK,
+                                invocation_id: witness.invocation_id,
+                                formal_count: forward_check.scalar_formal_count,
+                                has_result_value: has_op_result,
+                                result_value_id: match has_op_result {
+                                    true -> witness.result_value_id,
+                                    false -> 0u64
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine obligation_row_matches_target(
+    target: |model|::ObligationRow,
+    candidate: |model|::ObligationRow
+) -> bool8 {
+    match target.kind == |model|::OBLIGATION_NORMAL_GUARANTEE {
+        true -> candidate.kind == |model|::OBLIGATION_NORMAL_GUARANTEE && candidate.exit_id == target.exit_id && candidate.clause_index == target.clause_index,
+        false ->
+            match target.kind == |model|::OBLIGATION_OPERATION_SAFETY || target.kind == |model|::OBLIGATION_ASSEMBLY_CONTRACT || target.kind == |model|::OBLIGATION_COLLECTION_REQUIREMENT
+                    || target.kind == |model|::OBLIGATION_DATA_DOMAIN || target.kind == |model|::OBLIGATION_RECORD_INDEX_COMPATIBILITY {
+                true ->
+                    candidate.kind == target.kind && candidate.invocation_id == target.invocation_id && candidate.exit_id == target.exit_id && candidate.clause_index == target.clause_index
+                        && candidate.detail_tag == target.detail_tag,
+                false -> false
+            }
+    }
+}
+
+machine find_unique_obligation_step(
+    obligations: @[|model|::ObligationRow],
+    target: |model|::ObligationRow,
+    row_index: u64,
+    match_count: u64,
+    matched_slot: u64
+) -> |model|::ObligationEvidenceLookup
+    requires row_index <= obligations.length
+    requires matched_slot < obligations.length || matched_slot == |model|::INVALID_INDEX
+    terminates by obligations.length - row_index {
+    match row_index < obligations.length {
+        false ->
+            match match_count == 1u64 && matched_slot < obligations.length {
+                false ->
+                    |model|::ObligationEvidenceLookup {
+                        status: |model|::STATUS_FOREIGN_IDENTITY,
+                        obligation_id: 0u64,
+                        evidence_index: |model|::INVALID_INDEX
+                    },
+                true -> {
+                    let chosen: |model|::ObligationRow = obligations[matched_slot];
+                    match chosen.verdict_discharged {
+                        true ->
+                            |model|::ObligationEvidenceLookup {
+                                status: |model|::STATUS_OK,
+                                obligation_id: chosen.obligation_id,
+                                evidence_index: chosen.evidence_index
+                            },
+                        false ->
+                            |model|::ObligationEvidenceLookup {
+                                status: |model|::STATUS_UNPROVED_NO_DERIVATION,
+                                obligation_id: chosen.obligation_id,
+                                evidence_index: |model|::INVALID_INDEX
+                            }
+                    }
+                }
+            },
+        true ->
+            match obligation_row_matches_target(target, obligations[row_index]) {
+                false -> find_unique_obligation_step(obligations, target, row_index + 1u64, match_count, matched_slot),
+                true ->
+                    match match_count == 0u64 {
+                        true -> find_unique_obligation_step(obligations, target, row_index + 1u64, 1u64, row_index),
+                        false ->
+                            |model|::ObligationEvidenceLookup {
+                                status: |model|::STATUS_FOREIGN_IDENTITY,
+                                obligation_id: 0u64,
+                                evidence_index: |model|::INVALID_INDEX
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `Carry::proof_evidence` and `Carry::proof` kind selection (`carry.rs:306-372`).
+public machine carry_find_unique_obligation_evidence(
+    template_obligations: @[|model|::ObligationRow],
+    target_obligation: |model|::ObligationRow
+) -> |model|::ObligationEvidenceLookup {
+    let supported_kind: bool8 = target_obligation.kind == |model|::OBLIGATION_NORMAL_GUARANTEE || target_obligation.kind == |model|::OBLIGATION_OPERATION_SAFETY
+        || target_obligation.kind == |model|::OBLIGATION_ASSEMBLY_CONTRACT || target_obligation.kind == |model|::OBLIGATION_COLLECTION_REQUIREMENT
+        || target_obligation.kind == |model|::OBLIGATION_DATA_DOMAIN || target_obligation.kind == |model|::OBLIGATION_RECORD_INDEX_COMPATIBILITY;
+    match supported_kind {
+        false -> |model|::ObligationEvidenceLookup {
+                status: |model|::STATUS_FOREIGN_IDENTITY,
+                obligation_id: 0u64,
+                evidence_index: |model|::INVALID_INDEX
+            },
+        true -> find_unique_obligation_step(template_obligations, target_obligation, 0u64, 0u64, |model|::INVALID_INDEX)
+    }
+}
+
+machine knowledge_justifications_equal(
+    left_row: |model|::KnowledgeRow,
+    right_row: |model|::KnowledgeRow
+) -> bool8 {
+    left_row.justification_kind == right_row.justification_kind && left_row.justification_invocation_id == right_row.justification_invocation_id
+        && left_row.justification_tag == right_row.justification_tag
+}
+
+machine find_knowledge_row_step(
+    knowledge: @[|model|::KnowledgeRow],
+    target_id: u64,
+    row_index: u64
+) -> u64
+    requires row_index <= knowledge.length
+    ensures result < knowledge.length || result == |model|::INVALID_INDEX
+    terminates by knowledge.length - row_index {
+    match row_index < knowledge.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match knowledge[row_index].knowledge_id == target_id {
+                true -> row_index,
+                false -> find_knowledge_row_step(knowledge, target_id, row_index + 1u64)
+            }
+    }
+}
+
+machine count_matching_justification_before_step(
+    knowledge: @[|model|::KnowledgeRow],
+    reference_row: |model|::KnowledgeRow,
+    target_id: u64,
+    row_index: u64,
+    ordinal: u64
+) -> u64
+    requires row_index <= knowledge.length
+    requires ordinal <= row_index
+    terminates by knowledge.length - row_index {
+    match row_index < knowledge.length {
+        false -> |model|::INVALID_INDEX,
+        true -> {
+            let current: |model|::KnowledgeRow = knowledge[row_index];
+            match knowledge_justifications_equal(current, reference_row) {
+                false -> count_matching_justification_before_step(knowledge, reference_row, target_id, row_index + 1u64, ordinal),
+                true ->
+                    match current.knowledge_id == target_id {
+                        true -> ordinal,
+                        false -> count_matching_justification_before_step(knowledge, reference_row, target_id, row_index + 1u64, ordinal + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_nth_matching_justification_step(
+    knowledge: @[|model|::KnowledgeRow],
+    reference_row: |model|::KnowledgeRow,
+    target_ordinal: u64,
+    row_index: u64,
+    seen_ordinal: u64
+) -> u64
+    requires row_index <= knowledge.length
+    requires seen_ordinal <= row_index
+    terminates by knowledge.length - row_index {
+    match row_index < knowledge.length {
+        false -> |model|::INVALID_INDEX,
+        true -> {
+            let current: |model|::KnowledgeRow = knowledge[row_index];
+            match knowledge_justifications_equal(current, reference_row) {
+                false -> find_nth_matching_justification_step(knowledge, reference_row, target_ordinal, row_index + 1u64, seen_ordinal),
+                true ->
+                    match seen_ordinal == target_ordinal {
+                        true -> current.knowledge_id,
+                        false -> find_nth_matching_justification_step(knowledge, reference_row, target_ordinal, row_index + 1u64, seen_ordinal + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_u64_position_step(
+    rows: @[u64],
+    target_id: u64,
+    row_index: u64
+) -> u64
+    requires row_index <= rows.length
+    ensures result < rows.length || result == |model|::INVALID_INDEX
+    terminates by rows.length - row_index {
+    match row_index < rows.length {
+        false -> |model|::INVALID_INDEX,
+        true ->
+            match rows[row_index] == target_id {
+                true -> row_index,
+                false -> find_u64_position_step(rows, target_id, row_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `Carry::position` (`carry.rs:485-523`).
+public machine carry_find_knowledge_position(
+    template_knowledge: @[|model|::KnowledgeRow],
+    spec_knowledge: @[|model|::KnowledgeRow],
+    generic_knowledge_id: u64,
+    target_rows: @[u64]
+) -> |model|::KnowledgePositionResult {
+    let unavailable: |model|::KnowledgePositionResult = |model|::KnowledgePositionResult {
+        status: |model|::STATUS_UNPROVED_NO_DERIVATION,
+        position: |model|::INVALID_INDEX
+    };
+    let template_slot: u64 = find_knowledge_row_step(template_knowledge, generic_knowledge_id, 0u64);
+    match template_slot < template_knowledge.length {
+        false -> unavailable,
+        true -> {
+            let reference_row: |model|::KnowledgeRow = template_knowledge[template_slot];
+            let ordinal: u64 = count_matching_justification_before_step(template_knowledge, reference_row, generic_knowledge_id, 0u64, 0u64);
+            match ordinal == |model|::INVALID_INDEX {
+                true -> unavailable,
+                false -> {
+                    let spec_knowledge_id: u64 = find_nth_matching_justification_step(spec_knowledge, reference_row, ordinal, 0u64, 0u64);
+                    match spec_knowledge_id == |model|::INVALID_INDEX {
+                        true -> unavailable,
+                        false -> {
+                            let target_position: u64 = find_u64_position_step(target_rows, spec_knowledge_id, 0u64);
+                            match target_position < target_rows.length {
+                                true -> |model|::KnowledgePositionResult { status: |model|::STATUS_OK, position: target_position },
+                                false -> unavailable
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine min_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64
+    ensures result <= left_value
+    ensures result <= right_value {
+    match left_value < right_value {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+machine find_entry_requirement_step(
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    concluded_prop: u64,
+    assumption_count: u64,
+    assumption_index: u64
+) -> |model|::KnowledgePositionResult
+    requires assumption_count <= target_assumption_rows.length
+    requires assumption_count <= target_assumption_props.length
+    requires assumption_index <= assumption_count
+    terminates by assumption_count - assumption_index {
+    match assumption_index < assumption_count {
+        false -> |model|::KnowledgePositionResult {
+                status: |model|::STATUS_UNPROVED_NO_DERIVATION,
+                position: |model|::INVALID_INDEX
+            },
+        true -> {
+            let row_id: u64 = target_assumption_rows[assumption_index];
+            let assumed_prop: u64 = target_assumption_props[assumption_index];
+            let knowledge_slot: u64 = find_knowledge_row_step(spec_knowledge, row_id, 0u64);
+            match knowledge_slot < spec_knowledge.length {
+                true ->
+                    match spec_knowledge[knowledge_slot].justification_kind == |model|::JUSTIFICATION_ENTRY_REQUIREMENT && |terms_and_equality|::local_propositions_equal(
+                            terms,
+                            maths,
+                            props,
+                            prop_children,
+                            assumed_prop,
+                            terms,
+                            maths,
+                            props,
+                            prop_children,
+                            concluded_prop
+                        ) {
+                        true -> |model|::KnowledgePositionResult { status: |model|::STATUS_OK, position: assumption_index },
+                        false ->
+                            find_entry_requirement_step(
+                                spec_knowledge,
+                                target_assumption_rows,
+                                target_assumption_props,
+                                terms,
+                                maths,
+                                props,
+                                prop_children,
+                                concluded_prop,
+                                assumption_count,
+                                assumption_index + 1u64
+                            )
+                    },
+                false ->
+                    find_entry_requirement_step(
+                        spec_knowledge,
+                        target_assumption_rows,
+                        target_assumption_props,
+                        terms,
+                        maths,
+                        props,
+                        prop_children,
+                        concluded_prop,
+                        assumption_count,
+                        assumption_index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::entry_requirement` (`carry.rs:456-481`).
+public machine carry_find_entry_requirement_assumption(
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    concluded_prop: u64
+) -> |model|::KnowledgePositionResult {
+    let count: u64 = min_u64(target_assumption_rows.length, target_assumption_props.length);
+    find_entry_requirement_step(
+        spec_knowledge,
+        target_assumption_rows,
+        target_assumption_props,
+        terms,
+        maths,
+        props,
+        prop_children,
+        concluded_prop,
+        count,
+        0u64
+    )
+}
+
+machine exact_arith_math_kind(
+    scalar_term_kind: u8
+) -> u8 {
+    match scalar_term_kind == |model|::SCALAR_TERM_EXACT_ADD {
+        true -> |model|::MATH_TERM_ADD,
+        false ->
+            match scalar_term_kind == |model|::SCALAR_TERM_EXACT_SUBTRACT {
+                true -> |model|::MATH_TERM_SUBTRACT,
+                false -> |model|::MATH_TERM_MULTIPLY
+            }
+    }
+}
+
+data LiftedMathBuild [copy] {
+    ok: bool8;
+    node: |model|::IntegerMathTermNode;
+}
+
+machine build_lifted_integer_math_node(
+    node: |model|::ScalarTermNode,
+    is_exact_arith: bool8,
+    local_map: @[|model|::ExplicitValueMapping],
+    local_map_count: u64
+) -> LiftedMathBuild
+    requires local_map_count <= local_map.length {
+    let empty_node: |model|::IntegerMathTermNode = |model|::IntegerMathTermNode {
+        kind: |model|::MATH_TERM_VALUE,
+        source_type: node.scalar_type,
+        value_id: 0u64,
+        literal_value: |terms_and_equality|::integer_literal_unsigned(0u64),
+        left_term: 0u64,
+        right_term: 0u64
+    };
+    match {
+        node.kind == |model|::SCALAR_TERM_VALUE ->
+            LiftedMathBuild {
+                ok: true,
+                node: |model|::IntegerMathTermNode {
+                    kind: |model|::MATH_TERM_VALUE,
+                    source_type: node.scalar_type,
+                    value_id: node.value_id,
+                    literal_value: |terms_and_equality|::integer_literal_unsigned(0u64),
+                    left_term: 0u64,
+                    right_term: 0u64
+                }
+            },
+        node.kind == |model|::SCALAR_TERM_INTEGER ->
+            LiftedMathBuild {
+                ok: true,
+                node: |model|::IntegerMathTermNode {
+                    kind: |model|::MATH_TERM_LITERAL,
+                    source_type: node.scalar_type,
+                    value_id: 0u64,
+                    literal_value: node.integer_value,
+                    left_term: 0u64,
+                    right_term: 0u64
+                }
+            },
+        is_exact_arith -> {
+            let lifted_left: u64 = |term_transport|::lookup_local_map_step(local_map, local_map_count, node.left_term, 0u64);
+            let lifted_right: u64 = |term_transport|::lookup_local_map_step(local_map, local_map_count, node.right_term, 0u64);
+            match lifted_left != |model|::INVALID_INDEX && lifted_right != |model|::INVALID_INDEX {
+                false -> LiftedMathBuild { ok: false, node: empty_node },
+                true ->
+                    LiftedMathBuild {
+                        ok: true,
+                        node: |model|::IntegerMathTermNode {
+                            kind: exact_arith_math_kind(node.kind),
+                            source_type: node.scalar_type,
+                            value_id: 0u64,
+                            literal_value: |terms_and_equality|::integer_literal_unsigned(0u64),
+                            left_term: lifted_left,
+                            right_term: lifted_right
+                        }
+                    }
+            }
+        },
+        _ -> LiftedMathBuild { ok: false, node: empty_node }
+    }
+}
+
+data LiftTermStep [copy] {
+    status: u8;
+    next_math_count: u64;
+    next_depth: u64;
+    next_map_count: u64;
+}
+
+machine lift_term_step_err(
+    status: u8,
+    dest_math_count: u64,
+    top_index: u64,
+    local_map_count: u64
+) -> LiftTermStep
+    ensures result.next_math_count == dest_math_count
+    ensures result.next_depth == top_index
+    ensures result.next_map_count == local_map_count {
+    LiftTermStep {
+        status: status,
+        next_math_count: dest_math_count,
+        next_depth: top_index,
+        next_map_count: local_map_count
+    }
+}
+
+machine lift_fixed_integer_term_one(
+    source_terms: @[|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_math_count: u64,
+    work_stack: @mutable [|model|::WorkFrame],
+    top_index: u64,
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    local_map_count: u64
+) -> LiftTermStep
+    requires dest_math_count <= dest_maths.length
+    requires top_index < work_stack.length
+    requires local_map_count <= local_map.length
+    ensures result.next_math_count <= dest_maths.length
+    ensures result.next_depth <= work_stack.length
+    ensures result.next_map_count <= local_map.length {
+    let frame: |model|::WorkFrame = work_stack[top_index];
+    let already: u64 = |term_transport|::lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
+    match {
+        already != |model|::INVALID_INDEX -> lift_term_step_err(|model|::STATUS_OK, dest_math_count, top_index, local_map_count),
+        frame.node_index >= source_terms.length -> lift_term_step_err(|model|::STATUS_UNMAPPED_NODE, dest_math_count, top_index, local_map_count),
+        _ -> {
+            let node: |model|::ScalarTermNode = source_terms[frame.node_index];
+            let is_exact_arith: bool8 = node.kind == |model|::SCALAR_TERM_EXACT_ADD || node.kind == |model|::SCALAR_TERM_EXACT_SUBTRACT || node.kind == |model|::SCALAR_TERM_EXACT_MULTIPLY;
+            let is_fixed_int: bool8 = node.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && node.scalar_type.width_kind == |model|::INT_WIDTH_FIXED
+                && node.scalar_type.integer_carrier == |model|::INT_CARRIER_FIXED;
+            match {
+                !is_fixed_int -> lift_term_step_err(|model|::STATUS_UNMAPPED_NODE, dest_math_count, top_index, local_map_count),
+                frame.phase == |model|::WORK_PHASE_ENTER && is_exact_arith ->
+                    match work_stack.length >= 3u64 && top_index <= work_stack.length - 3u64 {
+                        false -> lift_term_step_err(|model|::STATUS_CAPACITY_EXCEEDED, dest_math_count, top_index, local_map_count),
+                        true -> {
+                            work_stack[top_index] = |model|::WorkFrame {
+                                node_index: frame.node_index,
+                                phase: |model|::WORK_PHASE_BUILD
+                            };
+                            work_stack[top_index + 1u64] = |model|::WorkFrame {
+                                node_index: node.right_term,
+                                phase: |model|::WORK_PHASE_ENTER
+                            };
+                            work_stack[top_index + 2u64] = |model|::WorkFrame { node_index: node.left_term, phase: |model|::WORK_PHASE_ENTER };
+                            LiftTermStep {
+                                status: |model|::STATUS_OK,
+                                next_math_count: dest_math_count,
+                                next_depth: top_index + 3u64,
+                                next_map_count: local_map_count
+                            }
+                        }
+                    },
+                _ ->
+                    match dest_math_count < dest_maths.length && local_map_count < local_map.length {
+                        false -> lift_term_step_err(|model|::STATUS_CAPACITY_EXCEEDED, dest_math_count, top_index, local_map_count),
+                        true -> {
+                            let built: LiftedMathBuild = build_lifted_integer_math_node(node, is_exact_arith, @local_map[..], local_map_count);
+                            match built.ok {
+                                false -> lift_term_step_err(|model|::STATUS_UNMAPPED_NODE, dest_math_count, top_index, local_map_count),
+                                true -> {
+                                    dest_maths[dest_math_count] = built.node;
+                                    local_map[local_map_count] = |model|::ExplicitValueMapping {
+                                        source_value_id: frame.node_index,
+                                        target_value_id: dest_math_count
+                                    };
+                                    LiftTermStep {
+                                        status: |model|::STATUS_OK,
+                                        next_math_count: dest_math_count + 1u64,
+                                        next_depth: top_index,
+                                        next_map_count: local_map_count + 1u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `proof_admission::lift_fixed_integer_relation` (`integer_math_normalization.rs:5-25`).
+machine lift_fixed_integer_term_step(
+    source_terms: @[|model|::ScalarTermNode],
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_math_count: u64,
+    work_stack: @mutable [|model|::WorkFrame],
+    stack_depth: u64,
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    local_map_count: u64,
+    remaining_steps: u64
+) -> |model|::NodeTransportResult
+    requires dest_math_count <= dest_maths.length
+    requires stack_depth <= work_stack.length
+    requires local_map_count <= local_map.length
+    ensures result.counts.math_term_count <= dest_maths.length
+    terminates by remaining_steps {
+    let empty_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: 0u64,
+        math_term_count: dest_math_count,
+        proposition_count: 0u64,
+        prop_child_count: 0u64,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: 0u64,
+        lit_axiom_count: 0u64,
+        transport_index_entry_count: 0u64
+    };
+    match stack_depth == 0u64 {
+        true -> |model|::NodeTransportResult {
+                status: |model|::STATUS_OK,
+                result_node_index: local_map_count,
+                counts: empty_counts
+            },
+        false ->
+            match remaining_steps == 0u64 {
+                true ->
+                    |model|::NodeTransportResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        result_node_index: |model|::INVALID_INDEX,
+                        counts: empty_counts
+                    },
+                false -> {
+                    let step: LiftTermStep = lift_fixed_integer_term_one(
+                        source_terms,
+                        dest_maths,
+                        dest_math_count,
+                        work_stack,
+                        stack_depth - 1u64,
+                        local_map,
+                        local_map_count
+                    );
+                    match step.status == |model|::STATUS_OK {
+                        false -> |model|::NodeTransportResult {
+                                status: step.status,
+                                result_node_index: |model|::INVALID_INDEX,
+                                counts: empty_counts
+                            },
+                        true ->
+                            lift_fixed_integer_term_step(
+                                source_terms,
+                                dest_maths,
+                                step.next_math_count,
+                                work_stack,
+                                step.next_depth,
+                                local_map,
+                                step.next_map_count,
+                                remaining_steps - 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
+
+machine lift_relation_unmapped(
+    counts: |model|::ArenaCounts
+) -> |model|::NodeTransportResult
+    ensures result.counts.scalar_term_count == counts.scalar_term_count
+    ensures result.counts.math_term_count == counts.math_term_count
+    ensures result.counts.proposition_count == counts.proposition_count
+    ensures result.counts.prop_child_count == counts.prop_child_count
+    ensures result.counts.proof_node_count == counts.proof_node_count
+    ensures result.counts.proof_child_count == counts.proof_child_count
+    ensures result.counts.def_axiom_count == counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    |model|::NodeTransportResult {
+        status: |model|::STATUS_UNMAPPED_NODE,
+        result_node_index: |model|::INVALID_INDEX,
+        counts: counts
+    }
+}
+
+machine finish_lifted_fixed_integer_relation(
+    prop_kind: u8,
+    lifted_left: u64,
+    lifted_right: u64,
+    next_math_count: u64,
+    dest_maths: @[|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    counts: |model|::ArenaCounts,
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> |model|::NodeTransportResult
+    requires next_math_count <= dest_maths.length
+    requires counts.proposition_count < dest_props.length
+    ensures result.counts.scalar_term_count == counts.scalar_term_count
+    ensures result.counts.math_term_count == next_math_count
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count == counts.prop_child_count
+    ensures result.counts.proof_node_count == counts.proof_node_count
+    ensures result.counts.proof_child_count == counts.proof_child_count
+    ensures result.counts.def_axiom_count == counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    mutable final_left: u64 = lifted_left;
+    mutable final_right: u64 = lifted_right;
+    mutable lifted_kind: u8 = |model|::PROP_INT_MATH_LESS_OR_EQUAL;
+    match prop_kind == |model|::PROP_EQUAL {
+        true -> {
+            lifted_kind = |model|::PROP_INT_MATH_EQUAL;
+            let cmp: u8 = |terms_and_equality|::compare_math_terms_slice(
+                dest_maths,
+                lifted_left,
+                dest_maths,
+                lifted_right,
+                cmp_left_stack,
+                cmp_right_stack,
+                max_steps
+            );
+            match cmp == |model|::CMP_GREATER {
+                true -> {
+                    final_left = lifted_right;
+                    final_right = lifted_left;
+                },
+                false -> {}
+            };
+        },
+        false ->
+            match prop_kind == |model|::PROP_LESS_THAN {
+                true -> {
+                    lifted_kind = |model|::PROP_INT_MATH_LESS_THAN;
+                },
+                false -> {}
+            }
+    };
+    let write_slot: u64 = counts.proposition_count;
+    dest_props[write_slot] = |model|::PropositionNode {
+        kind: lifted_kind,
+        left_index: final_left,
+        right_index: final_right,
+        float_cmp_kind: 0u8,
+        float_format: 0u8,
+        target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+        operation_identity: 0u64,
+        is_float_meaning: false,
+        child_start: 0u64,
+        child_count: 0u64
+    };
+    let next_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: counts.scalar_term_count,
+        math_term_count: next_math_count,
+        proposition_count: write_slot + 1u64,
+        prop_child_count: counts.prop_child_count,
+        proof_node_count: counts.proof_node_count,
+        proof_child_count: counts.proof_child_count,
+        def_axiom_count: counts.def_axiom_count,
+        lit_axiom_count: counts.lit_axiom_count,
+        transport_index_entry_count: counts.transport_index_entry_count
+    };
+    |model|::NodeTransportResult {
+        status: |model|::STATUS_OK,
+        result_node_index: write_slot,
+        counts: next_counts
+    }
+}
+
+public machine lift_fixed_integer_relation_slice(
+    source_terms: @[|model|::ScalarTermNode],
+    source_props: @[|model|::PropositionNode],
+    prop_index: u64,
+    dest_maths: @mutable [|model|::IntegerMathTermNode],
+    dest_props: @mutable [|model|::PropositionNode],
+    counts: |model|::ArenaCounts,
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> |model|::NodeTransportResult
+    requires counts.math_term_count <= dest_maths.length
+    requires counts.proposition_count <= dest_props.length
+    ensures result.counts.scalar_term_count == counts.scalar_term_count
+    ensures result.counts.math_term_count <= dest_maths.length
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count == counts.prop_child_count
+    ensures result.counts.proof_node_count == counts.proof_node_count
+    ensures result.counts.proof_child_count == counts.proof_child_count
+    ensures result.counts.def_axiom_count == counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    match prop_index < source_props.length && counts.proposition_count < dest_props.length && work_stack.length > 0u64 {
+        false -> lift_relation_unmapped(counts),
+        true -> {
+            let prop: |model|::PropositionNode = source_props[prop_index];
+            let is_fixed_rel: bool8 = prop.kind == |model|::PROP_EQUAL || prop.kind == |model|::PROP_LESS_THAN || prop.kind == |model|::PROP_LESS_OR_EQUAL;
+            match is_fixed_rel {
+                false -> lift_relation_unmapped(counts),
+                true -> {
+                    work_stack[0u64] = |model|::WorkFrame {
+                        node_index: prop.left_index,
+                        phase: |model|::WORK_PHASE_ENTER
+                    };
+                    let left_res: |model|::NodeTransportResult = lift_fixed_integer_term_step(
+                        source_terms,
+                        dest_maths,
+                        counts.math_term_count,
+                        work_stack,
+                        1u64,
+                        local_map,
+                        0u64,
+                        max_steps
+                    );
+                    match left_res.status == |model|::STATUS_OK && left_res.result_node_index <= local_map.length {
+                        false -> lift_relation_unmapped(counts),
+                        true -> {
+                            let lifted_left: u64 = |term_transport|::lookup_local_map_step(@local_map[..], left_res.result_node_index, prop.left_index, 0u64);
+                            work_stack[0u64] = |model|::WorkFrame {
+                                node_index: prop.right_index,
+                                phase: |model|::WORK_PHASE_ENTER
+                            };
+                            let right_res: |model|::NodeTransportResult = lift_fixed_integer_term_step(
+                                source_terms,
+                                dest_maths,
+                                left_res.counts.math_term_count,
+                                work_stack,
+                                1u64,
+                                local_map,
+                                0u64,
+                                max_steps
+                            );
+                            match right_res.status == |model|::STATUS_OK && right_res.result_node_index <= local_map.length && lifted_left < left_res.counts.math_term_count {
+                                false -> lift_relation_unmapped(counts),
+                                true -> {
+                                    let lifted_right: u64 = |term_transport|::lookup_local_map_step(
+                                        @local_map[..],
+                                        right_res.result_node_index,
+                                        prop.right_index,
+                                        0u64
+                                    );
+                                    match lifted_right < right_res.counts.math_term_count {
+                                        false -> lift_relation_unmapped(counts),
+                                        true ->
+                                            finish_lifted_fixed_integer_relation(
+                                                prop.kind,
+                                                lifted_left,
+                                                lifted_right,
+                                                right_res.counts.math_term_count,
+                                                @dest_maths[..],
+                                                dest_props,
+                                                counts,
+                                                cmp_left_stack,
+                                                cmp_right_stack,
+                                                max_steps
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `carry.rs::same_relation` (`carry.rs:844-848`) over caller-owned scratch slices.
+public machine carry_same_relation_slice(
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    left_prop: u64,
+    right_prop: u64,
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> bool8 {
+    match |terms_and_equality|::propositions_equal_slice(
+            terms,
+            maths,
+            props,
+            prop_children,
+            left_prop,
+            terms,
+            maths,
+            props,
+            prop_children,
+            right_prop,
+            cmp_left_stack,
+            cmp_right_stack,
+            max_steps
+        ) {
+        true -> true,
+        false -> {
+            let zero_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+                scalar_term_count: 0u64,
+                math_term_count: 0u64,
+                proposition_count: 0u64,
+                prop_child_count: 0u64,
+                proof_node_count: 0u64,
+                proof_child_count: 0u64,
+                def_axiom_count: 0u64,
+                lit_axiom_count: 0u64,
+                transport_index_entry_count: 0u64
+            };
+            let lifted_left: |model|::NodeTransportResult = lift_fixed_integer_relation_slice(
+                terms,
+                props,
+                left_prop,
+                scratch_maths,
+                scratch_props,
+                zero_counts,
+                work_stack,
+                local_map,
+                cmp_left_stack,
+                cmp_right_stack,
+                max_steps
+            );
+            let left_matches: bool8 = lifted_left.status == |model|::STATUS_OK && |terms_and_equality|::propositions_equal_slice(
+                terms,
+                @scratch_maths[..],
+                @scratch_props[..],
+                prop_children,
+                lifted_left.result_node_index,
+                terms,
+                maths,
+                props,
+                prop_children,
+                right_prop,
+                cmp_left_stack,
+                cmp_right_stack,
+                max_steps
+            );
+            match left_matches {
+                true -> true,
+                false -> {
+                    let lifted_right: |model|::NodeTransportResult = lift_fixed_integer_relation_slice(
+                        terms,
+                        props,
+                        right_prop,
+                        scratch_maths,
+                        scratch_props,
+                        lifted_left.counts,
+                        work_stack,
+                        local_map,
+                        cmp_left_stack,
+                        cmp_right_stack,
+                        max_steps
+                    );
+                    lifted_right.status == |model|::STATUS_OK && |terms_and_equality|::propositions_equal_slice(
+                        terms,
+                        @scratch_maths[..],
+                        @scratch_props[..],
+                        prop_children,
+                        lifted_right.result_node_index,
+                        terms,
+                        maths,
+                        props,
+                        prop_children,
+                        left_prop,
+                        cmp_left_stack,
+                        cmp_right_stack,
+                        max_steps
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `carry.rs::same_relation` (`carry.rs:844-848`).
+machine local_carry_same_relation(
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    left_prop: u64,
+    right_prop: u64
+) -> bool8 {
+    mutable scratch_maths: [|model|::IntegerMathTermNode; 32];
+    mutable scratch_props: [|model|::PropositionNode; 4];
+    mutable work_stack: [|model|::WorkFrame; 32];
+    mutable local_map: [|model|::ExplicitValueMapping; 32];
+    mutable cmp_left_stack: [u64; 32];
+    mutable cmp_right_stack: [u64; 32];
+    carry_same_relation_slice(
+        terms,
+        maths,
+        props,
+        prop_children,
+        left_prop,
+        right_prop,
+        @mutable scratch_maths[..],
+        @mutable scratch_props[..],
+        @mutable work_stack[..],
+        @mutable local_map[..],
+        @mutable cmp_left_stack[..],
+        @mutable cmp_right_stack[..],
+        |model|::MAX_TRANSPORT_WORK_STEPS
+    )
+}
+
+// Mirrors `proof_admission::restate_integer_relation` (`bounded.rs:127-160`).
+public machine restate_integer_relation(
+    goal_prop: u64,
+    source_proof_index: u64,
+    target_assumption_count: u64,
+    dest_props: @mutable [|model|::PropositionNode],
+    dest_proofs: @mutable [|model|::ProofNodeRecord],
+    counts: |model|::ArenaCounts
+) -> |model|::NodeTransportResult
+    requires counts.proposition_count <= dest_props.length
+    requires counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.scalar_term_count == counts.scalar_term_count
+    ensures result.counts.math_term_count == counts.math_term_count
+    ensures result.counts.proposition_count <= dest_props.length
+    ensures result.counts.prop_child_count == counts.prop_child_count
+    ensures result.counts.proof_node_count <= dest_proofs.length
+    ensures result.counts.proof_child_count == counts.proof_child_count
+    ensures result.counts.def_axiom_count == counts.def_axiom_count
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    match source_proof_index < counts.proof_node_count && source_proof_index < dest_proofs.length {
+        false -> |model|::NodeTransportResult {
+                status: |model|::STATUS_UNMAPPED_NODE,
+                result_node_index: |model|::INVALID_INDEX,
+                counts: counts
+            },
+        true -> {
+            let source_proof: |model|::ProofNodeRecord = dest_proofs[source_proof_index];
+            match source_proof.rule_kind == |model|::PROOF_RULE_ASSUMPTION || source_proof.rule_kind == |model|::PROOF_RULE_SEMANTIC_AXIOM {
+                true ->
+                    match counts.proof_node_count < dest_proofs.length {
+                        false ->
+                            |model|::NodeTransportResult {
+                                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                result_node_index: |model|::INVALID_INDEX,
+                                counts: counts
+                            },
+                        true -> {
+                            mutable restated: |model|::ProofNodeRecord = source_proof;
+                            restated.conclusion_prop_index = goal_prop;
+                            let write_slot: u64 = counts.proof_node_count;
+                            dest_proofs[write_slot] = restated;
+                            let next_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+                                scalar_term_count: counts.scalar_term_count,
+                                math_term_count: counts.math_term_count,
+                                proposition_count: counts.proposition_count,
+                                prop_child_count: counts.prop_child_count,
+                                proof_node_count: write_slot + 1u64,
+                                proof_child_count: counts.proof_child_count,
+                                def_axiom_count: counts.def_axiom_count,
+                                lit_axiom_count: counts.lit_axiom_count,
+                                transport_index_entry_count: counts.transport_index_entry_count
+                            };
+                            |model|::NodeTransportResult {
+                                status: |model|::STATUS_OK,
+                                result_node_index: write_slot,
+                                counts: next_counts
+                            }
+                        }
+                    },
+                false ->
+                    match counts.proposition_count < dest_props.length && dest_proofs.length >= 3u64 {
+                        false ->
+                            |model|::NodeTransportResult {
+                                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                result_node_index: |model|::INVALID_INDEX,
+                                counts: counts
+                            },
+                        true ->
+                            match counts.proof_node_count <= dest_proofs.length - 3u64 {
+                                false ->
+                                    |model|::NodeTransportResult {
+                                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                        result_node_index: |model|::INVALID_INDEX,
+                                        counts: counts
+                                    },
+                                true -> {
+                                    let impl_prop_slot: u64 = counts.proposition_count;
+                                    dest_props[impl_prop_slot] = |model|::PropositionNode {
+                                        kind: |model|::PROP_IMPLICATION,
+                                        left_index: source_proof.conclusion_prop_index,
+                                        right_index: goal_prop,
+                                        float_cmp_kind: 0u8,
+                                        float_format: 0u8,
+                                        target_scalar_type: |terms_and_equality|::scalar_type_boolean(),
+                                        operation_identity: 0u64,
+                                        is_float_meaning: false,
+                                        child_start: 0u64,
+                                        child_count: 0u64
+                                    };
+                                    let base_proof: u64 = counts.proof_node_count;
+                                    mutable body_assumption: |model|::ProofNodeRecord;
+                                    body_assumption.conclusion_prop_index = goal_prop;
+                                    body_assumption.rule_kind = |model|::PROOF_RULE_ASSUMPTION;
+                                    body_assumption.cited_index = target_assumption_count;
+                                    dest_proofs[base_proof] = body_assumption;
+
+                                    mutable impl_intro: |model|::ProofNodeRecord;
+                                    impl_intro.conclusion_prop_index = impl_prop_slot;
+                                    impl_intro.rule_kind = |model|::PROOF_RULE_IMPLICATION_INTRODUCTION;
+                                    impl_intro.first_child_proof = base_proof;
+                                    dest_proofs[base_proof + 1u64] = impl_intro;
+
+                                    mutable impl_elim: |model|::ProofNodeRecord;
+                                    impl_elim.conclusion_prop_index = goal_prop;
+                                    impl_elim.rule_kind = |model|::PROOF_RULE_IMPLICATION_ELIMINATION;
+                                    impl_elim.first_child_proof = base_proof + 1u64;
+                                    impl_elim.second_child_proof = source_proof_index;
+                                    dest_proofs[base_proof + 2u64] = impl_elim;
+
+                                    let next_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+                                        scalar_term_count: counts.scalar_term_count,
+                                        math_term_count: counts.math_term_count,
+                                        proposition_count: impl_prop_slot + 1u64,
+                                        prop_child_count: counts.prop_child_count,
+                                        proof_node_count: base_proof + 3u64,
+                                        proof_child_count: counts.proof_child_count,
+                                        def_axiom_count: counts.def_axiom_count,
+                                        lit_axiom_count: counts.lit_axiom_count,
+                                        transport_index_entry_count: counts.transport_index_entry_count
+                                    };
+                                    |model|::NodeTransportResult {
+                                        status: |model|::STATUS_OK,
+                                        result_node_index: base_proof + 2u64,
+                                        counts: next_counts
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_call_assumption_step(
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    invocation_id: u64,
+    concluded_prop: u64,
+    assumption_count: u64,
+    assumption_index: u64
+) -> |model|::KnowledgePositionResult
+    requires assumption_count <= target_assumption_rows.length
+    requires assumption_count <= target_assumption_props.length
+    requires assumption_index <= assumption_count
+    terminates by assumption_count - assumption_index {
+    match assumption_index < assumption_count {
+        false -> |model|::KnowledgePositionResult {
+                status: |model|::STATUS_UNPROVED_NO_DERIVATION,
+                position: |model|::INVALID_INDEX
+            },
+        true -> {
+            let row_id: u64 = target_assumption_rows[assumption_index];
+            let assumed_prop: u64 = target_assumption_props[assumption_index];
+            let knowledge_slot: u64 = find_knowledge_row_step(spec_knowledge, row_id, 0u64);
+            match knowledge_slot < spec_knowledge.length {
+                true ->
+                    match spec_knowledge[knowledge_slot].justification_kind == |model|::JUSTIFICATION_CALLEE_GUARANTEE && spec_knowledge[knowledge_slot].justification_invocation_id == invocation_id
+                            && local_carry_same_relation(terms, maths, props, prop_children, assumed_prop, concluded_prop) {
+                        true -> |model|::KnowledgePositionResult { status: |model|::STATUS_OK, position: assumption_index },
+                        false ->
+                            find_call_assumption_step(
+                                spec_knowledge,
+                                target_assumption_rows,
+                                target_assumption_props,
+                                terms,
+                                maths,
+                                props,
+                                prop_children,
+                                invocation_id,
+                                concluded_prop,
+                                assumption_count,
+                                assumption_index + 1u64
+                            )
+                    },
+                false ->
+                    find_call_assumption_step(
+                        spec_knowledge,
+                        target_assumption_rows,
+                        target_assumption_props,
+                        terms,
+                        maths,
+                        props,
+                        prop_children,
+                        invocation_id,
+                        concluded_prop,
+                        assumption_count,
+                        assumption_index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::call_assumption` (`carry.rs:593-611`).
+public machine carry_find_call_assumption(
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    invocation_id: u64,
+    concluded_prop: u64
+) -> |model|::KnowledgePositionResult {
+    let count: u64 = min_u64(target_assumption_rows.length, target_assumption_props.length);
+    find_call_assumption_step(
+        spec_knowledge,
+        target_assumption_rows,
+        target_assumption_props,
+        terms,
+        maths,
+        props,
+        prop_children,
+        invocation_id,
+        concluded_prop,
+        count,
+        0u64
+    )
+}
+
+machine cited_from_position(
+    pos_hit: |model|::KnowledgePositionResult
+) -> |model|::CitedResolutionResult {
+    |model|::CitedResolutionResult {
+        status: pos_hit.status,
+        cited_kind: |model|::CITED_INDEX,
+        target_index: pos_hit.position,
+        invocation_id: 0u64,
+        selection_index: |model|::INVALID_INDEX
+    }
+}
+
+machine carry_resolve_callee_guarantee_assumption(
+    template_invocations: @[|model|::InvocationTableRow],
+    generic_requirements: @[u64],
+    generic_applications: @[u64],
+    selections: @[|model|::SelectionRow],
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    call_invocation_id: u64,
+    concluded_prop: u64
+) -> |model|::CitedResolutionResult {
+    let direct_hit: |model|::KnowledgePositionResult = carry_find_call_assumption(
+        spec_knowledge,
+        target_assumption_rows,
+        target_assumption_props,
+        terms,
+        maths,
+        props,
+        prop_children,
+        call_invocation_id,
+        concluded_prop
+    );
+    match direct_hit.status == |model|::STATUS_OK {
+        true ->
+            |model|::CitedResolutionResult {
+                status: |model|::STATUS_OK,
+                cited_kind: |model|::CITED_INDEX,
+                target_index: direct_hit.position,
+                invocation_id: call_invocation_id,
+                selection_index: |model|::INVALID_INDEX
+            },
+        false -> {
+            let selection_lookup: |model|::SelectionLookupResult = carry_find_selection(
+                template_invocations,
+                generic_requirements,
+                generic_applications,
+                selections,
+                call_invocation_id
+            );
+            match selection_lookup.status == |model|::STATUS_OK && selection_lookup.found {
+                true ->
+                    |model|::CitedResolutionResult {
+                        status: |model|::STATUS_OK,
+                        cited_kind: |model|::CITED_NEED_REQUIREMENT_GUARANTEE,
+                        target_index: |model|::INVALID_INDEX,
+                        invocation_id: call_invocation_id,
+                        selection_index: selection_lookup.selection_index
+                    },
+                false ->
+                    |model|::CitedResolutionResult {
+                        status: match selection_lookup.status != |model|::STATUS_OK {
+                            true -> selection_lookup.status,
+                            false -> |model|::STATUS_UNPROVED_NO_DERIVATION
+                        },
+                        cited_kind: |model|::CITED_INDEX,
+                        target_index: |model|::INVALID_INDEX,
+                        invocation_id: call_invocation_id,
+                        selection_index: |model|::INVALID_INDEX
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::carried`'s assumption resolution (`carry.rs:397-434`).
+public machine carry_resolve_carried_assumption(
+    evidence_assumptions: @[u64],
+    template_knowledge: @[|model|::KnowledgeRow],
+    template_invocations: @[|model|::InvocationTableRow],
+    generic_requirements: @[u64],
+    generic_applications: @[u64],
+    selections: @[|model|::SelectionRow],
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    source_assumption_index: u64,
+    concluded_prop: u64
+) -> |model|::CitedResolutionResult {
+    let target_len: u64 = target_assumption_props.length;
+    match source_assumption_index >= evidence_assumptions.length {
+        true -> {
+            let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
+            match target_len <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                false ->
+                    |model|::CitedResolutionResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        cited_kind: |model|::CITED_INDEX,
+                        target_index: |model|::INVALID_INDEX,
+                        invocation_id: 0u64,
+                        selection_index: |model|::INVALID_INDEX
+                    },
+                true ->
+                    |model|::CitedResolutionResult {
+                        status: |model|::STATUS_OK,
+                        cited_kind: |model|::CITED_INDEX,
+                        target_index: |proof_dag_transport|::add_bounded_indices(target_len, local_offset),
+                        invocation_id: 0u64,
+                        selection_index: |model|::INVALID_INDEX
+                    }
+            }
+        },
+        false -> {
+            let knowledge_id: u64 = evidence_assumptions[source_assumption_index];
+            let knowledge_slot: u64 = find_knowledge_row_step(template_knowledge, knowledge_id, 0u64);
+            match knowledge_slot < template_knowledge.length {
+                false -> cited_from_position(carry_find_knowledge_position(template_knowledge, spec_knowledge, knowledge_id, target_assumption_rows)),
+                true -> {
+                    let template_row: |model|::KnowledgeRow = template_knowledge[knowledge_slot];
+                    match {
+                        template_row.justification_kind == |model|::JUSTIFICATION_CALLEE_GUARANTEE ->
+                            carry_resolve_callee_guarantee_assumption(
+                                template_invocations,
+                                generic_requirements,
+                                generic_applications,
+                                selections,
+                                spec_knowledge,
+                                target_assumption_rows,
+                                target_assumption_props,
+                                terms,
+                                maths,
+                                props,
+                                prop_children,
+                                template_row.justification_invocation_id,
+                                concluded_prop
+                            ),
+                        template_row.justification_kind == |model|::JUSTIFICATION_ENTRY_REQUIREMENT ->
+                            cited_from_position(carry_find_entry_requirement_assumption(
+                                spec_knowledge,
+                                target_assumption_rows,
+                                target_assumption_props,
+                                terms,
+                                maths,
+                                props,
+                                prop_children,
+                                concluded_prop
+                            )),
+                        _ -> cited_from_position(carry_find_knowledge_position(template_knowledge, spec_knowledge, knowledge_id, target_assumption_rows))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::moved_from_witness`'s assumption resolution (`carry.rs:718-766`).
+public machine carry_resolve_witness_assumption(
+    evidence_assumptions: @[u64],
+    witness_knowledge: @[|model|::KnowledgeRow],
+    witness_invocation_id: u64,
+    caller_invocation_id: u64,
+    spec_knowledge: @[|model|::KnowledgeRow],
+    target_assumption_rows: @[u64],
+    target_assumption_props: @[u64],
+    terms: @[|model|::ScalarTermNode],
+    maths: @[|model|::IntegerMathTermNode],
+    props: @[|model|::PropositionNode],
+    prop_children: @[u64],
+    source_assumption_index: u64,
+    concluded_prop: u64
+) -> |model|::CitedResolutionResult {
+    let target_len: u64 = target_assumption_props.length;
+    match source_assumption_index >= evidence_assumptions.length {
+        true -> {
+            let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
+            match target_len <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                false ->
+                    |model|::CitedResolutionResult {
+                        status: |model|::STATUS_CAPACITY_EXCEEDED,
+                        cited_kind: |model|::CITED_INDEX,
+                        target_index: |model|::INVALID_INDEX,
+                        invocation_id: caller_invocation_id,
+                        selection_index: |model|::INVALID_INDEX
+                    },
+                true ->
+                    match local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
+                        false ->
+                            |model|::CitedResolutionResult {
+                                status: |model|::STATUS_CAPACITY_EXCEEDED,
+                                cited_kind: |model|::CITED_INDEX,
+                                target_index: |model|::INVALID_INDEX,
+                                invocation_id: caller_invocation_id,
+                                selection_index: |model|::INVALID_INDEX
+                            },
+                        true ->
+                            |model|::CitedResolutionResult {
+                                status: |model|::STATUS_OK,
+                                cited_kind: |model|::CITED_INDEX,
+                                target_index: |proof_dag_transport|::add_bounded_indices(target_len, local_offset),
+                                invocation_id: caller_invocation_id,
+                                selection_index: |model|::INVALID_INDEX
+                            }
+                    }
+            }
+        },
+        false -> {
+            let knowledge_id: u64 = evidence_assumptions[source_assumption_index];
+            let knowledge_slot: u64 = find_knowledge_row_step(witness_knowledge, knowledge_id, 0u64);
+            match knowledge_slot < witness_knowledge.length {
+                false ->
+                    |model|::CitedResolutionResult {
+                        status: |model|::STATUS_FOREIGN_IDENTITY,
+                        cited_kind: |model|::CITED_INDEX,
+                        target_index: |model|::INVALID_INDEX,
+                        invocation_id: caller_invocation_id,
+                        selection_index: |model|::INVALID_INDEX
+                    },
+                true -> {
+                    let row: |model|::KnowledgeRow = witness_knowledge[knowledge_slot];
+                    match row.justification_kind == |model|::JUSTIFICATION_ENTRY_REQUIREMENT {
+                        true ->
+                            |model|::CitedResolutionResult {
+                                status: |model|::STATUS_OK,
+                                cited_kind: |model|::CITED_NEED_CALL_REQUIREMENT_PROOF,
+                                target_index: |model|::INVALID_INDEX,
+                                invocation_id: caller_invocation_id,
+                                selection_index: |model|::INVALID_INDEX
+                            },
+                        false ->
+                            match row.justification_kind == |model|::JUSTIFICATION_CALLEE_GUARANTEE && row.justification_invocation_id == witness_invocation_id {
+                                false ->
+                                    |model|::CitedResolutionResult {
+                                        status: |model|::STATUS_FOREIGN_IDENTITY,
+                                        cited_kind: |model|::CITED_INDEX,
+                                        target_index: |model|::INVALID_INDEX,
+                                        invocation_id: caller_invocation_id,
+                                        selection_index: |model|::INVALID_INDEX
+                                    },
+                                true -> {
+                                    let call_hit: |model|::KnowledgePositionResult = carry_find_call_assumption(
+                                        spec_knowledge,
+                                        target_assumption_rows,
+                                        target_assumption_props,
+                                        terms,
+                                        maths,
+                                        props,
+                                        prop_children,
+                                        caller_invocation_id,
+                                        concluded_prop
+                                    );
+                                    |model|::CitedResolutionResult {
+                                        status: call_hit.status,
+                                        cited_kind: |model|::CITED_INDEX,
+                                        target_index: call_hit.position,
+                                        invocation_id: caller_invocation_id,
+                                        selection_index: |model|::INVALID_INDEX
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CandidateMatchStep [copy] {
+    abort: bool8;
+    abort_status: u8;
+    matched: bool8;
+    matched_proof_id: u64;
+    matched_restated: bool8;
+    refused: bool8;
+    refused_status: u8;
+    counts: |model|::ArenaCounts;
+}
+
+machine candidate_match_noop(
+    counts: |model|::ArenaCounts
+) -> CandidateMatchStep
+    ensures result.counts.math_term_count == counts.math_term_count
+    ensures result.counts.proposition_count == counts.proposition_count
+    ensures result.counts.proof_node_count == counts.proof_node_count {
+    CandidateMatchStep {
+        abort: false,
+        abort_status: |model|::STATUS_OK,
+        matched: false,
+        matched_proof_id: |model|::INVALID_INDEX,
+        matched_restated: false,
+        refused: false,
+        refused_status: |model|::STATUS_OK,
+        counts: counts
+    }
+}
+
+machine candidate_match_try_lifted(
+    candidate_proof_id: u64,
+    concl_prop: u64,
+    goal_prop: u64,
+    target_assumption_count: u64,
+    has_matched: bool8,
+    terms: @[|model|::ScalarTermNode],
+    maths: @mutable [|model|::IntegerMathTermNode],
+    props: @mutable [|model|::PropositionNode],
+    prop_children: @[u64],
+    proofs: @mutable [|model|::ProofNodeRecord],
+    counts: |model|::ArenaCounts,
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> CandidateMatchStep
+    requires counts.math_term_count <= maths.length
+    requires counts.proposition_count <= props.length
+    requires counts.proof_node_count <= proofs.length
+    ensures result.counts.math_term_count <= maths.length
+    ensures result.counts.proposition_count <= props.length
+    ensures result.counts.proof_node_count <= proofs.length {
+    // Check whether the proof's fixed-width relation lifts exactly to `goal_prop`.
+    let zero_counts: |model|::ArenaCounts = |model|::ArenaCounts {
+        scalar_term_count: 0u64,
+        math_term_count: 0u64,
+        proposition_count: 0u64,
+        prop_child_count: 0u64,
+        proof_node_count: 0u64,
+        proof_child_count: 0u64,
+        def_axiom_count: 0u64,
+        lit_axiom_count: 0u64,
+        transport_index_entry_count: 0u64
+    };
+    let lifted: |model|::NodeTransportResult = lift_fixed_integer_relation_slice(
+        terms,
+        @props[..],
+        concl_prop,
+        scratch_maths,
+        scratch_props,
+        zero_counts,
+        work_stack,
+        local_map,
+        cmp_left_stack,
+        cmp_right_stack,
+        max_steps
+    );
+    let lift_matches: bool8 = lifted.status == |model|::STATUS_OK && |terms_and_equality|::propositions_equal_slice(
+        terms,
+        @scratch_maths[..],
+        @scratch_props[..],
+        prop_children,
+        lifted.result_node_index,
+        terms,
+        @maths[..],
+        @props[..],
+        prop_children,
+        goal_prop,
+        cmp_left_stack,
+        cmp_right_stack,
+        max_steps
+    );
+    match lift_matches {
+        false -> candidate_match_noop(counts),
+        true ->
+            match has_matched {
+                true ->
+                    CandidateMatchStep {
+                        abort: true,
+                        abort_status: |model|::STATUS_FOREIGN_IDENTITY,
+                        matched: false,
+                        matched_proof_id: |model|::INVALID_INDEX,
+                        matched_restated: false,
+                        refused: false,
+                        refused_status: |model|::STATUS_OK,
+                        counts: counts
+                    },
+                false -> {
+                    let restated_res: |model|::NodeTransportResult = restate_integer_relation(
+                        goal_prop,
+                        candidate_proof_id,
+                        target_assumption_count,
+                        props,
+                        proofs,
+                        counts
+                    );
+                    match restated_res.status == |model|::STATUS_OK {
+                        false ->
+                            CandidateMatchStep {
+                                abort: true,
+                                abort_status: restated_res.status,
+                                matched: false,
+                                matched_proof_id: |model|::INVALID_INDEX,
+                                matched_restated: false,
+                                refused: false,
+                                refused_status: |model|::STATUS_OK,
+                                counts: restated_res.counts
+                            },
+                        true ->
+                            CandidateMatchStep {
+                                abort: false,
+                                abort_status: |model|::STATUS_OK,
+                                matched: true,
+                                matched_proof_id: restated_res.result_node_index,
+                                matched_restated: true,
+                                refused: false,
+                                refused_status: |model|::STATUS_OK,
+                                counts: restated_res.counts
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine evaluate_unique_proof_candidate(
+    candidate: |model|::CandidateProofMatchInput,
+    goal_prop: u64,
+    target_assumption_count: u64,
+    has_matched: bool8,
+    terms: @[|model|::ScalarTermNode],
+    maths: @mutable [|model|::IntegerMathTermNode],
+    props: @mutable [|model|::PropositionNode],
+    prop_children: @[u64],
+    proofs: @mutable [|model|::ProofNodeRecord],
+    counts: |model|::ArenaCounts,
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> CandidateMatchStep
+    requires counts.math_term_count <= maths.length
+    requires counts.proposition_count <= props.length
+    requires counts.proof_node_count <= proofs.length
+    ensures result.counts.math_term_count <= maths.length
+    ensures result.counts.proposition_count <= props.length
+    ensures result.counts.proof_node_count <= proofs.length {
+    match candidate.discharged {
+        false -> candidate_match_noop(counts),
+        true ->
+            match candidate.transported_status == |model|::STATUS_OK {
+                false ->
+                    CandidateMatchStep {
+                        abort: false,
+                        abort_status: |model|::STATUS_OK,
+                        matched: false,
+                        matched_proof_id: |model|::INVALID_INDEX,
+                        matched_restated: false,
+                        refused: true,
+                        refused_status: candidate.transported_status,
+                        counts: counts
+                    },
+                true ->
+                    match candidate.proof_node_index < counts.proof_node_count && candidate.proof_node_index < proofs.length {
+                        false ->
+                            CandidateMatchStep {
+                                abort: false,
+                                abort_status: |model|::STATUS_OK,
+                                matched: false,
+                                matched_proof_id: |model|::INVALID_INDEX,
+                                matched_restated: false,
+                                refused: true,
+                                refused_status: |model|::STATUS_UNMAPPED_NODE,
+                                counts: counts
+                            },
+                        true -> {
+                            let concl_prop: u64 = proofs[candidate.proof_node_index].conclusion_prop_index;
+                            let exact_match: bool8 = |terms_and_equality|::propositions_equal_slice(
+                                terms,
+                                @maths[..],
+                                @props[..],
+                                prop_children,
+                                concl_prop,
+                                terms,
+                                @maths[..],
+                                @props[..],
+                                prop_children,
+                                goal_prop,
+                                cmp_left_stack,
+                                cmp_right_stack,
+                                max_steps
+                            );
+                            match exact_match {
+                                true ->
+                                    CandidateMatchStep {
+                                        abort: has_matched,
+                                        abort_status: match has_matched {
+                                            true -> |model|::STATUS_FOREIGN_IDENTITY,
+                                            false -> |model|::STATUS_OK
+                                        },
+                                        matched: !has_matched,
+                                        matched_proof_id: candidate.proof_node_index,
+                                        matched_restated: false,
+                                        refused: false,
+                                        refused_status: |model|::STATUS_OK,
+                                        counts: counts
+                                    },
+                                false ->
+                                    candidate_match_try_lifted(
+                                        candidate.proof_node_index,
+                                        concl_prop,
+                                        goal_prop,
+                                        target_assumption_count,
+                                        has_matched,
+                                        terms,
+                                        maths,
+                                        props,
+                                        prop_children,
+                                        proofs,
+                                        counts,
+                                        scratch_maths,
+                                        scratch_props,
+                                        work_stack,
+                                        local_map,
+                                        cmp_left_stack,
+                                        cmp_right_stack,
+                                        max_steps
+                                    )
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine match_unique_proof_step(
+    candidates: @[|model|::CandidateProofMatchInput],
+    candidate_index: u64,
+    goal_prop: u64,
+    target_assumption_count: u64,
+    terms: @[|model|::ScalarTermNode],
+    maths: @mutable [|model|::IntegerMathTermNode],
+    props: @mutable [|model|::PropositionNode],
+    prop_children: @[u64],
+    proofs: @mutable [|model|::ProofNodeRecord],
+    counts: |model|::ArenaCounts,
+    has_matched: bool8,
+    matched_proof_id: u64,
+    matched_restated: bool8,
+    has_refused: bool8,
+    refused_status: u8,
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> |model|::UniqueProofMatchResult
+    requires candidate_index <= candidates.length
+    requires counts.math_term_count <= maths.length
+    requires counts.proposition_count <= props.length
+    requires counts.proof_node_count <= proofs.length
+    ensures result.counts.math_term_count <= maths.length
+    ensures result.counts.proposition_count <= props.length
+    ensures result.counts.proof_node_count <= proofs.length
+    terminates by candidates.length - candidate_index {
+    match candidate_index < candidates.length {
+        false ->
+            match has_matched {
+                true ->
+                    |model|::UniqueProofMatchResult {
+                        status: |model|::STATUS_OK,
+                        matched_proof_node_index: matched_proof_id,
+                        restated: matched_restated,
+                        counts: counts
+                    },
+                false ->
+                    |model|::UniqueProofMatchResult {
+                        status: match has_refused {
+                            true -> refused_status,
+                            false -> |model|::STATUS_UNPROVED_NO_DERIVATION
+                        },
+                        matched_proof_node_index: |model|::INVALID_INDEX,
+                        restated: false,
+                        counts: counts
+                    }
+            },
+        true -> {
+            let step: CandidateMatchStep = evaluate_unique_proof_candidate(
+                candidates[candidate_index],
+                goal_prop,
+                target_assumption_count,
+                has_matched,
+                terms,
+                maths,
+                props,
+                prop_children,
+                proofs,
+                counts,
+                scratch_maths,
+                scratch_props,
+                work_stack,
+                local_map,
+                cmp_left_stack,
+                cmp_right_stack,
+                max_steps
+            );
+            match step.abort {
+                true ->
+                    |model|::UniqueProofMatchResult {
+                        status: step.abort_status,
+                        matched_proof_node_index: |model|::INVALID_INDEX,
+                        restated: false,
+                        counts: step.counts
+                    },
+                false ->
+                    match_unique_proof_step(
+                        candidates,
+                        candidate_index + 1u64,
+                        goal_prop,
+                        target_assumption_count,
+                        terms,
+                        maths,
+                        props,
+                        prop_children,
+                        proofs,
+                        step.counts,
+                        has_matched || step.matched,
+                        match step.matched {
+                            true -> step.matched_proof_id,
+                            false -> matched_proof_id
+                        },
+                        match step.matched {
+                            true -> step.matched_restated,
+                            false -> matched_restated
+                        },
+                        has_refused || step.refused,
+                        match step.refused {
+                            true -> step.refused_status,
+                            false -> refused_status
+                        },
+                        scratch_maths,
+                        scratch_props,
+                        work_stack,
+                        local_map,
+                        cmp_left_stack,
+                        cmp_right_stack,
+                        max_steps
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors `Carry::matching_proof` (`carry.rs:614-668`) over caller-owned scratch slices.
+public machine carry_match_unique_proof_slice(
+    candidates: @[|model|::CandidateProofMatchInput],
+    goal_prop: u64,
+    target_assumption_count: u64,
+    terms: @[|model|::ScalarTermNode],
+    maths: @mutable [|model|::IntegerMathTermNode],
+    props: @mutable [|model|::PropositionNode],
+    prop_children: @[u64],
+    proofs: @mutable [|model|::ProofNodeRecord],
+    counts: |model|::ArenaCounts,
+    scratch_maths: @mutable [|model|::IntegerMathTermNode],
+    scratch_props: @mutable [|model|::PropositionNode],
+    work_stack: @mutable [|model|::WorkFrame],
+    local_map: @mutable [|model|::ExplicitValueMapping],
+    cmp_left_stack: @mutable [u64],
+    cmp_right_stack: @mutable [u64],
+    max_steps: u64
+) -> |model|::UniqueProofMatchResult
+    requires counts.math_term_count <= maths.length
+    requires counts.proposition_count <= props.length
+    requires counts.proof_node_count <= proofs.length
+    ensures result.counts.math_term_count <= maths.length
+    ensures result.counts.proposition_count <= props.length
+    ensures result.counts.proof_node_count <= proofs.length {
+    match_unique_proof_step(
+        candidates,
+        0u64,
+        goal_prop,
+        target_assumption_count,
+        terms,
+        maths,
+        props,
+        prop_children,
+        proofs,
+        counts,
+        false,
+        |model|::INVALID_INDEX,
+        false,
+        false,
+        |model|::STATUS_UNPROVED_NO_DERIVATION,
+        scratch_maths,
+        scratch_props,
+        work_stack,
+        local_map,
+        cmp_left_stack,
+        cmp_right_stack,
+        max_steps
+    )
+}
