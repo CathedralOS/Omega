@@ -1210,7 +1210,6 @@
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/engine/machine_checks.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/invocations/call_progress.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/obligations/obligation_checks/formation_and_extents.omg
-128 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic/bounds_and_images.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic/linear.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic/widths.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/proofs/counterexample/known_bits.omg

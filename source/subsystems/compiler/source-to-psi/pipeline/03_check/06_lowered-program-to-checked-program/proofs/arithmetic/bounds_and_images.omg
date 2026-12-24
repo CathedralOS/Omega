@@ -1470,6 +1470,36 @@ public machine image_saturating_mul(
     }
 }
 
+machine wrap_interval_with_modulus(
+    exact_interval: ExactInterval,
+    bounds: ExactInterval,
+    modulus: ExactInteger
+) -> ExactInterval {
+    // Single upward overflow window `[max + 1, max + 2^W]` -> subtract `2^W`.
+    let shifted_down_lo: ExactIntegerResult = exact_sub(exact_interval.lower, modulus);
+    let shifted_down_hi: ExactIntegerResult = exact_sub(exact_interval.upper, modulus);
+    let down_fits: bool8 = shifted_down_lo.valid && shifted_down_hi.valid && exact_less_or_equal(bounds.lower, shifted_down_lo.value) && exact_less_or_equal(
+        shifted_down_hi.value,
+        bounds.upper
+    );
+    match down_fits {
+        true -> interval_make(shifted_down_lo.value, shifted_down_hi.value),
+        false -> {
+            // Single downward underflow window `[min - 2^W, min - 1]` -> add `2^W`.
+            let shifted_up_lo: ExactIntegerResult = exact_add(exact_interval.lower, modulus);
+            let shifted_up_hi: ExactIntegerResult = exact_add(exact_interval.upper, modulus);
+            let up_fits: bool8 = shifted_up_lo.valid && shifted_up_hi.valid && exact_less_or_equal(bounds.lower, shifted_up_lo.value) && exact_less_or_equal(
+                shifted_up_hi.value,
+                bounds.upper
+            );
+            match up_fits {
+                true -> interval_make(shifted_up_lo.value, shifted_up_hi.value),
+                false -> bounds
+            }
+        }
+    }
+}
+
 // Wraps an exact mathematical interval into `carrier` modulo `2^bit_width`.
 // When the interval stays inside a single residue window (no wrap boundary crossed),
 // returns the tight wrapped interval; otherwise returns the full carrier range.
@@ -1490,25 +1520,7 @@ machine wrap_interval_to_carrier(
                             let modulus: ExactIntegerResult = exact_pow2(carrier.bit_width);
                             match modulus.valid {
                                 false -> bounds,
-                                true -> {
-                                    // Single upward overflow window `[max + 1, max + 2^W]` -> subtract `2^W`.
-                                    let shifted_down_lo: ExactIntegerResult = exact_sub(exact_interval.lower, modulus.value);
-                                    let shifted_down_hi: ExactIntegerResult = exact_sub(exact_interval.upper, modulus.value);
-                                    match shifted_down_lo.valid && shifted_down_hi.valid && exact_less_or_equal(bounds.lower, shifted_down_lo.value)
-                                            && exact_less_or_equal(shifted_down_hi.value, bounds.upper) {
-                                        true -> interval_make(shifted_down_lo.value, shifted_down_hi.value),
-                                        false -> {
-                                            // Single downward underflow window `[min - 2^W, min - 1]` -> add `2^W`.
-                                            let shifted_up_lo: ExactIntegerResult = exact_add(exact_interval.lower, modulus.value);
-                                            let shifted_up_hi: ExactIntegerResult = exact_add(exact_interval.upper, modulus.value);
-                                            match shifted_up_lo.valid && shifted_up_hi.valid && exact_less_or_equal(bounds.lower, shifted_up_lo.value)
-                                                    && exact_less_or_equal(shifted_up_hi.value, bounds.upper) {
-                                                true -> interval_make(shifted_up_lo.value, shifted_up_hi.value),
-                                                false -> bounds
-                                            }
-                                        }
-                                    }
-                                }
+                                true -> wrap_interval_with_modulus(exact_interval, bounds, modulus.value)
                             }
                         }
                     }
@@ -1691,6 +1703,19 @@ public machine image_shift_right(
     }
 }
 
+machine bitwise_and_singleton_mask(
+    range_lo: u64,
+    range_hi: u64,
+    mask: u64,
+    upper_cap: ExactInteger
+) -> ExactInterval {
+    let prefix_range: |range_rules|::UnsignedRange = |range_rules|::bitwise_and_within_prefix(range_lo, range_hi, mask);
+    match prefix_range.valid {
+        true -> interval_make(exact_from_u64(prefix_range.low), exact_min(exact_from_u64(prefix_range.high), upper_cap)),
+        false -> interval_make(exact_zero(), upper_cap)
+    }
+}
+
 // Bitwise AND image combining `bounds.rs::bitwise_bound` and `ranges.rs::bitwise_and_within_prefix`:
 // - Rejects non-computational (mathematical or address) carriers, matching `bounds.rs` lines 48-53.
 // - When one operand is a nonnegative u64 literal and the other is a nonnegative u64 interval,
@@ -1709,63 +1734,25 @@ public machine image_bitwise_and(
             let right_nonneg: bool8 = exact_is_nonnegative(right_interval.lower);
             match left_nonneg && right_nonneg {
                 true -> {
+                    let upper_cap: ExactInteger = exact_min(left_interval.upper, right_interval.upper);
                     let left_lo_u64: OptionalU64 = exact_to_u64(left_interval.lower);
                     let left_hi_u64: OptionalU64 = exact_to_u64(left_interval.upper);
                     let right_lo_u64: OptionalU64 = exact_to_u64(right_interval.lower);
                     let right_hi_u64: OptionalU64 = exact_to_u64(right_interval.upper);
-                    match left_lo_u64.present && left_hi_u64.present && right_lo_u64.present && right_hi_u64.present {
-                        true ->
-                            match interval_is_singleton(right_interval) {
-                                true -> {
-                                    let prefix_range: |range_rules|::UnsignedRange = |range_rules|::bitwise_and_within_prefix(
-                                        left_lo_u64.value,
-                                        left_hi_u64.value,
-                                        right_lo_u64.value
-                                    );
-                                    match prefix_range.valid {
-                                        true -> {
-                                            let upper_limit: ExactInteger = exact_min(
-                                                exact_from_u64(prefix_range.high),
-                                                exact_min(left_interval.upper, right_interval.upper)
-                                            );
-                                            interval_make(exact_from_u64(prefix_range.low), upper_limit)
-                                        },
-                                        false -> interval_make(exact_zero(), exact_min(left_interval.upper, right_interval.upper))
-                                    }
-                                },
-                                false ->
-                                    match interval_is_singleton(left_interval) {
-                                        true -> {
-                                            let prefix_range: |range_rules|::UnsignedRange = |range_rules|::bitwise_and_within_prefix(
-                                                right_lo_u64.value,
-                                                right_hi_u64.value,
-                                                left_lo_u64.value
-                                            );
-                                            match prefix_range.valid {
-                                                true -> {
-                                                    let upper_limit: ExactInteger = exact_min(
-                                                        exact_from_u64(prefix_range.high),
-                                                        exact_min(left_interval.upper, right_interval.upper)
-                                                    );
-                                                    interval_make(exact_from_u64(prefix_range.low), upper_limit)
-                                                },
-                                                false -> interval_make(exact_zero(), exact_min(left_interval.upper, right_interval.upper))
-                                            }
-                                        },
-                                        false -> interval_make(exact_zero(), exact_min(left_interval.upper, right_interval.upper))
-                                    }
-                            },
-                        false -> interval_make(exact_zero(), exact_min(left_interval.upper, right_interval.upper))
+                    let all_u64: bool8 = left_lo_u64.present && left_hi_u64.present && right_lo_u64.present && right_hi_u64.present;
+                    match {
+                        all_u64 && interval_is_singleton(right_interval) ->
+                            bitwise_and_singleton_mask(left_lo_u64.value, left_hi_u64.value, right_lo_u64.value, upper_cap),
+                        all_u64 && interval_is_singleton(left_interval) ->
+                            bitwise_and_singleton_mask(right_lo_u64.value, right_hi_u64.value, left_lo_u64.value, upper_cap),
+                        _ -> interval_make(exact_zero(), upper_cap)
                     }
                 },
                 false ->
-                    match left_nonneg {
-                        true -> interval_make(exact_zero(), left_interval.upper),
-                        false ->
-                            match right_nonneg {
-                                true -> interval_make(exact_zero(), right_interval.upper),
-                                false -> carrier_interval(carrier)
-                            }
+                    match {
+                        left_nonneg -> interval_make(exact_zero(), left_interval.upper),
+                        right_nonneg -> interval_make(exact_zero(), right_interval.upper),
+                        _ -> carrier_interval(carrier)
                     }
             }
         }
@@ -2129,8 +2116,8 @@ machine term_mentions_step(
                             let current_node: ArithTermNode = nodes[current_term];
                             let has_left: bool8 = current_node.left_child < node_count;
                             let has_right: bool8 = current_node.right_child < node_count;
-                            match has_left && has_right {
-                                true ->
+                            match {
+                                has_left && has_right ->
                                     match top_index + 1u64 < stack.length {
                                         true -> {
                                             stack[top_index] = current_node.left_child;
@@ -2139,21 +2126,15 @@ machine term_mentions_step(
                                         },
                                         false -> false
                                     },
-                                false ->
-                                    match has_left {
-                                        true -> {
-                                            stack[top_index] = current_node.left_child;
-                                            term_mentions_step(nodes, node_count, subject_term, stack, stack_len, remaining_steps - 1u64)
-                                        },
-                                        false ->
-                                            match has_right {
-                                                true -> {
-                                                    stack[top_index] = current_node.right_child;
-                                                    term_mentions_step(nodes, node_count, subject_term, stack, stack_len, remaining_steps - 1u64)
-                                                },
-                                                false -> term_mentions_step(nodes, node_count, subject_term, stack, top_index, remaining_steps - 1u64)
-                                            }
-                                    }
+                                has_left -> {
+                                    stack[top_index] = current_node.left_child;
+                                    term_mentions_step(nodes, node_count, subject_term, stack, stack_len, remaining_steps - 1u64)
+                                },
+                                has_right -> {
+                                    stack[top_index] = current_node.right_child;
+                                    term_mentions_step(nodes, node_count, subject_term, stack, stack_len, remaining_steps - 1u64)
+                                },
+                                _ -> term_mentions_step(nodes, node_count, subject_term, stack, top_index, remaining_steps - 1u64)
                             }
                         }
                     }
@@ -2434,80 +2415,23 @@ machine evaluate_binary_interval_kind(
     left_interval: ExactInterval,
     right_interval: ExactInterval
 ) -> ExactInterval {
-    match kind == TERM_EXACT_ADD || kind == TERM_MATH_ADD {
-        true -> image_exact_add(left_interval, right_interval),
-        false ->
-            match kind == TERM_EXACT_SUB || kind == TERM_MATH_SUB {
-                true -> image_exact_sub(left_interval, right_interval),
-                false ->
-                    match kind == TERM_EXACT_MUL || kind == TERM_MATH_MUL {
-                        true -> image_exact_mul(left_interval, right_interval),
-                        false ->
-                            match kind == TERM_EXACT_DIV {
-                                true -> image_exact_div(left_interval, right_interval),
-                                false ->
-                                    match kind == TERM_EXACT_REM {
-                                        true -> image_exact_rem(left_interval, right_interval),
-                                        false ->
-                                            match kind == TERM_WRAP_ADD {
-                                                true -> image_wrapping_add(left_interval, right_interval, carrier),
-                                                false ->
-                                                    match kind == TERM_WRAP_SUB {
-                                                        true -> image_wrapping_sub(left_interval, right_interval, carrier),
-                                                        false ->
-                                                            match kind == TERM_WRAP_MUL {
-                                                                true -> image_wrapping_mul(left_interval, right_interval, carrier),
-                                                                false ->
-                                                                    match kind == TERM_SAT_ADD {
-                                                                        true -> image_saturating_add(left_interval, right_interval, carrier),
-                                                                        false ->
-                                                                            match kind == TERM_SAT_SUB {
-                                                                                true -> image_saturating_sub(left_interval, right_interval, carrier),
-                                                                                false ->
-                                                                                    match kind == TERM_SAT_MUL {
-                                                                                        true -> image_saturating_mul(left_interval, right_interval, carrier),
-                                                                                        false ->
-                                                                                            match kind == TERM_SHL {
-                                                                                                true -> image_shift_left(left_interval, right_interval, carrier),
-                                                                                                false ->
-                                                                                                    match kind == TERM_SHR {
-                                                                                                        true ->
-                                                                                                            image_shift_right(
-                                                                                                                left_interval,
-                                                                                                                right_interval,
-                                                                                                                carrier
-                                                                                                            ),
-                                                                                                        false ->
-                                                                                                            match kind == TERM_BIT_AND {
-                                                                                                                true ->
-                                                                                                                    image_bitwise_and(
-                                                                                                                        left_interval,
-                                                                                                                        right_interval,
-                                                                                                                        carrier
-                                                                                                                    ),
-                                                                                                                false ->
-                                                                                                                    match kind == TERM_BIT_OR {
-                                                                                                                        true ->
-                                                                                                                            image_bitwise_or(
-                                                                                                                                left_interval,
-                                                                                                                                right_interval,
-                                                                                                                                carrier
-                                                                                                                            ),
-                                                                                                                        false -> interval_empty()
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        kind == TERM_EXACT_ADD || kind == TERM_MATH_ADD -> image_exact_add(left_interval, right_interval),
+        kind == TERM_EXACT_SUB || kind == TERM_MATH_SUB -> image_exact_sub(left_interval, right_interval),
+        kind == TERM_EXACT_MUL || kind == TERM_MATH_MUL -> image_exact_mul(left_interval, right_interval),
+        kind == TERM_EXACT_DIV -> image_exact_div(left_interval, right_interval),
+        kind == TERM_EXACT_REM -> image_exact_rem(left_interval, right_interval),
+        kind == TERM_WRAP_ADD -> image_wrapping_add(left_interval, right_interval, carrier),
+        kind == TERM_WRAP_SUB -> image_wrapping_sub(left_interval, right_interval, carrier),
+        kind == TERM_WRAP_MUL -> image_wrapping_mul(left_interval, right_interval, carrier),
+        kind == TERM_SAT_ADD -> image_saturating_add(left_interval, right_interval, carrier),
+        kind == TERM_SAT_SUB -> image_saturating_sub(left_interval, right_interval, carrier),
+        kind == TERM_SAT_MUL -> image_saturating_mul(left_interval, right_interval, carrier),
+        kind == TERM_SHL -> image_shift_left(left_interval, right_interval, carrier),
+        kind == TERM_SHR -> image_shift_right(left_interval, right_interval, carrier),
+        kind == TERM_BIT_AND -> image_bitwise_and(left_interval, right_interval, carrier),
+        kind == TERM_BIT_OR -> image_bitwise_or(left_interval, right_interval, carrier),
+        _ -> interval_empty()
     }
 }
 
@@ -2630,6 +2554,67 @@ public machine evaluate_closed_term_slice(
     }
 }
 
+data ExactOffsetStep [copy] {
+    valid: bool8;
+    next_term: u64;
+    next_offset: ExactInteger;
+}
+
+machine exact_offset_step_fail(
+) -> ExactOffsetStep {
+    ExactOffsetStep {
+        valid: false,
+        next_term: INVALID_NODE_ID,
+        next_offset: exact_zero()
+    }
+}
+
+machine step_exact_constant_offset_node(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    current_node: ArithTermNode,
+    carrier: IntegerCarrierSpec,
+    closed_valid: @[bool8],
+    closed_values: @[ExactInteger],
+    accumulated_offset: ExactInteger
+) -> ExactOffsetStep
+    requires node_count <= nodes.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length {
+    let valid_children: bool8 = carriers_equal(current_node.carrier, carrier) && current_node.left_child < node_count && current_node.right_child < node_count;
+    match valid_children {
+        false -> exact_offset_step_fail(),
+        true ->
+            match {
+                current_node.kind == TERM_EXACT_ADD && closed_valid[current_node.right_child] && carriers_equal(nodes[current_node.right_child].carrier, carrier) -> {
+                    let next_offset: ExactIntegerResult = exact_add(accumulated_offset, closed_values[current_node.right_child]);
+                    ExactOffsetStep {
+                        valid: next_offset.valid,
+                        next_term: current_node.left_child,
+                        next_offset: next_offset.value
+                    }
+                },
+                current_node.kind == TERM_EXACT_ADD && closed_valid[current_node.left_child] && carriers_equal(nodes[current_node.left_child].carrier, carrier) -> {
+                    let next_offset: ExactIntegerResult = exact_add(accumulated_offset, closed_values[current_node.left_child]);
+                    ExactOffsetStep {
+                        valid: next_offset.valid,
+                        next_term: current_node.right_child,
+                        next_offset: next_offset.value
+                    }
+                },
+                current_node.kind == TERM_EXACT_SUB && closed_valid[current_node.right_child] && carriers_equal(nodes[current_node.right_child].carrier, carrier) -> {
+                    let next_offset: ExactIntegerResult = exact_sub(accumulated_offset, closed_values[current_node.right_child]);
+                    ExactOffsetStep {
+                        valid: next_offset.valid,
+                        next_term: current_node.left_child,
+                        next_offset: next_offset.value
+                    }
+                },
+                _ -> exact_offset_step_fail()
+            }
+    }
+}
+
 // Mirrors `prove.rs::exact_constant_offset`: when `term` is built from `subject` by
 // exact fixed-carrier additions and subtractions with closed constant offsets,
 // returns `term - subject` using O(1) lookups into precomputed closed terms.
@@ -2654,79 +2639,29 @@ machine exact_constant_offset_step(
             match remaining_steps == 0u64 || current_term >= node_count {
                 true -> ConstantOffsetResult { found: false, offset: exact_zero() },
                 false -> {
-                    let current_node: ArithTermNode = nodes[current_term];
-                    match current_node.kind == TERM_EXACT_ADD && carriers_equal(current_node.carrier, carrier) && current_node.left_child < node_count
-                            && current_node.right_child < node_count {
+                    let step: ExactOffsetStep = step_exact_constant_offset_node(
+                        nodes,
+                        node_count,
+                        nodes[current_term],
+                        carrier,
+                        closed_valid,
+                        closed_values,
+                        accumulated_offset
+                    );
+                    match step.valid {
                         true ->
-                            match closed_valid[current_node.right_child] && carriers_equal(nodes[current_node.right_child].carrier, carrier) {
-                                true -> {
-                                    let next_offset: ExactIntegerResult = exact_add(accumulated_offset, closed_values[current_node.right_child]);
-                                    match next_offset.valid {
-                                        true ->
-                                            exact_constant_offset_step(
-                                                nodes,
-                                                node_count,
-                                                current_node.left_child,
-                                                subject_term,
-                                                carrier,
-                                                closed_valid,
-                                                closed_values,
-                                                next_offset.value,
-                                                remaining_steps - 1u64
-                                            ),
-                                        false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                                    }
-                                },
-                                false ->
-                                    match closed_valid[current_node.left_child] && carriers_equal(nodes[current_node.left_child].carrier, carrier) {
-                                        true -> {
-                                            let next_offset: ExactIntegerResult = exact_add(accumulated_offset, closed_values[current_node.left_child]);
-                                            match next_offset.valid {
-                                                true ->
-                                                    exact_constant_offset_step(
-                                                        nodes,
-                                                        node_count,
-                                                        current_node.right_child,
-                                                        subject_term,
-                                                        carrier,
-                                                        closed_valid,
-                                                        closed_values,
-                                                        next_offset.value,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                                            }
-                                        },
-                                        false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                                    }
-                            },
-                        false ->
-                            match current_node.kind == TERM_EXACT_SUB && carriers_equal(current_node.carrier, carrier) && current_node.left_child < node_count
-                                    && current_node.right_child < node_count {
-                                true ->
-                                    match closed_valid[current_node.right_child] && carriers_equal(nodes[current_node.right_child].carrier, carrier) {
-                                        true -> {
-                                            let next_offset: ExactIntegerResult = exact_sub(accumulated_offset, closed_values[current_node.right_child]);
-                                            match next_offset.valid {
-                                                true ->
-                                                    exact_constant_offset_step(
-                                                        nodes,
-                                                        node_count,
-                                                        current_node.left_child,
-                                                        subject_term,
-                                                        carrier,
-                                                        closed_valid,
-                                                        closed_values,
-                                                        next_offset.value,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                                            }
-                                        },
-                                        false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                                    },
-                                false -> ConstantOffsetResult { found: false, offset: exact_zero() }
-                            }
+                            exact_constant_offset_step(
+                                nodes,
+                                node_count,
+                                step.next_term,
+                                subject_term,
+                                carrier,
+                                closed_valid,
+                                closed_values,
+                                step.next_offset,
+                                remaining_steps - 1u64
+                            ),
+                        false -> ConstantOffsetResult { found: false, offset: exact_zero() }
                     }
                 }
             }
@@ -2868,6 +2803,111 @@ machine rebuild_math_offset_step(
     }
 }
 
+machine math_offset_not_found(
+    node_count: u64
+) -> MathOffsetResult {
+    MathOffsetResult {
+        found: false,
+        is_zero_offset: false,
+        offset_term: INVALID_NODE_ID,
+        next_node_count: node_count
+    }
+}
+
+machine step_isolate_math_add(
+    current_node: ArithTermNode,
+    frame: MathOffsetFrame,
+    stack: @mutable [MathOffsetFrame],
+    top_index: u64,
+    stack_len: u64,
+    steps: @mutable [MathOffsetStep]
+) -> u64
+    requires top_index < stack.length
+    requires stack_len == top_index + 1u64
+    requires stack_len <= stack.length
+    ensures result <= stack.length {
+    match !frame.tried_right {
+        true ->
+            match top_index + 1u64 < stack.length && frame.depth < steps.length {
+                false -> top_index,
+                true -> {
+                    steps[frame.depth] = MathOffsetStep { is_subtract: false, sibling_term: current_node.right_child };
+                    stack[top_index] = MathOffsetFrame {
+                        term_id: frame.term_id,
+                        depth: frame.depth,
+                        tried_right: true
+                    };
+                    stack[top_index + 1u64] = MathOffsetFrame {
+                        term_id: current_node.left_child,
+                        depth: frame.depth + 1u64,
+                        tried_right: false
+                    };
+                    top_index + 2u64
+                }
+            },
+        false ->
+            match frame.depth < steps.length {
+                false -> top_index,
+                true -> {
+                    steps[frame.depth] = MathOffsetStep { is_subtract: false, sibling_term: current_node.left_child };
+                    stack[top_index] = MathOffsetFrame {
+                        term_id: current_node.right_child,
+                        depth: frame.depth + 1u64,
+                        tried_right: false
+                    };
+                    stack_len
+                }
+            }
+    }
+}
+
+machine step_isolate_math_node(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    frame: MathOffsetFrame,
+    stack: @mutable [MathOffsetFrame],
+    top_index: u64,
+    stack_len: u64,
+    steps: @mutable [MathOffsetStep]
+) -> u64
+    requires node_count <= nodes.length
+    requires frame.term_id < node_count
+    requires top_index < stack.length
+    requires stack_len == top_index + 1u64
+    requires stack_len <= stack.length
+    ensures result <= stack.length {
+    let current_node: ArithTermNode = nodes[frame.term_id];
+    match {
+        current_node.kind == TERM_EMBED && current_node.left_child < node_count -> {
+            // Unfold `Embed(ExactAdd/ExactSub)` identically to `mathematical_bounds.rs::offset_from`.
+            let inner_kind: u8 = nodes[current_node.left_child].kind;
+            match inner_kind == TERM_EXACT_ADD || inner_kind == TERM_EXACT_SUB {
+                true -> {
+                    stack[top_index] = MathOffsetFrame {
+                        term_id: current_node.left_child,
+                        depth: frame.depth,
+                        tried_right: false
+                    };
+                    stack_len
+                },
+                false -> top_index
+            }
+        },
+        (current_node.kind == TERM_MATH_ADD || current_node.kind == TERM_EXACT_ADD) && current_node.left_child < node_count && current_node.right_child < node_count ->
+            step_isolate_math_add(current_node, frame, stack, top_index, stack_len, steps),
+        (current_node.kind == TERM_MATH_SUB || current_node.kind == TERM_EXACT_SUB) && current_node.left_child < node_count && current_node.right_child < node_count && frame.depth < steps.length -> {
+            steps[frame.depth] = MathOffsetStep { is_subtract: true, sibling_term: current_node.right_child };
+            stack[top_index] = MathOffsetFrame {
+                term_id: current_node.left_child,
+                depth: frame.depth + 1u64,
+                tried_right: false
+            };
+            stack_len
+        },
+        _ -> top_index
+    }
+}
+
 machine isolate_math_offset_step(
     nodes: @mutable [ArithTermNode],
     node_count: u64,
@@ -2881,12 +2921,7 @@ machine isolate_math_offset_step(
     requires stack_len <= stack.length
     terminates by remaining_steps {
     match stack_len == 0u64 || remaining_steps == 0u64 {
-        true -> MathOffsetResult {
-                found: false,
-                is_zero_offset: false,
-                offset_term: INVALID_NODE_ID,
-                next_node_count: node_count
-            },
+        true -> math_offset_not_found(node_count),
         false -> {
             let top_index: u64 = stack_len - 1u64;
             let frame: MathOffsetFrame = stack[top_index];
@@ -2902,125 +2937,16 @@ machine isolate_math_offset_step(
                         false ->
                             match frame.depth <= steps.length {
                                 true -> rebuild_math_offset_step(nodes, node_count, @steps[..], frame.depth, 0u64, INVALID_NODE_ID),
-                                false -> MathOffsetResult {
-                                        found: false,
-                                        is_zero_offset: false,
-                                        offset_term: INVALID_NODE_ID,
-                                        next_node_count: node_count
-                                    }
+                                false -> math_offset_not_found(node_count)
                             }
                     },
-                false ->
-                    match frame.term_id < node_count {
-                        false -> isolate_math_offset_step(nodes, node_count, subject_term, stack, top_index, steps, remaining_steps - 1u64),
-                        true -> {
-                            let current_node: ArithTermNode = nodes[frame.term_id];
-                            match current_node.kind == TERM_EMBED && current_node.left_child < node_count {
-                                true -> {
-                                    // Unfold `Embed(ExactAdd/ExactSub)` identically to `mathematical_bounds.rs::offset_from`.
-                                    let inner_kind: u8 = nodes[current_node.left_child].kind;
-                                    match inner_kind == TERM_EXACT_ADD || inner_kind == TERM_EXACT_SUB {
-                                        true -> {
-                                            stack[top_index] = MathOffsetFrame {
-                                                term_id: current_node.left_child,
-                                                depth: frame.depth,
-                                                tried_right: false
-                                            };
-                                            isolate_math_offset_step(nodes, node_count, subject_term, stack, stack_len, steps, remaining_steps - 1u64)
-                                        },
-                                        false -> isolate_math_offset_step(nodes, node_count, subject_term, stack, top_index, steps, remaining_steps - 1u64)
-                                    }
-                                },
-                                false ->
-                                    match (current_node.kind == TERM_MATH_ADD || current_node.kind == TERM_EXACT_ADD) && current_node.left_child < node_count
-                                            && current_node.right_child < node_count {
-                                        true ->
-                                            match !frame.tried_right {
-                                                true ->
-                                                    match top_index + 1u64 < stack.length && frame.depth < steps.length {
-                                                        false ->
-                                                            isolate_math_offset_step(
-                                                                nodes,
-                                                                node_count,
-                                                                subject_term,
-                                                                stack,
-                                                                top_index,
-                                                                steps,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        true -> {
-                                                            steps[frame.depth] = MathOffsetStep { is_subtract: false, sibling_term: current_node.right_child };
-                                                            stack[top_index] = MathOffsetFrame {
-                                                                term_id: frame.term_id,
-                                                                depth: frame.depth,
-                                                                tried_right: true
-                                                            };
-                                                            stack[top_index + 1u64] = MathOffsetFrame {
-                                                                term_id: current_node.left_child,
-                                                                depth: frame.depth + 1u64,
-                                                                tried_right: false
-                                                            };
-                                                            isolate_math_offset_step(
-                                                                nodes,
-                                                                node_count,
-                                                                subject_term,
-                                                                stack,
-                                                                top_index + 2u64,
-                                                                steps,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                false ->
-                                                    match frame.depth < steps.length {
-                                                        false ->
-                                                            isolate_math_offset_step(
-                                                                nodes,
-                                                                node_count,
-                                                                subject_term,
-                                                                stack,
-                                                                top_index,
-                                                                steps,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        true -> {
-                                                            steps[frame.depth] = MathOffsetStep { is_subtract: false, sibling_term: current_node.left_child };
-                                                            stack[top_index] = MathOffsetFrame {
-                                                                term_id: current_node.right_child,
-                                                                depth: frame.depth + 1u64,
-                                                                tried_right: false
-                                                            };
-                                                            isolate_math_offset_step(
-                                                                nodes,
-                                                                node_count,
-                                                                subject_term,
-                                                                stack,
-                                                                stack_len,
-                                                                steps,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            },
-                                        false ->
-                                            match (current_node.kind == TERM_MATH_SUB || current_node.kind == TERM_EXACT_SUB) && current_node.left_child < node_count
-                                                    && current_node.right_child < node_count && frame.depth < steps.length {
-                                                true -> {
-                                                    steps[frame.depth] = MathOffsetStep { is_subtract: true, sibling_term: current_node.right_child };
-                                                    stack[top_index] = MathOffsetFrame {
-                                                        term_id: current_node.left_child,
-                                                        depth: frame.depth + 1u64,
-                                                        tried_right: false
-                                                    };
-                                                    isolate_math_offset_step(nodes, node_count, subject_term, stack, stack_len, steps, remaining_steps - 1u64)
-                                                },
-                                                false ->
-                                                    isolate_math_offset_step(nodes, node_count, subject_term, stack, top_index, steps, remaining_steps - 1u64)
-                                            }
-                                    }
-                            }
-                        }
-                    }
+                false -> {
+                    let next_stack_len: u64 = match frame.term_id < node_count {
+                        false -> top_index,
+                        true -> step_isolate_math_node(@nodes[..], node_count, frame, stack, top_index, stack_len, steps)
+                    };
+                    isolate_math_offset_step(nodes, node_count, subject_term, stack, next_stack_len, steps, remaining_steps - 1u64)
+                }
             }
         }
     }
@@ -3204,51 +3130,36 @@ machine evaluate_term_node_interval_once(
     requires slot_count <= slots.length
     requires term_id < node_count {
     let node_entry: ArithTermNode = nodes[term_id];
-    match node_entry.kind == TERM_LITERAL {
-        true -> interval_singleton(node_entry.literal),
-        false ->
-            match node_entry.kind == TERM_VALUE || node_entry.kind == TERM_MATH_VALUE {
-                true -> {
-                    let from_slot: ExactInterval = slot_interval(slots, slot_count, node_entry.value_id);
-                    match from_slot.valid {
-                        true -> from_slot,
-                        false -> carrier_interval(node_entry.carrier)
-                    }
-                },
-                false ->
-                    match node_entry.kind == TERM_EMBED {
-                        true ->
-                            match node_entry.left_child < node_count && node_entry.left_child < evaluated.length {
-                                true -> evaluated[node_entry.left_child],
-                                false -> interval_empty()
-                            },
-                        false ->
-                            match node_entry.kind == TERM_WIDEN {
-                                true ->
-                                    match node_entry.left_child < node_count && node_entry.left_child < evaluated.length {
-                                        true -> image_widen(evaluated[node_entry.left_child], node_entry.source_carrier, node_entry.carrier),
-                                        false -> interval_empty()
-                                    },
-                                false ->
-                                    match node_entry.kind == TERM_EXACT_CAST {
-                                        true ->
-                                            match node_entry.left_child < node_count && node_entry.left_child < evaluated.length {
-                                                true -> image_exact_cast(evaluated[node_entry.left_child], node_entry.source_carrier, node_entry.carrier),
-                                                false -> interval_empty()
-                                            },
-                                        false ->
-                                            match node_entry.left_child < node_count && node_entry.left_child < evaluated.length && node_entry.right_child < node_count
-                                                    && node_entry.right_child < evaluated.length {
-                                                false -> interval_empty(),
-                                                true -> {
-                                                    let left_iv: ExactInterval = evaluated[node_entry.left_child];
-                                                    let right_iv: ExactInterval = evaluated[node_entry.right_child];
-                                                    evaluate_binary_interval_kind(node_entry.kind, node_entry.carrier, left_iv, right_iv)
-                                                }
-                                            }
-                                    }
-                            }
-                    }
+    let has_left: bool8 = node_entry.left_child < node_count && node_entry.left_child < evaluated.length;
+    let has_right: bool8 = node_entry.right_child < node_count && node_entry.right_child < evaluated.length;
+    match {
+        node_entry.kind == TERM_LITERAL -> interval_singleton(node_entry.literal),
+        node_entry.kind == TERM_VALUE || node_entry.kind == TERM_MATH_VALUE -> {
+            let from_slot: ExactInterval = slot_interval(slots, slot_count, node_entry.value_id);
+            match from_slot.valid {
+                true -> from_slot,
+                false -> carrier_interval(node_entry.carrier)
+            }
+        },
+        node_entry.kind == TERM_EMBED ->
+            match has_left {
+                true -> evaluated[node_entry.left_child],
+                false -> interval_empty()
+            },
+        node_entry.kind == TERM_WIDEN ->
+            match has_left {
+                true -> image_widen(evaluated[node_entry.left_child], node_entry.source_carrier, node_entry.carrier),
+                false -> interval_empty()
+            },
+        node_entry.kind == TERM_EXACT_CAST ->
+            match has_left {
+                true -> image_exact_cast(evaluated[node_entry.left_child], node_entry.source_carrier, node_entry.carrier),
+                false -> interval_empty()
+            },
+        _ ->
+            match has_left && has_right {
+                false -> interval_empty(),
+                true -> evaluate_binary_interval_kind(node_entry.kind, node_entry.carrier, evaluated[node_entry.left_child], evaluated[node_entry.right_child])
             }
     }
 }
@@ -3977,6 +3888,64 @@ machine find_add_sibling_term(
     }
 }
 
+machine apply_compound_open_projection(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    slots: @mutable [ValueBoundSlot],
+    slot_count: u64,
+    open_side: u64,
+    subject_term: u64,
+    subject_value_id: u64,
+    subject_carrier: IntegerCarrierSpec,
+    direction: u8,
+    adjusted_limit_value: ExactInteger,
+    evaluated: @[ExactInterval]
+) -> bool8
+    requires node_count <= nodes.length
+    requires slot_count <= slots.length
+    requires open_side < node_count
+    requires node_count <= evaluated.length {
+    // Try direct binary sum/sub open projection (`subject + sibling <= limit` or `subject - sibling <= limit`),
+    // reusing `evaluated` in O(1) since `slots` has not changed yet.
+    let sibling_term: u64 = find_add_sibling_term(nodes, node_count, open_side, subject_term);
+    match sibling_term < node_count {
+        true -> {
+            let projected: ExactIntegerResult = project_arithmetic_bound_interval(
+                interval_singleton(adjusted_limit_value),
+                evaluated[sibling_term],
+                subject_carrier,
+                direction
+            );
+            match projected.valid {
+                true -> tighten_slot_endpoint(slots, slot_count, subject_value_id, direction, projected.value),
+                false -> false
+            }
+        },
+        false -> {
+            let open_node: ArithTermNode = nodes[open_side];
+            let is_matching_sub: bool8 = (open_node.kind == TERM_EXACT_SUB || open_node.kind == TERM_MATH_SUB) && open_node.left_child < node_count
+                && open_node.right_child < node_count && terms_structurally_equal(nodes, node_count, open_node.left_child, subject_term);
+            match is_matching_sub {
+                false -> false,
+                true -> {
+                    // `subject - sibling <= limit` => `subject <= limit + sibling_hi`.
+                    let sum_iv: ExactInterval = image_exact_add(interval_singleton(adjusted_limit_value), evaluated[open_node.right_child]);
+                    match sum_iv.valid {
+                        false -> false,
+                        true -> {
+                            let projected_val: ExactInteger = match direction == DIRECTION_UPPER {
+                                true -> sum_iv.upper,
+                                false -> sum_iv.lower
+                            };
+                            tighten_slot_endpoint(slots, slot_count, subject_value_id, direction, projected_val)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine apply_compound_side_bound(
     nodes: @[ArithTermNode],
     node_count: u64,
@@ -4043,53 +4012,20 @@ machine apply_compound_side_bound(
                                         false -> false
                                     }
                                 },
-                                false -> {
-                                    // Next try direct binary sum/sub open projection (`subject + sibling <= limit` or `subject - sibling <= limit`),
-                                    // reusing `evaluated` in O(1) since `slots` has not changed yet.
-                                    let sibling_term: u64 = find_add_sibling_term(nodes, node_count, open_side, subject_term);
-                                    match sibling_term < node_count {
-                                        true -> {
-                                            let sibling_iv: ExactInterval = evaluated[sibling_term];
-                                            let projected: ExactIntegerResult = project_arithmetic_bound_interval(
-                                                interval_singleton(adjusted_limit.value),
-                                                sibling_iv,
-                                                subject_carrier,
-                                                direction
-                                            );
-                                            match projected.valid {
-                                                true -> tighten_slot_endpoint(slots, slot_count, subject_value_id, direction, projected.value),
-                                                false -> false
-                                            }
-                                        },
-                                        false -> {
-                                            let open_node: ArithTermNode = nodes[open_side];
-                                            match (open_node.kind == TERM_EXACT_SUB || open_node.kind == TERM_MATH_SUB) && open_node.left_child < node_count
-                                                    && open_node.right_child < node_count && terms_structurally_equal(
-                                                    nodes,
-                                                    node_count,
-                                                    open_node.left_child,
-                                                    subject_term
-                                                ) {
-                                                true -> {
-                                                    // `subject - sibling <= limit` => `subject <= limit + sibling_hi`.
-                                                    let sibling_iv: ExactInterval = evaluated[open_node.right_child];
-                                                    let sum_iv: ExactInterval = image_exact_add(interval_singleton(adjusted_limit.value), sibling_iv);
-                                                    match sum_iv.valid {
-                                                        false -> false,
-                                                        true -> {
-                                                            let projected_val: ExactInteger = match direction == DIRECTION_UPPER {
-                                                                true -> sum_iv.upper,
-                                                                false -> sum_iv.lower
-                                                            };
-                                                            tighten_slot_endpoint(slots, slot_count, subject_value_id, direction, projected_val)
-                                                        }
-                                                    }
-                                                },
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
+                                false ->
+                                    apply_compound_open_projection(
+                                        nodes,
+                                        node_count,
+                                        slots,
+                                        slot_count,
+                                        open_side,
+                                        subject_term,
+                                        subject_value_id,
+                                        subject_carrier,
+                                        direction,
+                                        adjusted_limit.value,
+                                        @evaluated[..]
+                                    )
                             }
                         }
                     }
@@ -5112,6 +5048,85 @@ public machine prove_mathematical_composed_image_slice(
     }
 }
 
+machine prove_composed_sum_image_precomputed(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    evaluated: @[ExactInterval],
+    facts: @[BoundFact],
+    fact_count: u64,
+    left_term: u64,
+    right_term: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires node_count <= evaluated.length
+    requires fact_count <= facts.length
+    requires left_term < node_count
+    requires right_term < node_count {
+    let composed_upper: ImageProofResult = composed_image_scan_step(
+        nodes,
+        node_count,
+        evaluated,
+        facts,
+        fact_count,
+        left_term,
+        right_term,
+        DIRECTION_UPPER,
+        0u64
+    );
+    match composed_upper.proved {
+        true -> composed_upper,
+        false -> composed_image_scan_step(nodes, node_count, evaluated, facts, fact_count, right_term, left_term, DIRECTION_LOWER, 0u64)
+    }
+}
+
+machine prove_precomputed_arithmetic_fallbacks(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    evaluated: @[ExactInterval],
+    closed_valid: @mutable [bool8],
+    closed_values: @mutable [ExactInteger],
+    facts: @[BoundFact],
+    fact_count: u64,
+    left_term: u64,
+    right_term: u64,
+    max_expr_depth: u64
+) -> ImageProofResult
+    requires node_count <= nodes.length
+    requires node_count <= evaluated.length
+    requires node_count <= closed_valid.length
+    requires node_count <= closed_values.length
+    requires fact_count <= facts.length
+    requires left_term < node_count
+    requires right_term < node_count {
+    // 2. Correlated subtract (`0 <= a - b` from `b <= a`).
+    let right_node: ArithTermNode = nodes[right_term];
+    let correlated: ImageProofResult = match right_node.kind == TERM_MATH_SUB || right_node.kind == TERM_EXACT_SUB {
+        true -> {
+            precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_expr_depth);
+            prove_correlated_subtract_precomputed(nodes, node_count, evaluated, @closed_valid[..], @closed_values[..], facts, fact_count, left_term, right_term)
+        },
+        false -> proof_not_found()
+    };
+    match correlated.proved {
+        true -> correlated,
+        false -> {
+            // 3. Remaining capacity (`origin + offset <= limit` via `gap == end - origin`).
+            let capacity: ImageProofResult = prove_remaining_capacity_image_precomputed(nodes, node_count, evaluated, facts, fact_count, left_term, right_term);
+            match capacity.proved {
+                true -> capacity,
+                false -> {
+                    // 4. Mathematical offset order (`base <= base + offset` / `base + offset <= base`).
+                    let offset_order: ImageProofResult = prove_mathematical_offset_order_precomputed(nodes, node_count, evaluated, left_term, right_term);
+                    match offset_order.proved {
+                        true -> offset_order,
+                        false -> prove_composed_sum_image_precomputed(nodes, node_count, evaluated, facts, fact_count, left_term, right_term)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Unbounded unified entry mirroring `arithmetic_images.rs::arithmetic_interval` +
 // `translation.rs::arithmetic`: precomputes term intervals once over caller-owned
 // scratch slices and reuses them across all five proof strategies in O(1) lookup time.
@@ -5157,87 +5172,19 @@ public machine prove_arithmetic_interval_slice(
                                         endpoint_valid: true,
                                         endpoint: left_iv.upper
                                     },
-                                false -> {
-                                    // 2. Correlated subtract (`0 <= a - b` from `b <= a`).
-                                    let right_node: ArithTermNode = nodes[right_term];
-                                    let correlated: ImageProofResult = match right_node.kind == TERM_MATH_SUB || right_node.kind == TERM_EXACT_SUB {
-                                        true -> {
-                                            precompute_closed_terms_slice(nodes, node_count, closed_valid, closed_values, max_expr_depth);
-                                            prove_correlated_subtract_precomputed(
-                                                nodes,
-                                                node_count,
-                                                @evaluated[..],
-                                                @closed_valid[..],
-                                                @closed_values[..],
-                                                facts,
-                                                fact_count,
-                                                left_term,
-                                                right_term
-                                            )
-                                        },
-                                        false -> proof_not_found()
-                                    };
-                                    match correlated.proved {
-                                        true -> correlated,
-                                        false -> {
-                                            // 3. Remaining capacity (`origin + offset <= limit` via `gap == end - origin`).
-                                            let capacity: ImageProofResult = prove_remaining_capacity_image_precomputed(
-                                                nodes,
-                                                node_count,
-                                                @evaluated[..],
-                                                facts,
-                                                fact_count,
-                                                left_term,
-                                                right_term
-                                            );
-                                            match capacity.proved {
-                                                true -> capacity,
-                                                false -> {
-                                                    // 4. Mathematical offset order (`base <= base + offset` / `base + offset <= base`).
-                                                    let offset_order: ImageProofResult = prove_mathematical_offset_order_precomputed(
-                                                        nodes,
-                                                        node_count,
-                                                        @evaluated[..],
-                                                        left_term,
-                                                        right_term
-                                                    );
-                                                    match offset_order.proved {
-                                                        true -> offset_order,
-                                                        false -> {
-                                                            // 5. Mathematical composed sum image (try upper on `left_term`, then lower on `right_term`).
-                                                            let composed_upper: ImageProofResult = composed_image_scan_step(
-                                                                nodes,
-                                                                node_count,
-                                                                @evaluated[..],
-                                                                facts,
-                                                                fact_count,
-                                                                left_term,
-                                                                right_term,
-                                                                DIRECTION_UPPER,
-                                                                0u64
-                                                            );
-                                                            match composed_upper.proved {
-                                                                true -> composed_upper,
-                                                                false ->
-                                                                    composed_image_scan_step(
-                                                                        nodes,
-                                                                        node_count,
-                                                                        @evaluated[..],
-                                                                        facts,
-                                                                        fact_count,
-                                                                        right_term,
-                                                                        left_term,
-                                                                        DIRECTION_LOWER,
-                                                                        0u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                false ->
+                                    prove_precomputed_arithmetic_fallbacks(
+                                        nodes,
+                                        node_count,
+                                        @evaluated[..],
+                                        closed_valid,
+                                        closed_values,
+                                        facts,
+                                        fact_count,
+                                        left_term,
+                                        right_term,
+                                        max_expr_depth
+                                    )
                             }
                         }
                     }
