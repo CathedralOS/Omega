@@ -159,6 +159,47 @@ public machine read_collection(
     }
 }
 
+public machine read_byte_predicate(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals
+) -> bool8 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+    mutable source: |operands|::StructuralArgument;
+    let source_ok: bool8 = mode.status == |err|::CODEC_OK && mode.value == 2u8 && |local_records|::read_argument(
+        locals,
+        @mutable reader,
+        bytes,
+        @mutable source
+    ) == |err|::CODEC_OK && source.access == |tags|::ACCESS_SHARED_BORROW && source.path.len == 0;
+    let place: u64 = source.place;
+    transition {
+        !source_ok || place == 0 || place > locals.count || place > locals.slots.length -> false,
+        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let predicate: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+            transition {
+                !home.live || !home.byte_view || home.count != 2 -> false,
+                home.byte_literal && locals.closed && !|sets|::contains (locals.copies, place) -> false,
+                !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
+                length.status != |err|::CODEC_OK || length.value == 0u64 -> false,
+                predicate.status != |err|::CODEC_OK || |structural|::byte_predicate_tag(predicate.value as u64) == 0u8 -> false,
+                _ -> {
+                    pos.offset = reader.offset;
+                    op.left = place;
+                    op.constant = predicate.value as u64;
+                    op.runtime_index = |scalar|::RuntimeIndex { measurement: length.value, .. };
+                    true
+                }
+            }
+        }
+    }
+}
+
 public machine write_element_view(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,

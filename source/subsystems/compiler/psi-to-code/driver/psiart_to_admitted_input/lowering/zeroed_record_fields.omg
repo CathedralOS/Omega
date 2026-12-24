@@ -2341,6 +2341,42 @@ machine address_math(
     }
 }
 
+machine scan_byte_sequence(
+    locals: @LocalFields,
+    op: |body|::ScalarOperation,
+    dest: u64,
+    operations: @mutable [|ir|::AdmittedOpInput]
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { next_dest: dest, .. };
+    let base: u64 = byte_pointer(locals, op.left);
+    let count: u64 = op.runtime_index.measurement;
+    let predicate: u8 = match op.constant {
+        1u64 -> |ir|::SCAN_PRED_VALID_UTF8,
+        2u64 -> |ir|::SCAN_PRED_NO_NUL,
+        4u64 -> |ir|::SCAN_PRED_ASCII_ONLY,
+        8u64 -> |ir|::SCAN_PRED_NON_EMPTY,
+        _ -> 255u8
+    };
+    transition {
+        dest >= operations.length || base == 0u64 || count == 0u64 || count >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
+        op.result.id == 0u64 || op.result.id >= |ir|::MAX_ABSTRACT_VREGS || predicate > 3u8 -> rejected,
+        _ -> {
+            operations[dest] = |ir|::AdmittedOpInput {
+                psi_operation: op.id,
+                operation_kind: |ir|::ADMIT_OP_SCAN_BYTE_SEQUENCE,
+                result_value_id: op.result.id,
+                left_value_id: base,
+                right_value_id: count,
+                immediate_magnitude: predicate as u64,
+                result_scalar_type: |ir|::SCALAR_TYPE_BOOL,
+                register_class: |ir|::REG_CLASS_GPR64,
+                ..
+            };
+            FieldStep { ok: true, next_dest: dest +| 1u64 }
+        }
+    }
+}
+
 machine byte_pointer(
     locals: @LocalFields,
     place: u64
@@ -3021,6 +3057,8 @@ public machine lower(
         },
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
             discriminant(locals, op.left, op.right, false, op.id, op.result.id, dest, @mutable out_input.operations[..]),
+        op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE && result_type == |ir|::SCALAR_TYPE_BOOL ->
+            scan_byte_sequence(locals, op, dest, @mutable out_input.operations[..]),
         !in_entry_chain && !|body|::record_copy(op.kind) && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,

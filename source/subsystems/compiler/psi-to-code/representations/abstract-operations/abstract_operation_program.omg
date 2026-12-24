@@ -124,6 +124,13 @@ public const ADMIT_OP_SWAP_BYTES: u8 = 31;
 public const ADMIT_OP_FRAME_ADDRESS: u8 = 32;
 public const ADMIT_OP_LITERAL_ADDRESS: u8 = 33;
 public const ADMIT_OP_COUNT_ONES: u8 = 34;
+public const ADMIT_OP_SCAN_BYTE_SEQUENCE: u8 = 35;
+
+// Byte-sequence predicate identifiers matching `encode_scan_byte_sequence`.
+public const SCAN_PRED_NON_EMPTY: u8 = 0u8;
+public const SCAN_PRED_NO_NUL: u8 = 1u8;
+public const SCAN_PRED_ASCII_ONLY: u8 = 2u8;
+public const SCAN_PRED_VALID_UTF8: u8 = 3u8;
 
 public machine is_scalar_bit_op(
     kind: u8
