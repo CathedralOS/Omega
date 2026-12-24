@@ -735,33 +735,3 @@ public machine validate_candidate_reviews_in_slice(
         }
     }
 }
-
-public machine validate_candidate_reviews(
-    reviews: @mutable [CandidateReviewRow; 16],
-    review_count: u64,
-    custodies: @mutable [CustodyRow; 16],
-    custody_count: u64,
-    roster_occurrence_count: u64,
-    target_profile: u64,
-    maximum_packages: u64
-) -> ProjectionOutcome {
-    transition (maximum_packages <= 16u64) {
-        false -> ProjectionOutcome {
-                status: ERR_LIMIT_EXCEEDED,
-                offending_key: 0u64,
-                review_sorts: 0u64,
-                custody_sorts: 0u64,
-                merge_steps: 0u64
-            },
-        true ->
-            validate_candidate_reviews_in_slice(
-                @mutable reviews[..],
-                review_count,
-                @mutable custodies[..],
-                custody_count,
-                roster_occurrence_count,
-                target_profile,
-                maximum_packages
-            )
-    }
-}

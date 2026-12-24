@@ -286,12 +286,12 @@ machine check_phase4_lockfile_and_policy(
         _ -> false
     };
     let k63: [u8; 32] = |pm_sub_68|::empty_digest();
-    mutable reviews64: [|pm_sub_64|::CandidateReviewRow; 16];
-    mutable custodies64: [|pm_sub_64|::CustodyRow; 16];
-    let proj64: |pm_sub_64|::ProjectionOutcome = |pm_sub_64|::validate_candidate_reviews(
-        @mutable reviews64,
+    mutable reviews64: [|pm_sub_64|::CandidateReviewRow; 0];
+    mutable custodies64: [|pm_sub_64|::CustodyRow; 0];
+    let proj64: |pm_sub_64|::ProjectionOutcome = |pm_sub_64|::validate_candidate_reviews_in_slice(
+        @mutable reviews64[..],
         0u64,
-        @mutable custodies64,
+        @mutable custodies64[..],
         0u64,
         0u64,
         1u64,
