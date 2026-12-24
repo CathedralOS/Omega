@@ -16,13 +16,30 @@ use selections.omg as sel;
 
 public machine issue_entry_metadata(
     artifact: @|authorization|::TerminalArtifactIdentity,
-    module_view: @|selections|::SelectionModuleView,
-    owners: @|selections|::ProductSchemaCustody,
+    schema_reqs: @[|selections|::SchemaRequestInfo],
+    schema_req_count: u64,
+    module_pool: @[u8],
+    module_pool_len: u64,
+    owners_artifact: @|authorization|::TerminalArtifactIdentity,
+    owners_rows: @[|selections|::SchemaDeclarationRow],
+    owners_count: u64,
     owners_state: u8,
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool8 {
-    |ent|::issue_entry_metadata(artifact, module_view, owners, owners_state, owner_error, metadata)
+    |ent|::issue_entry_metadata(
+        artifact,
+        schema_reqs,
+        schema_req_count,
+        module_pool,
+        module_pool_len,
+        owners_artifact,
+        owners_rows,
+        owners_count,
+        owners_state,
+        owner_error,
+        metadata
+    )
 }
 
 // --- selections.omg ---

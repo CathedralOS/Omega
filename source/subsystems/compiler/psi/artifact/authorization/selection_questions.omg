@@ -7,16 +7,6 @@ use {compiler_foundation}/declaration-scope/declaration_scope.omg as ds;
 use {compiler_foundation}/source-provenance/source_provenance.omg as prov;
 use authorization.omg as auth;
 
-public const SQ_MAX_DECLS: u64 = 64u64;
-public const SQ_MAX_QUESTIONS: u64 = 64u64;
-public const SQ_MAX_JOINS: u64 = 128u64;
-public const SQ_MAX_CALLS: u64 = 64u64;
-public const SQ_MAX_DESCS: u64 = 64u64;
-public const SQ_MAX_MACHINES: u64 = 32u64;
-public const SQ_MAX_BOUNDARIES: u64 = 32u64;
-public const SQ_MAX_EDGES: u64 = 64u64;
-public const SQ_MAX_POOL: u64 = 4096u64;
-
 public const PURPOSE_BUILD: u8 = 0u8;
 public const PURPOSE_PRODUCT: u8 = 1u8;
 
@@ -177,35 +167,6 @@ public data SchemaRequestInfo [copy] {
     is_entry: bool8;
 }
 
-public data SelectionPacket {
-    decl_count: u64;
-    decls: [SelectionDeclaration; 64];
-    question_count: u64;
-    questions: [SelectionQuestion; 64];
-    join_count: u64;
-    joins: [SelectionJoin; 128];
-    pool_len: u64;
-    pool: [u8; 4096];
-}
-
-public data SelectionModuleView {
-    has_invocation_scope: bool8;
-    machine_count: u64;
-    machines: [EmittedMachineInfo; 32];
-    boundary_count: u64;
-    boundaries: [EmittedBoundaryInfo; 32];
-    call_count: u64;
-    calls: [EmittedCallInfo; 64];
-    desc_count: u64;
-    descs: [EmittedDescriptorInfo; 64];
-    edge_count: u64;
-    edges: [EmittedEdgeInfo; 64];
-    schema_req_count: u64;
-    schema_reqs: [SchemaRequestInfo; 32];
-    pool_len: u64;
-    pool: [u8; 4096];
-}
-
 public data SchemaDeclarationRow [copy] {
     identity: u32;
     calling_policy: bool8;
@@ -215,67 +176,14 @@ public data SchemaDeclarationRow [copy] {
     conflicting: bool8;
 }
 
-public data ProductSchemaCustody {
-    artifact: |auth|::TerminalArtifactIdentity;
-    count: u64;
-    rows: [SchemaDeclarationRow; 32];
-}
-
 public data SchemaCustodyResult [copy] {
     status: u8;
     custody: |ds|::DeclarationCustody;
 }
 
-public data InvocationConsentTable [copy] {
-    question_count: u64;
-    allowed_questions: [u64; 64];
-    supplied_count: u64;
-    allowed_supplied: [u64; 64];
-}
-
-public data ValidateScratch {
-    covered_calls: [bool8; 64];
-    covered_descs: [bool8; 64];
-    joined_q_count: u64;
-    joined_questions: [u64; 128];
-    origin_count: u64;
-    origin_machine: [u64; 128];
-    origin_decl: [u64; 128];
-    origin_head: [u64; 128];
-    borigin_count: u64;
-    borigin_boundary: [u64; 32];
-    borigin_decl: [u64; 32];
-    folded_count: u64;
-    folded_machine: [u64; 128];
-    folded_edge: [u64; 128];
-}
-
 public machine text_span_empty(
 ) -> TextSpan {
     TextSpan { start: 0u32, len: 0u32 }
-}
-
-public machine packet_init(
-    p: @mutable SelectionPacket
-) {
-    p.decl_count = 0u64;
-    p.question_count = 0u64;
-    p.join_count = 0u64;
-    p.pool_len = 0u64;
-}
-
-public machine module_view_init(
-    m: @mutable SelectionModuleView,
-    has_invocation_scope: bool8
-) {
-    m.has_invocation_scope = has_invocation_scope;
-    m.machine_count = 0u64;
-    m.boundary_count = 0u64;
-    m.call_count = 0u64;
-    m.desc_count = 0u64;
-    m.edge_count = 0u64;
-    m.schema_req_count = 0u64;
-    m.pool_len = 0u64;
 }
 
 public machine push_bytes_slice(
@@ -309,20 +217,6 @@ public machine push_bytes_slice(
             _ -> {}
         }
     }
-}
-
-public machine packet_push_bytes(
-    p: @mutable SelectionPacket,
-    bytes: @[u8]
-) -> TextSpan {
-    push_bytes_slice(@mutable p.pool[..], @mutable p.pool_len, bytes)
-}
-
-public machine module_push_bytes(
-    m: @mutable SelectionModuleView,
-    bytes: @[u8]
-) -> TextSpan {
-    push_bytes_slice(@mutable m.pool[..], @mutable m.pool_len, bytes)
 }
 
 machine pool_eq(
@@ -636,31 +530,6 @@ public machine product_schema_custody_build_slice(
     }
 }
 
-// Build `ProductSchemaCustody` by matching module calling-policy and entry requests
-// against Product declarations in `packet`, merging duplicate requests by schema name
-// and maintaining `out.rows[0..out.count]` sorted by `identity` for binary-search lookup.
-public machine product_schema_custody_build(
-    artifact: |auth|::TerminalArtifactIdentity,
-    m: @SelectionModuleView,
-    packet: @SelectionPacket,
-    out: @mutable ProductSchemaCustody
-) {
-    out.artifact = artifact;
-    out.count = 0u64;
-    mutable row_texts: [TextSpan; 32];
-    _ = product_schema_custody_build_slice(
-        @m.schema_reqs[..],
-        m.schema_req_count,
-        @m.pool[..],
-        @packet.decls[..],
-        packet.decl_count,
-        @packet.pool[..],
-        @mutable out.rows[..],
-        @mutable row_texts[..],
-        @mutable out.count
-    );
-}
-
 public machine product_schema_custody_lookup_slice(
     stored_artifact: @|auth|::TerminalArtifactIdentity,
     rows: @[SchemaDeclarationRow],
@@ -800,15 +669,6 @@ public machine product_schema_custody_lookup_slice(
             }
         }
     }
-}
-
-public machine product_schema_custody_lookup(
-    cust: @ProductSchemaCustody,
-    artifact: @|auth|::TerminalArtifactIdentity,
-    schema_identity: u32,
-    want_entry: bool8
-) -> SchemaCustodyResult {
-    product_schema_custody_lookup_slice(@cust.artifact, @cust.rows[..], cust.count, artifact, schema_identity, want_entry)
 }
 
 machine find_decl_idx_slice(
@@ -2209,51 +2069,6 @@ public machine validate_selection_questions_slice(
     }
 }
 
-// Validate selection packet data integrity and exact physical coverage of emitted module items.
-public machine validate_selection_questions(
-    m: @SelectionModuleView,
-    p: @SelectionPacket,
-    sc: @mutable ValidateScratch
-) -> u8 {
-    mutable counts: ValidateScratchCounts;
-    let status: u8 = validate_selection_questions_slice(
-        @m.machines[..],
-        m.machine_count,
-        @m.boundaries[..],
-        m.boundary_count,
-        @m.calls[..],
-        m.call_count,
-        @m.descs[..],
-        m.desc_count,
-        @m.edges[..],
-        m.edge_count,
-        @m.pool[..],
-        @p.decls[..],
-        p.decl_count,
-        @p.questions[..],
-        p.question_count,
-        @p.joins[..],
-        p.join_count,
-        @p.pool[..],
-        @mutable counts,
-        @mutable sc.covered_calls[..],
-        @mutable sc.covered_descs[..],
-        @mutable sc.joined_questions[..],
-        @mutable sc.origin_machine[..],
-        @mutable sc.origin_decl[..],
-        @mutable sc.origin_head[..],
-        @mutable sc.borigin_boundary[..],
-        @mutable sc.borigin_decl[..],
-        @mutable sc.folded_machine[..],
-        @mutable sc.folded_edge[..]
-    );
-    sc.joined_q_count = counts.joined_q_count;
-    sc.origin_count = counts.origin_count;
-    sc.borigin_count = counts.borigin_count;
-    sc.folded_count = counts.folded_count;
-    status
-}
-
 // Admit source selection questions against Build/Product package dependency scopes
 // and optional exact invocation consent over caller-owned slices.
 public machine admit_selection_questions_with_consent_slice(
@@ -2595,76 +2410,6 @@ public machine admit_selection_questions_with_consent_slice(
             _ -> SQ_OK
         }
     }
-}
-
-// Admit source selection questions against Build/Product package dependency scopes
-// and optional exact invocation consent.
-public machine admit_selection_questions_with_consent(
-    m: @SelectionModuleView,
-    p: @SelectionPacket,
-    has_build_scope: bool8,
-    build_scope_header: @|ds|::PackageDeclarationScopeHeader,
-    build_scope_packages: @[|prov|::PackageKeyIdentity],
-    build_scope_allow_words: @[u64],
-    has_product_scope: bool8,
-    product_scope_header: @|ds|::PackageDeclarationScopeHeader,
-    product_scope_packages: @[|prov|::PackageKeyIdentity],
-    product_scope_allow_words: @[u64],
-    has_consent: bool8,
-    consent: @InvocationConsentTable,
-    sc: @mutable ValidateScratch
-) -> u8 {
-    mutable counts: ValidateScratchCounts;
-    let status: u8 = admit_selection_questions_with_consent_slice(
-        m.has_invocation_scope,
-        @m.machines[..],
-        m.machine_count,
-        @m.boundaries[..],
-        m.boundary_count,
-        @m.calls[..],
-        m.call_count,
-        @m.descs[..],
-        m.desc_count,
-        @m.edges[..],
-        m.edge_count,
-        @m.pool[..],
-        @p.decls[..],
-        p.decl_count,
-        @p.questions[..],
-        p.question_count,
-        @p.joins[..],
-        p.join_count,
-        @p.pool[..],
-        has_build_scope,
-        build_scope_header,
-        build_scope_packages,
-        build_scope_allow_words,
-        has_product_scope,
-        product_scope_header,
-        product_scope_packages,
-        product_scope_allow_words,
-        has_consent,
-        @consent.allowed_questions[..],
-        consent.question_count,
-        @consent.allowed_supplied[..],
-        consent.supplied_count,
-        @mutable counts,
-        @mutable sc.covered_calls[..],
-        @mutable sc.covered_descs[..],
-        @mutable sc.joined_questions[..],
-        @mutable sc.origin_machine[..],
-        @mutable sc.origin_decl[..],
-        @mutable sc.origin_head[..],
-        @mutable sc.borigin_boundary[..],
-        @mutable sc.borigin_decl[..],
-        @mutable sc.folded_machine[..],
-        @mutable sc.folded_edge[..]
-    );
-    sc.joined_q_count = counts.joined_q_count;
-    sc.origin_count = counts.origin_count;
-    sc.borigin_count = counts.borigin_count;
-    sc.folded_count = counts.folded_count;
-    status
 }
 
 public data BoundaryOriginEntry [copy] {

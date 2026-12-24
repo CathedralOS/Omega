@@ -15,14 +15,6 @@ public machine authorization_text_span_empty(
     |sq|::text_span_empty()
 }
 
-public machine authorization_validate_selection_questions(
-    m: @|sq|::SelectionModuleView,
-    p: @|sq|::SelectionPacket,
-    sc: @mutable |sq|::ValidateScratch
-) -> u8 {
-    |sq|::validate_selection_questions(m, p, sc)
-}
-
 public machine authorization_push_bytes_slice(
     pool: @mutable [u8],
     pool_len: @mutable u64,
