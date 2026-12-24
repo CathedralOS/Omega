@@ -348,7 +348,7 @@ machine starts_machine(
 ) -> bool8 {
     transition cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
-        true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], (cursor.pos as u64))
+        true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..(cursor.end as u64)], (cursor.pos as u64))
     }
 }
 
@@ -982,7 +982,7 @@ machine statement_with_code(
                                 false -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack)
                             },
                         false -> {
-                            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[cursor.pos + 1..cursor.end]);
+                            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[((cursor.pos + 1) as u64)..(cursor.end as u64)]);
                             transition kind {
                                 |dispatch|::STATEMENT_WORD_RETIRED_TRAP -> set_refused(stack, Issue::RetiredTrap, cursor),
                                 |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> set_refused(stack, Issue::RetiredRelax, cursor),

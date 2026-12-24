@@ -145,7 +145,7 @@ machine boundary_at(
         },
         owner in FactOwner::Capability -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-            cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[cursor.pos..cursor.end], word)
+            cursor.end <= stream.kinds.length && |rules|::capability_contract_terminator(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], word)
         },
         _ -> {
             let assembly: bool8 = match owner {

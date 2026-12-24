@@ -51,7 +51,7 @@ public machine begin(
 ) -> Action {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let head: |suffix|::CastSuffixHead = match after.pos < after.end && after.end <= stream.kinds.length {
-        true -> |suffix|::classify_cast_suffix_head(@stream.kinds[after.pos..after.end]),
+        true -> |suffix|::classify_cast_suffix_head(@stream.kinds[(after.pos as u64)..(after.end as u64)]),
         false -> |suffix|::CastSuffixHead::ValueType
     };
     mutable site: Site = Site {

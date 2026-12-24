@@ -4204,19 +4204,19 @@ machine accepts_membership(
         depth <= stack.base || depth > stack.frames.length -> false,
         _ -> {
             transition stack.frames[depth - 1] {
-    Frame::Prefix { .. } -> false,
-    Frame::SimplePrefix { .. } -> false,
-    Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
-    Frame::Match -> true,
-    Frame::FieldValue -> true,
-    Frame::Arguments -> true,
-    Frame::SimpleCall -> true,
-    Frame::StructLiteral -> true,
-    Frame::Group -> true,
-    Frame::ArrayLiteral -> true,
-    Frame::IndexStart -> true,
-    Frame::IndexEnd -> true
-}
+                Frame::Prefix { .. } -> false,
+                Frame::SimplePrefix { .. } -> false,
+                Frame::Binary { infix,.. } -> !|operators|::is_arithmetic(infix),
+                Frame::Match -> true,
+                Frame::FieldValue -> true,
+                Frame::Arguments -> true,
+                Frame::SimpleCall -> true,
+                Frame::StructLiteral -> true,
+                Frame::Group -> true,
+                Frame::ArrayLiteral -> true,
+                Frame::IndexStart -> true,
+                Frame::IndexEnd -> true
+            }
         }
     }
 }
@@ -4497,7 +4497,7 @@ machine begin_array(
     transition {
         // A static value probe cannot start a type expression. Let its
         // array parser reject a semicolon so the enclosing list can rewind.
-        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], (opening.pos as u64)) -> {
+        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..(opening.end as u64)], (opening.pos as u64)) -> {
             stack.pending_type_cursor = opening;
             stack.pending_type_depth = depth;
             stack.pending_type_fallback = TypeFallback::Required;
@@ -4990,7 +4990,7 @@ machine begin_primary(
     depth: u64
 ) -> Step {
     let head: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-        true -> |lookahead|::classify_primary_head(@stream.kinds[cursor.pos..cursor.end], true, allows_logical_subject(stack.goal)),
+        true -> |lookahead|::classify_primary_head(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], true, allows_logical_subject(stack.goal)),
         false -> |lookahead|::PRIMARY_DISPATCH_ERR
     };
     transition head {
@@ -5739,7 +5739,12 @@ machine constructor_fields(
     transition cursor.pos <= cursor.end && cursor.end <= stream.kinds.length && frame.field_base <= table.pending_fields && table.pending_fields <= table.fields.length {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            let step: |constructors|::StructLiteralStep = |constructors|::fields(frame, @stream.kinds[cursor.pos..cursor.end], table, generation);
+            let step: |constructors|::StructLiteralStep = |constructors|::fields(
+                frame,
+                @stream.kinds[(cursor.pos as u64)..(cursor.end as u64)],
+                table,
+                generation
+            );
             transition step {
                 |constructors|::StructLiteralStep::Closed { literal, closing } -> {
                     let cur_pos: u64 = cursor.pos as u64;
@@ -5810,19 +5815,19 @@ machine allows_constructor(
         false -> !before_body(stack.goal),
         true -> {
             transition stack.frames[depth - 1] {
-    Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
-    Frame::Prefix -> allows_constructor(stack, depth - 1),
-    Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
-    Frame::FieldValue -> false,
-    Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
-    Frame::Arguments -> true,
-    Frame::SimpleCall -> true,
-    Frame::StructLiteral -> true,
-    Frame::Group -> true,
-    Frame::ArrayLiteral -> true,
-    Frame::IndexStart -> true,
-    Frame::IndexEnd -> true
-}
+                Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
+                Frame::Prefix -> allows_constructor(stack, depth - 1),
+                Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
+                Frame::FieldValue -> false,
+                Frame::Match -> stack.match_frames[depth - 1].phase in |arms|::Phase::Value,
+                Frame::Arguments -> true,
+                Frame::SimpleCall -> true,
+                Frame::StructLiteral -> true,
+                Frame::Group -> true,
+                Frame::ArrayLiteral -> true,
+                Frame::IndexStart -> true,
+                Frame::IndexEnd -> true
+            }
         }
     }
 }
@@ -5979,7 +5984,7 @@ machine match_arms(
                             }
                         },
                         frame.subjects.count > 1 -> refuse(ExpressionError::TupleArity { expected: frame.subjects.count, actual: 1u32 }, row),
-                        frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[row.pos..row.end], word) -> {
+                        frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[(row.pos as u64)..(row.end as u64)], word) -> {
                             next.decomposition.subject_binding = |arms|::bind_subject(stream, row, table, @mutable stack.matches, next.subjects.start);
                             next.decomposition.has_rest = true;
                             transition next.decomposition.subject_binding.arena_index == 0 {
@@ -5999,7 +6004,7 @@ public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    cursor.pos < cursor.end && cursor.end <= stream.kinds.length && |positional|::starts_positional_arm(@stream.kinds[cursor.pos..cursor.end])
+    cursor.pos < cursor.end && cursor.end <= stream.kinds.length && |positional|::starts_positional_arm(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)])
 }
 
 // Match and transition rows use the same headless record decomposition.
@@ -6125,7 +6130,7 @@ machine tuple_components(
                     table.patterns[slot - 1] = |values|::MatchPattern::Wildcard;
                     tuple_components(source, stream, table, stack, depth, frame, after, offset + 1u32)
                 },
-                |heads|::is_bare_binding_pattern_head(@stream.kinds[cursor.pos..cursor.end], word) -> {
+                |heads|::is_bare_binding_pattern_head(@stream.kinds[(cursor.pos as u64)..(cursor.end as u64)], word) -> {
                     let binding: |rel|::PageHandle = |bindings|::binding_name(stream, cursor, table, frame.subjects.start.generation);
                     transition binding.arena_index == 0 {
                         true -> Step::Stop { result: ExpressionResult::Incomplete },

@@ -57,7 +57,7 @@ public machine starts_named_transition_target(
     requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64), false);
     prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= cursor.end && |classifier|::starts_named_transition_target(
-        @stream.kinds[..cursor.end],
+        @stream.kinds[..(cursor.end as u64)],
         prefix
     )
 }

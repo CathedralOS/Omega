@@ -141,7 +141,7 @@ public machine target_node(
                 |values|::ExpressionNode::Call { slot } -> {
                     let call: |values|::TableCallExpression = |values|::call_at(table, slot);
                     let kind: u8 = classify_transition_arm_target(
-                        @stream.kinds[cursor.pos..cursor.end],
+                        @stream.kinds[(cursor.pos as u64)..(cursor.end as u64)],
                         |unary|::starts_named_transition_target(source, stream, cursor),
                         call.target_is_static && call.machine_arguments.count == 0,
                         empty_receiver(table, call.receiver)
