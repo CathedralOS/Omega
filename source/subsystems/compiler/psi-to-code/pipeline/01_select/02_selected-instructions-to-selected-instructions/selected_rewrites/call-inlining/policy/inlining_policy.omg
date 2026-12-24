@@ -11,8 +11,6 @@ public const MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE: u64 = 32768u64;
 public const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192u64;
 public const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768u64;
 
-public const MAX_CFG_BLOCKS: u64 = 16u64;
-
 public data BudgetDecision [copy] {
     admitted: bool8;
     is_small_leaf: bool8;
@@ -329,22 +327,6 @@ public machine analyze_callee_cycles_with_scratch(
             false -> {}
         }
     }
-}
-
-// Computes predecessor counts and detects every block participating in any cycle
-// (either a self-loop or a multi-block cycle where `u` can reach `u` in >= 1 step).
-// Mirrors `call_inlining.rs::compute_callee_cycles`.
-public machine analyze_callee_cycles(
-    blocks: @[CfgBlock],
-    count: u64,
-    out_preds: @mutable [u64],
-    out_in_cycle: @mutable [bool8]
-) -> bool8
-    requires count <=
-    blocks.length && count <= out_preds.length && count <= out_in_cycle.length {
-    mutable visited: [bool8; 16];
-    mutable queue: [u64; 16];
-    analyze_callee_cycles_with_scratch(blocks, count, out_preds, out_in_cycle, @mutable visited[..], @mutable queue[..])
 }
 
 // Counts parallel-copy hazard temporaries required for single-predecessor
