@@ -7,7 +7,6 @@
 // - `selected-instructions/src/operations/calls/dynamic.rs`
 // - `selected-instructions/src/operations/calls/tail_call.rs`
 
-public const CALL_MAX_INLINE_NODES: u64 = 64u64;
 public const CALL_MAX_OPERANDS: u64 = 16u64;
 public const CALL_MAX_UNITS: u64 = 16u64;
 public const CALL_MAX_VIEWS: u64 = 16u64;
@@ -56,11 +55,6 @@ public data InlineCallPath [copy] {
     root: u32;
 }
 
-public data OptInlineCallPath [copy] {
-    some: bool8;
-    path: InlineCallPath;
-}
-
 public data InlinePathPushResult [copy] {
     some: bool8;
     path: InlineCallPath;
@@ -73,17 +67,6 @@ public data InlinePathEntry [copy] {
 }
 
 public data InlinePathFlattenResult [copy] {
-    count: u64;
-    overflowed: bool8;
-}
-
-public data InlinePathArena {
-    nodes: [ExpansionNode; 64];
-    count: u64;
-}
-
-public data InlinePathFlat {
-    entries: [InlinePathEntry; 64];
     count: u64;
     overflowed: bool8;
 }
@@ -164,23 +147,6 @@ public machine inline_path_through_slices(
                 path: InlineCallPath { has_root: true, root: node_count as u32 },
                 node_count: node_count + 1u64
             }
-        }
-    }
-}
-
-public machine inline_path_through(
-    arena: @mutable InlinePathArena,
-    prefix: InlineCallPath,
-    machine_id: u32,
-    operation_id: u32,
-    nested: InlineCallPath
-) -> OptInlineCallPath {
-    match arena.count <= CALL_MAX_INLINE_NODES {
-        false -> OptInlineCallPath { some: false, path: inline_path_empty() },
-        true -> {
-            let pushed: InlinePathPushResult = inline_path_through_slices(@mutable arena.nodes[..], arena.count, prefix, machine_id, operation_id, nested);
-            arena.count = pushed.node_count;
-            OptInlineCallPath { some: pushed.some, path: pushed.path }
         }
     }
 }
@@ -292,32 +258,6 @@ public machine inline_path_flatten_slices(
     }
 }
 
-public machine inline_path_flatten(
-    arena: @InlinePathArena,
-    path: InlineCallPath,
-    out: @mutable InlinePathFlat
-) {
-    out.count = 0u64;
-    out.overflowed = false;
-    match arena.count <= CALL_MAX_INLINE_NODES {
-        false -> {
-            out.overflowed = path.has_root;
-        },
-        true -> {
-            mutable stack_pending: [u32; 64];
-            let res: InlinePathFlattenResult = inline_path_flatten_slices(
-                @arena.nodes[..],
-                arena.count,
-                path,
-                @mutable stack_pending[..],
-                @mutable out.entries[..]
-            );
-            out.count = res.count;
-            out.overflowed = res.overflowed;
-        }
-    }
-}
-
 // Unbounded slice-backed grouping-independent equality mirroring
 // `PartialEq for InlineCallPath`, with O(1) root-equality and O(1) cached-length fast reject.
 public machine inline_path_eq_slices(
@@ -373,30 +313,6 @@ public machine inline_path_eq_slices(
                     true -> compare_entries(a, b, len, idx + 1u64)
                 }
             }
-        }
-    }
-}
-
-public machine inline_path_eq(
-    arena: @InlinePathArena,
-    left: InlineCallPath,
-    right: InlineCallPath,
-    scratch_left: @mutable InlinePathFlat,
-    scratch_right: @mutable InlinePathFlat
-) -> bool8 {
-    match arena.count <= CALL_MAX_INLINE_NODES {
-        false -> !left.has_root && !right.has_root,
-        true -> {
-            mutable stack_pending: [u32; 64];
-            inline_path_eq_slices(
-                @arena.nodes[..],
-                arena.count,
-                left,
-                right,
-                @mutable stack_pending[..],
-                @mutable scratch_left.entries[..],
-                @mutable scratch_right.entries[..]
-            )
         }
     }
 }
