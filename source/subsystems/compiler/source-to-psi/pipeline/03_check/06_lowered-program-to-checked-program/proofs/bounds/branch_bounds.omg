@@ -572,6 +572,21 @@ machine measured_collection(
     }
 }
 
+machine is_boolean_relation_init(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> bool8 {
+    let idx: u64 = id as u64;
+    match idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length {
+        false -> false,
+        true -> {
+            let op: u8 = program.insts[idx - 1u64].op;
+            op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT
+                || op == |ir|::OP_LOG_AND || op == |ir|::OP_LOG_OR || op == |ir|::OP_CASE_TEST || op == |ir|::OP_BYTE_PREDICATE
+        }
+    }
+}
+
 machine comparison(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -593,6 +608,13 @@ machine comparison(
                     match right.value != 0 {
                         true -> right,
                         false -> against_literal(program, facts, test.arg_a, test.arg_b, op == |ir|::OP_NE)
+                    }
+                },
+                op == |ir|::OP_LOAD_LOCAL && condition <= 4294967295u64 -> {
+                    let init: u32 = unique_immutable_init(program, condition as u32);
+                    match init != 0u32 && (init as u64) < condition && is_boolean_relation_init(program, init) {
+                        true -> BooleanOperand { value: init as u64, inverted: false },
+                        false -> BooleanOperand { .. }
                     }
                 },
                 _ -> BooleanOperand { .. }
