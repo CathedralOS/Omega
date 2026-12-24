@@ -97,11 +97,8 @@ impl Array {
             let Segment::Field(identity) = segment else {
                 return None;
             };
-            let declaration = context
-                .body_plan
-                .structural_types
-                .iter()
-                .find(|declaration| declaration.id == aggregate)?;
+            let declaration =
+                terminal_psi::find_structural_type(&context.body_plan.structural_types, aggregate)?;
             let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
                 return None;
             };

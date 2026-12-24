@@ -426,12 +426,11 @@ pub(crate) fn build_facet(
     name: &str,
 ) -> Result<TerminalStructuralValue, String> {
     let module = artifact.module();
-    let declaration = module
-        .types
-        .structural_types
-        .iter()
-        .find(|declaration| declaration.id == original.structural_type)
-        .ok_or("Build receiver lost its declaration")?;
+    let declaration = terminal_psi::find_structural_type(
+        &module.types.structural_types,
+        original.structural_type,
+    )
+    .ok_or("Build receiver lost its declaration")?;
     let terminal_psi::StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("Build receiver is not a record".into());
     };

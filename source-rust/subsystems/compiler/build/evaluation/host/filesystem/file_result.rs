@@ -72,11 +72,7 @@ fn sum_cases(
     module: &TerminalModule,
     structural_type: StructuralTypeId,
 ) -> Result<&[StructuralCaseDeclaration], String> {
-    let row = module
-        .types
-        .structural_types
-        .iter()
-        .find(|row| row.id == structural_type)
+    let row = terminal_psi::find_structural_type(&module.types.structural_types, structural_type)
         .ok_or("missing filesystem result type")?;
     let StructuralTypeShape::Sum { cases } = &row.shape else {
         return Err("filesystem result must be a sum".into());
@@ -121,11 +117,7 @@ impl FileResult {
         let error =
             error_case.ok_or_else(|| String::from("missing filesystem result case Error"))?;
         let file_handle = |ty| {
-            let row = module
-                .types
-                .structural_types
-                .iter()
-                .find(|row| row.id == ty)?;
+            let row = terminal_psi::find_structural_type(&module.types.structural_types, ty)?;
             let StructuralTypeShape::Record { fields, .. } = &row.shape else {
                 return None;
             };

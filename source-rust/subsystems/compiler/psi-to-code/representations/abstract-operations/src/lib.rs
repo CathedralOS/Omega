@@ -39,26 +39,11 @@ pub struct AbstractOperationPlan {
 
 impl AbstractOperationPlan {
     pub fn boundary_machine(&self, id: BoundaryMachineId) -> Option<&BoundaryMachineDeclaration> {
-        let index = (id.get() as usize).checked_sub(1);
-        if let Some(declaration) = index.and_then(|i| self.boundary_machines.get(i))
-            && declaration.id == id
-        {
-            return Some(declaration);
-        }
-        self.boundary_machines
-            .iter()
-            .find(|declaration| declaration.id == id)
+        terminal_psi::find_boundary_machine(&self.boundary_machines, id)
     }
 
     pub fn structural_type(&self, id: StructuralTypeId) -> Option<&StructuralTypeDeclaration> {
-        let slice = self.structural_types.as_slice();
-        let index = (id.get() as usize).checked_sub(1);
-        if let Some(declaration) = index.and_then(|i| slice.get(i))
-            && declaration.id == id
-        {
-            return Some(declaration);
-        }
-        slice.iter().find(|declaration| declaration.id == id)
+        terminal_psi::find_structural_type(self.structural_types.as_slice(), id)
     }
 
     pub fn function(&self, machine: MachineId) -> Option<&AbstractFunction> {

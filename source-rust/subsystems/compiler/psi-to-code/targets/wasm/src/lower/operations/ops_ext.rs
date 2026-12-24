@@ -334,12 +334,9 @@ fn emit_resident_slice(
             "resident slice requires an address and a u64 element count",
         )]);
     }
-    let shape = ctx
-        .body_plan
-        .structural_types
-        .iter()
-        .find(|decl| decl.id == view.structural_type)
-        .map(|decl| &decl.shape);
+    let shape =
+        terminal_psi::find_structural_type(&ctx.body_plan.structural_types, view.structural_type)
+            .map(|decl| &decl.shape);
     let access = match shape {
         Some(
             StructuralTypeShape::ElementView { access, .. }

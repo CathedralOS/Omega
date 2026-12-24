@@ -130,9 +130,7 @@ pub(super) fn lower(
                 return Err(LoweringError::UnsupportedReferenceCustody(operation.id));
             };
             let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) =
-                structural_types
-                    .iter()
-                    .find(|row| row.id == result.structural_type)
+                terminal_psi::find_structural_type(structural_types, result.structural_type)
                     .map(|row| &row.shape)
             else {
                 return Err(LoweringError::UnsupportedReferenceCustody(operation.id));
