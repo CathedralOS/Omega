@@ -260,17 +260,18 @@ public machine test_owned_origin_chain_and_cycle_rejection()
         l0
     ];
 
-    let r_ok: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links[..], 2u64, 3u64);
+    mutable seen: [bool8; 16];
+    let r_ok: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(true, @links[..], 4u64, 4u64, 2u64, 3u64, @mutable seen[..]);
     assert_true(r_ok.found && r_ok.opening_index == 5u64 && r_ok.producer_op == 90u64 && r_ok.steps == 3u64);
 
     // Empty origins fast path returns not-found in 0 steps
-    let r_empty: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(false, @links[..], 2u64, 3u64);
+    let r_empty: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(false, @links[..], 4u64, 4u64, 2u64, 3u64, @mutable seen[..]);
     assert_true(!r_empty.found && r_empty.steps == 0u64);
 
     // Cycle and ambiguous multi-source both fail cleanly
-    let r_cyc: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links[..], 3u64, 0u64);
+    let r_cyc: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(true, @links[..], 4u64, 4u64, 3u64, 0u64, @mutable seen[..]);
     assert_true(!r_cyc.found && r_cyc.steps == 2u64);
-    let r_ambig: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links[..], 0u64, 0u64);
+    let r_ambig: |pso|::OwnedOriginResult = |pso|::trace_owned_origin_with_scratch(true, @links[..], 4u64, 4u64, 0u64, 0u64, @mutable seen[..]);
     assert_true(!r_ambig.found);
 }
 

@@ -294,14 +294,52 @@ public machine external_completion_argument_forwarding_and_faults_test()
         args2_len: 0u64
     };
 
-    expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_OK);
+    mutable frames: [|ec|::TraceFrame; 8];
+    mutable done: [|ec|::TraceDoneEntry; 8];
+    expect(|ec|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        2u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_OK);
 
     // Wrong completion kind -> EXT_FAULT_OTHER_KIND.
-    expect(|ec|::validate_external_completion_machine(true, 2u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_OTHER_KIND);
+    expect(|ec|::validate_external_completion_machine_with_scratch(
+        true,
+        2u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        2u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_FAULT_OTHER_KIND);
 
     // Passing computed value v99 instead of v2 -> EXT_FAULT_CHANGED_ARGS.
     edge_args[1u64] = 99u32;
-    expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_CHANGED_ARGS);
+    expect(|ec|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        2u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_FAULT_CHANGED_ARGS);
 
     // Normal return terminator -> EXT_FAULT_RETURNS.
     blocks[1u64] = |ec|::ExtBlockRow {
@@ -318,7 +356,19 @@ public machine external_completion_argument_forwarding_and_faults_test()
         args2_start: 0u64,
         args2_len: 0u64
     };
-    expect(|ec|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 2u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_RETURNS);
+    expect(|ec|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        2u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_FAULT_RETURNS);
 }
 
 public machine test_wired_all_supply_contracts_entrypoints()
@@ -390,11 +440,47 @@ public machine test_wired_all_supply_contracts_entrypoints()
         args2_start: 0u64,
         args2_len: 0u64
     };
-    let rec: |ec|::ReceivedResult = |ep|::received_value(@formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..], 10u32);
+    mutable frames: [|ec|::TraceFrame; 8];
+    mutable done: [|ec|::TraceDoneEntry; 8];
+    let rec: |ec|::ReceivedResult = |ep|::received_value_with_scratch(
+        @formals[..],
+        1u64,
+        @blocks[..],
+        1u64,
+        @block_params[..],
+        @edge_args[..],
+        10u32,
+        @mutable frames[..],
+        @mutable done[..]
+    );
     expect(rec.found && rec.value_id == 10u32);
-    expect(|ep|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..]) == |ec|::EXT_OK);
+    expect(|ep|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        1u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_OK);
     blocks[0u64].term_kind = |ec|::TERM_RETURN;
-    expect(|ep|::validate_external_completion_machine(true, 1u8, false, @formals[..], 1u64, @blocks[..], 1u64, @block_params[..], @edge_args[..]) == |ec|::EXT_FAULT_RETURNS);
+    expect(|ep|::validate_external_completion_machine_with_scratch(
+        true,
+        1u8,
+        false,
+        @formals[..],
+        1u64,
+        @blocks[..],
+        1u64,
+        @block_params[..],
+        @edge_args[..],
+        @mutable frames[..],
+        @mutable done[..]
+    ) == |ec|::EXT_FAULT_RETURNS);
 }
 
 public machine test_unbounded_external_completions_past_legacy_caps()
