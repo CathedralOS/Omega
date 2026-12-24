@@ -516,7 +516,8 @@ public Wasm64WasiConsole satisfies |console|::Console {
     machine read_byte(
     ) -> |console|::ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? wasi64_read_byte()
     }
 
@@ -531,7 +532,10 @@ public Wasm64WasiConsole satisfies |console|::Console {
         out_line: @mutable [u8]
     ) -> |console|::LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in |console|::LineReadResult::Invalid)
+            && (((result in |console|::LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in |console|::LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Full) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? loop_read(out_line, 0u64)
 
         machine loop_read(
@@ -539,6 +543,8 @@ public Wasm64WasiConsole satisfies |console|::Console {
             pos: u64
         ) -> |console|::LineReadResult
             requires pos <= out_line.length
+            ensures !(result in |console|::LineReadResult::Invalid)
+                && (((result in |console|::LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in |console|::LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Full) && result.count <= out_line.length) || ((result in |console|::LineReadResult::Error) && result.count <= out_line.length))
             terminates by out_line.length - pos
             reaches |process|::StandardInput
             blocks? {

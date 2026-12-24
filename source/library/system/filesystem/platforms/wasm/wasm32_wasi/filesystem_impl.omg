@@ -2135,9 +2135,10 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
         blocks?
         reaches |authority|::FilesystemMetadataMutation {
         let fd: i32 = wasi32_fs_fd(file);
-        transition fd < 0i32 || accessed < 0i64 || modified < 0i64 {
-            true -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
-            false -> blocks? do_set_times(fd, accessed as u64, modified as u64)
+        transition {
+            fd < 0i32 -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
+            accessed < 0i64 || modified < 0i64 -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }),
+            _ -> blocks? do_set_times(fd, accessed as u64, modified as u64)
         }
 
         machine do_set_times(
@@ -2155,7 +2156,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
                         false -> (|filesystem|::UnitResult::Error { kind: wasi32_errno_kind(rc) })
                     }
                 },
-                false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
+                false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported })
             }
         }
     }

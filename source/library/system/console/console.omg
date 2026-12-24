@@ -49,14 +49,18 @@ public boundary trait Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks?;
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length));
 
     // `read_byte` returns a byte, `Eof`, or `Error`.
     // `write_byte` writes one byte to standard output.
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks?;
+        blocks?
+        terminates?;
 
     machine write_byte(
         byte: i32
@@ -274,14 +278,18 @@ public InterpreterConsole satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<InterpreterBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? InterpreterBytes::read_byte()
     }
 
@@ -368,14 +376,18 @@ public WindowsConsole satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<|windows|::WindowsConsoleBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? |windows|::WindowsConsoleBytes::read_byte()
     }
 
@@ -421,14 +433,18 @@ public AlphaConsole satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<|alpha|::AlphaConsoleBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? |alpha|::AlphaConsoleBytes::read_byte()
     }
 
@@ -475,14 +491,18 @@ public LinuxX86Console satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<LinuxX86ConsoleBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? LinuxX86ConsoleBytes::read_byte()
     }
 
@@ -528,14 +548,18 @@ public LinuxArm64Console satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<LinuxArm64ConsoleBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? LinuxArm64ConsoleBytes::read_byte()
     }
 
@@ -581,14 +605,18 @@ public DarwinArm64Console satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<DarwinArm64ConsoleBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? DarwinArm64ConsoleBytes::read_byte()
     }
 
@@ -634,14 +662,18 @@ public DarwinX86Console satisfies Console {
         out_line: @mutable [u8]
     ) -> LineReadResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates?
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
         blocks? console_read_line::<DarwinX86ConsoleBytes>(out_line)
     }
 
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+        terminates? {
         blocks? DarwinX86ConsoleBytes::read_byte()
     }
 
@@ -873,7 +905,10 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
     out_line: @mutable [u8]
 ) -> LineReadResult
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+    terminates?
+    ensures !(result in LineReadResult::Invalid)
+        && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
     transition {
         _ -> blocks? scan(out_line, 0)
     }
@@ -883,6 +918,8 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
         position: u64
     ) -> LineReadResult
         requires position <= out_line.length
+        ensures !(result in LineReadResult::Invalid)
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
         terminates by out_line.length - position
         blocks? {
         transition position < out_line.length {
@@ -893,40 +930,16 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
                         out_line[position] = value as u8;
                         let next: u64 = position + 1;
                         transition value == 10 {
-                            true -> complete(next),
+                            true -> LineReadResult::LineComplete { count: next },
                             false -> blocks? scan(out_line, next)
                         }
                     },
-                    ByteRead::Eof -> end(position),
-                    ByteRead::Error -> failed(position)
+                    ByteRead::Eof -> LineReadResult::EndOfInput { count: position },
+                    ByteRead::Error -> LineReadResult::Error { count: position }
                 }
             },
-            false -> full(position)
+            false -> LineReadResult::Full { count: position }
         }
-    }
-
-    machine failed(
-        count: u64
-    ) -> LineReadResult {
-        LineReadResult::Error { count: count }
-    }
-
-    machine full(
-        count: u64
-    ) -> LineReadResult {
-        LineReadResult::Full { count: count }
-    }
-
-    machine end(
-        count: u64
-    ) -> LineReadResult {
-        LineReadResult::EndOfInput { count: count }
-    }
-
-    machine complete(
-        count: u64
-    ) -> LineReadResult {
-        LineReadResult::LineComplete { count: count }
     }
 }
 
