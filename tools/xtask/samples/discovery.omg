@@ -70,55 +70,50 @@ machine sort_sample_inventory(
     let total: u64 = inventory.sample_count;
     transition total <= 1u64 {
         true -> SampleDiscoveryOutcome::Ready { inventory: move inventory },
-        false ->
-            match |page_arena|::open_arena(total) {
-                |page_arena|::ArenaOpenOutcome::Failed -> {
+        false -> {
+            let order_bytes: u64 = match total <= 1152921504606846975u64 {
+                true -> total * 8u64,
+                false -> 0u64
+            };
+            match order_bytes == 0u64 {
+                true -> {
                     sample_inventory_close(move inventory);
                     SampleDiscoveryOutcome::Failed
                 },
-                |page_arena|::ArenaOpenOutcome::Ready { arena as source_flags } ->
-                    match zero_flags(move source_flags, 0u64, total) {
-                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
-                            |page_arena|::arena_close(move kept);
+                false ->
+                    match |page_arena|::open_arena(order_bytes) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
                             sample_inventory_close(move inventory);
                             SampleDiscoveryOutcome::Failed
                         },
-                        |page_arena|::ArenaGrowOutcome::Ready { arena as used_flags } -> {
-                            let directory_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-                            let relative_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-                            let role_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-                            let entry_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-                            open_destination_lists(
-                                move inventory,
-                                move used_flags,
-                                total,
-                                move directory_list,
-                                move relative_list,
-                                move role_list,
-                                move entry_list
-                            )
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as order_arena } -> {
+                            mutable sorted_order: |page_arena|::PageArena = move order_arena;
+                            match |host_io|::init_sort_indices(@mutable sorted_order, 0u64, total) {
+                                false -> {
+                                    |page_arena|::arena_close(move sorted_order);
+                                    sample_inventory_close(move inventory);
+                                    SampleDiscoveryOutcome::Failed
+                                },
+                                true -> {
+                                    |host_io|::sort_text_list_indices(@inventory.rel_paths, @mutable sorted_order, total);
+                                    let directory_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                                    let relative_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                                    let role_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                                    let entry_list: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
+                                    open_destination_lists(
+                                        move inventory,
+                                        move sorted_order,
+                                        total,
+                                        move directory_list,
+                                        move relative_list,
+                                        move role_list,
+                                        move entry_list
+                                    )
+                                }
+                            }
                         }
                     }
             }
-    }
-
-    machine zero_flags(
-        arena: |page_arena|::PageArena,
-        position: u64,
-        total: u64
-    ) -> |page_arena|::ArenaGrowOutcome
-        requires position <= total
-        terminates by total - position
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition position >= total {
-            true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
-            false ->
-                match |page_arena|::arena_push_byte(move arena, 0u8) {
-                    |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
-                    |page_arena|::ArenaGrowOutcome::Ready { arena as next_arena } -> zero_flags(move next_arena, position + 1u64, total)
-                }
         }
     }
 
@@ -203,7 +198,7 @@ machine sort_sample_inventory(
 
     machine select_min_sample(
         source: SampleInventory,
-        used_flags: |page_arena|::PageArena,
+        sorted_order: |page_arena|::PageArena,
         emitted_count: u64,
         total: u64,
         destination: SampleInventory
@@ -215,93 +210,36 @@ machine sort_sample_inventory(
         crashes? Abort {
         transition emitted_count >= total {
             true -> {
-                |page_arena|::arena_close(move used_flags);
+                |page_arena|::arena_close(move sorted_order);
                 sample_inventory_close(move source);
                 SampleDiscoveryOutcome::Ready { inventory: move destination }
             },
             false -> {
-                let best_slot: u64 = find_smallest_sample(@source.rel_paths, @used_flags, 0u64, total, total);
+                let best_slot: u64 = |host_io|::read_sort_index_at(@sorted_order, emitted_count);
                 match best_slot >= total {
                     true -> {
-                        |page_arena|::arena_close(move used_flags);
+                        |page_arena|::arena_close(move sorted_order);
                         sample_inventory_close(move source);
                         sample_inventory_close(move destination);
                         SampleDiscoveryOutcome::Failed
                     },
-                    false -> {
-                        mutable next_flags: |page_arena|::PageArena = move used_flags;
-                        mark_sample_flag(@mutable next_flags, best_slot);
+                    false ->
                         match push_sample_at(@source, best_slot, move destination) {
                             SampleDiscoveryOutcome::Failed -> {
-                                |page_arena|::arena_close(move next_flags);
+                                |page_arena|::arena_close(move sorted_order);
                                 sample_inventory_close(move source);
                                 SampleDiscoveryOutcome::Failed
                             },
                             SampleDiscoveryOutcome::UnmatchedExact { unmatched_paths } -> {
                                 |page_arena|::arena_close(move unmatched_paths);
-                                |page_arena|::arena_close(move next_flags);
+                                |page_arena|::arena_close(move sorted_order);
                                 sample_inventory_close(move source);
                                 SampleDiscoveryOutcome::Failed
                             },
                             SampleDiscoveryOutcome::Ready { inventory as next_destination } ->
-                                select_min_sample(move source, move next_flags, emitted_count + 1u64, total, move next_destination)
+                                select_min_sample(move source, move sorted_order, emitted_count + 1u64, total, move next_destination)
                         }
-                    }
                 }
-            }
-        }
-    }
-
-    machine mark_sample_flag(
-        flags: @mutable |page_arena|::PageArena,
-        slot: u64
-    )
-        reaches none {
-        let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
-        transition slot < mutable_slice.length {
-            true -> {
-                mutable_slice[slot] = 1u8;
-            },
-            false -> {}
-        }
-    }
-
-    machine find_smallest_sample(
-        relative_paths: @|page_arena|::TextList,
-        used_flags: @|page_arena|::PageArena,
-        position: u64,
-        total: u64,
-        best_index: u64
-    ) -> u64
-        requires position <= total, best_index <= total
-        terminates by total - position
-        reaches none {
-        transition position >= total {
-            true -> best_index,
-            false -> {
-                let flag_slice: @[u8] = |pages|::as_slice::<u8>(@used_flags.run);
-                let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
-                let next_best: u64 = match already_used {
-                    true -> best_index,
-                    false ->
-                        match best_index >= total {
-                            true -> position,
-                            false -> {
-                                let backing: @[u8] = |pages|::as_slice::<u8>(@relative_paths.payload.run);
-                                let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(relative_paths, position, backing.length);
-                                let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(relative_paths, best_index, backing.length);
-                                let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
-                                let candidate_start: u64 = |page_arena|::minimum_u64(candidate_span.start, candidate_end);
-                                let best_end: u64 = |page_arena|::minimum_u64(best_span.end, backing.length);
-                                let best_start: u64 = |page_arena|::minimum_u64(best_span.start, best_end);
-                                match |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]) < 0i32 {
-                                    true -> position,
-                                    false -> best_index
-                                }
-                            }
-                        }
-                };
-                find_smallest_sample(relative_paths, used_flags, position + 1u64, total, next_best)
             }
         }
     }

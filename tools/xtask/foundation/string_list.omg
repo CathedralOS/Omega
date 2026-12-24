@@ -289,9 +289,94 @@ public machine list_sort_lexicographical(
     list: @mutable DynamicStringList
 )
     reaches none {
-    transition list.count > 1u64 {
-        false -> {},
-        true -> insertion_sort(list, 1u64)
+    transition {
+        list.count <= 1u64 -> {},
+        list.count <= 16u64 -> insertion_sort(list, 1u64),
+        _ -> {
+            let total: u64 = list.count;
+            heapify_spans(list, total, total / 2u64);
+            heapsort_extract_spans(list, total);
+        }
+    }
+
+    machine span_cmp_at(
+        list: @DynamicStringList,
+        left_index: u64,
+        right_index: u64
+    ) -> i32
+        reaches none {
+        let list_bytes: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
+        let full_text: @[u8] = @list_bytes[0..|bytes|::min_u64(list.text.length, list_bytes.length)];
+        let left_span: StringSpanRange = list_span(list, left_index, full_text.length);
+        let right_span: StringSpanRange = list_span(list, right_index, full_text.length);
+        compare_slices_lexicographical(@full_text[left_span.start..left_span.end], @full_text[right_span.start..right_span.end])
+    }
+
+    machine sift_down_heap(
+        list: @mutable DynamicStringList,
+        heap_len: u64,
+        root: u64,
+        steps_left: u64
+    )
+        reaches none
+        terminates by steps_left {
+        match steps_left == 0u64 {
+            true -> {},
+            false -> {
+                let left: u64 = (root +| root) +| 1u64;
+                match left >= heap_len {
+                    true -> {},
+                    false -> {
+                        let right: u64 = left +| 1u64;
+                        let best: u64 = match right < heap_len && span_cmp_at(list, left, right) < 0i32 {
+                            true -> right,
+                            false -> left
+                        };
+                        match span_cmp_at(list, root, best) < 0i32 {
+                            false -> {},
+                            true -> {
+                                swap_spans(list, root, best);
+                                sift_down_heap(list, heap_len, best, steps_left - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine heapify_spans(
+        list: @mutable DynamicStringList,
+        heap_len: u64,
+        rem: u64
+    )
+        reaches none
+        terminates by rem {
+        match rem == 0u64 {
+            true -> {},
+            false -> {
+                let idx: u64 = rem - 1u64;
+                sift_down_heap(list, heap_len, idx, heap_len);
+                heapify_spans(list, heap_len, idx)
+            }
+        }
+    }
+
+    machine heapsort_extract_spans(
+        list: @mutable DynamicStringList,
+        end: u64
+    )
+        reaches none
+        terminates by end {
+        match end <= 1u64 {
+            true -> {},
+            false -> {
+                let last: u64 = end - 1u64;
+                swap_spans(list, 0u64, last);
+                sift_down_heap(list, last, 0u64, last);
+                heapsort_extract_spans(list, last)
+            }
+        }
     }
 
     machine insertion_sort(
@@ -320,12 +405,7 @@ public machine list_sort_lexicographical(
         transition index == 0u64 {
             true -> {},
             false -> {
-                let list_bytes: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
-                let full_text: @[u8] = @list_bytes[0..|bytes|::min_u64(list.text.length, list_bytes.length)];
-                let prev_span: StringSpanRange = list_span(list, index - 1u64, full_text.length);
-                let cur_span: StringSpanRange = list_span(list, index, full_text.length);
-                let cmp: i32 = compare_slices_lexicographical(@full_text[prev_span.start..prev_span.end], @full_text[cur_span.start..cur_span.end]);
-                match cmp > 0i32 {
+                match span_cmp_at(list, index - 1u64, index) > 0i32 {
                     false -> {},
                     true -> {
                         swap_spans(list, index - 1u64, index);
