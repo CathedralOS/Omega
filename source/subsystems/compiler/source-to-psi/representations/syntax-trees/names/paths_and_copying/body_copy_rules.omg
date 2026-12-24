@@ -451,15 +451,9 @@ public machine copy_match_fields(
                         field.action = |values|::MatchFieldAction::Equal { value: copied };
                         valid
                     },
-<<<<<<< Updated upstream
                     |values|::MatchFieldAction::Waive -> true,
                     |values|::MatchFieldAction::Bind { .. } -> true
                 };
-=======
-    |values|::MatchFieldAction::Waive -> true,
-    |values|::MatchFieldAction::Bind { .. } -> true
-};
->>>>>>> Stashed changes
                 transition resolved {
                     false -> false,
                     true -> {
