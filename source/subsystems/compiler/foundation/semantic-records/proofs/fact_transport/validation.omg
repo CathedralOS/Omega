@@ -1,0 +1,1746 @@
+// Anti-escape-hatch stage-boundary ledger validator.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport/validation.rs` 1:1.
+
+use semantic-records/proofs/fact_transport.omg as ft;
+
+// -----------------------------------------------------------------------------
+// Anti-Escape-Hatch Stage Boundary Ledger Validator
+// -----------------------------------------------------------------------------
+
+machine push_error(
+    errors_out: @mutable [|ft|::FactTransportValidationError],
+    error_count: @mutable u64,
+    overflowed: @mutable bool8,
+    error_entry: |ft|::FactTransportValidationError
+) {
+    match $error_count < errors_out.length {
+        true -> {
+            errors_out[$error_count] = error_entry;
+            $error_count = $error_count + 1u64;
+        },
+        false -> {
+            $overflowed = true;
+            $error_count = |ft|::saturating_add_u64($error_count, 1u64);
+        }
+    }
+}
+
+machine make_error(
+    kind: u8,
+    fact_id: u32,
+    auxiliary_u32: u32,
+    auxiliary_u64: u64,
+    secondary_u64: u64,
+    boundary: |ft|::StageBoundary
+) -> |ft|::FactTransportValidationError {
+    |ft|::FactTransportValidationError {
+        kind: kind,
+        fact_id: fact_id,
+        auxiliary_u32: auxiliary_u32,
+        auxiliary_u64: auxiliary_u64,
+        secondary_u64: secondary_u64,
+        boundary: boundary
+    }
+}
+
+machine slice_contains_subject(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    start: u64,
+    end: u64,
+    target: |ft|::FactSubjectIdentity
+) -> bool8
+    requires start <= end && end <= subject_members.length {
+    scan_loop(subject_members, start, end, target)
+
+    machine scan_loop(
+        members: @[|ft|::FactSubjectIdentity],
+        member_index: u64,
+        limit: u64,
+        needle: |ft|::FactSubjectIdentity
+    ) -> bool8
+        requires member_index <= limit && limit <= members.length
+        terminates by limit - member_index {
+        transition member_index < limit {
+            true ->
+                match |ft|::subject_eq(members[member_index], needle) {
+                    true -> true,
+                    false -> scan_loop(members, member_index + 1u64, limit, needle)
+                },
+            false -> false
+        }
+    }
+}
+
+machine hash_subject_slot(
+    subj: |ft|::FactSubjectIdentity,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let p0: u64 = subj.primary & 65535u64;
+    let p1: u64 = (subj.primary >> 16u64) & 65535u64;
+    let p2: u64 = (subj.primary >> 32u64) & 65535u64;
+    let p3: u64 = (subj.primary >> 48u64) & 65535u64;
+    let s0: u64 = subj.secondary & 65535u64;
+    let s1: u64 = (subj.secondary >> 16u64) & 65535u64;
+    let o0: u64 = (subj.offset as u64) & 65535u64;
+    let c0: u64 = (subj.count as u64) & 65535u64;
+    let k0: u64 = subj.kind as u64;
+    let key_fold: u64 = match k0 == 0u64 {
+        true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64),
+        false ->
+            match k0 == 1u64 {
+                true -> p0 + (p1 * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 17u64,
+                false ->
+                    match k0 == 2u64 {
+                        true -> p0 + (p1 * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 29u64,
+                        false ->
+                            match k0 == 3u64 {
+                                true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 41u64,
+                                false ->
+                                    match k0 == 4u64 {
+                                        true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 53u64,
+                                        false ->
+                                            match k0 == 5u64 {
+                                                true -> o0 + (c0 * 257u64) + 67u64,
+                                                false -> 0u64
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    let folded: u64 = key_fold & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine subject_probe_insert(
+    members: @[|ft|::FactSubjectIdentity],
+    cand_start: u64,
+    cand_end: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires cand_start <= idx
+        && idx < cand_end
+        && cand_end <= members.length
+        && cand_end - cand_start <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64 {
+    let subj: |ft|::FactSubjectIdentity = members[idx];
+    let start: u64 = hash_subject_slot(subj, mask);
+    step(members, cand_start, cand_end, idx, subj, slots, mask, start, 0u64);
+
+    machine step(
+        members: @[|ft|::FactSubjectIdentity],
+        cand_start: u64,
+        cand_end: u64,
+        idx: u64,
+        subj: |ft|::FactSubjectIdentity,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires cand_start <= idx
+            && idx < cand_end
+            && cand_end <= members.length
+            && cand_end - cand_start <= 2048u64
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        let rel: u64 = idx - cand_start;
+                        match rel < 2048u64 {
+                            true -> {
+                                slots[slot] = (rel as u16) + 1u16;
+                            },
+                            false -> {}
+                        }
+                    },
+                    true -> {
+                        let stored_rel: u64 = (enc - 1u16) as u64;
+                        let max_rel: u64 = idx - cand_start;
+                        match stored_rel < max_rel {
+                            true -> {
+                                let stored_idx: u64 = idx - (max_rel - stored_rel);
+                                match stored_idx < members.length && |ft|::subject_eq(members[stored_idx], subj) {
+                                    true -> {},
+                                    false -> step(members, cand_start, cand_end, idx, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            },
+                            false -> step(members, cand_start, cand_end, idx, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine subject_probe_build(
+    members: @[|ft|::FactSubjectIdentity],
+    cand_start: u64,
+    cand_end: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires cand_start <= idx
+        && idx <= cand_end
+        && cand_end <= members.length
+        && cand_end - cand_start <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64
+    terminates by cand_end - idx {
+    transition idx < cand_end {
+        true -> {
+            subject_probe_insert(members, cand_start, cand_end, idx, slots, mask);
+            subject_probe_build(members, cand_start, cand_end, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine subject_probe_contains(
+    members: @[|ft|::FactSubjectIdentity],
+    cand_start: u64,
+    cand_end: u64,
+    slots: @[u16],
+    mask: u64,
+    needle: |ft|::FactSubjectIdentity
+) -> bool8
+    requires cand_start <= cand_end && cand_end <= members.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_subject_slot(needle, mask);
+    step(members, cand_start, cand_end, slots, mask, needle, start, 0u64)
+
+    machine step(
+        members: @[|ft|::FactSubjectIdentity],
+        cand_start: u64,
+        cand_end: u64,
+        slots: @[u16],
+        mask: u64,
+        needle: |ft|::FactSubjectIdentity,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires cand_start <= cand_end
+            && cand_end <= members.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored_rel: u64 = (enc - 1u16) as u64;
+                        let span: u64 = cand_end - cand_start;
+                        match stored_rel < span {
+                            true -> {
+                                let stored_idx: u64 = cand_end - (span - stored_rel);
+                                match stored_idx < members.length && |ft|::subject_eq(members[stored_idx], needle) {
+                                    true -> true,
+                                    false -> step(members, cand_start, cand_end, slots, mask, needle, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            },
+                            false -> step(members, cand_start, cand_end, slots, mask, needle, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_subject(members, cand_start, cand_end, needle)
+        }
+    }
+}
+
+machine members_subset_with_slots(
+    members: @[|ft|::FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires req_start <= req_end
+        && req_end <= members.length
+        && cand_start <= cand_end
+        && cand_end <= members.length
+        && cand_end - cand_start <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64 {
+    subject_probe_build(members, cand_start, cand_end, cand_start, slots, mask);
+    check_idx(members, req_start, req_end, cand_start, cand_end, @slots[..], mask)
+
+    machine check_idx(
+        members: @[|ft|::FactSubjectIdentity],
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64,
+        slots: @[u16],
+        mask: u64
+    ) -> bool8
+        requires req_index <= req_limit
+            && req_limit <= members.length
+            && cand_lo <= cand_hi
+            && cand_hi <= members.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        terminates by req_limit - req_index {
+        transition req_index < req_limit {
+            true ->
+                match subject_probe_contains(members, cand_lo, cand_hi, slots, mask, members[req_index]) {
+                    true -> check_idx(members, req_index + 1u64, req_limit, cand_lo, cand_hi, slots, mask),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine members_subset_wide(
+    members: @[|ft|::FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64
+) -> bool8
+    requires req_start <= req_end && req_end <= members.length && cand_start <= cand_end && cand_end <= members.length && cand_end - cand_start <= 2048u64 {
+    mutable slots: [u16; 4096];
+    members_subset_with_slots(members, req_start, req_end, cand_start, cand_end, @mutable slots[..], 4095u64)
+}
+
+machine members_subset_of(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64
+) -> bool8
+    requires req_start <= req_end && req_end <= subject_members.length && cand_start <= cand_end && cand_end <= subject_members.length {
+    let req_len: u64 = req_end - req_start;
+    let cand_len: u64 = cand_end - cand_start;
+    match req_len > 12u64 && cand_len > 12u64 && cand_len <= 256u64 {
+        true -> {
+            mutable slots: [u16; 512];
+            members_subset_with_slots(subject_members, req_start, req_end, cand_start, cand_end, @mutable slots[..], 511u64)
+        },
+        false ->
+            match req_len > 12u64 && cand_len > 256u64 && cand_len <= 2048u64 {
+                true -> members_subset_wide(subject_members, req_start, req_end, cand_start, cand_end),
+                false -> check_loop(subject_members, req_start, req_end, cand_start, cand_end)
+            }
+    }
+
+    machine check_loop(
+        members: @[|ft|::FactSubjectIdentity],
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64
+    ) -> bool8
+        requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
+        terminates by req_limit - req_index {
+        transition req_index < req_limit {
+            true ->
+                match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
+                    true -> check_loop(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine subject_covers_multi_set(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    candidate_subject: |ft|::FactSubjectIdentity,
+    required_set: |ft|::MultiSubjectSet
+) -> bool8 {
+    let req_range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(required_set, subject_members.length);
+    match req_range.ok && candidate_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+        false -> false,
+        true -> {
+            let cand_range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(
+                |ft|::MultiSubjectSet {
+                    offset: candidate_subject.offset,
+                    count: candidate_subject.count
+                },
+                subject_members.length
+            );
+            match cand_range.ok && req_range.start <= req_range.end && req_range.end <= subject_members.length && cand_range.start <= cand_range.end
+                    && cand_range.end <= subject_members.length {
+                true -> members_subset_of(subject_members, req_range.start, req_range.end, cand_range.start, cand_range.end),
+                false -> false
+            }
+        }
+    }
+}
+
+machine many_to_one_preserves_leaves(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    prior_subject: |ft|::FactSubjectIdentity,
+    merged_subject: |ft|::FactSubjectIdentity
+) -> bool8 {
+    match merged_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+        false -> false,
+        true -> {
+            let merged_range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(
+                |ft|::MultiSubjectSet { offset: merged_subject.offset, count: merged_subject.count },
+                subject_members.length
+            );
+            match merged_range.ok && merged_range.start <= merged_range.end && merged_range.end <= subject_members.length {
+                false -> false,
+                true ->
+                    match prior_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+                        true -> {
+                            let prior_range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(
+                                |ft|::MultiSubjectSet { offset: prior_subject.offset, count: prior_subject.count },
+                                subject_members.length
+                            );
+                            match prior_range.ok && prior_range.start <= prior_range.end && prior_range.end <= subject_members.length {
+                                true -> members_subset_of(subject_members, prior_range.start, prior_range.end, merged_range.start, merged_range.end),
+                                false -> false
+                            }
+                        },
+                        false -> slice_contains_subject(subject_members, merged_range.start, merged_range.end, prior_subject)
+                    }
+            }
+        }
+    }
+}
+
+machine subject_covers_subject(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    container_subject: |ft|::FactSubjectIdentity,
+    required_subject: |ft|::FactSubjectIdentity
+) -> bool8 {
+    match |ft|::subject_eq(container_subject, required_subject) {
+        true -> true,
+        false ->
+            match required_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+                true ->
+                    subject_covers_multi_set(
+                        subject_members,
+                        container_subject,
+                        |ft|::MultiSubjectSet {
+                            offset: required_subject.offset,
+                            count: required_subject.count
+                        }
+                    ),
+                false ->
+                    match container_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+                        true -> {
+                            let container_range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(
+                                |ft|::MultiSubjectSet {
+                                    offset: container_subject.offset,
+                                    count: container_subject.count
+                                },
+                                subject_members.length
+                            );
+                            match container_range.ok && container_range.start <= container_range.end && container_range.end <= subject_members.length {
+                                true -> slice_contains_subject(subject_members, container_range.start, container_range.end, required_subject),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine consumer_subject_matches(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    active_subject: |ft|::FactSubjectIdentity,
+    observed_subject: |ft|::FactSubjectIdentity
+) -> bool8 {
+    match |ft|::subject_eq(active_subject, observed_subject) {
+        true -> true,
+        false ->
+            match active_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+                true -> {
+                    let active_range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(
+                        |ft|::MultiSubjectSet { offset: active_subject.offset, count: active_subject.count },
+                        subject_members.length
+                    );
+                    match active_range.ok && active_range.start <= active_range.end && active_range.end <= subject_members.length {
+                        true -> slice_contains_subject(subject_members, active_range.start, active_range.end, observed_subject),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
+machine rule_name_is_blank(
+    rule_name_bytes: @[u8],
+    span: |ft|::SliceSpan
+) -> bool8 {
+    let range: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(span, rule_name_bytes.length);
+    match range.ok && range.start <= range.end && range.end <= rule_name_bytes.length {
+        false -> true,
+        true -> scan_non_ws(rule_name_bytes, range.start, range.end)
+    }
+
+    machine scan_non_ws(
+        bytes: @[u8],
+        byte_index: u64,
+        limit: u64
+    ) -> bool8
+        requires byte_index <= limit && limit <= bytes.length
+        terminates by limit - byte_index {
+        transition byte_index < limit {
+            true -> {
+                let ch: u8 = bytes[byte_index];
+                match ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 12u8 || ch == 13u8 {
+                    true -> scan_non_ws(bytes, byte_index + 1u64, limit),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine validate_subject_entry(
+    subject_members: @[|ft|::FactSubjectIdentity],
+    fact_id: u32,
+    subject: |ft|::FactSubjectIdentity,
+    boundary: |ft|::StageBoundary,
+    errors_out: @mutable [|ft|::FactTransportValidationError],
+    error_count: @mutable u64,
+    overflowed: @mutable bool8
+) {
+    match subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+        false ->
+            match !|ft|::subject_is_valid_coordinate(subject) {
+                true ->
+                    push_error(
+                        errors_out,
+                        error_count,
+                        overflowed,
+                        make_error(|ft|::ERR_INVALID_SUBJECT_COORDINATE, fact_id, 0u32, subject.primary, subject.secondary, boundary)
+                    ),
+                false -> {}
+            },
+        true -> {
+            let range: |ft|::CheckedSpanRange = |ft|::multi_subject_range_checked(
+                |ft|::MultiSubjectSet { offset: subject.offset, count: subject.count },
+                subject_members.length
+            );
+            match !range.ok || range.start == range.end || range.start > range.end || range.end > subject_members.length {
+                true ->
+                    push_error(
+                        errors_out,
+                        error_count,
+                        overflowed,
+                        make_error(|ft|::ERR_INVALID_MULTI_SUBJECT_SET, fact_id, subject.offset, subject.count as u64, subject_members.length, boundary)
+                    ),
+                false -> validate_members_loop(subject_members, fact_id, boundary, range.start, range.start, range.end, errors_out, error_count, overflowed)
+            }
+        }
+    }
+
+    machine validate_members_loop(
+        members: @[|ft|::FactSubjectIdentity],
+        fid: u32,
+        bnd: |ft|::StageBoundary,
+        base_start: u64,
+        member_index: u64,
+        limit: u64,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires base_start <= member_index && member_index <= limit && limit <= members.length
+        terminates by limit - member_index {
+        transition member_index < limit {
+            true -> {
+                let member: |ft|::FactSubjectIdentity = members[member_index];
+                let member_offset: u32 = |ft|::saturating_u64_to_u32(member_index - base_start);
+                match |ft|::subject_is_multi(member) {
+                    true -> push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_NESTED_MULTI_SUBJECT_SET, fid, member_offset, 0u64, 0u64, bnd)),
+                    false -> {
+                        match !|ft|::subject_is_valid_coordinate(member) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(|ft|::ERR_INVALID_SUBJECT_COORDINATE, fid, member_offset, member.primary, member.secondary, bnd)
+                                ),
+                            false -> {}
+                        };
+                        match slice_contains_subject(members, base_start, member_index, member) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(|ft|::ERR_DUPLICATE_MULTI_SUBJECT_MEMBER, fid, member_offset, member.primary, member.secondary, bnd)
+                                ),
+                            false -> {}
+                        }
+                    }
+                };
+                validate_members_loop(members, fid, bnd, base_start, member_index + 1u64, limit, errs, err_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine analyze_boundary_ledger(
+    compiler_implementation: u8,
+    boundary: |ft|::StageBoundary,
+    machine_id: u64,
+    inventoried_families_mask: u16,
+    facts: @[|ft|::TrackedSemanticFact],
+    subject_members: @[|ft|::FactSubjectIdentity],
+    transform_steps: @[|ft|::FactTransformStep],
+    rule_name_bytes: @[u8],
+    rule_name_spans: @[|ft|::SliceSpan],
+    consumer_uses: @[|ft|::FactConsumerUse],
+    avoidable_rediscovery_count: u64,
+    denominators: |ft|::AccountingDenominators,
+    telemetry: |ft|::AccountingTelemetry,
+    errors_out: @mutable [|ft|::FactTransportValidationError]
+) -> |ft|::LedgerValidationResult {
+    mutable error_count: u64 = 0u64;
+    mutable overflowed: bool8 = false;
+    match |ft|::stage_boundary_violates_firewall_a(boundary) {
+        true -> push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(|ft|::ERR_FIREWALL_A_VIOLATION, 0u32, 0u32, 0u64, 0u64, boundary)),
+        false -> {}
+    };
+    match |ft|::stage_boundary_is_backward(boundary) {
+        true ->
+            push_error(errors_out, @mutable error_count, @mutable overflowed, make_error(|ft|::ERR_BACKWARD_STAGE_BOUNDARY, 0u32, 0u32, 0u64, 0u64, boundary)),
+        false -> {}
+    };
+    match (inventoried_families_mask & (~|ft|::FACT_FAMILY_ALL_MASK)) != 0u16 {
+        true ->
+            push_error(
+                errors_out,
+                @mutable error_count,
+                @mutable overflowed,
+                make_error(|ft|::ERR_INVALID_FAMILY_MASK, 0u32, inventoried_families_mask as u32, 0u64, 0u64, boundary)
+            ),
+        false -> {}
+    };
+
+    mutable preserved: u64 = 0u64;
+    mutable translated: u64 = 0u64;
+    mutable legitimately_invalidated: u64 = 0u64;
+    mutable discharged: u64 = 0u64;
+    mutable retained_as_provenance: u64 = 0u64;
+    mutable unexplained_loss: u64 = 0u64;
+    mutable invalidated_reused_count: u64 = 0u64;
+    mutable silent_substitution_count: u64 = 0u64;
+    mutable accounted_clean_mask: u16 = 0u16;
+    mutable unexplained_family_mask: u16 = 0u16;
+
+    validate_facts_loop(
+        boundary,
+        facts,
+        subject_members,
+        transform_steps,
+        rule_name_bytes,
+        rule_name_spans,
+        0u64,
+        @mutable preserved,
+        @mutable translated,
+        @mutable legitimately_invalidated,
+        @mutable discharged,
+        @mutable retained_as_provenance,
+        @mutable unexplained_loss,
+        @mutable silent_substitution_count,
+        @mutable accounted_clean_mask,
+        @mutable unexplained_family_mask,
+        errors_out,
+        @mutable error_count,
+        @mutable overflowed
+    );
+
+    validate_consumer_uses_loop(
+        boundary,
+        facts,
+        subject_members,
+        consumer_uses,
+        0u64,
+        @mutable invalidated_reused_count,
+        @mutable silent_substitution_count,
+        errors_out,
+        @mutable error_count,
+        @mutable overflowed
+    );
+
+    let valid_inventoried_mask: u16 = inventoried_families_mask & |ft|::FACT_FAMILY_ALL_MASK;
+    let accounted_families_mask: u16 = (accounted_clean_mask & (~unexplained_family_mask)) & valid_inventoried_mask;
+    let report: |ft|::FactBoundaryAccountingReport = |ft|::FactBoundaryAccountingReport {
+        compiler_implementation: compiler_implementation,
+        boundary: boundary,
+        machine_id: machine_id,
+        inventoried_families_mask: valid_inventoried_mask,
+        accounted_families_mask: accounted_families_mask,
+        inventoried_families_total: |ft|::count_ones_u16(valid_inventoried_mask),
+        inventoried_families_accounted: |ft|::count_ones_u16(accounted_families_mask),
+        facts_in: facts.length,
+        preserved: preserved,
+        translated: translated,
+        legitimately_invalidated: legitimately_invalidated,
+        discharged: discharged,
+        retained_as_provenance: retained_as_provenance,
+        unexplained_loss: unexplained_loss,
+        avoidable_rediscovery_count: avoidable_rediscovery_count,
+        invalidated_reused_count: invalidated_reused_count,
+        silent_substitution_count: silent_substitution_count,
+        denominators: denominators,
+        telemetry: telemetry
+    };
+    let disp_sum: |ft|::CheckedU64 = |ft|::report_checked_disposition_sum(report);
+    match !disp_sum.ok || report.facts_in != disp_sum.value {
+        true ->
+            push_error(
+                errors_out,
+                @mutable error_count,
+                @mutable overflowed,
+                make_error(|ft|::ERR_DISPOSITION_COUNT_MISMATCH, 0u32, 0u32, report.facts_in, disp_sum.value, boundary)
+            ),
+        false -> {}
+    };
+    |ft|::LedgerValidationResult {
+        report: report,
+        error_count: error_count,
+        overflowed: overflowed
+    }
+
+    machine validate_facts_loop(
+        ledger_boundary: |ft|::StageBoundary,
+        all_facts: @[|ft|::TrackedSemanticFact],
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_steps: @[|ft|::FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[|ft|::SliceSpan],
+        fact_index: u64,
+        cnt_preserved: @mutable u64,
+        cnt_translated: @mutable u64,
+        cnt_invalidated: @mutable u64,
+        cnt_discharged: @mutable u64,
+        cnt_retained: @mutable u64,
+        cnt_unexplained: @mutable u64,
+        cnt_silent: @mutable u64,
+        clean_mask: @mutable u16,
+        unexp_mask: @mutable u16,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires fact_index <= all_facts.length
+        terminates by all_facts.length - fact_index {
+        transition fact_index < all_facts.length {
+            true -> {
+                validate_one_fact(
+                    ledger_boundary,
+                    all_facts[fact_index],
+                    |ft|::saturating_u64_to_u32(fact_index),
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    cnt_preserved,
+                    cnt_translated,
+                    cnt_invalidated,
+                    cnt_discharged,
+                    cnt_retained,
+                    cnt_unexplained,
+                    cnt_silent,
+                    clean_mask,
+                    unexp_mask,
+                    errs,
+                    err_cnt,
+                    ovf
+                );
+                validate_facts_loop(
+                    ledger_boundary,
+                    all_facts,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    fact_index + 1u64,
+                    cnt_preserved,
+                    cnt_translated,
+                    cnt_invalidated,
+                    cnt_discharged,
+                    cnt_retained,
+                    cnt_unexplained,
+                    cnt_silent,
+                    clean_mask,
+                    unexp_mask,
+                    errs,
+                    err_cnt,
+                    ovf
+                )
+            },
+            false -> {}
+        }
+    }
+
+    machine validate_one_fact(
+        ledger_boundary: |ft|::StageBoundary,
+        fact: |ft|::TrackedSemanticFact,
+        expected_fact_id: u32,
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_steps: @[|ft|::FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[|ft|::SliceSpan],
+        cnt_preserved: @mutable u64,
+        cnt_translated: @mutable u64,
+        cnt_invalidated: @mutable u64,
+        cnt_discharged: @mutable u64,
+        cnt_retained: @mutable u64,
+        cnt_unexplained: @mutable u64,
+        cnt_silent: @mutable u64,
+        clean_mask: @mutable u16,
+        unexp_mask: @mutable u16,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        match fact.fact_id != expected_fact_id {
+            true -> push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_MISALIGNED_FACT_ID, fact.fact_id, expected_fact_id, 0u64, 0u64, ledger_boundary)),
+            false -> {}
+        };
+        match fact.origin_stage == |ft|::STAGE_PSI_OPTIMIZE {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        |ft|::ERR_FIREWALL_A_VIOLATION,
+                        fact.fact_id,
+                        0u32,
+                        0u64,
+                        0u64,
+                        |ft|::stage_boundary_new(fact.origin_stage, ledger_boundary.to_stage)
+                    )
+                ),
+            false ->
+                match fact.origin_stage > ledger_boundary.to_stage {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_BACKWARD_STAGE_BOUNDARY,
+                                fact.fact_id,
+                                0u32,
+                                0u64,
+                                0u64,
+                                |ft|::stage_boundary_new(fact.origin_stage, ledger_boundary.to_stage)
+                            )
+                        ),
+                    false -> {}
+                }
+        };
+        validate_subject_entry(all_members, fact.fact_id, fact.subject, ledger_boundary, errs, err_cnt, ovf);
+        match !|ft|::scope_is_valid_coordinate(fact.validity_scope) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        |ft|::ERR_INVALID_SCOPE_COORDINATE,
+                        fact.fact_id,
+                        fact.validity_scope.kind as u32,
+                        fact.validity_scope.site,
+                        0u64,
+                        ledger_boundary
+                    )
+                ),
+            false -> {}
+        };
+        match !|ft|::evidence_has_valid_witness(fact.evidence_kind) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        |ft|::ERR_INVALID_SUPPORTING_EVIDENCE_WITNESS,
+                        fact.fact_id,
+                        fact.evidence_kind.kind as u32,
+                        fact.evidence_kind.site_u64,
+                        0u64,
+                        ledger_boundary
+                    )
+                ),
+            false -> {}
+        };
+        let is_target_legalization: bool8 = fact.disposition.kind == |ft|::DISPOSITION_TRANSLATED && fact.disposition.proof_rule == |ft|::BASIS_TARGET_LOWERING_LEGALIZATION;
+        match |ft|::evidence_is_target_specific(fact.evidence_kind) && (|ft|::stage_is_target_independent(fact.origin_stage) || |ft|::stage_is_target_independent(ledger_boundary.to_stage)) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(|ft|::ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, fact.origin_stage as u32, 0u64, 0u64, ledger_boundary)
+                ),
+            false ->
+                match |ft|::evidence_is_target_specific(fact.evidence_kind) && |ft|::stage_is_target_independent(ledger_boundary.from_stage) && !is_target_legalization {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(|ft|::ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, ledger_boundary.from_stage as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    false -> {}
+                }
+        };
+        let active_subject: |ft|::FactSubjectIdentity = match fact.disposition.kind == |ft|::DISPOSITION_TRANSLATED {
+            true -> fact.disposition.new_subject,
+            false -> fact.subject
+        };
+        let keeps_subject_alive: bool8 = fact.disposition.kind == |ft|::DISPOSITION_PRESERVED || fact.disposition.kind == |ft|::DISPOSITION_TRANSLATED
+            || fact.disposition.kind == |ft|::DISPOSITION_RETAINED_AS_PROVENANCE;
+        let steps_range: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(fact.transform_history, all_steps.length);
+        mutable checked_fact_subject_merge: bool8 = false;
+        match !steps_range.ok || steps_range.start > steps_range.end || steps_range.end > all_steps.length {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        |ft|::ERR_INVALID_TRANSFORM_HISTORY_SPAN,
+                        fact.fact_id,
+                        fact.transform_history.offset,
+                        fact.transform_history.count as u64,
+                        all_steps.length,
+                        ledger_boundary
+                    )
+                ),
+            false ->
+                validate_steps_loop(
+                    ledger_boundary,
+                    fact,
+                    active_subject,
+                    keeps_subject_alive,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    steps_range.start,
+                    steps_range.start,
+                    steps_range.end,
+                    @mutable checked_fact_subject_merge,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                )
+        };
+        validate_fact_disposition(
+            ledger_boundary,
+            fact,
+            all_members,
+            all_steps,
+            steps_range,
+            checked_fact_subject_merge,
+            cnt_preserved,
+            cnt_translated,
+            cnt_invalidated,
+            cnt_discharged,
+            cnt_retained,
+            cnt_unexplained,
+            cnt_silent,
+            clean_mask,
+            unexp_mask,
+            errs,
+            err_cnt,
+            ovf
+        );
+    }
+
+    machine validate_fact_disposition(
+        ledger_boundary: |ft|::StageBoundary,
+        fact: |ft|::TrackedSemanticFact,
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_steps: @[|ft|::FactTransformStep],
+        steps_range: |ft|::CheckedSpanRange,
+        checked_fact_subject_merge: bool8,
+        cnt_preserved: @mutable u64,
+        cnt_translated: @mutable u64,
+        cnt_invalidated: @mutable u64,
+        cnt_discharged: @mutable u64,
+        cnt_retained: @mutable u64,
+        cnt_unexplained: @mutable u64,
+        cnt_silent: @mutable u64,
+        clean_mask: @mutable u16,
+        unexp_mask: @mutable u16,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        let family_bit: u16 = |ft|::fact_family_bit_mask(fact.fact_family);
+        match fact.disposition.kind {
+            0u8 -> {
+                $cnt_preserved = |ft|::saturating_add_u64($cnt_preserved, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+            },
+            1u8 -> {
+                $cnt_translated = |ft|::saturating_add_u64($cnt_translated, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                validate_subject_entry(all_members, fact.fact_id, fact.disposition.new_subject, ledger_boundary, errs, err_cnt, ovf);
+                let has_steps: bool8 = steps_range.ok && steps_range.start < steps_range.end && steps_range.end <= all_steps.length;
+                match fact.disposition.proof_rule == |ft|::BASIS_TARGET_LOWERING_LEGALIZATION && |ft|::stage_is_target_independent(ledger_boundary.to_stage)
+                        && !has_steps {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(|ft|::ERR_INVALID_TARGET_LOWERING_LEGALIZATION, fact.fact_id, 0u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    false -> {}
+                };
+                match has_steps {
+                    false ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(|ft|::ERR_MISSING_TRANSLATION_HISTORY, fact.fact_id, fact.disposition.proof_rule as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    true -> {
+                        let final_step: |ft|::FactTransformStep = all_steps[steps_range.end - 1u64];
+                        match !|ft|::stage_boundary_eq(final_step.boundary, ledger_boundary) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(|ft|::ERR_TRANSLATION_BOUNDARY_MISMATCH, fact.fact_id, 0u32, 0u64, 0u64, final_step.boundary)
+                                ),
+                            false -> {}
+                        };
+                        match final_step.translation_basis != fact.disposition.proof_rule {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_TRANSLATION_HISTORY_MISMATCH,
+                                        fact.fact_id,
+                                        final_step.translation_basis as u32,
+                                        fact.disposition.proof_rule as u64,
+                                        0u64,
+                                        ledger_boundary
+                                    )
+                                ),
+                            false -> {}
+                        };
+                        match !|ft|::subject_eq(final_step.prior_subject, fact.subject) {
+                            true -> {
+                                $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                        fact.fact_id,
+                                        0u32,
+                                        fact.subject.primary,
+                                        final_step.prior_subject.primary,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            false -> {}
+                        }
+                    }
+                };
+                match fact.disposition.proof_rule == |ft|::BASIS_MANY_TO_ONE_CARRIER_MERGE && !checked_fact_subject_merge && !many_to_one_preserves_leaves(
+                        all_members,
+                        fact.subject,
+                        fact.disposition.new_subject
+                    ) {
+                    true -> {
+                        $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                fact.fact_id,
+                                0u32,
+                                fact.subject.primary,
+                                fact.disposition.new_subject.primary,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    false -> {}
+                }
+            },
+            2u8 -> {
+                $cnt_invalidated = |ft|::saturating_add_u64($cnt_invalidated, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                match fact.disposition.site == |ft|::UNASSIGNED_SITE_ID {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(|ft|::ERR_MISSING_INVALIDATION_BARRIER, fact.fact_id, fact.disposition.reason as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    false -> {}
+                }
+            },
+            3u8 -> {
+                $cnt_discharged = |ft|::saturating_add_u64($cnt_discharged, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                match fact.disposition.site == |ft|::UNASSIGNED_SITE_ID {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(|ft|::ERR_MISSING_DISCHARGE_WITNESS, fact.fact_id, fact.disposition.reason as u32, 0u64, 0u64, ledger_boundary)
+                        ),
+                    false -> {}
+                }
+            },
+            4u8 -> {
+                $cnt_retained = |ft|::saturating_add_u64($cnt_retained, 1u64);
+                $clean_mask = $clean_mask | family_bit;
+                match fact.disposition.physical_carrier == |ft|::UNASSIGNED_CARRIER_ID {
+                    true -> push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_MISSING_PHYSICAL_CARRIER, fact.fact_id, 0u32, 0u64, 0u64, ledger_boundary)),
+                    false -> {}
+                }
+            },
+            _ -> {
+                $cnt_unexplained = |ft|::saturating_add_u64($cnt_unexplained, 1u64);
+                $unexp_mask = $unexp_mask | family_bit;
+                push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_UNEXPLAINED_FACT_LOSS, fact.fact_id, fact.fact_family as u32, 0u64, 0u64, ledger_boundary));
+            }
+        }
+    }
+
+    machine validate_steps_loop(
+        ledger_boundary: |ft|::StageBoundary,
+        fact: |ft|::TrackedSemanticFact,
+        active_subject: |ft|::FactSubjectIdentity,
+        keeps_subject_alive: bool8,
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_steps: @[|ft|::FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[|ft|::SliceSpan],
+        base_start: u64,
+        step_cursor: u64,
+        limit: u64,
+        checked_merge: @mutable bool8,
+        cnt_silent: @mutable u64,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires base_start <= step_cursor && step_cursor <= limit && limit <= all_steps.length
+        terminates by limit - step_cursor {
+        transition step_cursor < limit {
+            true -> {
+                validate_one_step(
+                    ledger_boundary,
+                    fact,
+                    active_subject,
+                    keeps_subject_alive,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    step_cursor,
+                    |ft|::saturating_u64_to_u32(step_cursor - base_start),
+                    limit,
+                    checked_merge,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                );
+                validate_steps_loop(
+                    ledger_boundary,
+                    fact,
+                    active_subject,
+                    keeps_subject_alive,
+                    all_members,
+                    all_steps,
+                    all_rule_bytes,
+                    all_rule_spans,
+                    base_start,
+                    step_cursor + 1u64,
+                    limit,
+                    checked_merge,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                )
+            },
+            false -> {}
+        }
+    }
+
+    machine validate_one_step(
+        ledger_boundary: |ft|::StageBoundary,
+        fact: |ft|::TrackedSemanticFact,
+        active_subject: |ft|::FactSubjectIdentity,
+        keeps_subject_alive: bool8,
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_steps: @[|ft|::FactTransformStep],
+        all_rule_bytes: @[u8],
+        all_rule_spans: @[|ft|::SliceSpan],
+        step_cursor: u64,
+        step_index: u32,
+        limit: u64,
+        checked_merge: @mutable bool8,
+        cnt_silent: @mutable u64,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires step_cursor < limit && limit <= all_steps.length {
+        let step: |ft|::FactTransformStep = all_steps[step_cursor];
+        let is_final_step: bool8 = step_cursor + 1u64 == limit;
+        match |ft|::stage_boundary_violates_firewall_a(step.boundary) {
+            true -> push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_FIREWALL_A_VIOLATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
+            false -> {}
+        };
+        match |ft|::stage_boundary_is_backward(step.boundary) {
+            true -> push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_BACKWARD_STAGE_BOUNDARY, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
+            false -> {}
+        };
+        let max_to_stage: u8 = match fact.disposition.kind == |ft|::DISPOSITION_TRANSLATED {
+            true -> ledger_boundary.to_stage,
+            false -> ledger_boundary.from_stage
+        };
+        match step.boundary.to_stage > max_to_stage {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(
+                        |ft|::ERR_BACKWARD_STAGE_BOUNDARY,
+                        fact.fact_id,
+                        step_index,
+                        0u64,
+                        0u64,
+                        |ft|::stage_boundary_new(step.boundary.to_stage, max_to_stage)
+                    )
+                ),
+            false -> {}
+        };
+        let rule_id_u64: u64 = step.rule_identifier as u64;
+        match rule_id_u64 >= all_rule_spans.length {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(|ft|::ERR_INVALID_RULE_IDENTIFIER, fact.fact_id, step_index, rule_id_u64, all_rule_spans.length, ledger_boundary)
+                ),
+            false ->
+                match rule_name_is_blank(all_rule_bytes, all_rule_spans[rule_id_u64]) {
+                    true -> push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_EMPTY_RULE_NAME, fact.fact_id, step_index, rule_id_u64, 0u64, ledger_boundary)),
+                    false -> {}
+                }
+        };
+        validate_subject_entry(all_members, fact.fact_id, step.prior_subject, ledger_boundary, errs, err_cnt, ovf);
+        match !|ft|::scope_is_valid_coordinate(step.prior_scope) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(|ft|::ERR_INVALID_SCOPE_COORDINATE, fact.fact_id, step_index, step.prior_scope.site, 0u64, ledger_boundary)
+                ),
+            false ->
+                match |ft|::scope_widens_to(step.prior_scope, fact.validity_scope) {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_INVALID_SCOPE_WIDENING,
+                                fact.fact_id,
+                                step_index,
+                                step.prior_scope.site,
+                                fact.validity_scope.site,
+                                ledger_boundary
+                            )
+                        ),
+                    false -> {}
+                }
+        };
+        match !|ft|::evidence_has_valid_witness(step.prior_evidence) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(|ft|::ERR_INVALID_SUPPORTING_EVIDENCE_WITNESS, fact.fact_id, step_index, step.prior_evidence.site_u64, 0u64, ledger_boundary)
+                ),
+            false -> {}
+        };
+        match |ft|::evidence_is_target_specific(step.prior_evidence) && (|ft|::stage_is_target_independent(step.boundary.from_stage) || |ft|::stage_is_target_independent(step.boundary.to_stage)) {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(|ft|::ERR_TARGET_SPECIFIC_EVIDENCE_LEAK, fact.fact_id, step.boundary.from_stage as u32, 0u64, 0u64, step.boundary)
+                ),
+            false -> {}
+        };
+        match step.translation_basis == |ft|::BASIS_TARGET_LOWERING_LEGALIZATION && (|ft|::stage_is_target_independent(step.boundary.to_stage)
+                || |ft|::stage_is_target_independent(ledger_boundary.to_stage) || fact.disposition.kind == |ft|::DISPOSITION_PRESERVED) {
+            true ->
+                push_error(errs, err_cnt, ovf, make_error(|ft|::ERR_INVALID_TARGET_LOWERING_LEGALIZATION, fact.fact_id, step_index, 0u64, 0u64, step.boundary)),
+            false -> {}
+        };
+        validate_step_chain(
+            ledger_boundary,
+            fact,
+            step,
+            active_subject,
+            keeps_subject_alive,
+            is_final_step,
+            all_members,
+            all_steps,
+            step_cursor,
+            step_index,
+            limit,
+            checked_merge,
+            cnt_silent,
+            errs,
+            err_cnt,
+            ovf
+        );
+    }
+
+    machine validate_step_chain(
+        ledger_boundary: |ft|::StageBoundary,
+        fact: |ft|::TrackedSemanticFact,
+        step: |ft|::FactTransformStep,
+        active_subject: |ft|::FactSubjectIdentity,
+        keeps_subject_alive: bool8,
+        is_final_step: bool8,
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_steps: @[|ft|::FactTransformStep],
+        step_cursor: u64,
+        step_index: u32,
+        limit: u64,
+        checked_merge: @mutable bool8,
+        cnt_silent: @mutable u64,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires step_cursor < limit && limit <= all_steps.length {
+        match step_cursor + 1u64 < limit {
+            true -> {
+                let next_step: |ft|::FactTransformStep = all_steps[step_cursor + 1u64];
+                match step.boundary.to_stage > next_step.boundary.from_stage {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_BACKWARD_STAGE_BOUNDARY,
+                                fact.fact_id,
+                                step_index,
+                                0u64,
+                                0u64,
+                                |ft|::stage_boundary_new(step.boundary.to_stage, next_step.boundary.from_stage)
+                            )
+                        ),
+                    false -> {}
+                };
+                match |ft|::scope_is_valid_coordinate(step.prior_scope) && |ft|::scope_is_valid_coordinate(next_step.prior_scope) && |ft|::scope_widens_to(
+                        step.prior_scope,
+                        next_step.prior_scope
+                    ) {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_INVALID_SCOPE_WIDENING,
+                                fact.fact_id,
+                                step_index,
+                                step.prior_scope.site,
+                                next_step.prior_scope.site,
+                                ledger_boundary
+                            )
+                        ),
+                    false -> {}
+                };
+                match !|ft|::evidence_eq(step.prior_evidence, next_step.prior_evidence) {
+                    true -> {
+                        let allowed_step_leg: bool8 = step.translation_basis == |ft|::BASIS_TARGET_LOWERING_LEGALIZATION && |ft|::evidence_is_target_independent(step.prior_evidence)
+                            && |ft|::evidence_is_target_specific(next_step.prior_evidence) && |ft|::evidence_has_valid_witness(next_step.prior_evidence)
+                            && !|ft|::stage_is_target_independent(step.boundary.to_stage) && !|ft|::stage_is_target_independent(ledger_boundary.to_stage)
+                            && fact.disposition.kind != |ft|::DISPOSITION_PRESERVED;
+                        match !allowed_step_leg {
+                            true -> {
+                                $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION,
+                                        fact.fact_id,
+                                        step_index,
+                                        step.prior_evidence.site_u64,
+                                        next_step.prior_evidence.site_u64,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+            },
+            false ->
+                match !|ft|::evidence_eq(step.prior_evidence, fact.evidence_kind) {
+                    true -> {
+                        let allowed_final_leg: bool8 = step.translation_basis == |ft|::BASIS_TARGET_LOWERING_LEGALIZATION && |ft|::evidence_is_target_independent(step.prior_evidence)
+                            && |ft|::evidence_is_target_specific(fact.evidence_kind) && |ft|::evidence_has_valid_witness(fact.evidence_kind) && !|ft|::stage_is_target_independent(step.boundary.to_stage)
+                            && !|ft|::stage_is_target_independent(ledger_boundary.to_stage) && fact.disposition.kind == |ft|::DISPOSITION_TRANSLATED
+                            && fact.disposition.proof_rule == |ft|::BASIS_TARGET_LOWERING_LEGALIZATION;
+                        match !allowed_final_leg {
+                            true -> {
+                                $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION,
+                                        fact.fact_id,
+                                        step_index,
+                                        step.prior_evidence.site_u64,
+                                        fact.evidence_kind.site_u64,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                }
+        };
+        match keeps_subject_alive {
+            true -> {
+                let step_loses_subjects: bool8 = match step.translation_basis == |ft|::BASIS_MANY_TO_ONE_CARRIER_MERGE {
+                    true -> {
+                        match is_final_step && |ft|::subject_eq(step.prior_subject, fact.subject) {
+                            true -> {
+                                $checked_merge = true;
+                            },
+                            false -> {}
+                        };
+                        !many_to_one_preserves_leaves(all_members, step.prior_subject, active_subject)
+                    },
+                    false ->
+                        match step.prior_subject.kind == |ft|::SUBJECT_MULTI_SUBJECT {
+                            true ->
+                                !subject_covers_multi_set(
+                                    all_members,
+                                    active_subject,
+                                    |ft|::MultiSubjectSet {
+                                        offset: step.prior_subject.offset,
+                                        count: step.prior_subject.count
+                                    }
+                                ),
+                            false -> false
+                        }
+                };
+                match step_loses_subjects {
+                    true -> {
+                        $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                fact.fact_id,
+                                step_index,
+                                step.prior_subject.primary,
+                                active_subject.primary,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    false ->
+                        match (fact.disposition.kind == |ft|::DISPOSITION_PRESERVED && !|ft|::subject_eq(step.prior_subject, fact.subject)) || (fact.disposition.kind == |ft|::DISPOSITION_RETAINED_AS_PROVENANCE
+                                && !subject_covers_subject(all_members, fact.subject, step.prior_subject)) {
+                            true -> {
+                                $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                        fact.fact_id,
+                                        step_index,
+                                        step.prior_subject.primary,
+                                        fact.subject.primary,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            false -> {}
+                        }
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine validate_consumer_uses_loop(
+        ledger_boundary: |ft|::StageBoundary,
+        all_facts: @[|ft|::TrackedSemanticFact],
+        all_members: @[|ft|::FactSubjectIdentity],
+        all_uses: @[|ft|::FactConsumerUse],
+        use_index: u64,
+        cnt_reused: @mutable u64,
+        cnt_silent: @mutable u64,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires use_index <= all_uses.length
+        terminates by all_uses.length - use_index {
+        transition use_index < all_uses.length {
+            true -> {
+                validate_one_consumer_use(
+                    ledger_boundary,
+                    all_facts,
+                    all_members,
+                    all_uses[use_index],
+                    |ft|::saturating_u64_to_u32(use_index),
+                    cnt_reused,
+                    cnt_silent,
+                    errs,
+                    err_cnt,
+                    ovf
+                );
+                validate_consumer_uses_loop(ledger_boundary, all_facts, all_members, all_uses, use_index + 1u64, cnt_reused, cnt_silent, errs, err_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine validate_one_consumer_use(
+        ledger_boundary: |ft|::StageBoundary,
+        all_facts: @[|ft|::TrackedSemanticFact],
+        all_members: @[|ft|::FactSubjectIdentity],
+        consumer_use: |ft|::FactConsumerUse,
+        use_index_u32: u32,
+        cnt_reused: @mutable u64,
+        cnt_silent: @mutable u64,
+        errs: @mutable [|ft|::FactTransportValidationError],
+        err_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        let fact_idx: u64 = consumer_use.fact_id as u64;
+        match fact_idx >= all_facts.length {
+            true ->
+                push_error(
+                    errs,
+                    err_cnt,
+                    ovf,
+                    make_error(|ft|::ERR_INVALID_CONSUMER_FACT_REFERENCE, consumer_use.fact_id, use_index_u32, all_facts.length, 0u64, ledger_boundary)
+                ),
+            false -> {
+                let fact: |ft|::TrackedSemanticFact = all_facts[fact_idx];
+                match consumer_use.use_site == |ft|::UNASSIGNED_SITE_ID {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(|ft|::ERR_INVALID_CONSUMER_USE_SITE, consumer_use.fact_id, use_index_u32, consumer_use.use_site, 0u64, ledger_boundary)
+                        ),
+                    false -> {}
+                };
+                match consumer_use.crossed_barrier_site != |ft|::UNASSIGNED_SITE_ID {
+                    true -> {
+                        $cnt_reused = |ft|::saturating_add_u64($cnt_reused, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_STALE_FACT_REUSED_ACROSS_BARRIER,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                consumer_use.crossed_barrier_site,
+                                consumer_use.use_site,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    false ->
+                        match fact.disposition.kind == |ft|::DISPOSITION_LEGITIMATELY_INVALIDATED && (fact.disposition.site == |ft|::UNASSIGNED_SITE_ID
+                                || consumer_use.use_site == |ft|::UNASSIGNED_SITE_ID || consumer_use.use_site >= fact.disposition.site) {
+                            true -> {
+                                $cnt_reused = |ft|::saturating_add_u64($cnt_reused, 1u64);
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_STALE_FACT_REUSED_ACROSS_BARRIER,
+                                        consumer_use.fact_id,
+                                        use_index_u32,
+                                        fact.disposition.site,
+                                        consumer_use.use_site,
+                                        ledger_boundary
+                                    )
+                                );
+                            },
+                            false -> {}
+                        }
+                };
+                match fact.disposition.kind == |ft|::DISPOSITION_DISCHARGED && fact.disposition.reason == |ft|::DISCHARGE_PROVEN_DEAD_SITE_ELIMINATED {
+                    true -> {
+                        $cnt_reused = |ft|::saturating_add_u64($cnt_reused, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_DEAD_DISCHARGED_FACT_REUSED,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                fact.disposition.site,
+                                consumer_use.use_site,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    false -> {}
+                };
+                let active_subject: |ft|::FactSubjectIdentity = match fact.disposition.kind == |ft|::DISPOSITION_TRANSLATED {
+                    true -> fact.disposition.new_subject,
+                    false -> fact.subject
+                };
+                match !consumer_subject_matches(all_members, active_subject, consumer_use.observed_subject) {
+                    true -> {
+                        $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_SILENT_SUBJECT_SUBSTITUTION,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                active_subject.primary,
+                                consumer_use.observed_subject.primary,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    false -> {}
+                };
+                match !|ft|::evidence_eq(consumer_use.observed_evidence, fact.evidence_kind) {
+                    true -> {
+                        $cnt_silent = |ft|::saturating_add_u64($cnt_silent, 1u64);
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_SILENT_EVIDENCE_SUBSTITUTION,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                fact.evidence_kind.site_u64,
+                                consumer_use.observed_evidence.site_u64,
+                                ledger_boundary
+                            )
+                        );
+                    },
+                    false -> {}
+                };
+                match !|ft|::scope_is_valid_coordinate(consumer_use.use_scope) {
+                    true ->
+                        push_error(
+                            errs,
+                            err_cnt,
+                            ovf,
+                            make_error(
+                                |ft|::ERR_INVALID_SCOPE_COORDINATE,
+                                consumer_use.fact_id,
+                                use_index_u32,
+                                consumer_use.use_scope.site,
+                                0u64,
+                                ledger_boundary
+                            )
+                        ),
+                    false ->
+                        match |ft|::scope_widens_to(fact.validity_scope, consumer_use.use_scope) {
+                            true ->
+                                push_error(
+                                    errs,
+                                    err_cnt,
+                                    ovf,
+                                    make_error(
+                                        |ft|::ERR_INVALID_SCOPE_WIDENING,
+                                        consumer_use.fact_id,
+                                        use_index_u32,
+                                        fact.validity_scope.site,
+                                        consumer_use.use_scope.site,
+                                        ledger_boundary
+                                    )
+                                ),
+                            false -> {}
+                        }
+                }
+            }
+        }
+    }
+}

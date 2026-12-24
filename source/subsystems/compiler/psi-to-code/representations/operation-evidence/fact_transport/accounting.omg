@@ -4,6 +4,7 @@ use fact_transport.omg as ft_core;
 use fact_transport/table.omg as ft_table;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/semantic-records/proofs/fact_transport.omg as ft;
+use {compiler_foundation}/semantic-records/proofs/fact_transport/validation.omg as ft_val;
 use value_ranges.omg as vr;
 
 machine parameter_range_witness_digest(
@@ -2564,7 +2565,7 @@ public machine verify_proved_value_ranges_boundary(
         unresolved_cases: 0u64,
         inapplicable_cases: 0u64
     };
-    let ledger_res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+    let ledger_res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_OMEGA,
         boundary,
         summary.primary_machine_id,
