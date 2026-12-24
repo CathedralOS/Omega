@@ -1435,8 +1435,8 @@
 1 source-rust/subsystems/interpreter/instructions/calls/arguments.rs
 8 source-rust/subsystems/interpreter/instructions/calls/component_arguments/component_arguments.rs
 8 source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs
-8 source-rust/subsystems/interpreter/instructions/execution/capabilities.rs
-15 source-rust/subsystems/interpreter/instructions/execution/state.rs
+8 source-rust/subsystems/interpreter/instructions/execution/capabilities/capabilities.rs
+15 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 1 source-rust/subsystems/interpreter/instructions/frame_store.rs
 1 source-rust/subsystems/interpreter/instructions/structural.rs
 8 source-rust/subsystems/interpreter/instructions/vm.rs

@@ -26,16 +26,26 @@
 // `cursor_tests.rs`; capability preflight and modeled processor-state tests
 // live in `capabilities/tests.rs`.
 
+#[path = "operations/atomic_operations.rs"]
 pub(crate) mod atomic_operations;
+#[path = "capabilities/capabilities.rs"]
 pub(crate) mod capabilities;
+#[path = "operations/content_transformations.rs"]
 pub(crate) mod content_transformations;
+#[path = "operations/native_code_layouts.rs"]
 pub(crate) mod native_code_layouts;
+#[path = "scalar_operations/scalar_operations.rs"]
 pub(crate) mod scalar_operations;
 
+#[path = "runtime/cursor.rs"]
 mod cursor;
+#[path = "runtime/dispatch.rs"]
 mod dispatch;
+#[path = "runtime/processor_state.rs"]
 mod processor_state;
+#[path = "operations/projected.rs"]
 mod projected;
+#[path = "runtime/startup.rs"]
 mod startup;
 
 #[cfg(test)]
@@ -82,6 +92,7 @@ use terminal_psi::{
 use terminal_semantics::validate_empty_erased_invocation_inputs;
 use terminal_work::ExecutionMeter;
 
+#[path = "runtime/state.rs"]
 mod state;
 pub use state::TerminalExecution;
 pub(crate) use state::{
