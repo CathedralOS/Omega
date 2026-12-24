@@ -177,18 +177,27 @@ fn mixed_reuse_places_the_roots_and_source_records_in_capture_order() {
             )
         })
         .collect();
-    let mut expected = SourceSyntax::default();
-    let mut expected_records = Vec::new();
-    for file in &files {
-        let parsed = SourceInput([file.clone()].into_iter().collect())
-            .append(&mut expected, &mut CompileTimings::default())
-            .unwrap();
-        expected_records.extend_from_slice(parsed.sources.span_or_empty(parsed.batch));
-    }
     let retained = SourceInput(files.iter().cloned().rev().collect())
         .into_parsed_units(&mut CompileTimings::default())
         .unwrap();
     for bits in [1, 2, 5, 10, 15] {
+        let mut expected = SourceSyntax::default();
+        let mut expected_records = Vec::new();
+        let mut index = 0;
+        while index < files.len() {
+            let start = index;
+            if bits & (1 << index) != 0 {
+                index += 1;
+            } else {
+                while index < files.len() && bits & (1 << index) == 0 {
+                    index += 1;
+                }
+            }
+            let parsed = SourceInput(files[start..index].iter().cloned().collect())
+                .append(&mut expected, &mut CompileTimings::default())
+                .unwrap();
+            expected_records.extend_from_slice(parsed.sources.span_or_empty(parsed.batch));
+        }
         let mut actual = SourceSyntax::default();
         let records = SourceInput(files.iter().cloned().collect())
             .append_reusing(&mut actual, &mut CompileTimings::default(), |file| {

@@ -221,8 +221,8 @@ fn stage_batch_validates_page_directory_coordinates_and_parallel_order() {
 
     let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
     let (pages, sources) =
-        budget.run(|| parse(loaded(&["", "", "", "", ""]), u32::MAX - 2, false).unwrap());
-    assert_eq!(pages.len(), 3);
+        budget.run(|| parse(loaded(&["", "", "", "", ""]), u32::MAX, false).unwrap());
+    assert_eq!(pages.len(), 1);
     assert_eq!(sources.sources.span_or_empty(sources.batch).len(), 5);
 
     let parallel_texts: Vec<String> = (0..16)
@@ -269,7 +269,7 @@ fn stage_batch_validates_page_directory_coordinates_and_parallel_order() {
 #[test]
 fn large_batches_keep_the_last_page_and_isolate_adjacent_retained_files() {
     let budget = worker_budget::ExecutionBudget::with_workers(8).unwrap();
-    for (independent, width, page_count) in [(false, 4, 25), (true, 1, 97)] {
+    for (independent, width, page_count) in [(false, 97, 1), (true, 1, 97)] {
         let first_page = u32::MAX - page_count + 1;
         let (pages, sources) =
             budget.run(|| parse(loaded(&["data Item {}"; 97]), first_page, independent).unwrap());
@@ -289,8 +289,8 @@ fn large_batches_keep_the_last_page_and_isolate_adjacent_retained_files() {
     let retained = SourceInput(loaded(&texts))
         .into_parsed_units(&mut CompileTimings::default())
         .unwrap();
-    // With twelve fresh files the first two end a short page of width three.
-    for (range, page_count) in [(2..20, 23), (0..30, 30)] {
+    // Each contiguous fresh run shares one page, while each retained file owns its own page.
+    for (range, page_count) in [(2..20, 20), (0..30, 30)] {
         let mut units = std::array::from_fn::<_, 30, _>(|index| {
             range
                 .contains(&index)
@@ -309,7 +309,7 @@ fn large_batches_keep_the_last_page_and_isolate_adjacent_retained_files() {
                 _ if range.start == 0 => index + 1,
                 0..2 => 1,
                 2..20 => index,
-                _ => 20 + (index - 20) / 3,
+                _ => 20,
             };
             assert_eq!(record.root_items[0].generation(), page as u32);
         }
@@ -333,8 +333,8 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
     let retained = SourceInput(files.iter().cloned().collect())
         .into_parsed_units(&mut CompileTimings::default())
         .unwrap();
-    // One worker allows four fresh pages, so the twelve fresh files share
-    // pages three at a time.
+    // Single-core parsing packs each contiguous run of fresh files onto one
+    // shared page, interrupted only where a retained file owns its own page.
     let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
     let append_fresh = |forest: &mut SourceSyntax, range: std::ops::Range<usize>| {
         budget.run(|| {
@@ -343,10 +343,10 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
                 .unwrap()
         });
     };
-    for (retained_index, expected_pages) in [
-        (0, [0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4]),
-        (6, [0, 0, 0, 1, 1, 1, 2, 3, 3, 3, 4, 4, 4]),
-        (12, [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4]),
+    for (retained_index, page_count, expected_pages) in [
+        (0, 2, [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+        (6, 3, [0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2]),
+        (12, 2, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
     ] {
         let mut forest = SourceSyntax::default();
         let pages_before = forest.trees.page_count();
@@ -359,7 +359,7 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
         });
         assert_eq!(
             forest.trees.page_count() - pages_before,
-            5,
+            page_count,
             "retained file {retained_index}"
         );
         let records = batch.sources.span_or_empty(batch.batch);
@@ -383,19 +383,21 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
                 format!("File{index}")
             );
         }
-        // When the fresh files form one run, their pages are exactly the
-        // pages a fresh parse of that run would append.
-        if retained_index != 6 {
-            let mut expected = SourceSyntax::default();
-            if retained_index == 0 {
-                append_fresh(&mut expected, 0..1);
-                append_fresh(&mut expected, 1..13);
-            } else {
-                append_fresh(&mut expected, 0..12);
-                append_fresh(&mut expected, 12..13);
-            }
-            assert_eq!(forest, expected, "retained file {retained_index}");
+        // Each contiguous fresh run matches the page a fresh parse of that run
+        // would append, with the retained file isolated on its own page.
+        let mut expected = SourceSyntax::default();
+        if retained_index == 0 {
+            append_fresh(&mut expected, 0..1);
+            append_fresh(&mut expected, 1..13);
+        } else if retained_index == 6 {
+            append_fresh(&mut expected, 0..6);
+            append_fresh(&mut expected, 6..7);
+            append_fresh(&mut expected, 7..13);
+        } else {
+            append_fresh(&mut expected, 0..12);
+            append_fresh(&mut expected, 12..13);
         }
+        assert_eq!(forest, expected, "retained file {retained_index}");
     }
 }
 
