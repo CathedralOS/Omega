@@ -577,6 +577,7 @@ machine fast_operand(
                                 phase: |arms|::Phase::Subject,
                                 ..
                             };
+                            stack.match_decompositions[depth] = |values|::TableDestructurePattern { .. };
                             stack.frames[depth] = |st|::Frame::Match;
                             fast_operand(
                                 source,
@@ -1446,7 +1447,8 @@ public machine resume_match_fast(
                                     stack.fast_pos = after_pos;
                                     |st|::FAST_REFUSED
                                 },
-                                !|arms|::push(stream, table, @mutable stack.matches, @m_frame, block, rest) -> |st|::FAST_INCOMPLETE,
+                                !|arms|::push(stream, table, @mutable stack.matches, @m_frame, @stack.match_decompositions[depth - 1u64], block, rest) ->
+                                    |st|::FAST_INCOMPLETE,
                                 after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_frame.arm_base != table.pending_arms -> {
                                     let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
                                     let expr_slot: u64 = table.count;

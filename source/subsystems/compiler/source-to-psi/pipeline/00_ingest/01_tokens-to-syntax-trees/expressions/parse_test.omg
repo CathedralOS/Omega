@@ -410,38 +410,39 @@ machine test_named_match_fields_publish_only_a_complete_span()
     mutable table: |values|::ExpressionTable;
     mutable bindings: |arms|::Pending;
     mutable frame: |arms|::Frame;
+    mutable decomposition: |values|::TableDestructurePattern;
     mutable pending: |named_fields|::Pending;
     table.count = 2;
     frame.subjects = |arms|::capture(@mutable table, value(1u32));
-    frame.decomposition.head = value(2u32);
+    decomposition.head = value(2u32);
     // Leave one unfinished field in the enclosing match.
     pending.used = 1;
     check(|named_fields|::append(@mutable pending, header, |values|::MatchFieldAction::Bind { binding: header }));
     check(|named_fields|::append(@mutable pending, payload, |values|::MatchFieldAction::Bind { binding: payload }));
     let capacity: u32 = table.match_fields.length as u32;
     table.match_field_count = capacity - 1u32;
-    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
+    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
     check(table.match_field_count == capacity - 1u32 && table.count == 2 && pending.used == 3);
-    check(frame.decomposition.fields.start.arena_index == 0 && bindings.bound == 0);
+    check(decomposition.fields.start.arena_index == 0 && bindings.bound == 0);
 
     // A refusal on the second binding must leave the first slot reusable.
     table.match_field_count = capacity - 2u32;
     bindings.bound = bindings.bindings.length - 1;
     frame.binding_base = bindings.bound;
-    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
+    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
     check(table.match_field_count == capacity - 2u32 && table.count == 2 && pending.used == 3);
-    check(frame.decomposition.fields.start.arena_index == 0 && bindings.bound == frame.binding_base);
+    check(decomposition.fields.start.arena_index == 0 && bindings.bound == frame.binding_base);
 
     bindings.bound = 0;
     frame.binding_base = 0;
-    check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
-    let span: |rel|::PageHandleSpan = frame.decomposition.fields;
+    check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
+    let span: |rel|::PageHandleSpan = decomposition.fields;
     check(span.start.arena_index == capacity - 1u32 && span.start.generation == 7 && span.count == 2);
     check(table.match_field_count == capacity && table.count == 3 && bindings.bound == 2 && pending.used == 1);
     check(bindings.bindings[bindings.bindings.length - 2].member_id == capacity);
     check(bindings.bindings[bindings.bindings.length - 1].member_id == capacity - 1u32);
-    check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
-    let empty: |rel|::PageHandleSpan = frame.decomposition.fields;
+    check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable decomposition, @mutable pending, 1));
+    let empty: |rel|::PageHandleSpan = decomposition.fields;
     check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
     check(table.match_field_count == capacity && pending.used == 1 && bindings.bound == 2);
 }
@@ -461,18 +462,18 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
     check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_BRACE, 25u32));
     |tokens|::stream_finish(@mutable stream);
     mutable page: |flow|::DispatchPage;
-    mutable frame: |arms|::Frame;
+    mutable decomposition: |values|::TableDestructurePattern;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    match |selectors|::parse(source, @stream, start, 7u32, @mutable page, @mutable frame) {
+    match |selectors|::parse(source, @stream, start, 7u32, @mutable page, @mutable decomposition) {
         |expr_state|::ExpressionResult::Parsed { rest,.. } -> {
             check(page.used.outcome_proof_selectors == 1);
             mutable truncated: |input|::ParserCursor = rest;
             truncated.end = 5;
-            mutable next: |arms|::Frame;
+            mutable next: |values|::TableDestructurePattern;
             check(|selectors|::parse(source, @stream, truncated, 7u32, @mutable page, @mutable next) in |expr_state|::ExpressionResult::Expected);
-            check(page.used.outcome_proof_selectors == 1 && next.decomposition.proof_selectors.start.arena_index == 0);
+            check(page.used.outcome_proof_selectors == 1 && next.proof_selectors.start.arena_index == 0);
             check(|selectors|::parse(source, @stream, rest, 7u32, @mutable page, @mutable next) in |expr_state|::ExpressionResult::Parsed);
-            let span: |rel|::PageHandleSpan = next.decomposition.proof_selectors;
+            let span: |rel|::PageHandleSpan = next.proof_selectors;
             check(span.start.arena_index == 2 && span.start.generation == 7 && span.count == 2);
             check(page.used.outcome_proof_selectors == 3);
             check(page.outcome_proof_selectors[0].binding.source_span.span.start == 0);

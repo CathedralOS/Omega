@@ -165,11 +165,16 @@ public machine match_arms(
                         },
                         frame.subjects.count > 1 -> |st|::refuse(|st|::ExpressionError::TupleArity { expected: frame.subjects.count, actual: 1u32 }, row),
                         frame.subjects.count == 1 && row.pos < row.end && row.end <= stream.kinds.length && |heads|::is_bare_binding_pattern_head(@stream.kinds[(row.pos as u64)..(row.end as u64)], word) -> {
-                            next.decomposition.subject_binding = |arms|::bind_subject(stream, row, table, @mutable stack.matches, next.subjects.start);
-                            next.decomposition.has_rest = true;
-                            transition next.decomposition.subject_binding.arena_index == 0 {
-                                true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                false -> match_after_pattern(stream, stack, depth, next, after_name)
+                            transition depth < stack.match_decompositions.length {
+                                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                true -> {
+                                    let binding: |rel|::PageHandle = |arms|::bind_subject(stream, row, table, @mutable stack.matches, next.subjects.start);
+                                    stack.match_decompositions[depth] = |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. };
+                                    transition binding.arena_index == 0 {
+                                        true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                                        false -> match_after_pattern(stream, stack, depth, next, after_name)
+                                    }
+                                }
                             }
                         },
                         _ -> |st|::descend_match(stack, depth, next, row)
@@ -344,32 +349,53 @@ public machine named_pattern(
     first: u64,
     after_field: bool8
 ) -> |st|::Step {
-    mutable next: |arms|::Frame = frame;
-    transition |named_fields|::parse(source, stream, cursor, @mutable stack.match_fields, @mutable next, first, after_field) {
-        |named_fields|::Result::Test { field, start } -> |st|::descend_field_value(stack, depth, next, field, start),
-        |named_fields|::Result::Parsed { rest } -> {
-            transition |named_fields|::publish(source, table, @mutable stack.matches, @mutable next, @mutable stack.match_fields, first) {
-                true -> finish_named_pattern(source, stream, table, stack, depth, next, rest),
-                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
-            }
-        },
-        |named_fields|::Result::Expected { code, site } -> |st|::Step::Stop {
-                result: |st|::ExpressionResult::Expected { code: code, site: site }
-            },
-        |named_fields|::Result::RetiredCase { site } -> |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, site),
-        |named_fields|::Result::ProofSelectors { start } -> {
-            // The enclosing driver owns the statement page. Keep the arm
-            // in its current slot while it reads the selector suffix.
-            transition depth < stack.frames.length {
-                true -> {
-                    stack.match_frames[depth] = next;
-                    stack.frames[depth] = |st|::Frame::Match;
-                    |st|::Step::ProofSelectors { start: start, depth: depth, first: first }
+    transition depth < stack.match_decompositions.length {
+        false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+        true -> {
+            mutable next: |arms|::Frame = frame;
+            transition |named_fields|::parse(
+                    source,
+                    stream,
+                    cursor,
+                    @mutable stack.match_fields,
+                    @mutable stack.match_decompositions[depth],
+                    first,
+                    after_field
+                ) {
+                |named_fields|::Result::Test { field, start } -> |st|::descend_field_value(stack, depth, next, field, start),
+                |named_fields|::Result::Parsed { rest } -> {
+                    transition |named_fields|::publish(
+                            source,
+                            table,
+                            @mutable stack.matches,
+                            @mutable next,
+                            @mutable stack.match_decompositions[depth],
+                            @mutable stack.match_fields,
+                            first
+                        ) {
+                        true -> finish_named_pattern(source, stream, table, stack, depth, next, rest),
+                        false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
+                    }
                 },
-                false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
+                |named_fields|::Result::Expected { code, site } -> |st|::Step::Stop {
+                        result: |st|::ExpressionResult::Expected { code: code, site: site }
+                    },
+                |named_fields|::Result::RetiredCase { site } -> |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, site),
+                |named_fields|::Result::ProofSelectors { start } -> {
+                    // The enclosing driver owns the statement page. Keep the arm
+                    // in its current slot while it reads the selector suffix.
+                    transition depth < stack.frames.length {
+                        true -> {
+                            stack.match_frames[depth] = next;
+                            stack.frames[depth] = |st|::Frame::Match;
+                            |st|::Step::ProofSelectors { start: start, depth: depth, first: first }
+                        },
+                        false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
+                    }
+                },
+                |named_fields|::Result::Incomplete -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
             }
-        },
-        |named_fields|::Result::Incomplete -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
+        }
     }
 }
 
@@ -391,11 +417,12 @@ machine finish_named_pattern(
             // Sibling tests must see only the enclosing bindings.
             stack.matches.bound = frame.binding_base;
             transition {
+                depth >= stack.match_decompositions.length -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 next.duplicate.end > next.duplicate.start -> |st|::refuse(|st|::ExpressionError::DuplicateArmBinding { name: next.duplicate }, site),
-                next.decomposition.proof_selectors.count != 0 -> |st|::refuse(|st|::ExpressionError::TupleProofSelector, site),
+                stack.match_decompositions[depth].proof_selectors.count != 0 -> |st|::refuse(|st|::ExpressionError::TupleProofSelector, site),
                 slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count -> {
-                    table.patterns[slot - 1] = |values|::MatchPattern::Destructure { pattern: next.decomposition };
-                    next.decomposition = |values|::TableDestructurePattern { .. };
+                    table.patterns[slot - 1] = |values|::MatchPattern::Destructure { pattern: stack.match_decompositions[depth] };
+                    stack.match_decompositions[depth] = |values|::TableDestructurePattern { .. };
                     tuple_components(source, stream, table, stack, depth, next, rest, offset + 1u32)
                 },
                 _ -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
@@ -427,14 +454,14 @@ public machine resume_proof_selectors(
                         start,
                         generation,
                         @mutable tables.statements.dispatches,
-                        @mutable frame
+                        @mutable stack.match_decompositions[depth]
                     );
                     transition result {
                         |st|::ExpressionResult::Parsed { rest,.. } -> {
                             transition {
-                                !|named_fields|::publish(source, @mutable tables.expressions, @mutable stack.matches, @mutable frame, @mutable stack.match_fields, first) ->
+                                !|named_fields|::publish(source, @mutable tables.expressions, @mutable stack.matches, @mutable frame, @mutable stack.match_decompositions[depth], @mutable stack.match_fields, first) ->
                                     |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
-                                |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame) ->
+                                |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame, @stack.match_decompositions[depth]) ->
                                     finish_named_pattern(source, stream, @mutable tables.expressions, stack, depth, frame, rest),
                                 _ -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
                             }
@@ -541,7 +568,8 @@ public machine match_value(
             transition {
                 code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_BRACE -> |st|::refuse(|st|::ExpressionError::ArmComma, rest),
                 |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA -> |st|::refuse(|st|::ExpressionError::ExtraArmComma, after),
-                !|arms|::push(stream, table, @mutable stack.matches, @frame, value, rest) -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
+                depth >= stack.match_decompositions.length || !|arms|::push(stream, table, @mutable stack.matches, @frame, @stack.match_decompositions[depth], value, rest) ->
+                    |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 _ -> match_arms(source, stream, generation, table, stack, depth, frame, after)
             }
         },

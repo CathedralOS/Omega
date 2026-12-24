@@ -26,7 +26,6 @@ public data Frame [copy] {
     // First reserved pattern slot for a tuple or positional record, including ().
     row_start: u32;
     pattern: |rel|::PageHandle;
-    decomposition: |values|::TableDestructurePattern;
     binding_base: u64;
     duplicate: |tokens|::TokenSpan;
     guard: |rel|::PageHandle;
@@ -218,12 +217,13 @@ public machine push(
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
     frame: @Frame,
+    decomposition: @|values|::TableDestructurePattern,
     value: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> bool8 {
     let next: u64 = table.pending_arms;
     let slot: u32 = table.pattern_count;
-    let destructure: bool8 = frame.decomposition.subject_binding.arena_index != 0 || frame.decomposition.head.arena_index != 0;
+    let destructure: bool8 = decomposition.subject_binding.arena_index != 0 || decomposition.head.arena_index != 0;
     let has_pattern: bool8 = destructure || frame.pattern.arena_index != 0u32;
     transition {
         next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
@@ -240,7 +240,19 @@ public machine push(
             match has_pattern && (slot as u64) < table.patterns.length && slot < 4294967295u32 {
                 true -> {
                     table.patterns[slot as u64] = match destructure {
-                        true -> |values|::MatchPattern::Destructure { pattern: frame.decomposition },
+                        true ->
+                            |values|::MatchPattern::Destructure {
+                                pattern: |values|::TableDestructurePattern {
+                                    subject_binding: decomposition.subject_binding,
+                                    application_type: decomposition.application_type,
+                                    head: decomposition.head,
+                                    fields: decomposition.fields,
+                                    has_rest: decomposition.has_rest,
+                                    condition: decomposition.condition,
+                                    guard: decomposition.guard,
+                                    proof_selectors: decomposition.proof_selectors
+                                }
+                            },
                         false -> |values|::MatchPattern::Value { value: frame.pattern }
                     };
                     table.pattern_count = slot + 1u32;
