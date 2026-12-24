@@ -1358,6 +1358,9 @@ impl<'a> Prover<'a> {
         &mut self,
         goal: &Proposition,
     ) -> Option<ProofNode> {
+        if !self.has_implications {
+            return None;
+        }
         for position in self.implications().candidates(goal) {
             let index = self.implications().positions[position].1;
             let Proposition::Implication {
