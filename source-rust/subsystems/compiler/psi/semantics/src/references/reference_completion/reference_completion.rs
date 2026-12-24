@@ -103,18 +103,18 @@ pub fn disposed_reference_on_return(
     // nothing later demands it.
     let ended = |position: DescriptorPosition| {
         !lifetime.live.contains(&position)
-            && lifetime
+            && !lifetime
                 .surviving
                 .get(&position)
-                .is_none_or(FlatIdSet::is_empty)
-            && lifetime
+                .is_some_and(|value| !FlatIdSet::is_empty(value))
+            && !lifetime
                 .authorized
                 .get(&position)
-                .is_none_or(FlatIdSet::is_empty)
-            && lifetime
+                .is_some_and(|value| !FlatIdSet::is_empty(value))
+            && !lifetime
                 .demanded
                 .get(&position)
-                .is_none_or(FlatIdSet::is_empty)
+                .is_some_and(|value| !FlatIdSet::is_empty(value))
     };
     let Some(flow) = flow else { return false };
     if formed_in == at.0 {

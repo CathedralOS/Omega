@@ -382,7 +382,7 @@ fn visit<'types, L: DeclarationLookup<'types>>(
                 return Ok(());
             }
             (StructuralTypeShape::FixedArray { element, length }, Path::FixedIndex(index)) => {
-                if length.literal().is_none_or(|length| *index >= length) {
+                if !length.literal().is_some_and(|length| !(*index >= length)) {
                     return Err("complete value region has no exact array element");
                 }
                 path.push(step.clone());

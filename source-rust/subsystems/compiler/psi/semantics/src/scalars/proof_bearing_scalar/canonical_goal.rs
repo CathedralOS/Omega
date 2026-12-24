@@ -628,14 +628,14 @@ fn exact_cast_representability_proposition(
     let target_minimum = target_type.minimum_big();
     let target_maximum = target_type.maximum_big();
     let need_lower = target_minimum.is_some_and(|target_min| {
-        source_minimum
+        !source_minimum
             .as_ref()
-            .is_none_or(|source_min| target_min > *source_min)
+            .is_some_and(|source_min| !(target_min > *source_min))
     });
     let need_upper = target_maximum.is_some_and(|target_max| {
-        source_maximum
+        !source_maximum
             .as_ref()
-            .is_none_or(|source_max| target_max < *source_max)
+            .is_some_and(|source_max| !(target_max < *source_max))
     });
     let (lower, upper) = match (need_lower, need_upper) {
         (true, true) => (

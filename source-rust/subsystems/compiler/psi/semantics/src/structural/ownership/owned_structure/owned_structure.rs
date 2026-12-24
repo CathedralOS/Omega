@@ -221,9 +221,9 @@ pub fn claim_catalogue<'types, L: complete_claims::DeclarationLookup<'types>>(
                     let length = length
                         .literal()
                         .ok_or("claim catalogue array extent is not closed")?;
-                    if usize::try_from(length)
+                    if !usize::try_from(length)
                         .ok()
-                        .is_none_or(|length| length > maximum - paths.len())
+                        .is_some_and(|length| !(length > maximum - paths.len()))
                     {
                         return Err(
                             "claim catalogue has fewer rows than its claimed array elements",

@@ -113,7 +113,10 @@ pub(super) fn signature_result_lifetimes(
     let mut groups: Vec<(u32, DeclaredResultLifetime)> = Vec::new();
     let mut input_cursor = 0;
     for (lifetime, path, _, _) in results {
-        if groups.last().is_none_or(|(known, _)| *known != lifetime) {
+        if !groups
+            .last()
+            .is_some_and(|(known, _)| !(*known != lifetime))
+        {
             while input_cursor < inputs.len() && inputs[input_cursor].0 < lifetime {
                 input_cursor += 1;
             }

@@ -233,11 +233,11 @@ pub fn descriptor_reborrow_shapes_match(
     // At least one source must authorize the loan. Each supplied ceiling
     // independently restricts it, including the destination's declaration.
     (source_occurrence_access.is_some() || source_ceiling.is_some())
-        && source_occurrence_access.is_none_or(admits)
-        && source_ceiling.is_none_or(admits)
-        && descriptor_declared_access(destination)
+        && !source_occurrence_access.is_some_and(|value| !admits(value))
+        && !source_ceiling.is_some_and(|value| !admits(value))
+        && !descriptor_declared_access(destination)
             .flatten()
-            .is_none_or(admits)
+            .is_some_and(|value| !admits(value))
 }
 
 /// Finds the shared descriptor backing a mutability upgrade, checking that

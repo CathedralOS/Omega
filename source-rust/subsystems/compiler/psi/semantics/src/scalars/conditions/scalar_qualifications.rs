@@ -289,7 +289,7 @@ fn validate_transfers(
     }
     for primitive in &catalog.primitives {
         let declaration = types.find(primitive.structural_type);
-        if declaration.is_none_or(|ty| {
+        if !declaration.is_some_and(|ty| !{
             let carrier_matches = match ty.shape {
                 terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) => {
                     carrier == primitive.value_type.scalar_type
@@ -302,11 +302,12 @@ fn validate_transfers(
             };
             !carrier_matches
         }) || primitive.value_type.qualifications.is_empty()
-            || qualification_domains(module, primitive.value_type.qualifications).is_none_or(
+            || !qualification_domains(module, primitive.value_type.qualifications).is_some_and(
                 |domains| {
-                    domains.iter().any(|id| {
-                        scalar_domain(module, *id)
-                            .is_none_or(|domain| domain.carrier != primitive.value_type.scalar_type)
+                    !domains.iter().any(|id| {
+                        !scalar_domain(module, *id).is_some_and(|domain| {
+                            domain.carrier == primitive.value_type.scalar_type
+                        })
                     })
                 },
             )
@@ -417,8 +418,8 @@ fn validate_machine_transfers(
                 "scalar value names an absent qualification set",
             ),
         )? {
-            if scalar_domain(module, *id)
-                .is_none_or(|domain| domain.carrier != declaration.scalar_type)
+            if !scalar_domain(module, *id)
+                .is_some_and(|domain| !(domain.carrier != declaration.scalar_type))
             {
                 return malformed("scalar value's domain has a different carrier");
             }
@@ -1019,8 +1020,8 @@ fn validate_field_types(module: &TerminalModule) -> Result<(), ScalarQualificati
                             "atomic field names an absent qualification set",
                         ),
                     )? {
-                        if scalar_domain(module, *id)
-                            .is_none_or(|domain| domain.carrier != row.value_type.scalar_type)
+                        if !scalar_domain(module, *id)
+                            .is_some_and(|domain| !(domain.carrier != row.value_type.scalar_type))
                         {
                             return malformed("atomic field lost its same-carrier domain");
                         }
@@ -1929,10 +1930,10 @@ fn validate_bodies_into(
         if !domain.required_memberships_are_well_formed(&catalog.domains) {
             return malformed("scalar domain has ambiguous, cyclic or wrong-carrier prerequisites");
         }
-        if module
+        if !module
             .identities
             .text(domain.identity)
-            .is_none_or(str::is_empty)
+            .is_some_and(|value| !str::is_empty(value))
         {
             return malformed("scalar domain has no retained identity");
         }
@@ -1962,14 +1963,14 @@ fn validate_bodies_into(
             .unwrap_or_default()
             .iter()
             .any(|route| {
-                module
+                !module
                     .identities
                     .text(route.identity())
-                    .is_none_or(str::is_empty)
-                    || module
+                    .is_some_and(|value| !str::is_empty(value))
+                    || !module
                         .identities
                         .text(route.declaration().identity())
-                        .is_none_or(str::is_empty)
+                        .is_some_and(|value| !str::is_empty(value))
             })
         {
             return malformed("scalar domain lost an issuer identity");
@@ -2790,9 +2791,9 @@ fn validate_bodies_into(
         };
         for &domain_id in set_domains.iter().filter(|&&id| {
             scalar_domain(module, id).is_some_and(|domain| {
-                domain
+                !domain
                     .required_domain_closure(&catalog.domains)
-                    .is_none_or(|required| {
+                    .is_some_and(|required| !{
                         required
                             .iter()
                             .any(|node| node.establishment_routes.is_some())

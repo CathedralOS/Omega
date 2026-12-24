@@ -190,7 +190,7 @@ fn trace_local<S: PartialEq>(
                 .iter()
                 .take_while(|(source, _, _)| *source == operand)
             {
-                if other.is_none_or(|other| !unresolved.contains(other))
+                if !other.is_some_and(|other| unresolved.contains(other))
                     && unresolved.remove(result)
                 {
                     opaque.push(result);

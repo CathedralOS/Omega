@@ -694,7 +694,7 @@ pub fn projection_stays_in_inline_storage<'a>(
                 StructuralPathSegment::FixedIndex(_)
                     | StructuralPathSegment::RuntimeIndex { .. }
                     | StructuralPathSegment::RepresentationView { .. }
-            ) || current.is_none_or(|current| {
+            ) || !current.is_some_and(|current| !{
                 !declarations
                     .unique(current)
                     .is_some_and(|declaration| declaration.shape.is_view_descriptor())
@@ -1046,7 +1046,7 @@ fn walk_primitive_projection_with_policy<'a>(
                 length,
                 terminal_psi::ArrayExtent::Parameter { .. }
                     | terminal_psi::ArrayExtent::Application(_)
-            ) && length.literal().is_none_or(|length| *index < length) =>
+            ) && !length.literal().is_some_and(|length| !(*index < length)) =>
             {
                 step(
                     length
