@@ -6,11 +6,6 @@
 All loops are structurally total (`terminates by`, zero `terminates?`).
 */
 
-public const MAX_DECLS: u64 = 8;
-public const MAX_CALLS: u64 = 16;
-public const MAX_PARAMS: u64 = 8;
-public const MAX_TYPES: u64 = 8;
-public const MAX_LEAVES: u64 = 8;
 public const U32_MAX: u64 = 4294967295;
 
 // Targets.
@@ -73,18 +68,6 @@ public data StructuralParamDesc [copy] {
     has_projected_quals: u64;
 }
 
-public data BoundaryDecl [copy] {
-    id: u64;
-    identity: u64;
-    requires_count: u64;
-    order_len: u64;
-    parameter_order: [u64; 8];
-    scalar_count: u64;
-    scalars: [ScalarParamDesc; 8];
-    structural_count: u64;
-    structurals: [StructuralParamDesc; 8];
-}
-
 public data FlatBoundaryDecl [copy] {
     id: u64;
     identity: u64;
@@ -100,13 +83,6 @@ public data FlatBoundaryDecl [copy] {
 public data StructuralTypeDecl [copy] {
     id: u64;
     identity: u64;
-}
-
-public data SyscallCallSite [copy] {
-    boundary: u64;
-    scalar_arg_count: u64;
-    structural_arg_count: u64;
-    structural_accesses: [u64; 8];
 }
 
 public data FlatSyscallCallSite [copy] {
@@ -175,36 +151,6 @@ public machine normalized_foreign_terminal_mechanism(
                 status: ERR_PLAN_NOT_CANONICAL,
                 locator_digest: 0,
                 contract_commitment: 0
-            }
-    }
-}
-
-// Returns unique index `< count`, or `count` when 0 or >= 2 matches.
-machine find_unique_boundary(
-    decls: @[BoundaryDecl],
-    count: u64,
-    boundary: u64,
-    idx: u64,
-    first_idx: u64,
-    matches: u64
-) -> u64
-    requires count <= decls.length && idx <= count && first_idx <= count && matches <= idx
-    ensures result <= count
-    terminates by count - idx {
-    transition idx < count {
-        true ->
-            match decls[idx].id == boundary {
-                true ->
-                    match matches == 0 {
-                        true -> find_unique_boundary(decls, count, boundary, idx + 1, idx, 1),
-                        false -> count
-                    },
-                false -> find_unique_boundary(decls, count, boundary, idx + 1, first_idx, matches)
-            },
-        false ->
-            match matches == 1 {
-                true -> first_idx,
-                false -> count
             }
     }
 }
@@ -288,44 +234,6 @@ machine accesses_match_span_loop(
                 false -> accesses_match_span_loop(call_accesses, call_start, decl_params, decl_start, n, i + 1)
             },
         false -> true
-    }
-}
-
-machine stream_check_syscall_calls(
-    calls: @[SyscallCallSite],
-    call_count: u64,
-    boundary: u64,
-    decl: @BoundaryDecl,
-    struct_n: u64,
-    idx: u64,
-    has_call: bool8
-) -> u64
-    requires call_count <= calls.length && struct_n <= MAX_PARAMS && idx <= call_count
-    terminates by call_count - idx {
-    transition idx < call_count {
-        true -> {
-            let c: SyscallCallSite = calls[idx];
-            match c.boundary != boundary {
-                true -> stream_check_syscall_calls(calls, call_count, boundary, decl, struct_n, idx + 1, has_call),
-                false ->
-                    match c.scalar_arg_count != decl.scalar_count || c.structural_arg_count != decl.structural_count || !accesses_match_span_loop(
-                            @c.structural_accesses[..],
-                            0,
-                            @decl.structurals[..],
-                            0,
-                            struct_n,
-                            0
-                        ) {
-                        true -> ERR_CALL_CONTRACT_MISMATCH,
-                        false -> stream_check_syscall_calls(calls, call_count, boundary, decl, struct_n, idx + 1, true)
-                    }
-            }
-        },
-        false ->
-            match has_call {
-                true -> EM_OK,
-                false -> ERR_NO_CALL_OCCURRENCE
-            }
     }
 }
 
@@ -529,150 +437,6 @@ machine encode_structurals_span_loop(
                 target: 0,
                 syscall_number: 0,
                 contract_commitment: acc
-            }
-    }
-}
-
-public machine conservative_syscall_terminal_mechanism(
-    target: u64,
-    syscall_number: u64,
-    plan_psi: u64,
-    closed_psi: u64,
-    boundary: u64,
-    decls: @[BoundaryDecl],
-    decl_count: u64,
-    calls: @[SyscallCallSite],
-    call_count: u64,
-    types: @[StructuralTypeDecl],
-    type_count: u64
-) -> SyscallMechanismResult {
-    mutable fail: SyscallMechanismResult;
-    match plan_psi != closed_psi {
-        true -> {
-            fail.status = ERR_PLAN_PSI_MISMATCH;
-            fail
-        },
-        false ->
-            match target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 && target != TARGET_LINUX_RISCV64 {
-                true -> {
-                    fail.status = ERR_UNSUPPORTED_TARGET;
-                    fail
-                },
-                false ->
-                    match syscall_number > U32_MAX {
-                        true -> {
-                            fail.status = ERR_SYSCALL_NUMBER_RANGE;
-                            fail
-                        },
-                        false ->
-                            match decl_count > decls.length || call_count > calls.length || type_count > types.length {
-                                true -> {
-                                    fail.status = ERR_CAPACITY;
-                                    fail
-                                },
-                                false -> {
-                                    let d_idx: u64 = find_unique_boundary(decls, decl_count, boundary, 0, decl_count, 0);
-                                    match d_idx < decl_count && d_idx < decls.length {
-                                        true -> {
-                                            let decl: BoundaryDecl = decls[d_idx];
-                                            match decl.identity == 0 {
-                                                true -> {
-                                                    fail.status = ERR_EMPTY_BOUNDARY_IDENTITY;
-                                                    fail
-                                                },
-                                                false ->
-                                                    match decl.requires_count != 0 {
-                                                        true -> {
-                                                            fail.status = ERR_STRUCTURAL_REQS_UNSUPPORTED;
-                                                            fail
-                                                        },
-                                                        false ->
-                                                            match decl.structural_count <= MAX_PARAMS && decl.scalar_count <= MAX_PARAMS && decl.order_len <= MAX_PARAMS {
-                                                                false -> {
-                                                                    fail.status = ERR_CAPACITY;
-                                                                    fail
-                                                                },
-                                                                true -> {
-                                                                    let s_n: u64 = decl.structural_count;
-                                                                    let sc_n: u64 = decl.scalar_count;
-                                                                    let ord_n: u64 = decl.order_len;
-                                                                    let call_rc: u64 = stream_check_syscall_calls(
-                                                                        calls,
-                                                                        call_count,
-                                                                        boundary,
-                                                                        @decl,
-                                                                        s_n,
-                                                                        0,
-                                                                        false
-                                                                    );
-                                                                    match call_rc != EM_OK {
-                                                                        true -> {
-                                                                            fail.status = call_rc;
-                                                                            fail
-                                                                        },
-                                                                        false ->
-                                                                            match !count_param_lanes_span(
-                                                                                    @decl.parameter_order[..],
-                                                                                    0,
-                                                                                    ord_n,
-                                                                                    0,
-                                                                                    0,
-                                                                                    0,
-                                                                                    sc_n,
-                                                                                    s_n
-                                                                                ) {
-                                                                                true -> {
-                                                                                    fail.status = ERR_INVALID_PARAM_ORDER;
-                                                                                    fail
-                                                                                },
-                                                                                false -> {
-                                                                                    let sr: SyscallMechanismResult = encode_scalars_span_loop(
-                                                                                        @decl.scalars[..],
-                                                                                        0,
-                                                                                        sc_n,
-                                                                                        0,
-                                                                                        target ^ syscall_number ^ ord_n
-                                                                                    );
-                                                                                    match sr.status != EM_OK {
-                                                                                        true -> sr,
-                                                                                        false -> {
-                                                                                            let tr: SyscallMechanismResult = encode_structurals_span_loop(
-                                                                                                @decl.structurals[..],
-                                                                                                0,
-                                                                                                s_n,
-                                                                                                types,
-                                                                                                type_count,
-                                                                                                0,
-                                                                                                sr.contract_commitment
-                                                                                            );
-                                                                                            match tr.status != EM_OK {
-                                                                                                true -> tr,
-                                                                                                false ->
-                                                                                                    SyscallMechanismResult {
-                                                                                                        status: EM_OK,
-                                                                                                        target: target,
-                                                                                                        syscall_number: syscall_number,
-                                                                                                        contract_commitment: tr.contract_commitment
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                        },
-                                        false -> {
-                                            fail.status = ERR_BOUNDARY_DECL_NOT_UNIQUE;
-                                            fail
-                                        }
-                                    }
-                                }
-                            }
-                    }
             }
     }
 }

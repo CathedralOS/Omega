@@ -46,35 +46,15 @@ public machine test_conservative_syscall_and_normalized_foreign()
     let nf_bad: |em|::ForeignMechanismResult = |em|::normalized_foreign_terminal_mechanism(700, 1, 0, 888);
     require_true(nf_bad.status == |em|::ERR_PLAN_NOT_CANONICAL);
 
-    mutable decls: [|em|::BoundaryDecl; 8];
-    decls[0].id = 10;
-    decls[0].identity = 500;
-    decls[0].requires_count = 0;
-    decls[0].order_len = 2;
-    decls[0].parameter_order[0] = |em|::LANE_SCALAR;
-    decls[0].parameter_order[1] = |em|::LANE_STRUCTURAL;
-    decls[0].scalar_count = 1;
-    decls[0].scalars[0] = |em|::ScalarParamDesc { kind: |em|::SCALAR_INT_FIXED, signed: 0, bits: 64 };
-    decls[0].structural_count = 1;
-    decls[0].structurals[0] = |em|::StructuralParamDesc {
-        position: 0,
-        structural_type: 30,
-        multiplicity: 1,
-        access: 2,
-        has_root_quals: 0,
-        has_projected_quals: 0
-    };
+    mutable orders: [u64; 2] = [|em|::LANE_SCALAR, |em|::LANE_STRUCTURAL];
+    mutable scalars: [|em|::ScalarParamDesc; 1] = [|em|::ScalarParamDesc { kind: |em|::SCALAR_INT_FIXED, signed: 0, bits: 64 }];
+    mutable structurals: [|em|::StructuralParamDesc; 1] = [|em|::StructuralParamDesc { position: 0, structural_type: 30, multiplicity: 1, access: 2, has_root_quals: 0, has_projected_quals: 0 }];
+    mutable decls: [|em|::FlatBoundaryDecl; 1] = [|em|::FlatBoundaryDecl { id: 10, identity: 500, requires_count: 0, order_start: 0, order_len: 2, scalar_start: 0, scalar_count: 1, structural_start: 0, structural_count: 1 }];
+    mutable call_accesses: [u64; 1] = [2];
+    mutable calls: [|em|::FlatSyscallCallSite; 1] = [|em|::FlatSyscallCallSite { boundary: 10, scalar_arg_count: 1, structural_access_start: 0, structural_arg_count: 1 }];
+    mutable types: [|em|::StructuralTypeDecl; 1] = [|em|::StructuralTypeDecl { id: 30, identity: 901 }];
 
-    mutable calls: [|em|::SyscallCallSite; 16];
-    calls[0].boundary = 10;
-    calls[0].scalar_arg_count = 1;
-    calls[0].structural_arg_count = 1;
-    calls[0].structural_accesses[0] = 2;
-
-    mutable types: [|em|::StructuralTypeDecl; 8];
-    types[0] = |em|::StructuralTypeDecl { id: 30, identity: 901 };
-
-    let res: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+    let res: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
         |em|::TARGET_LINUX_X64,
         1,
         42,
@@ -82,8 +62,12 @@ public machine test_conservative_syscall_and_normalized_foreign()
         10,
         @decls[..],
         1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
         @calls[..],
         1,
+        @call_accesses[..],
         @types[..],
         1
     );
@@ -92,7 +76,7 @@ public machine test_conservative_syscall_and_normalized_foreign()
     require_true(res.contract_commitment != 0);
 
     // Non-Linux target refused.
-    let bad_target: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+    let bad_target: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
         |em|::TARGET_MACOS_ARM64,
         1,
         42,
@@ -100,16 +84,20 @@ public machine test_conservative_syscall_and_normalized_foreign()
         10,
         @decls[..],
         1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
         @calls[..],
         1,
+        @call_accesses[..],
         @types[..],
         1
     );
     require_true(bad_target.status == |em|::ERR_UNSUPPORTED_TARGET);
 
     // Mismatched access in call site refused.
-    calls[0].structural_accesses[0] = 1;
-    let bad_call: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+    call_accesses[0] = 1;
+    let bad_call: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
         |em|::TARGET_LINUX_X64,
         1,
         42,
@@ -117,17 +105,21 @@ public machine test_conservative_syscall_and_normalized_foreign()
         10,
         @decls[..],
         1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
         @calls[..],
         1,
+        @call_accesses[..],
         @types[..],
         1
     );
     require_true(bad_call.status == |em|::ERR_CALL_CONTRACT_MISMATCH);
 
     // Unbounded integer scalar refused.
-    calls[0].structural_accesses[0] = 2;
-    decls[0].scalars[0].kind = |em|::SCALAR_INT_UNBOUNDED;
-    let bad_scalar: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism(
+    call_accesses[0] = 2;
+    scalars[0].kind = |em|::SCALAR_INT_UNBOUNDED;
+    let bad_scalar: |em|::SyscallMechanismResult = |em|::conservative_syscall_terminal_mechanism_csr(
         |em|::TARGET_LINUX_X64,
         1,
         42,
@@ -135,8 +127,12 @@ public machine test_conservative_syscall_and_normalized_foreign()
         10,
         @decls[..],
         1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
         @calls[..],
         1,
+        @call_accesses[..],
         @types[..],
         1
     );
@@ -203,38 +199,85 @@ public machine test_posix_checked_calls_and_classification()
     require_true(leaves[0].arg_contract_kind == |em|::FOREIGN_ARG_ADMITTED_PLAN);
 
     // Syscall: over-capacity counts, unknown scalar kind, and non-zero qual flag fail closed.
-    mutable decls: [|em|::BoundaryDecl; 8];
-    decls[0].id = 10;
-    decls[0].identity = 500;
-    decls[0].order_len = 2;
-    decls[0].parameter_order[0] = |em|::LANE_SCALAR;
-    decls[0].parameter_order[1] = |em|::LANE_STRUCTURAL;
-    decls[0].scalar_count = 1;
-    decls[0].scalars[0] = |em|::ScalarParamDesc { kind: 99, signed: 0, bits: 64 };
-    decls[0].structural_count = 1;
-    decls[0].structurals[0] = |em|::StructuralParamDesc {
-        position: 0,
-        structural_type: 30,
-        multiplicity: 1,
-        access: 2,
-        has_root_quals: 0,
-        has_projected_quals: 0
-    };
-    mutable calls: [|em|::SyscallCallSite; 16];
-    calls[0].boundary = 10;
-    calls[0].scalar_arg_count = 1;
-    calls[0].structural_arg_count = 1;
-    calls[0].structural_accesses[0] = 2;
-    mutable types: [|em|::StructuralTypeDecl; 8];
-    types[0] = |em|::StructuralTypeDecl { id: 30, identity: 901 };
+    mutable orders: [u64; 2] = [|em|::LANE_SCALAR, |em|::LANE_STRUCTURAL];
+    mutable scalars: [|em|::ScalarParamDesc; 1] = [|em|::ScalarParamDesc { kind: 99, signed: 0, bits: 64 }];
+    mutable structurals: [|em|::StructuralParamDesc; 1] = [|em|::StructuralParamDesc { position: 0, structural_type: 30, multiplicity: 1, access: 2, has_root_quals: 0, has_projected_quals: 0 }];
+    mutable decls: [|em|::FlatBoundaryDecl; 1] = [|em|::FlatBoundaryDecl { id: 10, identity: 500, requires_count: 0, order_start: 0, order_len: 2, scalar_start: 0, scalar_count: 1, structural_start: 0, structural_count: 1 }];
+    mutable call_accesses: [u64; 1] = [2];
+    mutable calls: [|em|::FlatSyscallCallSite; 1] = [|em|::FlatSyscallCallSite { boundary: 10, scalar_arg_count: 1, structural_access_start: 0, structural_arg_count: 1 }];
+    mutable types: [|em|::StructuralTypeDecl; 1] = [|em|::StructuralTypeDecl { id: 30, identity: 901 }];
 
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 9, @calls[..], 1, @types[..], 1).status == |em|::ERR_CAPACITY);
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 17, @types[..], 1).status == |em|::ERR_CAPACITY);
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 1, @types[..], 1).status == |em|::ERR_UNKNOWN_SCALAR_KIND);
+    require_true(|em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls[..],
+        2,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        1,
+        @call_accesses[..],
+        @types[..],
+        1
+    ).status == |em|::ERR_CAPACITY);
+    require_true(|em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls[..],
+        1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        2,
+        @call_accesses[..],
+        @types[..],
+        1
+    ).status == |em|::ERR_CAPACITY);
+    require_true(|em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls[..],
+        1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        1,
+        @call_accesses[..],
+        @types[..],
+        1
+    ).status == |em|::ERR_UNKNOWN_SCALAR_KIND);
 
-    decls[0].scalars[0].kind = |em|::SCALAR_INT_FIXED;
-    decls[0].structurals[0].has_root_quals = 2;
-    require_true(|em|::conservative_syscall_terminal_mechanism(|em|::TARGET_LINUX_X64, 1, 42, 42, 10, @decls[..], 1, @calls[..], 1, @types[..], 1).status == |em|::ERR_QUALIFICATIONS_UNSUPPORTED);
+    scalars[0].kind = |em|::SCALAR_INT_FIXED;
+    structurals[0].has_root_quals = 2;
+    require_true(|em|::conservative_syscall_terminal_mechanism_csr(
+        |em|::TARGET_LINUX_X64,
+        1,
+        42,
+        42,
+        10,
+        @decls[..],
+        1,
+        @orders[..],
+        @scalars[..],
+        @structurals[..],
+        @calls[..],
+        1,
+        @call_accesses[..],
+        @types[..],
+        1
+    ).status == |em|::ERR_QUALIFICATIONS_UNSUPPORTED);
 }
 
 machine fill_unbounded_posix_pairs(

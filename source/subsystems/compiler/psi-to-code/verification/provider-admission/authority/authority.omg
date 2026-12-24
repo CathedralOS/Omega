@@ -251,6 +251,7 @@ public machine review_terminal_authority_closure(
     receipt_leaves: @mutable [|rcpt|::TerminalAuthorityClosureLeaf],
     identity_spans: @[|rcpt|::IdentitySpan],
     identity_text: @[u8],
+    intrinsic_pool: @[u8],
     enforce_isolated_grant: bool8,
     isolated_grant: |iso_exec|::IsolatedExecutionGrant,
     installed_interrupt_scopes: u64,
@@ -286,7 +287,8 @@ public machine review_terminal_authority_closure(
                                         permission_policy,
                                         receipt_leaves,
                                         identity_spans,
-                                        identity_text
+                                        identity_text,
+                                        intrinsic_pool
                                     );
                                     match rcpt_res.error != |rcpt|::REVIEW_ERR_OK {
                                         true ->
