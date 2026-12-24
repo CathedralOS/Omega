@@ -583,57 +583,6 @@ public machine validate_lock_target_with_scratch(
     }
 }
 
-public machine validate_lock_target(
-    catalog_inputs: @[CatalogInputRow; 16],
-    catalog_count: u64,
-    roster: @[RosterSlot; 16],
-    roster_count: u64,
-    occurrences: @[|oa|::PolicyOccurrenceInfo; 16],
-    occ_count: u64,
-    native_bindings: @[|oa|::NativeBindingRow; 16],
-    semantic_bindings: @[u64; 16],
-    source_pkg_ids: @[u64; 16],
-    pkg_count: u64,
-    target_profile_id: u64,
-    source_fingerprint: u64,
-    decision_source_subject: u64
-) -> LockTargetValidationResult {
-    mutable sorted_pkg_ids: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    validate_lock_target_with_scratch(
-        @catalog_inputs[..],
-        catalog_count,
-        @roster[..],
-        roster_count,
-        @occurrences[..],
-        occ_count,
-        @native_bindings[..],
-        @semantic_bindings[..],
-        @source_pkg_ids[..],
-        pkg_count,
-        target_profile_id,
-        source_fingerprint,
-        decision_source_subject,
-        @mutable sorted_pkg_ids[..]
-    )
-}
-
 machine select_u64(
     cond: bool8,
     a: u64,
@@ -836,14 +785,6 @@ public machine validate_package_lock_in_slice(
     }
 }
 
-public machine validate_package_lock(
-    targets: @[LockTargetSummary; 16],
-    target_count: u64,
-    limits: PackageLockLimits
-) -> PackageLockValidationResult {
-    validate_package_lock_in_slice(@targets[..], target_count, limits)
-}
-
 machine lookup_target_bsearch_slice(
     targets: @[LockTargetSummary],
     low_index: u64,
@@ -919,18 +860,5 @@ public machine lookup_lock_target_in_slice(
                     }
             }
         }
-    }
-}
-
-// Returns matching index (0..target_count-1) or 16 if absent.
-public machine lookup_lock_target(
-    targets: @[LockTargetSummary; 16],
-    target_count: u64,
-    needle_identity: u64
-) -> u64 {
-    let found: u64 = lookup_lock_target_in_slice(@targets[..], target_count, needle_identity);
-    match found == LOCK_TARGET_NOT_FOUND {
-        true -> 16u64,
-        false -> found
     }
 }
