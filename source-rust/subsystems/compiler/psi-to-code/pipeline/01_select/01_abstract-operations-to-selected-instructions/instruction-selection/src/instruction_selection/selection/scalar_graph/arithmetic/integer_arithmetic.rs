@@ -2752,8 +2752,8 @@ impl BinaryScratch {
         operands: &mut Vec<VirtualRegisterId>,
     ) -> Result<(), SelectedInstructionError> {
         let register = match self {
-            Self::None => return Ok(()),
-            Self::Signed => instruction_scratch(builder, 3, IntegerSign::Signed)?,
+            Self::None => None,
+            Self::Signed => Some(instruction_scratch(builder, 3, IntegerSign::Signed)?),
             Self::ZeroHighHalf => {
                 let high = instruction_scratch(builder, 0, IntegerSign::Unsigned)?;
                 builder.emit_materialize_i64(
@@ -2761,10 +2761,12 @@ impl BinaryScratch {
                     high,
                     Default::default(),
                 )?;
-                high
+                Some(high)
             }
         };
-        operands.push(register);
+        if let Some(register) = register {
+            operands.push(register);
+        }
         Ok(())
     }
 }

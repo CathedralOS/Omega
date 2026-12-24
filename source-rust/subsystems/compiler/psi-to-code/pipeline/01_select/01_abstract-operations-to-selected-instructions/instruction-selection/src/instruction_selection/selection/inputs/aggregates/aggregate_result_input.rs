@@ -618,7 +618,7 @@ fn argument_transport_requires_home(
                 byte_size,
                 ..
             } => !can_forward(*value_byte_offset, *byte_size),
-            _ => true,
+            calling_conventions::ValueLocation::Indirect { .. } => true,
         })
 }
 

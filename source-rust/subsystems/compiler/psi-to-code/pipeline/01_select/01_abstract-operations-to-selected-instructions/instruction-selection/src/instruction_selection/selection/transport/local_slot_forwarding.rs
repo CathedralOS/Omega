@@ -753,12 +753,9 @@ pub(super) fn forward_local_slot_loads_with_indexes(
                         .get(dst.0 as usize)
                         .copied()
                         .unwrap_or(0);
-                    let dst_only_unfixed_or_single_return_fixed = !ctx
-                        .non_return_fixed
-                        .get(dst.0 as usize)
-                        .copied()
-                        .unwrap_or(true)
-                        && dst_return_fixed_uses <= 1;
+                    let dst_only_unfixed_or_single_return_fixed =
+                        ctx.non_return_fixed.get(dst.0 as usize) == Some(&false)
+                            && dst_return_fixed_uses <= 1;
                     let inst_has_work = !inst.provenance.work.is_empty();
                     let inst_has_obl = inst.provenance.has_any_obligations();
                     let has_obligation_access = ctx.inst_accesses.of(inst.id).iter().any(|&idx| {
@@ -784,11 +781,7 @@ pub(super) fn forward_local_slot_loads_with_indexes(
                         && !ctx.origin_index.has_other(inst.id, dst)
                         && !ctx.usage.has_tied_use(dst)
                         && dst_only_unfixed_or_single_return_fixed
-                        && !ctx
-                            .edge_transported
-                            .get(dst.0 as usize)
-                            .copied()
-                            .unwrap_or(true);
+                        && ctx.edge_transported.get(dst.0 as usize) == Some(&false);
                     let needs_return_fixed = dst_return_fixed_uses > 0;
                     let foreign_call_load_allowed =
                         !inst_belongs_to_foreign_call(ctx.sorted_foreign_ops, inst)
@@ -824,11 +817,8 @@ pub(super) fn forward_local_slot_loads_with_indexes(
                                     ) <= load_size)
                                 && (!needs_return_fixed
                                     || (can_take_return_fixed_use(ctx.function, entry.register)
-                                        && !ctx
-                                            .fixed_use_assigned
-                                            .get(entry.register.0 as usize)
-                                            .copied()
-                                            .unwrap_or(true)))
+                                        && ctx.fixed_use_assigned.get(entry.register.0 as usize)
+                                            == Some(&false)))
                         })
                     {
                         if ctx.substitutions.is_empty() {
@@ -1689,10 +1679,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
             && (orig.0 as usize) < max_inst_id
             && (usage.uses_of(vreg.id) > 0
                 || !usage.is_ssa_value(vreg.id)
-                || edge_transported
-                    .get(vreg.id.0 as usize)
-                    .copied()
-                    .unwrap_or(true))
+                || edge_transported.get(vreg.id.0 as usize) != Some(&false))
         {
             has_protected_origin[orig.0 as usize] = true;
         }
@@ -2452,10 +2439,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
             if live_usage.uses_of(def_reg) != 0
                 || !live_usage.is_ssa_value(def_reg)
                 || is_entry_fixed(function, def_reg)
-                || edge_transported
-                    .get(def_reg.0 as usize)
-                    .copied()
-                    .unwrap_or(true)
+                || edge_transported.get(def_reg.0 as usize) != Some(&false)
                 || !inst.clobbers.is_empty()
                 || !inst.implicit_defs.is_empty()
                 || !inst.implicit_uses.is_empty()
@@ -2482,10 +2466,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
             let is_protected_origin_vreg = |reg: VirtualRegisterId| -> bool {
                 live_usage.uses_of(reg) > 0
                     || !live_usage.is_ssa_value(reg)
-                    || edge_transported
-                        .get(reg.0 as usize)
-                        .copied()
-                        .unwrap_or(true)
+                    || edge_transported.get(reg.0 as usize) != Some(&false)
             };
             let other_origin_live = match origin_attachments[inst.id.0 as usize] {
                 OriginAttachment::None => false,

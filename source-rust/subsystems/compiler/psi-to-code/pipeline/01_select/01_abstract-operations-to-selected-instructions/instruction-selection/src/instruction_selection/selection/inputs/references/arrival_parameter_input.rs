@@ -17,22 +17,32 @@ pub(crate) fn store_destination(
     ) {
         return false;
     }
-    parameter(source, expected.place) == Some(expected)
-        && match signature
-            .structural_place(expected.place)
-            .map(|row| row.kind)
-        {
-            Some(StructuralPlaceKind::BlockParameter { block, .. }) => match expected.access {
-                StructuralAccess::Owned => {
-                    crate::instruction_selection::selection::owned_block_home_input::store_destination(
-                        source, block, expected,
-                    )
-                }
-                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => true,
-                _ => false,
-            },
-            _ => true,
-        }
+    if parameter(source, expected.place) != Some(expected) {
+        return false;
+    }
+    let Some(kind) = signature
+        .structural_place(expected.place)
+        .map(|row| row.kind)
+    else {
+        return true;
+    };
+    match kind {
+        StructuralPlaceKind::BlockParameter { block, .. } => match expected.access {
+            StructuralAccess::Owned => {
+                crate::instruction_selection::selection::owned_block_home_input::store_destination(
+                    source, block, expected,
+                )
+            }
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => true,
+            _ => false,
+        },
+        StructuralPlaceKind::Parameter { .. }
+        | StructuralPlaceKind::Result
+        | StructuralPlaceKind::OperationResult { .. }
+        | StructuralPlaceKind::ByteSequenceLiteral { .. }
+        | StructuralPlaceKind::ProviderAttachment { .. }
+        | StructuralPlaceKind::TrivialAffineLocal { .. } => true,
+    }
 }
 
 pub(crate) fn parameter<'input>(

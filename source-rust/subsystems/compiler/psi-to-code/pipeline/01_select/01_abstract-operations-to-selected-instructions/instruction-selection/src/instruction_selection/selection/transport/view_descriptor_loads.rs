@@ -1289,9 +1289,10 @@ impl DescriptorMutability {
         if self.has_opaque_write || self.written_places.binary_search(&place).is_ok() {
             return false;
         }
-        match slot_opt {
-            None => true,
-            Some(slot) => !self.has_any_call && self.written_slots.binary_search(&slot).is_err(),
+        if let Some(slot) = slot_opt {
+            !self.has_any_call && self.written_slots.binary_search(&slot).is_err()
+        } else {
+            true
         }
     }
 }
@@ -4038,11 +4039,7 @@ fn reuse_pure_expressions(
                 let inst_has_work = !inst.provenance.work.is_empty();
                 let inst_has_obl = inst.provenance.has_any_obligations();
                 if let Some(prev_reg) = existing
-                    && !ctx
-                        .edge_transported
-                        .get(dst.0 as usize)
-                        .copied()
-                        .unwrap_or(true)
+                    && ctx.edge_transported.get(dst.0 as usize) == Some(&false)
                     && !ctx.origin_index.has_other(inst.id, dst)
                     && same_register_class_and_type(ctx.function, prev_reg, dst)
                     && preserves_exact_arithmetic_provenance(

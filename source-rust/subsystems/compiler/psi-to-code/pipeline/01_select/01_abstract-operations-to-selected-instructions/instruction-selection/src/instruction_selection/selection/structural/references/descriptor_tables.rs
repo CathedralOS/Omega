@@ -19,7 +19,7 @@ pub(crate) fn emit(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (operation, key, operand_count) = match &row.kind {
+    let Some((operation, key, operand_count)) = (match &row.kind {
         LegalizedScalarInstructionKind::ActivateTaskRegister {
             entries,
             gdt,
@@ -85,11 +85,11 @@ pub(crate) fn emit(
             operands[2] = selector;
             operands[3] = snapshot;
             operands[4] = extent;
-            (
+            Some((
                 terminal_psi::RegisterOperation::TaskRegisterActivate,
                 key,
                 5usize,
-            )
+            ))
         }
         LegalizedScalarInstructionKind::ReloadSegmentDescriptors {
             entries,
@@ -149,21 +149,21 @@ pub(crate) fn emit(
             operands[1] = selector;
             operands[2] = snapshot;
             operands[3] = extent;
-            (
+            Some((
                 terminal_psi::RegisterOperation::SegmentReload(*kind),
                 key,
                 4usize,
-            )
+            ))
         }
         LegalizedScalarInstructionKind::ReadSegmentSelector { register, .. } => {
             let key = builder.constraints.segment_selector_read.ok_or_else(|| {
                 SelectedInstructionError::custody_because("selector read requires an x86-64 target")
             })?;
-            (
+            Some((
                 terminal_psi::RegisterOperation::SegmentRead(*register),
                 key,
                 0usize,
-            )
+            ))
         }
         LegalizedScalarInstructionKind::ReadTaskRegister { .. } => {
             let key = builder.constraints.task_register_read.ok_or_else(|| {
@@ -171,13 +171,15 @@ pub(crate) fn emit(
                     "task-register read requires an x86-64 target",
                 )
             })?;
-            (
+            Some((
                 terminal_psi::RegisterOperation::TaskRegisterRead,
                 key,
                 0usize,
-            )
+            ))
         }
-        _ => return Ok(false),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     let result = row.result.ok_or_else(invalid)?;
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;

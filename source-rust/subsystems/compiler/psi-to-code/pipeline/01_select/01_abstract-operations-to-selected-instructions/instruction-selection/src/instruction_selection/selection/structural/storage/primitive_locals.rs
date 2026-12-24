@@ -879,7 +879,7 @@ pub(crate) fn global_descriptor_table(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
     )]
-    let (operation, place, key, byte_count, role) = match row.kind {
+    let Some((operation, place, key, byte_count, role)) = (match row.kind {
         LegalizedScalarInstructionKind::GlobalDescriptorTable {
             operation,
             source: place,
@@ -897,13 +897,13 @@ pub(crate) fn global_descriptor_table(
                     SelectedMemoryAccessRole::ReadPlace
                 }
             };
-            (
+            Some((
                 terminal_psi::RegisterOperation::GlobalDescriptorTable(operation),
                 place,
                 key,
                 10,
                 role,
-            )
+            ))
         }
         LegalizedScalarInstructionKind::FxState {
             operation,
@@ -919,15 +919,17 @@ pub(crate) fn global_descriptor_table(
                 terminal_psi::FxStateOperation::Save => SelectedMemoryAccessRole::WritePlace,
                 terminal_psi::FxStateOperation::Restore => SelectedMemoryAccessRole::ReadPlace,
             };
-            (
+            Some((
                 terminal_psi::RegisterOperation::FxState(operation),
                 place,
                 key,
                 512,
                 role,
-            )
+            ))
         }
-        _ => return Ok(false),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     if row.result.is_some() {
         return Err(invalid());

@@ -4,21 +4,6 @@
 # and fail closed when unsure (AGENTS.md Law of completion).
 # Written by `./target/release/xtask check-rules --update-fail-open-patterns`.
 1 source-rust/subsystems/compiler/compiler.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/inputs/aggregates/aggregate_result_input.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/inputs/references/arrival_parameter_input.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/integer_arithmetic.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/control_flow/control.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/aggregates/place_aliasing.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/references/descriptor_tables.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/structural/storage/primitive_locals.rs
-4 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/float_constant_hoist.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/jump_contraction.rs
-6 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/local_slot_forwarding.rs
-2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/transport/view_descriptor_loads.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/legalization/legalization.rs
-2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/scalar/byte_views.rs
-2 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/scalar/element_views/element_views.rs
-1 source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/scalar/integer_operation.rs
 1 source-rust/subsystems/compiler/psi/semantics/closed-predicates/closed_predicates.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bitwise_prefix.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/arithmetic/bounds.rs
