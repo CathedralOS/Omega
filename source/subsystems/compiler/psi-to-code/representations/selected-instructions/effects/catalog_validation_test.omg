@@ -7,8 +7,6 @@ use effects.omg as eff_ep;
 public data CatalogValidationTestBufs {
     constraint: |cv|::RegisterInstructionConstraint;
     decl: |cv|::MachineEffectDeclaration;
-    key_sets: |cv|::CallKeySets;
-    key_list: |cv|::KeyList;
 }
 
 public trait CatalogValidationTests {
@@ -303,30 +301,41 @@ public machine test_catalog_validation_fences_hosted_tail_call_and_constraint_ke
     require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
 
     // 4. Constraint-key deduplication & semantic expansion (`constraint_keys.rs`).
-    let empty_sets: |cv|::CallKeySets;
-    bufs.key_sets = empty_sets;
-    bufs.key_sets.call_unit_count = 2u64;
-    bufs.key_sets.call_unit[0u64] = 10u32;
-    bufs.key_sets.call_unit[1u64] = 11u32;
-    bufs.key_sets.call_unit_mixed_count = 1u64;
-    bufs.key_sets.call_unit_mixed[0u64] = 11u32;
-    bufs.key_sets.call_scalar_count = 1u64;
-    bufs.key_sets.call_scalar[0u64] = 20u32;
-    bufs.key_sets.return_i64 = 50u32;
-    bufs.key_sets.return_float_count = 2u64;
-    bufs.key_sets.return_float[0u64] = 51u32;
-    bufs.key_sets.return_float[1u64] = 52u32;
+    let empty_u32: [u32; 0] = [];
+    let call_unit: [u32; 2] = [10u32, 11u32];
+    let call_unit_mixed: [u32; 1] = [11u32];
+    let call_scalar: [u32; 1] = [20u32];
+    let return_float: [u32; 2] = [51u32, 52u32];
+    mutable keys: [u32; 32];
 
-    |cv|::ordinary_call_constraints(@bufs.key_sets, @mutable bufs.key_list);
-    require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 10u32 && bufs.key_list.keys[1u64] == 11u32 && bufs.key_list.keys[2u64] == 20u32);
+    let r_ord: |cv|::KeyListSliceResult = |cv|::ordinary_call_constraints_slices(
+        @call_unit[..],
+        @call_unit_mixed[..],
+        @call_scalar[..],
+        @empty_u32[..],
+        @mutable keys[..]
+    );
+    require_true(!r_ord.overflowed && r_ord.count == 3u64 && keys[0u64] == 10u32 && keys[1u64] == 11u32 && keys[2u64] == 20u32);
 
-    |cv|::declaration_keys_for_semantic(@bufs.key_sets, |cv|::SEM_RETURN_SCALAR, @mutable bufs.key_list);
-    require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 50u32 && bufs.key_list.keys[1u64] == 51u32 && bufs.key_list.keys[2u64] == 52u32);
+    let r_decl: |cv|::KeyListSliceResult = |cv|::declaration_keys_for_semantic_slices(
+        |cv|::SEM_RETURN_SCALAR,
+        50u32,
+        @return_float[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @empty_u32[..],
+        @call_unit[..],
+        @call_unit_mixed[..],
+        @empty_u32[..],
+        @call_scalar[..],
+        @mutable keys[..]
+    );
+    require_true(!r_decl.overflowed && r_decl.count == 3u64 && keys[0u64] == 50u32 && keys[1u64] == 51u32 && keys[2u64] == 52u32);
 
-    bufs.key_list.count = 0u64;
-    |cv|::push_dedup_alias_key(@mutable bufs.key_list, true, 77u32, true, 77u32);
-    |cv|::push_dedup_alias_key(@mutable bufs.key_list, true, 88u32, true, 89u32);
-    require_true(bufs.key_list.count == 3u64 && bufs.key_list.keys[0u64] == 77u32 && bufs.key_list.keys[1u64] == 88u32 && bufs.key_list.keys[2u64] == 89u32);
+    let r_alias0: |cv|::KeyListSliceResult = |cv|::push_dedup_alias_key_slice(@mutable keys[..], 0u64, true, 77u32, true, 77u32);
+    require_true(!r_alias0.overflowed && r_alias0.count == 1u64);
+    let r_alias1: |cv|::KeyListSliceResult = |cv|::push_dedup_alias_key_slice(@mutable keys[..], r_alias0.count, true, 88u32, true, 89u32);
+    require_true(!r_alias1.overflowed && r_alias1.count == 3u64 && keys[0u64] == 77u32 && keys[1u64] == 88u32 && keys[2u64] == 89u32);
 }
 
 public machine test_unbounded_catalog_validation_slices_above_caps(

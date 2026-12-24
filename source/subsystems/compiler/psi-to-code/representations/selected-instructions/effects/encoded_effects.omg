@@ -2,10 +2,6 @@
 // (`MachineEncodedMemoryEffect`, `MachineEncodedStackEffect`, `MachineEncodedTrapBehavior`,
 // `MachineEncodedControlEffect`, and `MachineEncodedEffects`).
 // Mirrors `effects/memory.rs` and `effects/catalog/identity.rs` 1:1.
-
-public const EFFECTS_MAX_LIST: u64 = 16u64;
-public const EFFECTS_MAX_BYTES: u64 = 256u64;
-
 // --- MachineEncodedMemoryEffect tags (0..38, pinned) ---
 public const MEM_NONE: u8 = 0u8;
 public const MEM_READ_ACTIVATION_STACK: u8 = 1u8;
@@ -116,12 +112,6 @@ public data EncodedEffects {
     stack: EncodedStackEffect;
     trap: u8;
     control: EncodedControlEffect;
-}
-
-public data EncodedEffectBytes {
-    len: u64;
-    failed: bool8;
-    bytes: [u8; 256];
 }
 
 public data EncodedEffectSliceResult [copy] {
@@ -383,16 +373,6 @@ public machine encode_memory_effect_slice(
     }
 }
 
-public machine encode_memory_effect(
-    out: @mutable EncodedEffectBytes,
-    m: EncodedMemoryEffect
-) {
-    mutable cursor: EncodedEffectSliceResult = EncodedEffectSliceResult { len: out.len, failed: out.failed };
-    encode_memory_effect_slice(@mutable out.bytes[..], @mutable cursor, m);
-    out.len = cursor.len;
-    out.failed = cursor.failed;
-}
-
 public machine encode_stack_effect_slice(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
@@ -413,16 +393,6 @@ public machine encode_stack_effect_slice(
     }
 }
 
-public machine encode_stack_effect(
-    out: @mutable EncodedEffectBytes,
-    s: EncodedStackEffect
-) {
-    mutable cursor: EncodedEffectSliceResult = EncodedEffectSliceResult { len: out.len, failed: out.failed };
-    encode_stack_effect_slice(@mutable out.bytes[..], @mutable cursor, s);
-    out.len = cursor.len;
-    out.failed = cursor.failed;
-}
-
 public machine encode_control_effect_slice(
     out_bytes: @mutable [u8],
     cursor: @mutable EncodedEffectSliceResult,
@@ -438,16 +408,6 @@ public machine encode_control_effect_slice(
             }
         }
     }
-}
-
-public machine encode_control_effect(
-    out: @mutable EncodedEffectBytes,
-    c: EncodedControlEffect
-) {
-    mutable cursor: EncodedEffectSliceResult = EncodedEffectSliceResult { len: out.len, failed: out.failed };
-    encode_control_effect_slice(@mutable out.bytes[..], @mutable cursor, c);
-    out.len = cursor.len;
-    out.failed = cursor.failed;
 }
 
 public machine encode_machine_encoded_effects_identity_slices(
@@ -476,33 +436,4 @@ public machine encode_machine_encoded_effects_identity_slices(
     };
     encode_control_effect_slice(out_bytes, @mutable cursor, control);
     cursor
-}
-
-public machine encode_machine_encoded_effects_identity(
-    effects: @EncodedEffects,
-    out: @mutable EncodedEffectBytes
-) {
-    match effects.read_count <= EFFECTS_MAX_LIST && effects.write_count <= EFFECTS_MAX_LIST && effects.use_unit_count <= EFFECTS_MAX_LIST && effects.def_unit_count <= EFFECTS_MAX_LIST
-            && effects.clobber_unit_count <= EFFECTS_MAX_LIST {
-        false -> {
-            out.failed = true;
-            out.len = 0u64;
-        },
-        true -> {
-            let res: EncodedEffectSliceResult = encode_machine_encoded_effects_identity_slices(
-                @effects.external_operand_reads[0u64..effects.read_count],
-                @effects.external_operand_writes[0u64..effects.write_count],
-                @effects.implicit_unit_uses[0u64..effects.use_unit_count],
-                @effects.implicit_unit_defs[0u64..effects.def_unit_count],
-                @effects.implicit_unit_clobbers[0u64..effects.clobber_unit_count],
-                effects.memory,
-                effects.stack,
-                effects.trap,
-                effects.control,
-                @mutable out.bytes[..]
-            );
-            out.len = res.len;
-            out.failed = res.failed;
-        }
-    }
 }

@@ -10,13 +10,6 @@
 use encoded_effects.omg as eff_enc;
 use catalog_validation.omg as eff_cv;
 
-public machine eff_encode_stack_effect(
-    out: @mutable |eff_enc|::EncodedEffectBytes,
-    stack: |eff_enc|::EncodedStackEffect
-) {
-    |eff_enc|::encode_stack_effect(out, stack);
-}
-
 public machine eff_encode_memory_effect_slice(
     out_bytes: @mutable [u8],
     cursor: @mutable |eff_enc|::EncodedEffectSliceResult,
