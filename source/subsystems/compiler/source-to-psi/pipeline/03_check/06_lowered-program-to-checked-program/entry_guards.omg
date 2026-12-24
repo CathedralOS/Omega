@@ -1,5 +1,6 @@
 use layout_queries.omg;
 use check_workspace.omg as flow;
+use fact_dag.omg;
 use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/result_field_limit.omg;
 use result_fields.omg;
@@ -2915,18 +2916,69 @@ public machine record_call_ensures_no_wrap(
                                 let length_arg: u32 = actual(program, resolved_call, length);
                                 let base_raw: u32 = unwrap_u64_address_cast(program, base_arg);
                                 let length_raw: u32 = unwrap_u64_address_cast(program, length_arg);
-                                let count: u64 = workspace.established_no_wrap_count;
-                                match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && count < |flow|::MAX_ESTABLISHED_NO_WRAP {
+                                let left_local: u32 = stable_or_param_local(program, base_raw);
+                                let right_local: u32 = stable_or_param_local(program, length_raw);
+                                match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && block_slot <= 4294967295u64 {
                                     true -> {
-                                        workspace.established_no_wraps[count] = |flow|::EstablishedNoWrap {
-                                            block_slot: block_slot,
-                                            left_value: base_raw,
-                                            left_local: stable_or_param_local(program, base_raw),
-                                            right_value: length_raw,
-                                            right_local: stable_or_param_local(program, length_raw),
-                                            strict_u64: strict_u64
+                                        let left_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
+                                            @mutable workspace.fact_dag_state,
+                                            @mutable workspace.fact_dag_nodes[..],
+                                            @mutable workspace.fact_dag_probe[..],
+                                            |fact_dag|::FactNode {
+                                                kind: |fact_dag|::FACT_KIND_TERM,
+                                                lhs: base_raw,
+                                                rhs: left_local,
+                                                aux: 0u32,
+                                                parent_a: |fact_dag|::FACT_NO_PARENT,
+                                                parent_b: |fact_dag|::FACT_NO_PARENT
+                                            }
+                                        );
+                                        let right_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
+                                            @mutable workspace.fact_dag_state,
+                                            @mutable workspace.fact_dag_nodes[..],
+                                            @mutable workspace.fact_dag_probe[..],
+                                            |fact_dag|::FactNode {
+                                                kind: |fact_dag|::FACT_KIND_TERM,
+                                                lhs: length_raw,
+                                                rhs: right_local,
+                                                aux: 0u32,
+                                                parent_a: |fact_dag|::FACT_NO_PARENT,
+                                                parent_b: |fact_dag|::FACT_NO_PARENT
+                                            }
+                                        );
+                                        match left_res.status == |fact_dag|::FACT_OK && right_res.status == |fact_dag|::FACT_OK {
+                                            true -> {
+                                                let nw_kind: u32 = match strict_u64 {
+                                                    true -> |fact_dag|::FACT_KIND_NO_WRAP_LT,
+                                                    false -> |fact_dag|::FACT_KIND_NO_WRAP_LE
+                                                };
+                                                let nw_res: |fact_dag|::FactInternResult = |fact_dag|::fact_dag_intern(
+                                                    @mutable workspace.fact_dag_state,
+                                                    @mutable workspace.fact_dag_nodes[..],
+                                                    @mutable workspace.fact_dag_probe[..],
+                                                    |fact_dag|::FactNode {
+                                                        kind: nw_kind,
+                                                        lhs: block_slot as u32,
+                                                        rhs: 0u32,
+                                                        aux: 0u32,
+                                                        parent_a: left_res.prop_id,
+                                                        parent_b: right_res.prop_id
+                                                    }
+                                                );
+                                                match nw_res.status == |fact_dag|::FACT_OK {
+                                                    true -> {
+                                                        _ = |fact_dag|::fact_dag_assume(
+                                                            @mutable workspace.fact_dag_state,
+                                                            @mutable workspace.fact_dag_active[..],
+                                                            @mutable workspace.fact_dag_trail[..],
+                                                            nw_res.prop_id
+                                                        );
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
                                         };
-                                        workspace.established_no_wrap_count = count + 1u64;
                                     },
                                     false -> {}
                                 };
@@ -3225,9 +3277,10 @@ public machine established_no_wrap_fits_sum(
     let second_raw: u32 = unwrap_u64_address_cast(program, second_val);
     let first_local: u32 = stable_or_param_local(program, first_raw);
     let second_local: u32 = stable_or_param_local(program, second_raw);
-    let count: u64 = match workspace.established_no_wrap_count <= |flow|::MAX_ESTABLISHED_NO_WRAP {
-        true -> workspace.established_no_wrap_count,
-        false -> |flow|::MAX_ESTABLISHED_NO_WRAP
+    let trail_len: u64 = workspace.fact_dag_state.trail_len as u64;
+    let count: u64 = match trail_len <= |flow|::MAX_FACT_NODES {
+        true -> trail_len,
+        false -> |flow|::MAX_FACT_NODES
     };
     transition block_local_slot >= workspace.dominators.length || first_raw == 0u32 || second_raw == 0u32 {
         true -> false,
@@ -3255,28 +3308,45 @@ public machine established_no_wrap_fits_sum(
         strict_u64: bool8,
         remaining: u64
     ) -> bool8
-        requires block_local_slot < workspace.dominators.length && remaining <= |flow|::MAX_ESTABLISHED_NO_WRAP
+        requires block_local_slot < workspace.dominators.length && remaining <= |flow|::MAX_FACT_NODES
         terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {
-                let fact: |flow|::EstablishedNoWrap = workspace.established_no_wraps[remaining - 1u64];
-                let dominates: bool8 = |bounds|::has_block(@workspace.dominators[block_local_slot].blocks, fact.block_slot);
-                let pair_direct: bool8 = matches_operand(program, fact.left_value, fact.left_local, first_raw, first_local) && matches_operand(
-                    program,
-                    fact.right_value,
-                    fact.right_local,
-                    second_raw,
-                    second_local
-                );
-                let pair_swapped: bool8 = matches_operand(program, fact.left_value, fact.left_local, second_raw, second_local) && matches_operand(
-                    program,
-                    fact.right_value,
-                    fact.right_local,
-                    first_raw,
-                    first_local
-                );
-                transition (!strict_u64 || fact.strict_u64) && dominates && (pair_direct || pair_swapped) {
+                let prop_id: u32 = workspace.fact_dag_trail[remaining - 1u64];
+                let active: bool8 = |fact_dag|::fact_dag_is_active(@workspace.fact_dag_state, @workspace.fact_dag_active[..], prop_id);
+                let fact_read: |fact_dag|::FactNodeRead = |fact_dag|::fact_dag_get(@workspace.fact_dag_state, @workspace.fact_dag_nodes[..], prop_id);
+                let is_nw: bool8 = active && fact_read.found && (fact_read.node.kind == |fact_dag|::FACT_KIND_NO_WRAP_LE || fact_read.node.kind == |fact_dag|::FACT_KIND_NO_WRAP_LT);
+                let matched: bool8 = match is_nw {
+                    false -> false,
+                    true -> {
+                        let fact_strict: bool8 = fact_read.node.kind == |fact_dag|::FACT_KIND_NO_WRAP_LT;
+                        let left_read: |fact_dag|::FactNodeRead = |fact_dag|::fact_dag_get(
+                            @workspace.fact_dag_state,
+                            @workspace.fact_dag_nodes[..],
+                            fact_read.node.parent_a
+                        );
+                        let right_read: |fact_dag|::FactNodeRead = |fact_dag|::fact_dag_get(
+                            @workspace.fact_dag_state,
+                            @workspace.fact_dag_nodes[..],
+                            fact_read.node.parent_b
+                        );
+                        let fact_block: u64 = fact_read.node.lhs as u64;
+                        let dominates: bool8 = |bounds|::has_block(@workspace.dominators[block_local_slot].blocks, fact_block);
+                        match left_read.found && right_read.found && left_read.node.kind == |fact_dag|::FACT_KIND_TERM && right_read.node.kind == |fact_dag|::FACT_KIND_TERM
+                                && (!strict_u64 || fact_strict) && dominates {
+                            false -> false,
+                            true -> {
+                                let pair_direct: bool8 = matches_operand(program, left_read.node.lhs, left_read.node.rhs, first_raw, first_local)
+                                    && matches_operand(program, right_read.node.lhs, right_read.node.rhs, second_raw, second_local);
+                                let pair_swapped: bool8 = matches_operand(program, left_read.node.lhs, left_read.node.rhs, second_raw, second_local)
+                                    && matches_operand(program, right_read.node.lhs, right_read.node.rhs, first_raw, first_local);
+                                pair_direct || pair_swapped
+                            }
+                        }
+                    }
+                };
+                transition matched {
                     true -> true,
                     false -> scan_facts(program, workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, remaining - 1u64)
                 }

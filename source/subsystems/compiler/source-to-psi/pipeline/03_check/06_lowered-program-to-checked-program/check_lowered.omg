@@ -11,7 +11,9 @@
 
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
+use {omega_arena}/csr_table.omg as csr;
 use check_workspace.omg;
+use proof_read_deps.omg as prd;
 use waiting_guarantees.omg;
 use machine_checks.omg;
 
@@ -66,6 +68,70 @@ public machine check_lowered_program_in(
             }
         },
         false -> {}
+    }
+}
+
+public machine finalize_proof_read_deps(
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> |prd|::ProofReadFinalizeResult {
+    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    transition workspace.proof_read_status != |prd|::READ_DEP_OK {
+        true -> |prd|::ProofReadFinalizeResult { status: workspace.proof_read_status, rev_csr: empty_hdr },
+        false ->
+            |prd|::proof_read_finalize_reverse_csr(
+                workspace.proof_read_recorder.machine_count,
+                @workspace.proof_read_edges[..],
+                workspace.proof_read_recorder.edge_count,
+                rev_offsets,
+                rev_cursors,
+                rev_items
+            )
+    }
+}
+
+public machine check_lowered_program_in_with_deps(
+    program: @|lpir|::LoweredProgram,
+    scratch: @mutable MachineCheckScratch,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> |prd|::ProofReadFinalizeResult {
+    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    check_lowered_program_in(program, scratch, verdict);
+    transition |cverdict|::is_ok(verdict) && (program.machine_count as u64) <= |lpir|::MAX_LOWERED_MACHINES {
+        false -> |prd|::ProofReadFinalizeResult {
+                status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
+                rev_csr: empty_hdr
+            },
+        true -> finalize_proof_read_deps(@scratch.workspace, rev_offsets, rev_cursors, rev_items)
+    }
+}
+
+public machine check_lowered_program_with_deps(
+    program: @|lpir|::LoweredProgram,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict,
+    rev_offsets: @mutable [u32],
+    rev_cursors: @mutable [u32],
+    rev_items: @mutable [u32]
+) -> |prd|::ProofReadFinalizeResult {
+    let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
+    let machine_count: u64 = program.machine_count as u64;
+    transition admit_tables(program, verdict) && machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+        false -> |prd|::ProofReadFinalizeResult {
+                status: |prd|::READ_DEP_ERR_COUNT_MISMATCH,
+                rev_csr: empty_hdr
+            },
+        true -> {
+            mutable states: |check_workspace|::LocalStateTable;
+            mutable workspace: |check_workspace|::MachineCheckWorkspace;
+            mutable waits: |waiting_guarantees|::Waiting;
+            |machine_checks|::check_machines_with(program, @program.types, machine_count, @mutable states, @mutable workspace, @mutable waits, verdict);
+            finalize_proof_read_deps(@workspace, rev_offsets, rev_cursors, rev_items)
+        }
     }
 }
 

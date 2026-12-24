@@ -12,6 +12,10 @@ use {omega_arena}/epoch_marks.omg as marks;
 
 public const FACT_NO_PARENT: u32 = 4294967295u32;
 
+public const FACT_KIND_TERM: u32 = 1u32;
+public const FACT_KIND_NO_WRAP_LE: u32 = 2u32;
+public const FACT_KIND_NO_WRAP_LT: u32 = 3u32;
+
 public const FACT_OK: u8 = 0u8;
 public const FACT_ERR_NODE_CAPACITY: u8 = 1u8;
 public const FACT_ERR_PROBE_CAPACITY: u8 = 2u8;
