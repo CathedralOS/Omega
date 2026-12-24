@@ -1094,7 +1094,7 @@ machine call_any_upper_bound_holds_direct(
                     true -> |lpir|::ParameterRelation::Less,
                     false -> |lpir|::ParameterRelation::LessOrEqual
                 };
-                let matched: bool8 = row.owner == callee_slot && row.offset == 0u64 && up_local > pstart && param_off < (callee.param_count as u64)
+                let matched: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && up_local > pstart && param_off < (callee.param_count as u64)
                     && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32 && comparison_holds_direct(
                     program,
                     facts,

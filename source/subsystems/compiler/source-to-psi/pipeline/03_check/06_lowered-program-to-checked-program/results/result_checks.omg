@@ -273,7 +273,7 @@ machine call_result_upper_param_range(
             true -> acc,
             false -> {
                 let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
-                let next_acc: |cverdict|::Interval = match row.owner == callee_slot {
+                let next_acc: |cverdict|::Interval = match row.owner == callee_slot && row.field_offset == 0u32 {
                     false -> acc,
                     true -> {
                         let raw_iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
@@ -1344,6 +1344,17 @@ machine proves_all_result_upper_bounds(
                     false -> true,
                     true ->
                         match {
+                            row.field_offset != 0u32 ->
+                                !row.equal && !row.strict && row.offset == 0u64 && !row.is_length && proves_upper_param_field_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    value_id,
+                                    row.param_local,
+                                    row.field_offset,
+                                    verdict
+                                ),
                             row.equal && row.strict -> false,
                             row.equal ->
                                 proves_exact_param_offset_bound(
@@ -1405,6 +1416,164 @@ machine proves_all_result_upper_bounds(
                 transition ok {
                     false -> false,
                     true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine proves_upper_param_field_bound(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    value_id: u32,
+    param_local: u32,
+    field_offset: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let owner_idx: u64 = (machine_id as u64) -| 1u64;
+    let param_slot: u64 = (param_local as u64) -| 1u64;
+    transition {
+        machine_id == 0u32 || owner_idx >= program.machines.length || owner_idx >= (program.machine_count as u64) -> false,
+        field_offset == 0u32 || param_local == 0u32 || param_slot >= program.locals.length || param_slot >= (program.local_count as u64) -> false,
+        !program.locals[param_slot].is_param || program.locals[param_slot].is_mutable -> false,
+        _ -> {
+            let owner_row: |lpir|::LoweredMachine = program.machines[owner_idx];
+            let ret_ty: u32 = owner_row.return_type;
+            let unsigned_ret: bool8 = |lowered_types|::type_kind(@facts.pool, ret_ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+                @facts.pool,
+                ret_ty
+            ) == 0u32;
+            mutable stack: [u32; 16];
+            stack[0] = value_id;
+            unsigned_ret && drain(program, workspace, owner_row, ret_ty, param_local, field_offset - 1u32, verdict, @mutable stack, 1u64, 32u64)
+        }
+    }
+
+    machine push_phi_arms(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lpir|::LoweredMachine,
+        phi_id: u64,
+        edge: u64,
+        end: u64,
+        stack: @mutable [u32; 16],
+        count: u64,
+        saw_arm: bool8
+    ) -> u64
+        requires count <= 16u64 && edge <= end && end <= workspace.pred_sources.length
+        terminates by end - edge {
+        transition edge == end {
+            true ->
+                match saw_arm {
+                    true -> count,
+                    false -> 0u64
+                },
+            false -> {
+                let pred: u64 = workspace.pred_sources[edge];
+                let global_blk: u64 = (owner_row.block_start as u64) +| pred;
+                transition {
+                    pred >= workspace.normal_exit.length || pred >= workspace.block_checked.length || !workspace.block_checked[pred] -> 0u64,
+                    !workspace.normal_exit[pred] -> push_phi_arms(program, workspace, owner_row, phi_id, edge + 1u64, end, stack, count, saw_arm),
+                    global_blk >= program.blocks.length || count >= 16u64 -> 0u64,
+                    _ -> {
+                        let blk: |lpir|::LoweredBlock = program.blocks[global_blk];
+                        let arm: u64 = blk.term_val_a as u64;
+                        transition blk.terminator_kind == |lpir|::TERM_JUMP && arm > 0u64 && arm < phi_id && arm <= program.insts.length {
+                            false -> 0u64,
+                            true -> {
+                                stack[count] = blk.term_val_a;
+                                push_phi_arms(program, workspace, owner_row, phi_id, edge + 1u64, end, stack, count + 1u64, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lpir|::LoweredMachine,
+        ret_ty: u32,
+        param_local: u32,
+        field_zero: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        stack: @mutable [u32; 16],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let cur: u32 = stack[top];
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, cur);
+                let eff: u32 = match unwrapped != 0u32 {
+                    true -> unwrapped,
+                    false -> cur
+                };
+                let uid: u64 = eff as u64;
+                transition uid == 0u64 || uid > program.insts.length || uid >(program.inst_count as u64) {
+                    true -> false,
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[uid - 1u64];
+                        let is_zero: bool8 = uid <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, uid - 1u64) && |cverdict|::value_range_at(
+                            verdict,
+                            uid - 1u64
+                        ).minimum == 0i128 && |cverdict|::value_range_at(verdict, uid - 1u64).maximum == 0i128;
+                        let is_field: bool8 = inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == field_zero && stable_or_param_local(
+                            program,
+                            inst.arg_a
+                        ) == param_local;
+                        let is_exact_sub: bool8 = inst.op == |lpir|::OP_SUB && inst.imm_u64 == 0u64 && inst.type_id == ret_ty && inst.arg_a != 0u32
+                            && (uid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[uid - 1u64];
+                        transition {
+                            is_zero || is_field -> drain(program, workspace, owner_row, ret_ty, param_local, field_zero, verdict, stack, top, fuel - 1u64),
+                            is_exact_sub -> {
+                                stack[top] = inst.arg_a;
+                                drain(program, workspace, owner_row, ret_ty, param_local, field_zero, verdict, stack, count, fuel - 1u64)
+                            },
+                            inst.op == |lpir|::OP_BLOCK_PARAM && |check_workspace|::inst_slot_in_window(workspace, uid - 1u64) -> {
+                                let def_slot: u64 = |check_workspace|::val_def_block_at(workspace, uid - 1u64) as u64;
+                                transition def_slot > 0u64 && def_slot <= (owner_row.block_count as u64) && def_slot <= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                    false -> false,
+                                    true -> {
+                                        let edge_lo: u64 = workspace.pred_offsets[def_slot - 1u64];
+                                        let edge_hi: u64 = workspace.pred_offsets[def_slot];
+                                        transition edge_lo <= edge_hi && edge_hi <= workspace.pred_sources.length {
+                                            false -> false,
+                                            true -> {
+                                                let next_cnt: u64 = push_phi_arms(program, workspace, owner_row, uid, edge_lo, edge_hi, stack, top, false);
+                                                transition next_cnt > top && next_cnt <= 16u64 {
+                                                    true ->
+                                                        drain(
+                                                            program,
+                                                            workspace,
+                                                            owner_row,
+                                                            ret_ty,
+                                                            param_local,
+                                                            field_zero,
+                                                            verdict,
+                                                            stack,
+                                                            next_cnt,
+                                                            fuel - 1u64
+                                                        ),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
                 }
             }
         }
