@@ -444,7 +444,8 @@ impl TerminalExecution<'_> {
                         self.program
                             .verified_machine(self.current_machine)?
                             .producing_operation(argument.place)
-                    ),
+                    )
+                    .into(),
                 });
             }
             parameter.access

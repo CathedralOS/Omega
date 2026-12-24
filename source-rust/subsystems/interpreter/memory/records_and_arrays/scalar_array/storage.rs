@@ -35,7 +35,7 @@ impl<Element> ScalarArrayStorage<Element> {
         elements.try_reserve_exact(length).map_err(|reason| {
             TerminalInterpretError::StorageAllocationFailed {
                 requested_bytes,
-                reason: reason.to_string(),
+                reason: reason.to_string().into(),
             }
         })?;
         let mut values = values.into_iter();
@@ -86,7 +86,7 @@ impl ScalarArrayStorage<TerminalScalarValue> {
             .try_reserve_exact(self.elements.len())
             .map_err(|reason| TerminalInterpretError::StorageAllocationFailed {
                 requested_bytes,
-                reason: reason.to_string(),
+                reason: reason.to_string().into(),
             })?;
         for value in self.elements {
             cells.push(ScalarCell::Local(value));

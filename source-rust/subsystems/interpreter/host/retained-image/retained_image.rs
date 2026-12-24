@@ -400,7 +400,8 @@ fn build_layout_environment(
 fn require_valid_inspection<T>(
     result: Result<T, impl std::fmt::Display>,
 ) -> Result<T, TerminalRuntimeError> {
-    result.map_err(|reason| TerminalRuntimeError::NativeArtifactInspection(reason.to_string()))
+    result
+        .map_err(|reason| TerminalRuntimeError::NativeArtifactInspection(reason.to_string().into()))
 }
 
 #[cfg(test)]

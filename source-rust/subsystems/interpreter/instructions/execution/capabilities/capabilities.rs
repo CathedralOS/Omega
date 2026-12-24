@@ -266,7 +266,7 @@ fn projection_error(
     if let Some(boundary) = error.missing_boundary(module) {
         TerminalInterpretError::VerifiedBoundaryMachineMissing(boundary)
     } else {
-        TerminalInterpretError::ScalarApplicationEvaluation(error.in_module(module))
+        TerminalInterpretError::ScalarApplicationEvaluation(error.in_module(module).into())
     }
 }
 
@@ -710,7 +710,9 @@ fn check_reach(
                             &mut storage_roots,
                             |_| true,
                         )
-                        .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+                        .map_err(|reason| {
+                            TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
+                        })?;
                     }
                 }
                 if let OperationKind::ReadScalarApplication { application } = operation.kind {
@@ -1031,7 +1033,9 @@ fn check_reach(
                         &mut storage_roots,
                         |_| true,
                     )
-                    .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+                    .map_err(|reason| {
+                        TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
+                    })?;
                 }
             }
             match &block.terminator {
@@ -1136,7 +1140,9 @@ fn check_reach(
         let declarations = declarations.get_or_insert_with(build_declarations);
         scalar_applications.extend(
             terminal_semantics::inline_storage_extent_dependencies(storage_roots, declarations)
-                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?,
+                .map_err(|reason| {
+                    TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
+                })?,
         );
     }
     sort_and_dedup_unstable(&mut scalar_applications);
@@ -1202,7 +1208,9 @@ fn check_reach(
                     .calls()
                     .with_boundary_calls(calls)
                     .and_then(|graph| graph.validate_installed_service_reach(entry))
-                    .map_err(TerminalInterpretError::InstallationServiceReach)?;
+                    .map_err(|reason| {
+                        TerminalInterpretError::InstallationServiceReach(reason.into())
+                    })?;
             }
             CheckAnalyses::Borrowed(Err(error)) => return Err(error.clone()),
             CheckAnalyses::Program => {
@@ -1211,7 +1219,9 @@ fn check_reach(
                     .calls()
                     .with_boundary_calls(calls)
                     .and_then(|graph| graph.validate_installed_service_reach(entry))
-                    .map_err(TerminalInterpretError::InstallationServiceReach)?;
+                    .map_err(|reason| {
+                        TerminalInterpretError::InstallationServiceReach(reason.into())
+                    })?;
             }
         }
     }

@@ -976,10 +976,13 @@ impl<'artifact> TerminalProgram<'artifact> {
                 .is_none()
             {
                 return Err(TerminalArtifactInterpretError::Execution(
-                    TerminalInterpretError::ScalarApplicationEvaluation(format!(
-                        "execution requires unevaluated scalar application {}",
-                        application.get(),
-                    )),
+                    TerminalInterpretError::ScalarApplicationEvaluation(
+                        format!(
+                            "execution requires unevaluated scalar application {}",
+                            application.get(),
+                        )
+                        .into(),
+                    ),
                 ));
             }
         }
@@ -991,10 +994,13 @@ impl<'artifact> TerminalProgram<'artifact> {
                     .is_none()
                 {
                     return Err(TerminalArtifactInterpretError::Execution(
-                        TerminalInterpretError::ScalarApplicationEvaluation(format!(
-                            "execution invokes unchecked scalar entry {}",
-                            application.get(),
-                        )),
+                        TerminalInterpretError::ScalarApplicationEvaluation(
+                            format!(
+                                "execution invokes unchecked scalar entry {}",
+                                application.get(),
+                            )
+                            .into(),
+                        ),
                     ));
                 }
             }
@@ -1104,13 +1110,14 @@ impl TerminalProgram<'_> {
             || installation.provider_selections.as_ref() != Some(observations.providers())
             || installation.target_layouts.as_deref() != observations.layouts()
             || !supplies_equal_checked_providers(&installation.supplies, observations.providers())
-            || observations
-                .entry(application)
-                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?
-                != self.program.resolve_entry(Some(installation))?
+            || observations.entry(application).map_err(|reason| {
+                TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
+            })? != self.program.resolve_entry(Some(installation))?
             || observations
                 .value(application)
-                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?
+                .map_err(|reason| {
+                    TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
+                })?
                 .is_some()
         {
             return Err(reject());

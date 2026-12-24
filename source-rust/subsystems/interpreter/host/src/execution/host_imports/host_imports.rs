@@ -507,13 +507,11 @@ impl<'host> HostContext<'host> {
         self
     }
 
-    pub(crate) fn with_guest_arguments(mut self, guest_arguments: Vec<String>) -> Self {
-        self.guest_arguments = Some(
-            guest_arguments
-                .into_iter()
-                .map(std::sync::Arc::from)
-                .collect(),
-        );
+    pub(crate) fn with_guest_arguments(
+        mut self,
+        guest_arguments: Vec<std::sync::Arc<str>>,
+    ) -> Self {
+        self.guest_arguments = Some(guest_arguments);
         self
     }
 
@@ -564,7 +562,7 @@ impl<'host> HostContext<'host> {
         });
         let host_directory = match &filesystem {
             super::TerminalFilesystemDelegation::HostDirectory(root) => {
-                Some(std::sync::Arc::from(root.as_path()))
+                Some(std::sync::Arc::clone(root))
             }
             super::TerminalFilesystemDelegation::Unprovided
             | super::TerminalFilesystemDelegation::StandardStreamsOnly
@@ -664,7 +662,7 @@ impl<'host> HostBindingTarget<'host> for terminal_interpreter::TerminalComponent
         adapter: impl terminal_interpreter::TerminalImportAdapter + 'host,
     ) -> Result<(), TerminalRuntimeError> {
         self.bind_import(slot, adapter)
-            .map_err(TerminalRuntimeError::ComponentBinding)
+            .map_err(|reason| TerminalRuntimeError::ComponentBinding(reason.into()))
     }
 }
 

@@ -176,7 +176,7 @@ fn capture_byte_view_elements(
     values.try_reserve_exact(view.len()).map_err(|reason| {
         TerminalInterpretError::StorageAllocationFailed {
             requested_bytes: metadata_bytes,
-            reason: reason.to_string(),
+            reason: reason.to_string().into(),
         }
     })?;
     let mut selected = argument.clone();
@@ -262,7 +262,7 @@ fn capture_owned_byte_views(
         bytes.try_reserve_exact(view.len()).map_err(|error| {
             TerminalInterpretError::StorageAllocationFailed {
                 requested_bytes: view.len(),
-                reason: error.to_string(),
+                reason: error.to_string().into(),
             }
         })?;
         bytes.resize(view.len(), 0);

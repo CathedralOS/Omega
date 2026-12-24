@@ -22,7 +22,7 @@ use terminal_interpreter::{
     TerminalScalarBacking, TerminalScalarValue,
 };
 
-pub(in super::super) fn rejection(reason: impl Into<String>) -> TerminalEffectRejection {
+pub(in super::super) fn rejection(reason: impl Into<Arc<str>>) -> TerminalEffectRejection {
     TerminalEffectRejection::new(reason)
 }
 
@@ -72,7 +72,7 @@ impl Sponsor {
     fn existing(&mut self) -> Result<&mut NativeProviderProcess, NativeProviderError> {
         if let Some(reason) = &self.failure {
             return Err(NativeProviderError {
-                reason: reason.as_ref().to_owned(),
+                reason: Arc::clone(reason),
                 status: None,
             });
         }

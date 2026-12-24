@@ -66,7 +66,7 @@ pub(super) fn execute(
         standard_input: input,
         clock: Some(terminal_runtime::TerminalClockEnvironment::Host),
         program_launch,
-        guest_arguments,
+        guest_arguments: guest_arguments.into_iter().map(Into::into).collect(),
         containment: None,
     };
     match output {

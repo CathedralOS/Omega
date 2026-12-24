@@ -36,11 +36,11 @@ impl EstablishedEntry {
     }
 }
 
-pub fn establish(
+pub fn establish<S: AsRef<str>>(
     program: &TerminalProgram,
     installation: &terminal_interpreter::TerminalRuntimeSupplies,
     provisions: Option<&TerminalRuntimeProvisions>,
-    guest_arguments: &[String],
+    guest_arguments: &[S],
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<EstablishedEntry, TerminalRuntimeError> {
     let recipes = provisions
@@ -67,10 +67,10 @@ pub fn establish(
 }
 
 /// Install a single immutable roster only for the selected Linux CLI entry.
-fn establish_linux_cli(
+fn establish_linux_cli<S: AsRef<str>>(
     program: &TerminalProgram,
     installation: &terminal_interpreter::TerminalRuntimeSupplies,
-    arguments: &[String],
+    arguments: &[S],
     account: Option<&EvaluationInvocationAccount>,
 ) -> Result<EstablishedEntry, TerminalRuntimeError> {
     use semantic_vocabulary::CanonicalStructuralPathSegment as Path;
@@ -110,7 +110,9 @@ fn establish_linux_cli(
         let bytes = arguments
             .iter()
             .try_fold(0usize, |total, arg| {
-                total.checked_add(row_bytes)?.checked_add(arg.len())
+                total
+                    .checked_add(row_bytes)?
+                    .checked_add(arg.as_ref().len())
             })
             .and_then(|bytes| u64::try_from(bytes).ok())
             .ok_or(TerminalRuntimeError::InvalidProvision(
@@ -130,7 +132,7 @@ fn establish_linux_cli(
         .enumerate()
         .map(|(index, text)| TerminalBoundaryStorageValue {
             path: vec![Path::FixedIndex(index as u64)],
-            contents: TerminalStorageContents::Bytes(text.as_bytes().into()),
+            contents: TerminalStorageContents::Bytes(text.as_ref().as_bytes().into()),
         })
         .collect();
     let root = TerminalStructuralValue::minted(

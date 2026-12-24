@@ -107,7 +107,7 @@ impl AccessReference {
         } else {
             access.authorize(key, event.receiver_polarity(), source_borrow, event)
         }
-        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string().into()))?;
         let descriptor = authorized.descriptor();
         if descriptor.effect_footprint().byte_offset() != byte_offset
             || descriptor.transfer_width_bits() != width
@@ -583,7 +583,7 @@ impl TerminalExecution<'_> {
             result.structural_type,
             source.access,
         )
-        .map_err(TerminalInterpretError::AccessReference)?;
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.into()))?;
         let captured = self.capture_access_ram_home(backing.clone(), access, correspondence)?;
         let mut identity_cursor = self.local_structural_identities.cursor();
         let carrier = TerminalStructuralValue::minted(

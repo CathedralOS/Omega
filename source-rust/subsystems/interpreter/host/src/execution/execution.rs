@@ -52,7 +52,7 @@ pub enum TerminalFilesystemDelegation {
     /// rather than the process's working directory, so a harness can give each
     /// execution its own scratch directory. Kernel calls resolve against an
     /// open descriptor for it, and the native sponsor starts in it.
-    HostDirectory(std::path::PathBuf),
+    HostDirectory(std::sync::Arc<std::path::Path>),
     /// Live directories issued for this Product under guest-visible paths.
     Mapped(platform_custody::directory_mappings::DirectoryMappings),
     /// A private in-memory namespace created empty for this execution, which
@@ -126,7 +126,7 @@ pub struct TerminalRuntimeRequest<'program> {
     pub standard_input: Option<TerminalStandardInput<'program>>, // Explicit finite replay stream; `None` supplies no stdin capability.
     pub clock: Option<TerminalClockEnvironment>,
     pub program_launch: TerminalProgramLaunchDelegation,
-    pub guest_arguments: Vec<String>,
+    pub guest_arguments: Vec<std::sync::Arc<str>>,
     /// `None` runs an artifact this host trusts; see [`TerminalRuntimeContainment`].
     pub containment: Option<TerminalRuntimeContainment<'program>>,
 }
@@ -158,7 +158,7 @@ pub type ObservedFiles = Vec<(Vec<u8>, Option<Vec<u8>>)>;
 
 pub struct TerminalRuntimeObservation {
     /// Pre-invocation projection and installed dispatch facts, in lockstep.
-    pub synchronization_dispatch: String,
+    pub synchronization_dispatch: std::sync::Arc<str>,
     pub files: ObservedFiles,
     pub status: TerminalExecutionStatus,
     pub stdout: Vec<u8>,
@@ -175,7 +175,7 @@ pub struct TerminalRuntimeObservation {
 pub enum TerminalRuntimeError {
     MissingProvision {
         capability: &'static str,
-        reason: String,
+        reason: std::sync::Arc<str>,
     },
     InvalidProvision(&'static str),
     UnsupportedSynchronization {
@@ -183,13 +183,13 @@ pub enum TerminalRuntimeError {
         tag: u8,
         fact: u8,
     },
-    NativeArtifactInspection(String),
+    NativeArtifactInspection(std::sync::Arc<str>),
     PrivateFilesystemSetup(std::io::Error),
     FileObservation(std::io::Error),
     Artifact(TerminalArtifactInterpretError),
     Requirements(TerminalInterpretError),
     Binding(TerminalBindingRejection),
-    ComponentBinding(String),
+    ComponentBinding(std::sync::Arc<str>),
     Execution(TerminalInstanceError),
 }
 
@@ -258,7 +258,7 @@ impl TerminalRuntimeError {
         }
     }
 
-    pub fn missing(capability: &'static str, reason: impl Into<String>) -> Self {
+    pub fn missing(capability: &'static str, reason: impl Into<std::sync::Arc<str>>) -> Self {
         Self::MissingProvision {
             capability,
             reason: reason.into(),
@@ -571,7 +571,7 @@ fn execute_installed_with_analysis_mode<'program>(
         )?;
         instance
             .bind_component(binding)
-            .map_err(TerminalRuntimeError::ComponentBinding)?;
+            .map_err(|reason| TerminalRuntimeError::ComponentBinding(reason.into()))?;
     }
     for demand in &requirements.external_completions {
         let admission = TerminalProcessExitAdmission::admit_isolated_simulated_domain(
@@ -624,7 +624,7 @@ fn execute_installed_with_analysis_mode<'program>(
     } else {
         invocation.instance().effects().to_vec()
     };
-    let synchronization_dispatch = invocation.finish();
+    let synchronization_dispatch = invocation.finish().into();
     host.finish_native_provider()?;
     Ok(TerminalRuntimeObservation {
         synchronization_dispatch,

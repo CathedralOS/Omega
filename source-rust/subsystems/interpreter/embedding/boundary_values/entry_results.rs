@@ -237,16 +237,16 @@ impl TerminalExecution<'_> {
         })?;
         checks
             .discharge_ready(|result, scalar_type| observations.captured_value(result, scalar_type))
-            .map_err(TerminalInterpretError::ScalarApplicationEvaluation)
+            .map_err(|reason| TerminalInterpretError::ScalarApplicationEvaluation(reason.into()))
     }
 
     pub(crate) fn require_scalar_entry_checks_complete(
         &self,
     ) -> Result<(), TerminalInterpretError> {
         if let Some(checks) = &self.scalar_entry_checks {
-            checks
-                .require_complete()
-                .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?;
+            checks.require_complete().map_err(|reason| {
+                TerminalInterpretError::ScalarApplicationEvaluation(reason.into())
+            })?;
         }
         Ok(())
     }

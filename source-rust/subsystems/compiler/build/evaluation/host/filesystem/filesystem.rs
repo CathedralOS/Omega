@@ -371,7 +371,7 @@ impl FilesystemAdapter {
         storage: &[terminal_interpreter::TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, String> {
         crate::build_execution::host::require_effect_owner(effect, &self.host.artifact)
-            .map_err(|error| error.reason)?;
+            .map_err(|error| error.reason.to_string())?;
         let TerminalEffect::BoundaryCall {
             arguments,
             structural_arguments,

@@ -237,7 +237,7 @@ pub trait TerminalEffectHandler {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalEffectRejection {
-    pub reason: String,
+    pub reason: std::sync::Arc<str>,
     sponsor_exhausted: bool, // True when rejection stems from host resource/sponsor exhaustion rather than contract failure.
 }
 
@@ -426,7 +426,7 @@ impl TerminalRuntimeSupplies {
 }
 
 impl TerminalEffectRejection {
-    pub fn new(reason: impl Into<String>) -> Self {
+    pub fn new(reason: impl Into<std::sync::Arc<str>>) -> Self {
         Self {
             reason: reason.into(),
             sponsor_exhausted: false,
@@ -434,7 +434,7 @@ impl TerminalEffectRejection {
     }
 
     /// Rejects an effect because the host could not supply required resources.
-    pub fn sponsor_exhausted(reason: impl Into<String>) -> Self {
+    pub fn sponsor_exhausted(reason: impl Into<std::sync::Arc<str>>) -> Self {
         Self {
             reason: reason.into(),
             sponsor_exhausted: true,
@@ -442,7 +442,7 @@ impl TerminalEffectRejection {
     }
 
     pub fn exhaustion_reason(&self) -> Option<&str> {
-        self.sponsor_exhausted.then_some(self.reason.as_str())
+        self.sponsor_exhausted.then_some(self.reason.as_ref())
     }
 }
 

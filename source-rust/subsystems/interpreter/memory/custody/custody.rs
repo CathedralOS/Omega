@@ -881,7 +881,7 @@ pub(crate) fn resolve_structural_path_shape<'types>(
         .map(|declaration| std::borrow::Cow::Borrowed(&declaration.shape))
         .ok_or_else(
             || TerminalInterpretError::AffineProjectionNotRepresentable {
-                context: format!("no structural shape for type {:?} at {:?}", root, path),
+                context: format!("no structural shape for type {:?} at {:?}", root, path).into(),
             },
         )
 }
@@ -914,7 +914,8 @@ pub(crate) fn resolve_structural_path_type_with_leaf(
                 context: format!(
                     "inline field {:?} has no presentation {:?}",
                     field.field_type, expected
-                ),
+                )
+                .into(),
             },
         );
     }
@@ -925,7 +926,8 @@ pub(crate) fn resolve_structural_path_type_with_leaf(
                 context: format!(
                     "no structural endpoint for type {:?} at {:?}, expected {:?}",
                     root, path, expected
-                ),
+                )
+                .into(),
             },
         )
 }

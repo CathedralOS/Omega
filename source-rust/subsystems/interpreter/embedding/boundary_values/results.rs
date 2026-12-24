@@ -109,7 +109,7 @@ impl TerminalScalarCaseResult {
         payload.try_reserve_exact(count).map_err(|reason| {
             TerminalInterpretError::StorageAllocationFailed {
                 requested_bytes,
-                reason: reason.to_string(),
+                reason: reason.to_string().into(),
             }
         })?;
         let mut fields = fields.into_iter();

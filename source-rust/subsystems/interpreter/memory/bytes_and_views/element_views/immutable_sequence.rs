@@ -29,7 +29,7 @@ impl ImmutableStructuralSequence {
         elements.try_reserve_exact(length).map_err(|reason| {
             TerminalInterpretError::StorageAllocationFailed {
                 requested_bytes: bytes,
-                reason: reason.to_string(),
+                reason: reason.to_string().into(),
             }
         })?;
         let mut values = values.into_iter();

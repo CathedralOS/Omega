@@ -1257,7 +1257,8 @@ impl TerminalExecution<'_> {
                 detail: format!(
                     "expected_type={expected_type:?}, actual_type={:?}, required={required:?}, projected_required={projected_required:?}, actual={qualifications:?}, projected_actual={projected_qualifications:?}",
                     child.structural_type()
-                ),
+                )
+                .into(),
             });
         }
         let mut memberships = Vec::new();
@@ -1293,7 +1294,8 @@ impl TerminalExecution<'_> {
                 else {
                     return Err(TerminalInterpretError::StructuralStorePreparation {
                         stage: "preserve enclosing memberships",
-                        detail: format!("owner={owner:?}, hole={hole:?}, relative={relative:?}"),
+                        detail: format!("owner={owner:?}, hole={hole:?}, relative={relative:?}")
+                            .into(),
                     });
                 };
                 memberships.push((frame_index, *place, repaired));

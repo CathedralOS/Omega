@@ -66,10 +66,10 @@ pub enum TerminalInterpretError {
         unreturned: Vec<semantic_vocabulary::ClaimId>,
     },
     AffineProjectionNotRepresentable {
-        context: String,
+        context: std::sync::Arc<str>,
     },
     AccessViewInputsRequireCustody,
-    AccessReference(String),
+    AccessReference(std::sync::Arc<str>),
     AccessViewInputEstablishmentDuplicate {
         machine: MachineId,
         position: u32,
@@ -112,15 +112,15 @@ pub enum TerminalInterpretError {
     },
     StructuralArgumentPreparation {
         stage: &'static str,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
     StructuralStorePreparation {
         stage: &'static str,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
     ReferenceFormation {
         stage: &'static str,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
     StructuralQualificationMissing(PlaceId),
     StructuralArgumentAliasing(u64),
@@ -177,10 +177,10 @@ pub enum TerminalInterpretError {
     CompletionReceiptMismatch,
     ProviderInstallationIdentityMismatch,
     FoldedConstantClosure(&'static str),
-    InstallationServiceReach(String),
+    InstallationServiceReach(std::sync::Arc<str>),
     EntryResultObservation(&'static str),
     UnclosedScalarApplication(semantic_vocabulary::ScalarApplicationId),
-    ScalarApplicationEvaluation(String),
+    ScalarApplicationEvaluation(std::sync::Arc<str>),
     UnclosedArrayExtent(semantic_vocabulary::StructuralTypeId),
     TargetContextIdentityMismatch,
     TargetLayoutSelectionIdentityMismatch,
@@ -243,7 +243,7 @@ pub enum TerminalInterpretError {
     Storage(build_model::contracts::EvaluationAccountingError),
     StorageAllocationFailed {
         requested_bytes: usize,
-        reason: String,
+        reason: std::sync::Arc<str>,
     },
 }
 
@@ -293,7 +293,7 @@ impl TerminalInterpretError {
     pub(crate) fn in_reference_formation(self, stage: &'static str) -> Self {
         Self::ReferenceFormation {
             stage,
-            detail: format!("{self:?}"),
+            detail: format!("{self:?}").into(),
         }
     }
 
@@ -389,7 +389,10 @@ impl TerminalInterpretError {
             | other @ Self::Storage(_)
             | other @ Self::StorageAllocationFailed { .. } => format!("{other:?}"),
         };
-        Self::StructuralArgumentPreparation { stage, detail }
+        Self::StructuralArgumentPreparation {
+            stage,
+            detail: detail.into(),
+        }
     }
 }
 

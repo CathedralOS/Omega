@@ -550,7 +550,8 @@ impl TerminalExecution<'_> {
                             detail: format!(
                                 "source={:?} path={:?} returned={:?}: {error:?}",
                                 backing.value, backing.suffix, actual.view
-                            ),
+                            )
+                            .into(),
                         })?
                 {
                     self.retain_returned_access_interpretation(

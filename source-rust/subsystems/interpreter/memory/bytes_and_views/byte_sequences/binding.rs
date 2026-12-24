@@ -1192,7 +1192,8 @@ impl TerminalExecution<'_> {
                     "source={:?} target={parameter:?} argument={argument:?} binding-access={:?}",
                     self.structural_types().get(&value.structural_type),
                     binding.access()
-                ),
+                )
+                .into(),
             });
         }
         let binding = if requested_access == StructuralAccess::WriteOnlyBorrow {

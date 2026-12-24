@@ -231,7 +231,7 @@ pub(crate) fn stage(
         leaf.validate_value(value).map_err(|reason| {
             TerminalInterpretError::StructuralArgumentPreparation {
                 stage: "validate completed storage contents",
-                detail: reason.to_owned(),
+                detail: reason.into(),
             }
         })?;
         match (&leaf.kind, &value.contents) {

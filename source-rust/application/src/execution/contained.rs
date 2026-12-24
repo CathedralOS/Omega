@@ -32,7 +32,7 @@ pub(super) fn standalone_filesystem(
     if directories.is_empty() {
         let unavailable = |error: std::io::Error| TerminalRuntimeError::MissingProvision {
             capability: "working directory mount",
-            reason: error.to_string(),
+            reason: error.to_string().into(),
         };
         let cwd = std::env::current_dir().map_err(unavailable)?;
         directories
@@ -106,7 +106,7 @@ pub(super) fn execute(
             remaining_wait_nanoseconds: CONTAINED_LIVE_WAIT_NANOSECONDS,
         }),
         program_launch,
-        guest_arguments,
+        guest_arguments: guest_arguments.into_iter().map(Into::into).collect(),
         containment: Some(TerminalRuntimeContainment {
             artifact: contained,
             account: &account,

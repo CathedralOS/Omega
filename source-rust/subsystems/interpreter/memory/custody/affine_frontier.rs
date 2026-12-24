@@ -606,7 +606,8 @@ pub(super) fn cleanup_field_type(
                         context: format!(
                             "inline view field has no descriptor declaration: {:?}",
                             field.field_type
-                        ),
+                        )
+                        .into(),
                     },
                 )
         }
@@ -784,7 +785,8 @@ fn split_affine_frontier_at_projection_mode(
             context: format!(
                 "cannot split affine type {:?} at {:?} toward {:?}",
                 current.structural_type, current.path, projected_path
-            ),
+            )
+            .into(),
         },
     )?;
     split_affine_frontier_at_projection_mode(

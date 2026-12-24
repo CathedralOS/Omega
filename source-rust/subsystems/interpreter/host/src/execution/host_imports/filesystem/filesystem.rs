@@ -243,7 +243,7 @@ impl FilesystemContext {
                         native_provider_runtime::LinuxFilesystem::mapped(mappings).map_err(
                             |error| TerminalRuntimeError::MissingProvision {
                                 capability: "live filesystem directory mappings",
-                                reason: error.to_string(),
+                                reason: error.to_string().into(),
                             },
                         )?,
                     )

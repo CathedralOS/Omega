@@ -884,7 +884,7 @@ impl TerminalBuildActivation {
                 TerminalInterpretError::EffectRejected {
                     operation,
                     rejection,
-                } => Some((*machine, *operation, rejection.reason.clone())),
+                } => Some((*machine, *operation, rejection.reason.to_string())),
                 TerminalInterpretError::UnsuppliedErasedEntryInputs { .. }
                 | TerminalInterpretError::ZeroInitializedArgumentInvalid { .. }
                 | TerminalInterpretError::StructuralContentsArgumentInvalid { .. }
