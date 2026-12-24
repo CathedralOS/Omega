@@ -143,6 +143,7 @@ pub(crate) fn inline_acyclic_calls(
     unit: &mut PsiOptimizationUnit,
     lowering_facts: &AdmittedLoweringFacts,
     selections: &OptimizationSelections,
+    take_blocks: bool,
 ) -> Result<Vec<MachineId>, optimization_unit::OptimizationUnitBuildError> {
     let mode = if selections.contains(Optimization::SelectedAcyclicCallInlining) {
         InlineMode::FullAcyclic
@@ -152,6 +153,9 @@ pub(crate) fn inline_acyclic_calls(
         InlineMode::Off
     };
     if mode == InlineMode::Off || plan.functions.len() < 2 {
+        if take_blocks {
+            optimization_unit::refresh_functions_after_abstract_inlining_taking(unit, plan, &[])?;
+        }
         return Ok(Vec::new());
     }
 
@@ -418,6 +422,9 @@ pub(crate) fn inline_acyclic_calls(
         .collect();
 
     if modified_machines.is_empty() {
+        if take_blocks {
+            optimization_unit::refresh_functions_after_abstract_inlining_taking(unit, plan, &[])?;
+        }
         return Ok(Vec::new());
     }
 
@@ -425,7 +432,19 @@ pub(crate) fn inline_acyclic_calls(
         modified_machines.sort_unstable();
     }
     modified_machines.dedup();
-    optimization_unit::refresh_functions_after_abstract_inlining(unit, plan, &modified_machines)?;
+    if take_blocks {
+        optimization_unit::refresh_functions_after_abstract_inlining_taking(
+            unit,
+            plan,
+            &modified_machines,
+        )?;
+    } else {
+        optimization_unit::refresh_functions_after_abstract_inlining(
+            unit,
+            plan,
+            &modified_machines,
+        )?;
+    }
     Ok(modified_machines)
 }
 
