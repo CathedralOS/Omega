@@ -5,7 +5,7 @@ use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and
 use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega_source}/source.omg as src;
+use {omega_source}/source_encoding.omg as src;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/console/stderr.omg as err;
 

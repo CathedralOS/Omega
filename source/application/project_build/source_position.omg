@@ -2,7 +2,7 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {omega_source}/source.omg as src;
+use {omega_source}/source_encoding.omg as src;
 
 // diagnostic. Resolve the position while the source bytes are still live.
 // Names and lexical scopes remain in the resolved symbol table.

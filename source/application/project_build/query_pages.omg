@@ -10,7 +10,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
-use {omega_source}/source.omg as src;
+use {omega_source}/source_encoding.omg as src;
 
 public data Pages [copy] {
     case Refused;
