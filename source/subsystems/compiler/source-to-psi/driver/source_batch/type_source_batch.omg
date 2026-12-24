@@ -128,9 +128,59 @@ public machine collect_file_root_syms(
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
         terminates by limit - slot {
-        transition slot < limit {
-            false -> {},
-            true -> {
+        transition {
+            limit >= 4u64 && slot <= limit - 4u64 -> {
+                match resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL {
+                    true -> {
+                        let d0: u64 = resolved.symbol_decl_index[slot] as u64;
+                        match d0 < out_syms.length {
+                            true -> {
+                                out_syms[d0] = (slot + 1u64) as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match resolved.symbol_parent[slot + 1u64] == |rside|::ROOT_SYMBOL {
+                    true -> {
+                        let d1: u64 = resolved.symbol_decl_index[slot + 1u64] as u64;
+                        match d1 < out_syms.length {
+                            true -> {
+                                out_syms[d1] = (slot + 2u64) as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match resolved.symbol_parent[slot + 2u64] == |rside|::ROOT_SYMBOL {
+                    true -> {
+                        let d2: u64 = resolved.symbol_decl_index[slot + 2u64] as u64;
+                        match d2 < out_syms.length {
+                            true -> {
+                                out_syms[d2] = (slot + 3u64) as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match resolved.symbol_parent[slot + 3u64] == |rside|::ROOT_SYMBOL {
+                    true -> {
+                        let d3: u64 = resolved.symbol_decl_index[slot + 3u64] as u64;
+                        match d3 < out_syms.length {
+                            true -> {
+                                out_syms[d3] = (slot + 4u64) as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_loop(resolved, slot + 4u64, limit, out_syms)
+            },
+            slot < limit -> {
                 match resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL {
                     true -> {
                         let decl_idx: u64 = resolved.symbol_decl_index[slot] as u64;
@@ -144,7 +194,8 @@ public machine collect_file_root_syms(
                     false -> {}
                 };
                 fill_loop(resolved, slot + 1u64, limit, out_syms)
-            }
+            },
+            _ -> {}
         }
     }
 }

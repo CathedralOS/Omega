@@ -1329,6 +1329,23 @@ public machine resolve_machine_attachment(
     }
 }
 
+data QualifiedMachineName [copy] {
+    name: |ids|::Identifier;
+    name_id: u32;
+}
+
+machine index_qualified_machine_name(
+    source: @[u8],
+    members: @[|ids|::Identifier],
+    path: |rel|::PageHandleSpan,
+    resolved: @mutable |primitives|::ResolvedSyntaxSideTable
+) -> QualifiedMachineName {
+    mutable scratch: |ids|::IdentifierTextArena;
+    let name: |ids|::Identifier = machine_path(source, members, path, false, @mutable scratch, resolved);
+    let name_id: u32 = |primitives|::intern_identifier(source, @scratch, name, resolved);
+    QualifiedMachineName { name: name, name_id: name_id }
+}
+
 machine index_single_machine(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1341,15 +1358,15 @@ machine index_single_machine(
 ) -> u32 {
     let leaf: |ids|::Identifier = machine_leaf_identifier(declaration.path, members);
     let qualified: bool8 = !is_nested && declaration.path.count > 1;
-    mutable scratch: |ids|::IdentifierTextArena;
-    let name: |ids|::Identifier = match qualified {
-        true -> machine_path(source, members, declaration.path, false, @mutable scratch, resolved),
-        false -> leaf
+    let resolved_name: QualifiedMachineName = match qualified {
+        true -> index_qualified_machine_name(source, members, declaration.path, resolved),
+        false -> QualifiedMachineName {
+                name: leaf,
+                name_id: |primitives|::intern_identifier(source, @tables.type_references.generated_names, leaf, resolved)
+            }
     };
-    let name_id: u32 = match qualified {
-        true -> |primitives|::intern_identifier(source, @scratch, name, resolved),
-        false -> |primitives|::intern_identifier(source, @tables.type_references.generated_names, leaf, resolved)
-    };
+    let name: |ids|::Identifier = resolved_name.name;
+    let name_id: u32 = resolved_name.name_id;
     transition name_id != 0u32 && |primitives|::is_ok(resolved) {
         false -> |primitives|::SYMBOL_NONE,
         true -> {
@@ -1443,12 +1460,28 @@ public machine index_machine_declaration(
     transition root_sym == |primitives|::SYMBOL_NONE || !|primitives|::is_ok(resolved) {
         true -> |primitives|::SYMBOL_NONE,
         false -> {
-            mutable work: |primitives|::MachineWorkStack;
-            work.len = 0u64;
-            push_nested_machine_span(tables, declaration.nested_machines, root_sym, @mutable work, resolved);
-            drain_nested(source, tables, members, @mutable work, |primitives|::WORKLIST_FUEL, resolved);
+            match declaration.nested_machines.count > 0u32 {
+                true -> index_nested_machines(source, tables, members, declaration.nested_machines, root_sym, resolved),
+                false -> {}
+            };
             root_sym
         }
+    }
+
+    // Isolate the 3 KiB `MachineWorkStack` frame so leaf machines never
+    // zero it on the stack.
+    machine index_nested_machines(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        members: @[|ids|::Identifier],
+        nested: |rel|::PageHandleSpan,
+        root_sym: u32,
+        resolved: @mutable |primitives|::ResolvedSyntaxSideTable
+    ) {
+        mutable work: |primitives|::MachineWorkStack;
+        work.len = 0u64;
+        push_nested_machine_span(tables, nested, root_sym, @mutable work, resolved);
+        drain_nested(source, tables, members, @mutable work, |primitives|::WORKLIST_FUEL, resolved)
     }
 
     machine drain_nested(

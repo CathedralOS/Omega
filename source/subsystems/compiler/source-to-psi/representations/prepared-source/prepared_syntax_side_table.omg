@@ -792,23 +792,30 @@ machine clear_prepared_symbol_prefix(
     )
         requires limit <= column.length && index <= limit
         terminates by limit - index {
-        transition (limit >= 4u64 && index <= limit - 4u64) {
-            true -> {
+        transition {
+            limit >= 8u64 && index <= limit - 8u64 -> {
+                column[index] = 0u8;
+                column[index + 1u64] = 0u8;
+                column[index + 2u64] = 0u8;
+                column[index + 3u64] = 0u8;
+                column[index + 4u64] = 0u8;
+                column[index + 5u64] = 0u8;
+                column[index + 6u64] = 0u8;
+                column[index + 7u64] = 0u8;
+                clear_u8_prefix(column, index + 8u64, limit)
+            },
+            limit >= 4u64 && index <= limit - 4u64 -> {
                 column[index] = 0u8;
                 column[index + 1u64] = 0u8;
                 column[index + 2u64] = 0u8;
                 column[index + 3u64] = 0u8;
                 clear_u8_prefix(column, index + 4u64, limit)
             },
-            false -> {
-                transition (index < limit) {
-                    true -> {
-                        column[index] = 0u8;
-                        clear_u8_prefix(column, index + 1u64, limit)
-                    },
-                    false -> {}
-                }
-            }
+            index < limit -> {
+                column[index] = 0u8;
+                clear_u8_prefix(column, index + 1u64, limit)
+            },
+            _ -> {}
         }
     }
 
@@ -819,23 +826,30 @@ machine clear_prepared_symbol_prefix(
     )
         requires limit <= column.length && index <= limit
         terminates by limit - index {
-        transition (limit >= 4u64 && index <= limit - 4u64) {
-            true -> {
+        transition {
+            limit >= 8u64 && index <= limit - 8u64 -> {
+                column[index] = 0u32;
+                column[index + 1u64] = 0u32;
+                column[index + 2u64] = 0u32;
+                column[index + 3u64] = 0u32;
+                column[index + 4u64] = 0u32;
+                column[index + 5u64] = 0u32;
+                column[index + 6u64] = 0u32;
+                column[index + 7u64] = 0u32;
+                clear_u32_prefix(column, index + 8u64, limit)
+            },
+            limit >= 4u64 && index <= limit - 4u64 -> {
                 column[index] = 0u32;
                 column[index + 1u64] = 0u32;
                 column[index + 2u64] = 0u32;
                 column[index + 3u64] = 0u32;
                 clear_u32_prefix(column, index + 4u64, limit)
             },
-            false -> {
-                transition (index < limit) {
-                    true -> {
-                        column[index] = 0u32;
-                        clear_u32_prefix(column, index + 1u64, limit)
-                    },
-                    false -> {}
-                }
-            }
+            index < limit -> {
+                column[index] = 0u32;
+                clear_u32_prefix(column, index + 1u64, limit)
+            },
+            _ -> {}
         }
     }
 
@@ -931,15 +945,45 @@ public machine clear_expressions(
     start: u64,
     end: u64
 )
-    requires end <= constants.length && end <= calls.length
-    terminates by end {
-    transition start < end {
-        true -> {
-            constants[end - 1] = zero_value::<ConstValue>();
-            calls[end - 1] = zero_value::<PreparedCall>();
-            clear_expressions(constants, calls, start, end - 1)
-        },
-        false -> {}
+    requires end <= constants.length && end <= calls.length {
+    let empty_const: ConstValue = zero_value::<ConstValue>();
+    let empty_call: PreparedCall = zero_value::<PreparedCall>();
+    clear_loop(constants, calls, empty_const, empty_call, start, end)
+
+    machine clear_loop(
+        constants: @mutable [ConstValue],
+        calls: @mutable [PreparedCall],
+        empty_const: ConstValue,
+        empty_call: PreparedCall,
+        start: u64,
+        end: u64
+    )
+        requires end <= constants.length && end <= calls.length
+        terminates by end {
+        transition {
+            end >= 4u64 && start <= end - 4u64 -> {
+                let s0: u64 = end - 1u64;
+                let s1: u64 = end - 2u64;
+                let s2: u64 = end - 3u64;
+                let s3: u64 = end - 4u64;
+                constants[s0] = empty_const;
+                constants[s1] = empty_const;
+                constants[s2] = empty_const;
+                constants[s3] = empty_const;
+                calls[s0] = empty_call;
+                calls[s1] = empty_call;
+                calls[s2] = empty_call;
+                calls[s3] = empty_call;
+                clear_loop(constants, calls, empty_const, empty_call, start, s3)
+            },
+            start < end -> {
+                let slot: u64 = end - 1u64;
+                constants[slot] = empty_const;
+                calls[slot] = empty_call;
+                clear_loop(constants, calls, empty_const, empty_call, start, slot)
+            },
+            _ -> {}
+        }
     }
 }
 

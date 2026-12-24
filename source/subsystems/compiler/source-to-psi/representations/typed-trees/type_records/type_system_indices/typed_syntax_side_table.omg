@@ -555,23 +555,30 @@ public machine clear_expression_rows(
     )
         requires index <= limit && limit <= rows.length
         terminates by limit - index {
-        transition (limit >= 4u64 && index <= limit - 4u64) {
-            true -> {
+        transition {
+            limit >= 8u64 && index <= limit - 8u64 -> {
+                rows[index] = 0u32;
+                rows[index + 1u64] = 0u32;
+                rows[index + 2u64] = 0u32;
+                rows[index + 3u64] = 0u32;
+                rows[index + 4u64] = 0u32;
+                rows[index + 5u64] = 0u32;
+                rows[index + 6u64] = 0u32;
+                rows[index + 7u64] = 0u32;
+                clear_u32_prefix(rows, index + 8u64, limit)
+            },
+            limit >= 4u64 && index <= limit - 4u64 -> {
                 rows[index] = 0u32;
                 rows[index + 1u64] = 0u32;
                 rows[index + 2u64] = 0u32;
                 rows[index + 3u64] = 0u32;
                 clear_u32_prefix(rows, index + 4u64, limit)
             },
-            false -> {
-                transition (index < limit) {
-                    true -> {
-                        rows[index] = 0u32;
-                        clear_u32_prefix(rows, index + 1u64, limit)
-                    },
-                    false -> {}
-                }
-            }
+            index < limit -> {
+                rows[index] = 0u32;
+                clear_u32_prefix(rows, index + 1u64, limit)
+            },
+            _ -> {}
         }
     }
 
@@ -3578,12 +3585,23 @@ machine clear_sym_types_prefix(
 )
     requires row <= limit && limit <= MAX_TYPED_SYMBOLS
     terminates by limit - row {
-    transition row < limit {
-        false -> {},
-        true -> {
-            typed.sym_types[row] = 0;
+    transition {
+        limit >= 8u64 && row <= limit - 8u64 -> {
+            typed.sym_types[row] = 0u32;
+            typed.sym_types[row + 1u64] = 0u32;
+            typed.sym_types[row + 2u64] = 0u32;
+            typed.sym_types[row + 3u64] = 0u32;
+            typed.sym_types[row + 4u64] = 0u32;
+            typed.sym_types[row + 5u64] = 0u32;
+            typed.sym_types[row + 6u64] = 0u32;
+            typed.sym_types[row + 7u64] = 0u32;
+            clear_sym_types_prefix(typed, row + 8u64, limit)
+        },
+        row < limit -> {
+            typed.sym_types[row] = 0u32;
             clear_sym_types_prefix(typed, row + 1u64, limit)
-        }
+        },
+        _ -> {}
     }
 }
 
@@ -4232,6 +4250,8 @@ public machine init_for_symbols(
     typed.intrinsic_decls = |primitives|::CoreIntrinsicDecls { .. };
     reset_domain_index_param_symbols(typed);
     typed.pool.count = 0u32;
+    bump_type_epoch(@mutable typed.pool);
+    typed.pool.indexed_count = 0u32;
     typed.pool.length_count = 0;
     bump_length_epoch(@mutable typed.pool);
     typed.pool.length_indexed_count = 0u32;
@@ -4254,8 +4274,18 @@ public machine init_for_symbols(
         true -> {
             clear_syntax_rows(typed);
             clear_expressions(typed);
-            typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();
-            typed.erased_data = zero_value::<[u32; MAX_ERASED_DATA]>();
+            match typed.empty_data_count != 0u64 {
+                true -> {
+                    typed.empty_data = zero_value::<[u32; MAX_EMPTY_DATA]>();
+                },
+                false -> {}
+            };
+            match typed.erased_data_count != 0u64 {
+                true -> {
+                    typed.erased_data = zero_value::<[u32; MAX_ERASED_DATA]>();
+                },
+                false -> {}
+            };
         },
         false -> {
             typed.initialized = true;
