@@ -176,7 +176,7 @@ machine check_separators_loop(
                 _ -> check_separators_loop(gap, result_vreg, edge_arguments, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

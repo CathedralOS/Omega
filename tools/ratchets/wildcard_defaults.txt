@@ -30,10 +30,6 @@
 4 bootstrap/omega/compiler/resolution/services/service_parents.epsilon
 57 bootstrap/omega/compiler/scalar_compilation.epsilon
 1 bootstrap/omega/compiler/source-to-tokens/scan.epsilon
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph/analysis/entry_ranges.omg
-10 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/rewrite_pipeline.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-mode-fold/address_mode_fold.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup/cleanup_passes.omg
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg

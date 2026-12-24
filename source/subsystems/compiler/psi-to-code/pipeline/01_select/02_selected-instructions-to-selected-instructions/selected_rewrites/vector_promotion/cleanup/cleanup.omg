@@ -105,7 +105,7 @@ public machine match_vec_lanes(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -150,7 +150,7 @@ public machine match_gpr_bytes(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -200,7 +200,7 @@ public machine extract_const_pair(
                     true -> check_const(slice, i + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 

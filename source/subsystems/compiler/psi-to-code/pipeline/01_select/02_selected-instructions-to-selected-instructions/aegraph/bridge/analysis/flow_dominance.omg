@@ -213,7 +213,7 @@ machine clear_flow_seen_loop(
             seen[idx] = false;
             clear_flow_seen_loop(block_count, seen, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -238,10 +238,10 @@ machine flow_reaches_dfs_loop(
             let block: u64 = dfs_stack[$stack_len];
             match block >= block_count || seen[block] || (has_avoid && block == avoid_block) {
                 true -> flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, stack_len, steps_left - 1u64),
-                _ ->
+                false ->
                     match block == consumer {
                         true -> true,
-                        _ -> {
+                        false -> {
                             seen[block] = true;
                             let blk: FlowBlockSpec = blocks[block];
                             match blk.succ_count >= 1u8 && $stack_len < dfs_stack.length {
@@ -249,14 +249,14 @@ machine flow_reaches_dfs_loop(
                                     dfs_stack[$stack_len] = blk.succ0;
                                     $stack_len = $stack_len + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             match blk.succ_count >= 2u8 && $stack_len < dfs_stack.length {
                                 true -> {
                                     dfs_stack[$stack_len] = blk.succ1;
                                     $stack_len = $stack_len + 1u64;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             flow_reaches_dfs_loop(block_count, blocks, consumer, has_avoid, avoid_block, seen, dfs_stack, stack_len, steps_left - 1u64)
                         }

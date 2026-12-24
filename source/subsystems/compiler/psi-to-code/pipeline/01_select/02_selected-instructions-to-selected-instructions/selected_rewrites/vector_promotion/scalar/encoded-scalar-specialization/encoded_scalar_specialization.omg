@@ -860,11 +860,17 @@ public machine is_param_node_mutated(
         false -> true,
         true -> {
             let m: ParamMutatedMasks = param_mutated_masks[fn_u64];
-            match node.kind {
-                0u8 -> (m.entry_view & bit) != 0u64,
-                1u8 -> (m.incoming_direct & bit) != 0u64,
-                2u8 -> (m.incoming_deref & bit) != 0u64,
-                _ -> true
+            match node.kind == 0u8 {
+                true -> (m.entry_view & bit) != 0u64,
+                false ->
+                    match node.kind == 1u8 {
+                        true -> (m.incoming_direct & bit) != 0u64,
+                        false ->
+                            match node.kind == 2u8 {
+                                true -> (m.incoming_deref & bit) != 0u64,
+                                false -> true
+                            }
+                    }
             }
         }
     }
@@ -1342,13 +1348,13 @@ machine escape_edge_registers_loop(
         false -> state,
         true -> {
             let e: EdgeRegisterEscapeRecord = edges[idx];
-            let role_escapes: bool8 = match e.role {
-                0u8 -> true,
-                1u8 -> true,
-                2u8 -> !e.is_edge_transfer_continuation,
-                3u8 -> false,
-                4u8 -> false,
-                _ -> true
+            let role_escapes: bool8 = match e.role == 3u8 || e.role == 4u8 {
+                true -> false,
+                false ->
+                    match e.role == 2u8 {
+                        true -> !e.is_edge_transfer_continuation,
+                        false -> true
+                    }
             };
             let next_state: PtrEscapeState = match role_escapes && e.has_ptr_origin {
                 true -> mark_ptr_escaped(e.ptr_origin, state),

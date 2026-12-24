@@ -204,26 +204,26 @@ public machine references_resolve(
 ) -> u8 {
     transition !ids_are_positions {
         true -> REF_ERR_IDS_NOT_POSITIONS,
-        _ -> {
+        false -> {
             transition (entry_block as u64) >= block_count {
                 true -> REF_ERR_MISSING_ENTRY,
-                _ -> {
+                false -> {
                     let defined_len: u64 = defined.length;
                     clear_bool_prefix(defined, defined_len, 0u64);
                     let reg_count: u64 = origins.length;
                     let mark_rc: u8 = mark_instructions_loop(insts, operand_vregs, reg_count, 0u64, defined);
                     transition mark_rc != REF_OK {
                         true -> mark_rc,
-                        _ -> {
+                        false -> {
                             transition !all_u32_lt(successor_blocks, 0u64, block_count) {
                                 true -> REF_ERR_MISSING_SUCCESSOR,
-                                _ -> {
+                                false -> {
                                     transition !check_origins_loop(origins, 0u64, block_count, reg_count, defined) {
                                         true -> REF_ERR_BAD_ORIGIN,
-                                        _ -> {
+                                        false -> {
                                             transition !all_inst_ids_defined(call_and_mem_inst_ids, 0u64, defined) {
                                                 true -> REF_ERR_MISSING_CALL_OR_MEM,
-                                                _ -> REF_OK
+                                                false -> REF_OK
                                             }
                                         }
                                     }

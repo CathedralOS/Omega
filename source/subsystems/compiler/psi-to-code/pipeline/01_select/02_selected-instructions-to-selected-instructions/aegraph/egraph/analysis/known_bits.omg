@@ -307,7 +307,7 @@ machine clear(
             facts[i] = unknown();
             clear(facts, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -339,14 +339,14 @@ machine analyze_class(
                             let bits: KnownBits = sanitize(scan_nodes(parent, facts, nodes, next, n, nodes.length, seed));
                             facts[c] = bits;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             analyze_class(parent, topo, head, nodes, next, ranges, facts, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

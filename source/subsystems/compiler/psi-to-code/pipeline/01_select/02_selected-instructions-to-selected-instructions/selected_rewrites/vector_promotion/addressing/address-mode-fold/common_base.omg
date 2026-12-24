@@ -144,11 +144,11 @@ machine clear_block_scratch(
                     offsets[reg] = IndexOffset { known: false, index: 0u32, offset: 0u32 };
                     uses[reg] = 0u64;
                 },
-                _ -> {}
+                false -> {}
             };
             clear_block_scratch(rows, offsets, uses, pos + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -172,7 +172,7 @@ machine collect(
                 true -> {
                     offsets[dst] = IndexOffset { known: true, index: inst.base, offset: inst.offset as u32 };
                 },
-                _ -> {}
+                false -> {}
             };
             let candidate: Candidate = make_candidate(inst, facts, offsets);
             candidates[pos] = candidate;
@@ -249,7 +249,7 @@ machine sift_down(
                             order[child] = saved;
                             sift_down(candidates, order, child, end)
                         },
-                        _ -> {}
+                        false -> {}
                     }
                 }
             }
@@ -270,7 +270,7 @@ machine heapify(
             sift_down(candidates, order, root, end);
             heapify(candidates, order, root)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -289,7 +289,7 @@ machine sort_order(
             sift_down(candidates, order, 0u64, last);
             sort_order(candidates, order, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -314,7 +314,7 @@ machine count_group(
                         true -> {
                             uses[reg] = uses[reg] + 1u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     count_group(rows, candidates, order, uses, first, pos + 1u64)
                 },
@@ -377,7 +377,7 @@ machine finish_group(
                         true -> {
                             uses[reg] = 0u64;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     candidates[at] = Candidate {
                         valid: candidate.valid,
@@ -391,7 +391,7 @@ machine finish_group(
                         folded: first.folded
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             let later: Candidate = Candidate {
                 valid: first.valid,
@@ -406,7 +406,7 @@ machine finish_group(
             };
             finish_group(rows, candidates, order, uses, later, pos + 1u64, end)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

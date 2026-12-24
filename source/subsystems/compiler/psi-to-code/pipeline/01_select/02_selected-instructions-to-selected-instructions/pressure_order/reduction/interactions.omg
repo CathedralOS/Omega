@@ -162,7 +162,7 @@ machine eval_singles_loop(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -203,7 +203,7 @@ machine eval_pairs_inner(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -228,7 +228,7 @@ machine eval_pairs_outer(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -357,7 +357,7 @@ machine eval_dense_singles_slice_loop(
             $best = pick_better_dense_candidate($best, DenseBestCandidate { cost: cost_value, rule_count: 1u64, left_rule: rule_index, right_rule: rule_index });
             eval_dense_singles_slice_loop(rule_count, single_costs, best, rule_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -406,7 +406,7 @@ machine eval_dense_pairs_inner_slice(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -440,7 +440,7 @@ machine eval_dense_pairs_outer_slice(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

@@ -543,10 +543,9 @@ public machine plan_compare_zero_branch_fusion(
     match eligible {
         false -> 0u8,
         true ->
-            match inp.term_kind {
-                1u8 -> 1u8,
-                2u8 -> 2u8,
-                _ -> 0u8
+            match inp.term_kind == 1u8 || inp.term_kind == 2u8 {
+                true -> inp.term_kind,
+                false -> 0u8
             }
     }
 }
