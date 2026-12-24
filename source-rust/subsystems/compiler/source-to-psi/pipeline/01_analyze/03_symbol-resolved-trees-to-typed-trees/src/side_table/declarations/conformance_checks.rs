@@ -593,7 +593,7 @@ impl<'input> SideTableTyper<'input> {
                                 .position(|&outer| outer == supplied_name)
                                 .map(CanonicalLifetime::Outer)
                                 .unwrap_or_else(|| {
-                                    CanonicalLifetime::Named(supplied_name.to_owned())
+                                    CanonicalLifetime::Named(std::sync::Arc::from(supplied_name))
                                 });
                             (alias_lifetime.as_str(self.ast).to_owned(), canonical)
                         })
@@ -740,7 +740,7 @@ impl<'input> SideTableTyper<'input> {
                         {
                             CanonicalLifetime::Outer(index)
                         } else {
-                            CanonicalLifetime::Named(lifetime_name.to_owned())
+                            CanonicalLifetime::Named(std::sync::Arc::from(lifetime_name))
                         }
                     }
                 };
@@ -822,14 +822,14 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(lowered) = self.lower_type_reference(type_ref, fallback_span) {
                     return CanonicalBinderType::Lowered(lowered);
                 }
-                CanonicalBinderType::Named(name.to_owned())
+                CanonicalBinderType::Named(std::sync::Arc::from(name))
             }
             TypeReferenceNode::Generic {
                 base_name,
                 lifetime_arguments,
                 arguments,
             } => {
-                let base = base_name.as_str(self.ast).to_owned();
+                let base = std::sync::Arc::from(base_name.as_str(self.ast));
                 let canonical_lifetimes: Vec<CanonicalLifetime> = lifetime_arguments
                     .iter()
                     .map(|lifetime_ident| {
@@ -850,7 +850,7 @@ impl<'input> SideTableTyper<'input> {
                         {
                             CanonicalLifetime::Outer(index)
                         } else {
-                            CanonicalLifetime::Named(lifetime_name.to_owned())
+                            CanonicalLifetime::Named(std::sync::Arc::from(lifetime_name))
                         }
                     })
                     .collect();

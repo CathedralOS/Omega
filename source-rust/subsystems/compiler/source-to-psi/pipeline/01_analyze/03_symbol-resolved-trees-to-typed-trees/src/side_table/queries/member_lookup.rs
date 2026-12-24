@@ -161,7 +161,7 @@ impl<'input> SideTableTyper<'input> {
         schema
             .methods
             .iter()
-            .find(|method| method.name == method_name)
+            .find(|method| method.name.as_ref() == method_name)
     }
 
     // A qualified operation field must belong to the receiver's actual ancestry.
@@ -173,8 +173,11 @@ impl<'input> SideTableTyper<'input> {
         origin: Option<&str>,
     ) -> Option<TypeId> {
         let schema = self.find_trait_schema(owner)?;
-        if origin.is_none_or(|origin| origin == schema.name)
-            && let Some(method) = schema.methods.iter().find(|method| method.name == name)
+        if origin.is_none_or(|origin| origin == schema.name.as_ref())
+            && let Some(method) = schema
+                .methods
+                .iter()
+                .find(|method| method.name.as_ref() == name)
         {
             return Some(method.signature_type);
         }
@@ -225,8 +228,11 @@ impl<'input> SideTableTyper<'input> {
             }
             let bindings =
                 generic_bindings_for_owner(&self.generic_params, parent.symbol_id, arguments);
-            if origin.is_none_or(|origin| origin == parent.name)
-                && let Some(method) = parent.methods.iter().find(|method| method.name == name)
+            if origin.is_none_or(|origin| origin == parent.name.as_ref())
+                && let Some(method) = parent
+                    .methods
+                    .iter()
+                    .find(|method| method.name.as_ref() == name)
             {
                 if selected.is_some() {
                     return None;
@@ -370,10 +376,9 @@ impl<'input> SideTableTyper<'input> {
         owner: SymbolId,
         name: &str,
     ) -> Option<&ConformanceMethod> {
-        let mut members = self
-            .conformance_member_types
-            .iter()
-            .filter(|method| method.conformance_symbol == owner.raw() && method.name == name);
+        let mut members = self.conformance_member_types.iter().filter(|method| {
+            method.conformance_symbol == owner.raw() && method.name.as_ref() == name
+        });
         let member = members.next()?;
         members.next().is_none().then_some(member)
     }
@@ -418,7 +423,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(name) = &clause.requirement
                 && !methods
                     .clone()
-                    .any(|method| method.name == name.as_str(self.ast))
+                    .any(|method| method.name.as_ref() == name.as_str(self.ast))
             {
                 self.record_refusal(TypeRefusalKind::ContractMismatch, fallback, None, None);
                 return;
@@ -436,7 +441,7 @@ impl<'input> SideTableTyper<'input> {
                     if clause
                         .requirement
                         .as_ref()
-                        .is_some_and(|name| name.as_str(self.ast) != method.name)
+                        .is_some_and(|name| name.as_str(self.ast) != method.name.as_ref())
                     {
                         return None;
                     }
@@ -713,7 +718,7 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             }
             let param_index = index as u32;
-            let param_name = parameter.name.as_str(self.ast).to_owned();
+            let param_name = std::sync::Arc::<str>::from(parameter.name.as_str(self.ast));
             if self
                 .generic_params
                 .param_by_index(owner_symbol, param_index)
@@ -749,7 +754,7 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             };
             let param_index = index as u32;
-            let param_name = parameter.name.as_str(self.ast).to_owned();
+            let param_name = std::sync::Arc::<str>::from(parameter.name.as_str(self.ast));
             let const_type = if type_reference.is_valid() {
                 self.lower_type_reference(type_reference, parameter.name.source_span())
             } else {

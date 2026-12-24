@@ -902,7 +902,7 @@ impl<'input> SideTableTyper<'input> {
                                 .generic_params
                                 .param_by_index(owner_sym, index as u32)
                                 .map(|p| p.param_name.clone())
-                                .unwrap_or_else(|| format!("T{index}"));
+                                .unwrap_or_else(|| std::sync::Arc::from(format!("T{index}")));
                             let e_desc = self.format_type_ref_with_domains(e_arg);
                             let a_desc = self.format_type_ref_with_domains(a_arg);
                             self.record_diagnostic(
@@ -1266,7 +1266,7 @@ impl<'input> SideTableTyper<'input> {
                     && self
                         .active_generic_params
                         .iter()
-                        .any(|gp| gp.is_const && gp.param_name == local_name)
+                        .any(|gp| gp.is_const && gp.param_name.as_ref() == local_name)
                 {
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
@@ -1580,7 +1580,7 @@ impl<'input> SideTableTyper<'input> {
                     });
                     if borrows_local {
                         self.local_borrow_bindings
-                            .push((binding_index, local_name.to_owned()));
+                            .push((binding_index, std::sync::Arc::from(local_name)));
                     }
                     if !local.pattern_fields.is_empty() {
                         self.bind_pattern_fields(
@@ -2260,7 +2260,7 @@ impl<'input> SideTableTyper<'input> {
                     && matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance)
                 {
                     self.active_match_variants
-                        .push((row.data_first, var_name.to_owned()));
+                        .push((row.data_first, std::sync::Arc::from(var_name)));
                 }
                 self.push_case_type_equations_for_variant(target_ty, var_name);
             }

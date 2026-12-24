@@ -6,10 +6,10 @@ use super::{
     TypeReferenceNode, TypeRefusalKind,
 };
 
-struct CustodyInput {
-    name: String,           // Parameter spelling used in diagnostic messages.
+struct CustodyInput<'input> {
+    name: &'input str,           // Parameter spelling used in diagnostic messages.
     borrowed: bool, // True for `@T` or any type carrying a lifetime argument (holds a loan, not owned content).
-    lifetimes: Vec<String>, // Lifetime names bound on this input; matched against result carriers.
+    lifetimes: Vec<&'input str>, // Lifetime names bound on this input; matched against result carriers.
     domains: Vec<SymbolId>, // Content-bearing domains declared on this parameter at any field depth.
 }
 
@@ -231,10 +231,10 @@ impl<'input> SideTableTyper<'input> {
 
     fn custody_input(
         &self,
-        name: &str,
+        name: &'input str,
         reference: TypeReferenceHandle,
         content_domains: &[SymbolId],
-    ) -> CustodyInput {
+    ) -> CustodyInput<'input> {
         let mut domains = Vec::new();
         let mut outputs = Vec::new();
         self.content_outputs(reference, false, 0, content_domains, &mut outputs);
@@ -248,7 +248,7 @@ impl<'input> SideTableTyper<'input> {
                 true,
                 lifetime
                     .iter()
-                    .map(|ident| ident.as_str(self.ast).to_owned())
+                    .map(|ident| ident.as_str(self.ast))
                     .collect(),
             ),
             _ => {
@@ -257,7 +257,7 @@ impl<'input> SideTableTyper<'input> {
             }
         };
         CustodyInput {
-            name: name.to_owned(),
+            name,
             borrowed,
             lifetimes,
             domains,
@@ -267,7 +267,7 @@ impl<'input> SideTableTyper<'input> {
     fn unconstrained_type_ref(
         &self,
         mut reference: TypeReferenceHandle,
-    ) -> Option<&TypeReferenceNode> {
+    ) -> Option<&'input TypeReferenceNode> {
         loop {
             if !reference.is_valid() {
                 return None;
@@ -297,18 +297,18 @@ impl<'input> SideTableTyper<'input> {
     }
 
     /// Lifetime arguments written on the carrier itself.
-    fn carrier_lifetimes(&self, reference: TypeReferenceHandle) -> Vec<String> {
+    fn carrier_lifetimes(&self, reference: TypeReferenceHandle) -> Vec<&'input str> {
         match self.unconstrained_type_ref(reference) {
             Some(TypeReferenceNode::Generic {
                 lifetime_arguments, ..
             }) => lifetime_arguments
                 .iter()
-                .map(|ident| ident.as_str(self.ast).to_owned())
+                .map(|ident| ident.as_str(self.ast))
                 .collect(),
             Some(TypeReferenceNode::Reference {
                 lifetime: Some(lifetime),
                 ..
-            }) => vec![lifetime.as_str(self.ast).to_owned()],
+            }) => vec![lifetime.as_str(self.ast)],
             _ => Vec::new(),
         }
     }
@@ -924,7 +924,7 @@ impl<'input> SideTableTyper<'input> {
                             && self
                                 .local_borrow_bindings
                                 .iter()
-                                .any(|(b_idx, b_name)| *b_idx == index && b_name == name)
+                                .any(|(b_idx, b_name)| *b_idx == index && b_name.as_ref() == name)
                         {
                             return true;
                         }

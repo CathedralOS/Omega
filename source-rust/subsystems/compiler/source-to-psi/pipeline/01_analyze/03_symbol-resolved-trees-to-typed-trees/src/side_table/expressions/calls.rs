@@ -191,7 +191,7 @@ impl<'input> SideTableTyper<'input> {
                 let param_name = self
                     .generic_params
                     .param_by_index(owner, param_index)
-                    .map(|entry| entry.param_name.as_str())
+                    .map(|entry| entry.param_name.as_ref())
                     .unwrap_or("callback");
                 let owner_name = if let Some(Item::Machine(machine)) =
                     SymbolId::new(owner).and_then(|sym| self.root_declaration(sym))
@@ -287,7 +287,8 @@ impl<'input> SideTableTyper<'input> {
                     .iter()
                     .rev()
                     .find(|param| {
-                        param.param_symbol == Some(supplied) || param.param_name == supplied_leaf
+                        param.param_symbol == Some(supplied)
+                            || param.param_name.as_ref() == supplied_leaf
                     })
                     .and_then(|param| param.const_type);
                 if let Some(param_const_ty) = forwarded_const_ty
@@ -375,7 +376,7 @@ impl<'input> SideTableTyper<'input> {
             if target.is_none() {
                 let implemented_name = self
                     .find_trait_schema(implemented.raw())
-                    .map_or("", |schema| schema.name.as_str());
+                    .map_or("", |schema| schema.name.as_ref());
                 self.record_diagnostic(
                     TypeRefusalKind::ContractMismatch,
                     arg_span,
@@ -697,7 +698,7 @@ impl<'input> SideTableTyper<'input> {
                     || matches!(argument.path.as_ref(), [name] if !self
                         .active_generic_params
                         .iter()
-                        .any(|param| param.param_name == name.as_str(self.ast))
+                        .any(|param| param.param_name.as_ref() == name.as_str(self.ast))
                         && builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast)).is_some()))
             {
                 self.record_refusal(TypeRefusalKind::TypeMismatch, span, expected, None);
@@ -786,11 +787,10 @@ impl<'input> SideTableTyper<'input> {
                     }
                 } else if let [single] = argument.path.as_ref()
                     && argument.application.is_none()
-                    && let Some(active) = self
-                        .active_generic_params
-                        .iter()
-                        .rev()
-                        .find(|p| p.is_const && p.param_name == single.as_str(self.ast))
+                    && let Some(active) =
+                        self.active_generic_params.iter().rev().find(|p| {
+                            p.is_const && p.param_name.as_ref() == single.as_str(self.ast)
+                        })
                     && let Some(actual_ty) = active.const_type
                     && let Some(act_row) = self.typed.type_pool.row(actual_ty)
                     && act_row.kind == TypeKind::Data
@@ -1105,7 +1105,7 @@ impl<'input> SideTableTyper<'input> {
                 .active_generic_params
                 .iter()
                 .rev()
-                .find(|param| param.param_name == width_text)
+                .find(|param| param.param_name.as_ref() == width_text)
                 .cloned()
             {
                 if !active.is_const || active.const_type.is_some_and(|ty| ty != TypeId::U64) {
@@ -1246,7 +1246,7 @@ impl<'input> SideTableTyper<'input> {
                 .active_generic_params
                 .iter()
                 .rev()
-                .find(|param| param.param_name == text)
+                .find(|param| param.param_name.as_ref() == text)
                 .cloned()
             {
                 let param_sym = if let Some(existing) = self
@@ -1521,7 +1521,7 @@ impl<'input> SideTableTyper<'input> {
             .find_trait_schema(trait_sym)?
             .methods
             .iter()
-            .filter(|method| method.name == callee_name)
+            .filter(|method| method.name.as_ref() == callee_name)
             .map(|method| {
                 (
                     method.id,
@@ -2599,7 +2599,7 @@ impl<'input> SideTableTyper<'input> {
                 schema
                     .methods
                     .iter()
-                    .filter(|method| method.name == callee_name)
+                    .filter(|method| method.name.as_ref() == callee_name)
                     .count()
                     > 1
             }) {
@@ -2663,7 +2663,7 @@ impl<'input> SideTableTyper<'input> {
                     self.active_generic_params
                         .iter()
                         .rev()
-                        .find(|param| param.is_const && param.param_name == local_name)
+                        .find(|param| param.is_const && param.param_name.as_ref() == local_name)
                         .and_then(|param| param.const_type)
                 })
                 .or_else(|| {
@@ -3066,7 +3066,7 @@ impl<'input> SideTableTyper<'input> {
                             self.typed.type_pool.kind(ty) == Some(TypeKind::Machine)
                         })
                 });
-                let owner_const_callable_params: Vec<(u32, String, TypeId)> =
+                let owner_const_callable_params: Vec<(u32, std::sync::Arc<str>, TypeId)> =
                     if has_const_callable_param {
                         self.generic_params
                             .for_owner(owner)
@@ -3191,7 +3191,7 @@ impl<'input> SideTableTyper<'input> {
                             let parameter = self
                                 .generic_params
                                 .param_by_index(owner, position)
-                                .map(|parameter| parameter.param_name.as_str())
+                                .map(|parameter| parameter.param_name.as_ref())
                                 .expect("registered callback parameter");
                             self.record_diagnostic(TypeRefusalKind::ContractMismatch, name.source_span(), None, None,
                                 format!("callback must satisfy the exact requirement of `{parameter}` including lifetime arguments"));
@@ -3232,7 +3232,7 @@ impl<'input> SideTableTyper<'input> {
                             let parameter = self
                                 .generic_params
                                 .param_by_index(owner, position)
-                                .map(|parameter| parameter.param_name.as_str())
+                                .map(|parameter| parameter.param_name.as_ref())
                                 .expect("registered callback parameter");
                             self.record_diagnostic(
                             TypeRefusalKind::ContractMismatch,

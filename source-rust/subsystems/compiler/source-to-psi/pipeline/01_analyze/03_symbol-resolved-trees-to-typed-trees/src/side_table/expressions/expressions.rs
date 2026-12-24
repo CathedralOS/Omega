@@ -388,7 +388,11 @@ impl<'input> SideTableTyper<'input> {
     pub(super) fn instantiate_conformance_identity(
         &self,
         type_id: TypeId,
-    ) -> Option<(u32, Vec<TypeId>, &[(String, ConformanceMemberIdentity)])> {
+    ) -> Option<(
+        u32,
+        Vec<TypeId>,
+        &[(std::sync::Arc<str>, ConformanceMemberIdentity)],
+    )> {
         let pool = &self.typed.type_pool;
         let row = pool.row(type_id)?;
         if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
@@ -454,11 +458,10 @@ impl<'input> SideTableTyper<'input> {
                     return None;
                 };
                 let name = ident.as_str(self.ast);
-                if let Some(active) = self
-                    .active_generic_params
-                    .iter()
-                    .rev()
-                    .find(|param| param.param_name == name && param.const_type.is_some())
+                if let Some(active) =
+                    self.active_generic_params.iter().rev().find(|param| {
+                        param.param_name.as_ref() == name && param.const_type.is_some()
+                    })
                 {
                     return Some(super::AffineLinearExpr::from_var(
                         active.owner_symbol,
@@ -1751,7 +1754,7 @@ impl<'input> SideTableTyper<'input> {
                         .active_generic_params
                         .iter()
                         .rev()
-                        .find(|param| param.param_name == name_text)
+                        .find(|param| param.param_name.as_ref() == name_text)
                         .cloned()
                     {
                         if active_param.is_const {
@@ -2527,7 +2530,7 @@ impl<'input> SideTableTyper<'input> {
                             && let Some(owner) = owner_symbol
                             && let Some(witness_sym) =
                                 self.generic_params.for_owner(owner).find_map(|gp| {
-                                    (gp.param_name == field_name)
+                                    (gp.param_name.as_ref() == field_name)
                                         .then_some(gp.param_symbol)
                                         .flatten()
                                 })
