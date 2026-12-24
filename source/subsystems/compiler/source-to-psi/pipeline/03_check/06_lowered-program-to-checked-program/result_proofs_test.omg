@@ -6446,3 +6446,149 @@ public machine test_case_payload_index_bound_wrong_slice_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Build a lowered machine with a case payload `size: u64` and slices `buf`, `other`:
+//   mode 0 (positive): !(size > buf.length) && size >= 2 -> reads buf[1] (ADMITS)
+//   mode 1 (negative): !(size > buf.length) && size >= 1 -> reads buf[1] (REFUSES: off-by-one)
+//   mode 2 (negative): !(size > other.length) && size >= 2 -> reads buf[1] (REFUSES: wrong slice)
+//   mode 3 (negative): (size > buf.length) && size >= 2 -> reads buf[1] (REFUSES: wrong polarity)
+machine build_branch_bounded_const_index_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |types|::TY_KIND_REFERENCE,
+        slice_u8_ty,
+        |types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 77u32, 0u32, 0u32);
+    _ = |types|::set_variant_owner(@mutable program.types, 77u64, 77u32);
+    program.types.sym_types[77] = test_type_u16(sum_ty);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 76u64, |ir|::SourceRecord::Cases { first: 0u32, count: 1u32 });
+    program.types.sym_types[197] = test_type_u16(|types|::TYPE_U64);
+    program.cases[0] = |ir|::SourceCase { symbol: 78u32, first: 0u32, count: 1u32, .. };
+    program.case_count = 1u64;
+    program.fields[0] = |ir|::SourceField { symbol: 198u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 1u64;
+
+    let m0_buf: u32 = |ir|::append_local(program, 1018u32, mut_slice_ty, true, false);
+    let m0_other: u32 = |ir|::append_local(program, 1019u32, mut_slice_ty, true, false);
+    let m0_out: u32 = |ir|::append_local(program, 1020u32, sum_ty, true, false);
+
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, mut_slice_ty, m0_buf, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, mut_slice_ty, m0_other, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, sum_ty, m0_out, 0u32, 0u64);
+    let lout: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, sum_ty, m0_out, 0u32, 0u64);
+    let is_ok: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_CASE_TEST, |types|::TYPE_BOOL, lout, 0u32, 78u64);
+
+    let b_ok: u32 = |ir|::append_block(program);
+    let size: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_FIELD_READ, |types|::TYPE_U64, lout, 0u32, 78u64);
+    let lchk: u32 = |ir|::append_inst(
+        program,
+        b_ok,
+        |ir|::OP_LOAD_LOCAL,
+        mut_slice_ty,
+        match mode == 2u8 {
+            true -> m0_other,
+            false -> m0_buf
+        },
+        0u32,
+        0u64
+    );
+    let clen: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, lchk, 0u32, 0u64);
+    let gt_len: u32 = |ir|::append_inst(program, b_ok, |ir|::OP_GT, |types|::TYPE_BOOL, size, clen, 0u64);
+
+    let b_le: u32 = |ir|::append_block(program);
+    let min_c: u32 = |ir|::append_inst(
+        program,
+        b_le,
+        |ir|::OP_CONST_UINT,
+        |types|::TYPE_U64,
+        0u32,
+        0u32,
+        match mode == 1u8 {
+            true -> 1u64,
+            false -> 2u64
+        }
+    );
+    let ge_min: u32 = |ir|::append_inst(program, b_le, |ir|::OP_GE, |types|::TYPE_BOOL, size, min_c, 0u64);
+
+    let b_read: u32 = |ir|::append_block(program);
+    let lbuf: u32 = |ir|::append_inst(program, b_read, |ir|::OP_LOAD_LOCAL, mut_slice_ty, m0_buf, 0u32, 0u64);
+    let idx1: u32 = |ir|::append_inst(program, b_read, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
+    let b1: u32 = |ir|::append_inst(program, b_read, |ir|::OP_INDEX_READ, |types|::TYPE_U8, lbuf, idx1, 0u64);
+    |ir|::set_block_terminator(program, b_read, |ir|::TERM_RETURN, b1, 0u32, 0u32, 0u32);
+
+    let b_ret: u32 = |ir|::append_block(program);
+    let z8: u32 = |ir|::append_inst(program, b_ret, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_ret, |ir|::TERM_RETURN, z8, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, is_ok, 0u32, b_ok, b_ret);
+    match mode == 3u8 {
+        true -> |ir|::set_block_terminator(program, b_ok, |ir|::TERM_BRANCH, gt_len, 0u32, b_le, b_ret),
+        false -> |ir|::set_block_terminator(program, b_ok, |ir|::TERM_BRANCH, gt_len, 0u32, b_ret, b_le)
+    };
+    |ir|::set_block_terminator(program, b_le, |ir|::TERM_BRANCH, ge_min, 0u32, b_read, b_ret);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1018u32,
+        spec_id: 1018u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U8,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 5u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_branch_bounded_const_index_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_branch_bounded_const_index_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_branch_bounded_const_index_off_by_one_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_branch_bounded_const_index_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_branch_bounded_const_index_wrong_slice_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_branch_bounded_const_index_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_branch_bounded_const_index_wrong_polarity_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_branch_bounded_const_index_program(@mutable program, 3u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
