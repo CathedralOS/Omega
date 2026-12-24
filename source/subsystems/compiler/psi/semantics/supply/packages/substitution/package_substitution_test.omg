@@ -92,22 +92,32 @@ public machine test_requirements_and_memberships()
             clause_body_tag: 999u64
         }
     ];
+    mutable used: [u8; 8] = zero_value::<[u8; 8]>();
     // Empty fast path
-    require_true(|ps|::requirements_same(@reqs[..], 0u64, 0u64, 0u64, 0u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    require_true(|ps|::requirements_same_slice(@reqs[..], 0u64, 0u64, 0u64, 0u64, @fields[..], 0u64, 2u64, 2u64, 2u64, @mutable used[..]));
     // Remapped + reordered clauses match
-    require_true(|ps|::requirements_same(@reqs[..], 0u64, 2u64, 2u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    require_true(|ps|::requirements_same_slice(@reqs[..], 0u64, 2u64, 2u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64, @mutable used[..]));
     // Mismatched clause rejected
-    require_true(!|ps|::requirements_same(@reqs[..], 0u64, 2u64, 3u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    require_true(!|ps|::requirements_same_slice(@reqs[..], 0u64, 2u64, 3u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64, @mutable used[..]));
 
     // Wrapping/OOB span starts rejected (including zero-length OOB spans)
-    require_true(!|ps|::requirements_same(@reqs[..], 18446744073709551615u64, 2u64, 0u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
-    require_true(!|ps|::requirements_same(@reqs[..], 99u64, 0u64, 0u64, 0u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    require_true(!|ps|::requirements_same_slice(@reqs[..], 18446744073709551615u64, 2u64, 0u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64, @mutable used[..]));
+    require_true(!|ps|::requirements_same_slice(@reqs[..], 99u64, 0u64, 0u64, 0u64, @fields[..], 0u64, 2u64, 2u64, 2u64, @mutable used[..]));
 
     let pairs: [|ps|::DomainPair; 1] = [|ps|::DomainPair { from_domain: 100u64, to_domain: 200u64 }];
     let whole_domains: [u64; 4] = [100u64, 50u64, 50u64, 200u64];
-    require_true(|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 2u64));
-    require_true(!|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 1u64));
-    require_true(!|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 18446744073709551615u64, 2u64, @whole_domains[..], 0u64, 2u64));
+    require_true(|ps|::match_whole_domains_slice(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 2u64, @mutable used[..]));
+    require_true(!|ps|::match_whole_domains_slice(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 1u64, @mutable used[..]));
+    require_true(!|ps|::match_whole_domains_slice(
+        @pairs[..],
+        @whole_domains[..],
+        18446744073709551615u64,
+        2u64,
+        @whole_domains[..],
+        0u64,
+        2u64,
+        @mutable used[..]
+    ));
 
     let proj_quals: [|ps|::PathQualRow; 4] = [
         |ps|::PathQualRow { path_tag: 1u64, domain_id: 100u64 },
@@ -115,9 +125,9 @@ public machine test_requirements_and_memberships()
         |ps|::PathQualRow { path_tag: 2u64, domain_id: 50u64 },
         |ps|::PathQualRow { path_tag: 1u64, domain_id: 200u64 }
     ];
-    require_true(|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 0u64, 2u64, @proj_quals[..], 2u64, 2u64));
-    require_true(!|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 0u64, 1u64, @proj_quals[..], 2u64, 1u64));
-    require_true(!|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 18446744073709551615u64, 2u64, @proj_quals[..], 0u64, 2u64));
+    require_true(|ps|::match_projected_quals_slice(@pairs[..], @proj_quals[..], 0u64, 2u64, @proj_quals[..], 2u64, 2u64, @mutable used[..]));
+    require_true(!|ps|::match_projected_quals_slice(@pairs[..], @proj_quals[..], 0u64, 1u64, @proj_quals[..], 2u64, 1u64, @mutable used[..]));
+    require_true(!|ps|::match_projected_quals_slice(@pairs[..], @proj_quals[..], 18446744073709551615u64, 2u64, @proj_quals[..], 0u64, 2u64, @mutable used[..]));
 }
 
 public machine test_storage_and_callable_substitution()
@@ -441,6 +451,9 @@ public machine test_storage_and_callable_substitution()
         empty_cmp()
     ];
 
+    mutable seen_slots: [u32; 0] = [];
+    mutable used_scratch: [u8; 8] = zero_value::<[u8; 8]>();
+
     // FixedArray<[4; &shared T]> -> FixedArray<[4; &shared File]> admitted
     let arr_pub: |ps|::FieldRow = |ps|::FieldRow {
         id: 0u64,
@@ -456,7 +469,7 @@ public machine test_storage_and_callable_substitution()
         payload_id: 21u64,
         meta_tag: 0u64
     };
-    require_true(|ps|::substitution_admits_field(
+    require_true(|ps|::substitution_admits_field_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -470,7 +483,9 @@ public machine test_storage_and_callable_substitution()
         arr_pub,
         arr_act,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Inline abstract witness T -> File rejected
@@ -488,7 +503,7 @@ public machine test_storage_and_callable_substitution()
         payload_id: 2u64,
         meta_tag: 0u64
     };
-    require_true(!|ps|::substitution_admits_field(
+    require_true(!|ps|::substitution_admits_field_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -502,7 +517,9 @@ public machine test_storage_and_callable_substitution()
         inline_pub,
         inline_act,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Reference access mismatch (&mutable T vs &shared File) rejected
@@ -520,7 +537,7 @@ public machine test_storage_and_callable_substitution()
         payload_id: 11u64,
         meta_tag: 0u64
     };
-    require_true(!|ps|::substitution_admits_field(
+    require_true(!|ps|::substitution_admits_field_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -534,11 +551,13 @@ public machine test_storage_and_callable_substitution()
         mut_pub,
         sh_act,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Callable signature substitution (borrowed witness + Box<T> param + Box<T> result + domain rewrite) admitted
-    require_true(|ps|::substitution_admits_callable(
+    require_true(|ps|::substitution_admits_callable_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -552,11 +571,13 @@ public machine test_storage_and_callable_substitution()
         100u64,
         101u64,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Owned witness parameter rejected
-    require_true(!|ps|::substitution_admits_callable(
+    require_true(!|ps|::substitution_admits_callable_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -570,7 +591,9 @@ public machine test_storage_and_callable_substitution()
         102u64,
         102u64,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Unknown FieldRow.kind rejected even when both sides match
@@ -581,7 +604,7 @@ public machine test_storage_and_callable_substitution()
         payload_id: 20u64,
         meta_tag: 0u64
     };
-    require_true(!|ps|::substitution_admits_field(
+    require_true(!|ps|::substitution_admits_field_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -595,7 +618,9 @@ public machine test_storage_and_callable_substitution()
         bad_kind_field,
         bad_kind_field,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Unknown TypeRow.shape_kind rejected even when from_id == to_id
@@ -607,7 +632,7 @@ public machine test_storage_and_callable_substitution()
         payload_id: 500u64,
         meta_tag: 0u64
     };
-    require_true(!|ps|::substitution_admits_field(
+    require_true(!|ps|::substitution_admits_field_slice(
         @bad_shape_types[..],
         @fields[..],
         @reqs[..],
@@ -621,13 +646,15 @@ public machine test_storage_and_callable_substitution()
         bad_shape_field,
         bad_shape_field,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 
     // Mismatched witness slice lengths rejected
     let extra_act_w: [u64; 2] = [2u64, 3u64];
     require_true(!|ps|::lookup_witness(@pub_w[..], @extra_act_w[..], 1u64).found);
-    require_true(!|ps|::substitution_admits_field(
+    require_true(!|ps|::substitution_admits_field_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -641,9 +668,11 @@ public machine test_storage_and_callable_substitution()
         arr_pub,
         arr_act,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
-    require_true(!|ps|::substitution_admits_callable(
+    require_true(!|ps|::substitution_admits_callable_slice(
         @types[..],
         @fields[..],
         @reqs[..],
@@ -657,19 +686,21 @@ public machine test_storage_and_callable_substitution()
         100u64,
         101u64,
         @mutable pending[..],
-        @mutable seen[..]
+        @mutable seen[..],
+        @mutable seen_slots[..],
+        @mutable used_scratch[..]
     ));
 }
 
 machine insert_seen_comparisons_loop(
     seen: @mutable [|ps|::Comparison],
-    slots: @mutable [u16],
+    slots: @mutable [u32],
     seen_len: u64,
     promoted: bool8,
     step: u64,
     limit: u64
 ) -> |ps|::SeenInsertOutcome
-    requires step <= limit && limit <= 64u64 && seen_len <= seen.length && seen.length <= 1024u64
+    requires step <= limit && limit <= 64u64 && seen_len <= seen.length && seen.length <= |ps|::MAX_SUBSTITUTION_ITEMS
     terminates by limit - step
     crashes? Trap {
     transition step == limit {
@@ -688,7 +719,7 @@ machine insert_seen_comparisons_loop(
                         to_id: step + 200u64
                     }
             };
-            let first: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(seen, seen_len, slots, promoted, pair);
+            let first: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(seen, seen_len, slots, promoted, pair);
             require_true(first.inserted && !first.overflow);
             match first.seen_len <= seen.length {
                 false -> {
@@ -696,7 +727,7 @@ machine insert_seen_comparisons_loop(
                     first
                 },
                 true -> {
-                    let dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(seen, first.seen_len, slots, first.promoted, pair);
+                    let dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(seen, first.seen_len, slots, first.promoted, pair);
                     require_true(!dup.inserted && !dup.overflow && dup.seen_len == first.seen_len);
                     insert_seen_comparisons_loop(seen, slots, first.seen_len, first.promoted, step + 1u64, limit)
                 }
@@ -709,7 +740,7 @@ public machine test_seen_comparison_set_promotes_past_inline_threshold()
     satisfies PackageSubstitutionTests::run
     crashes? Trap {
     mutable seen: [|ps|::Comparison; 48] = zero_value::<[|ps|::Comparison; 48]>();
-    mutable slots: [u16; 2048] = zero_value::<[u16; 2048]>();
+    mutable slots: [u32; 128] = zero_value::<[u32; 128]>();
     let phase1: |ps|::SeenInsertOutcome = insert_seen_comparisons_loop(@mutable seen[..], @mutable slots[..], 0u64, false, 0u64, 16u64);
     require_true(!phase1.promoted && phase1.seen_len == 16u64);
     match phase1.seen_len <= seen.length {
@@ -727,7 +758,7 @@ public machine test_seen_comparison_set_promotes_past_inline_threshold()
             match phase2.seen_len <= seen.length {
                 false -> require_true(false),
                 true -> {
-                    let early_dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(
+                    let early_dup: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(
                         @mutable seen[..],
                         phase2.seen_len,
                         @mutable slots[..],
@@ -735,7 +766,7 @@ public machine test_seen_comparison_set_promotes_past_inline_threshold()
                         |ps|::Comparison { kind: |ps|::CMP_STORAGE, from_id: 0u64, to_id: 100u64 }
                     );
                     require_true(!early_dup.inserted && !early_dup.overflow && early_dup.seen_len == 32u64);
-                    let fresh: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert(
+                    let fresh: |ps|::SeenInsertOutcome = |ps|::seen_comparison_insert_slice(
                         @mutable seen[..],
                         phase2.seen_len,
                         @mutable slots[..],
@@ -770,18 +801,14 @@ public machine test_unbounded_substitution_slices_beyond_64()
     require_true(|ps|::match_whole_domains_slice(@pairs[..], @pub_d[..], 0u64, 70u64, @act_d[..], 0u64, 70u64, @mutable used[..]));
     // Negative twin: undersized used slice (69 < 70) fails closed.
     require_true(!|ps|::match_whole_domains_slice(@pairs[..], @pub_d[..], 0u64, 70u64, @act_d[..], 0u64, 70u64, @mutable used[0u64..69u64]));
-    // Negative twin: legacy 64-entry wrapper rejects 70 reordered domains.
-    require_true(!|ps|::match_whole_domains(@pairs[..], @pub_d[..], 0u64, 70u64, @act_d[..], 0u64, 70u64));
 
-    // 2. match_projected_quals_slice with 70 reordered + mapped path qualifiers (> 64 cap).
+    // 2. match_projected_quals_slice with 70 reordered + mapped path qualifiers.
     require_true(|ps|::match_projected_quals_slice(@pairs[..], @pub_q[..], 0u64, 70u64, @act_q[..], 0u64, 70u64, @mutable used[..]));
     require_true(!|ps|::match_projected_quals_slice(@pairs[..], @pub_q[..], 0u64, 70u64, @act_q[..], 0u64, 70u64, @mutable used[0u64..69u64]));
-    require_true(!|ps|::match_projected_quals(@pairs[..], @pub_q[..], 0u64, 70u64, @act_q[..], 0u64, 70u64));
 
-    // 3. requirements_same_slice with 70 remapped + reversed requirement clauses (> 64 cap).
+    // 3. requirements_same_slice with 70 remapped + reversed requirement clauses.
     require_true(|ps|::requirements_same_slice(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64, @mutable used[..]));
     require_true(!|ps|::requirements_same_slice(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64, @mutable used[0u64..69u64]));
-    require_true(!|ps|::requirements_same(@reqs[..], 0u64, 70u64, 70u64, 70u64, @fields[..], 0u64, 70u64, 70u64, 70u64));
 
     // Negative twin: corrupt one requirement clause -> rejected.
     reqs[139u64].clause_body_tag = 999999u64;
