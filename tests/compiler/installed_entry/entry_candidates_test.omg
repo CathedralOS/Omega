@@ -979,6 +979,7 @@ machine check_realization(
 // and its result available on the imported page.
 machine retained_call(
     table: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typed|::TypedSyntaxSideTable,
     page: @|plans|::Shapes,
     target: u32,
     index: u64
@@ -991,20 +992,23 @@ machine retained_call(
         _ -> {
             let item: |exprs|::ExpressionNode = page.parsed.roots.tables.expressions.nodes[index];
             let head: u64 = match item {
-                |exprs|::ExpressionNode::Call { value } -> value.callee.arena_index as u64,
+                |exprs|::ExpressionNode::Call { slot } -> |exprs|::call_at(@page.parsed.roots.tables.expressions, slot).callee.arena_index as u64,
                 _ -> 0u64
             };
             let matches: bool8 = match head > 0 && head <= page.binding.occurrence_count && page.binding.occurrence_start < table.occurrence_symbols.length
                     && head <= table.occurrence_symbols.length - page.binding.occurrence_start {
                 true -> {
                     let slot: u64 = page.binding.occurrence_start + (head - 1);
-                    slot < table.occurrence_symbols.length && table.occurrence_symbols[slot] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL
+                    slot < table.occurrence_symbols.length && table.occurrence_symbols[slot] == target && |typed|::is_boolean_type(
+                        @typed.pool,
+                        page.types.expr_types[index]
+                    )
                 },
                 false -> false
             };
             transition matches {
                 true -> true,
-                false -> retained_call(table, page, target, index + 1)
+                false -> retained_call(table, typed, page, target, index + 1)
             }
         }
     }
@@ -1059,7 +1063,7 @@ machine check_plan(
             crash Trap;
         }
     };
-    require_true(retained_call(table, @storage.shapes, nested, 0));
+    require_true(retained_call(table, typed, @storage.shapes, nested, 0));
     // The signature has six table/count pairs followed by has_result and result.
     let signature_symbol: u32 = |typed|::type_data_a(@typed.pool, argument);
     require_true(|prepared|::get_sym_field_count(@storage.shapes.policy.lowered.facts, signature_symbol) == 14);
@@ -1073,7 +1077,7 @@ machine check_plan(
             let inner: u32 = typed.sym_types[(nested - 1) as u64];
             let outer: u32 = typed.sym_types[(integer_shape - 1) as u64];
             require_true(|typed|::type_kind(@typed.pool, inner) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@typed.pool, inner) == 2);
-            require_true(|typed|::type_data_c(@typed.pool, inner) == |typed|::TYPE_BOOL);
+            require_true(|typed|::is_boolean_type(@typed.pool, |typed|::type_data_c(@typed.pool, inner)));
             require_true(outer == inner);
         },
         false -> {
