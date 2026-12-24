@@ -6,9 +6,9 @@ use {omega_source_text}/source_text.omg as text;
 use {omega_source_text}/source_text.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
-use driver/source_batch/resolve_source_batch.omg as resolution;
-use driver/source_batch/type_source_batch.omg as typing;
-use driver/source_batch/prepare_source_batch.omg as preparation;
+use driver/source_batch/stages/resolve_source_batch.omg as resolution;
+use driver/source_batch/stages/type_source_batch.omg as typing;
+use driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 

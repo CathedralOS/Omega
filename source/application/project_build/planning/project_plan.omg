@@ -1,6 +1,6 @@
 // Pure build-planning, child-evaluation, and snapshot-checking helpers shared
 // by hosted builds (`project_build.omg`) and standalone Alpha (`standalone.omg`).
-use {compiler_source_to_psi}/driver/source_batch/adapter_requests.omg;
+use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependencies/dependency_ceilings.omg as ceilings;
@@ -34,15 +34,15 @@ use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use project_build/inputs/host_target.omg as hosted;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as lowering;
-use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/stages/lower_source_batch.omg as lowering;
+use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/inputs/build_sources.omg;
-use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
-use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use project_build/inputs/source_position.omg as diagnostics;
 use {build_entry}/build_entry.omg as entry;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;

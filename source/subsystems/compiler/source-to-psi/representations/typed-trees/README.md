@@ -1,8 +1,8 @@
 # Typed trees
 
-[Typing](../../driver/source_batch/type_source_batch.omg) records decisions
-for [preparation](../../driver/source_batch/prepare_source_batch.omg) and
-[lowering](../../driver/source_batch/lower_source_batch.omg).
+[Typing](../../driver/source_batch/stages/type_source_batch.omg) records decisions
+for [preparation](../../driver/source_batch/stages/prepare_source_batch.omg) and
+[lowering](../../driver/source_batch/stages/lower_source_batch.omg).
 Start at the [typed syntax side table](type_records/type_system_indices/typed_syntax_side_table.omg)
 if you have a syntax position.
 

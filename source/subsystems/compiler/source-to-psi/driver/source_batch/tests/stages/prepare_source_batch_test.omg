@@ -1,5 +1,5 @@
-use driver/source_batch/adapter_requests.omg as adapters;
-use driver/source_batch/packed_syntax.omg as packed;
+use driver/source_batch/support/adapter_requests.omg as adapters;
+use driver/source_batch/support/packed_syntax.omg as packed;
 use {omega}/language/core/memory/layout.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -7,16 +7,16 @@ use source_to_psi_envelope.omg as envelope;
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg as plans;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
-use driver/source_batch/type_source_batch.omg as type_batch;
-use driver/source_batch/prepare_source_batch.omg as prepare;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
+use driver/source_batch/stages/prepare_source_batch.omg as prepare;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/parse_source_batch.omg as batch;
-use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/stages/parse_source_batch.omg as batch;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 
 public trait PrepareSourceBatchTests {
     machine run()

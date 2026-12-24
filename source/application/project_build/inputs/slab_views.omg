@@ -1,11 +1,11 @@
 // Pure borrowed slab views and capacity constants shared by both hosted
 // page-backed builds and standalone Alpha builds (which cannot allocate OS pages).
 use {symbol_table}/source_selection.omg as sources;
-use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 
 public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
 public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
