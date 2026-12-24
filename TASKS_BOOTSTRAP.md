@@ -3,14 +3,29 @@
 The owner's [bootstrap mandate](bootstrap/MINIMIZATION.md) governs this board.
 Build competing peer variants until each builds the Omega compiler and
 reproduces self-compilation; none is chosen during exploration. Architecture,
-stage count, language facilities and explicit acceleration are left to the
-agents. Keep the required semantics and state each result's trust assumptions.
+stage count, lifting arbitrary capacity limits, shrinking Stage-0 checker bloat,
+and explicit acceleration are left to the agents. Product Omega's required
+semantics remain binding in Stage 1+ (`omega0`, `omega`, and the Rust
+comparator); state each result's trust assumptions.
 
-The **bootstrap compiler** first builds the **Omega
-compiler**. The OMEGA-D/OMEGA-C task IDs and artifact filenames stay; their
-letters name historical subjects, not public names. A bootstrap compiler must
-cover what its successor uses, not every Omega feature. Formal correctness
-certificates are optional future work and do not block construction. Ordinary Omega proof and safety rules still apply.
+The **bootstrap compiler** (Stage 0) first builds the **Omega compiler**
+(Stage 1 `omega0`). The OMEGA-D/OMEGA-C task IDs and artifact filenames stay;
+their letters name historical subjects, not public names. Stage 0 is
+**check-light**: it performs sound parsing, resolution, layout, and Alpha
+lowering for the frozen [self-host subset](bootstrap/omega/SUBSET.md) without
+duplicating Omega's static proof, bounds, termination, or borrow checkers.
+Stage 1 (`omega0`) enforces full Omega proof and safety rules when compiling
+the unmodified product closure and running its negative rejection suites.
+Formal correctness certificates are optional future work and do not block
+construction.
+
+**Stage-0 feature freeze:** Adding new Omega language features, proof checkers,
+or `SUBSET.md` widenings to `bootstrap/omega/compiler/` is **design-blocked**
+and requires an explicit owner ruling in
+[OWNER_QUESTIONS_BOOTSTRAP.md](OWNER_QUESTIONS_BOOTSTRAP.md). Simplify
+`source/` (especially keeping `source/application/alpha_main.omg` isolated from
+hosted-only `PageStorage`/`PageBuffer`/generic declarations) instead of
+widening Epsilon.
 
 Keep each implementation under its language. Record which interpreter or
 compiler a route uses at each step and where the resulting program runs.
@@ -59,10 +74,16 @@ product. Listing them gives that variant no priority over the other routes.
 
 ## Interpreted variant and Omega self-hosting
 
-- **OMEGA-D.** Finish the Epsilon sources listed in
-  `bootstrap/omega/compiler/omega_compiler.epsilon.sources` as the bootstrap
-  compiler for the Omega compiler sources, following specified Omega semantics
-  and the [self-host subset contract](bootstrap/omega/SUBSET.md); slow interpreted execution is fine when feasible.
+- **OMEGA-D.** Trim and finish the Epsilon sources listed in
+  `bootstrap/omega/compiler/omega_compiler.epsilon.sources` as a compact,
+  check-light Stage-0 bootstrap compiler following the frozen
+  [self-host subset contract](bootstrap/omega/SUBSET.md) (clawing back
+  redundant static proof/bounds/termination/borrow checkers in Epsilon, lifting
+  arbitrary Stage-0 capacity limits, and keeping `source/application/alpha_main.omg`
+  isolated from hosted-only full-Omega facilities). Any widening of
+  `bootstrap/omega` language coverage requires an owner ruling in
+  [OWNER_QUESTIONS_BOOTSTRAP.md](OWNER_QUESTIONS_BOOTSTRAP.md). Slow
+  interpreted execution is fine when feasible.
 
   - Complete semantic admission for the [owner inputs](wiki/spec/build/compiler_request.md#subject-fieldtag-table)
     with **MODULE-NAMESPACE-RESOLUTION** in `TASKS.md`. Bind D's verified graph

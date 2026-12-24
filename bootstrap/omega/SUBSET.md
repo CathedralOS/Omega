@@ -15,11 +15,20 @@ used(Omega-in-Omega compiler closure)
   ⊂ implemented(Omega-in-Omega product compiler) == Full Omega Spec (wiki/spec/)
 ```
 
-Every construct admitted in this subset preserves its exact specified semantics
-in [`wiki/spec/`](../../wiki/spec/). Omitting a construct from the subset never
-weakens checking, proofs, ownership, or safety for constructs that remain; an
-unsupported construct in the bootstrap compiler fails explicitly as
-`Incomplete`.
+Every runtime construct admitted in this subset preserves its exact specified
+execution semantics in [`wiki/spec/`](../../wiki/spec/); an unsupported runtime
+construct in the bootstrap compiler fails explicitly as `Incomplete`.
+
+**Stage-0 check-light trust boundary:** `source/` retains every `requires`,
+`ensures`, `terminates`, bounds, and ownership annotation required by the full
+Omega language. Stage 0 (`bootstrap/omega/compiler/`) parses and accepts those
+annotations without duplicating Omega's static proof, bounds, arithmetic-range,
+termination-ranking, or borrow/aliasing checkers. Full static verification of
+the Omega compiler closure is established by Stage 1 (`omega0`) compiling
+unmodified `source/application/build.omg` into `omega`, passing the negative
+rejection suites, and reproducing itself. Do **not** add new proof/checker
+rules or language features to `bootstrap/omega/compiler/` without an explicit
+owner ruling in [OWNER_QUESTIONS_BOOTSTRAP.md](../../OWNER_QUESTIONS_BOOTSTRAP.md).
 
 ## Guarded self-host compiler roots
 
@@ -33,13 +42,18 @@ self-hosted compiler closure:
 - [`source/subsystems/package-manager/`](../../source/subsystems/package-manager/)
 
 The [hosted application](../../source/application/) is the bootstrap goal.
-Its command domains and host provider declarations exceed this guarded
-subset. Building the application requires supporting those declarations in
-the bootstrap compiler. Passing the subset check alone cannot establish that.
+Its Alpha bootstrap entry (`source/application/alpha_main.omg`) and its
+transitive closure must stay within this subset rather than pulling hosted-only
+full-Omega facilities (such as OS `PageStorage`, `PageBuffer<T>`, generic
+declarations, or host filesystem/process providers) into the Stage-0 closure.
+Keep hosted-only full-Omega code in separate modules that `alpha_main.omg` does
+not import.
 
 Bundled libraries under [`source/library/`](../../source/library/) (`core`,
-`allocation`, `system`, and others) are **not** restricted to this subset.
-They belong to full Omega.
+`allocation`, `system`, and others) remain full Omega for ordinary users, but
+Stage 0 loads them strictly demand-driven: never widen `bootstrap/omega` to
+handle unused full-Omega library declarations when the `alpha_main.omg` closure
+does not execute them.
 
 Test files named `*_test.omg` under the guarded roots are also exempt from
 this subset check: they stay outside the self-hosted compiler closure and use
@@ -79,7 +93,7 @@ the Epsilon bootstrap compiler implements.
 | Floating-point (`f32`, `f64`) & SIMD | [numeric_values.md](../../wiki/spec/language/numeric_values.md), [simd.md](../../wiki/spec/language/simd.md) | **No** (compiler manipulates IEEE-754 bits as integer words) | Out -> `Incomplete` |
 | Fixed arrays `[Element; COUNT]` & borrowed views `@[Element]`, `@mutable [Element]` | [ownership.md](../../wiki/spec/language/ownership.md), [byte_views.md](../../wiki/spec/terminal-psi/byte_views.md) | **Yes** (fixed arrays, shared/exclusive whole & field borrows `@Value`, `@mutable Value`, `$param`, slices) | Implemented for scalar/byte/record slices & arrays; broader borrowing **Open** |
 | Expressions, `let`/`mutable`, `transition`, `match`, `return` | [expressions.md](../../wiki/spec/language/expressions.md), [patterns.md](../../wiki/spec/language/patterns.md) | **Yes** (short-circuit `&&`/`||`, subjectless/Bool/int/case `transition` & `match`) | Implemented for admitted scalar & copy-sum cases |
-| Entry/exit contracts (`requires`, `ensures`) & `terminates`/`terminates?` | [state_contracts.md](../../wiki/spec/language/state_contracts.md), [termination.md](../../wiki/spec/language/termination.md) | **Yes** (checked integer/bound predicates, `requires`, `ensures`, `terminates`/`terminates?`) | Partially implemented; broader `ensures`/facts **Open** |
+| Entry/exit contracts (`requires`, `ensures`) & `terminates`/`terminates?` | [state_contracts.md](../../wiki/spec/language/state_contracts.md), [termination.md](../../wiki/spec/language/termination.md) | **Yes** (authored in `source/` and enforced in full by Stage 1 `omega0` and the Rust comparator) | **Check-light in Stage 0:** parsed and accepted without static proof/ranking discharge; enforced by Stage-1 `omega0` self-compilation and negative suites |
 | Service reach & operational ceilings (`reaches`, `blocks?`) | [effects.md](../../wiki/spec/language/effects.md), [process_exit.md](../../wiki/spec/language/process_exit.md) | **Yes** (for `StandardInput`, `StandardOutput`, `ProcessExit` on construction entries) | Alpha lowers `Console::read_byte` (with `blocks?`), `Console::write_byte` and `ProcessExit::exit_process` for installed providers. Each operation requires its own service reach. |
 | Ground `build.omg` & dependency registration | [declarations.md](../../wiki/spec/build/declarations.md), [provider_selection.md](../../wiki/spec/build/provider_selection.md) | **Yes** (`BuildProduct`, `Build::dependency`, `|dependency|::add`, `Build::service`, `Build::bind`) | Implemented for direct path/bundled deps; transitive edges & grants **Open** |
 | `trait` & `boundary trait` declarations | [conformances.md](../../wiki/spec/language/conformances.md), [effects.md](../../wiki/spec/language/effects.md) | **No** (consumed only from demanded `core`/`system` declarations; never declared in self-host closure) | Parser retains boundary-trait headers for demanded core/system files; general traits **Out -> `Incomplete`** |
@@ -95,9 +109,17 @@ the Epsilon bootstrap compiler implements.
 
 ## Changing this subset
 
-Any change that widens what the self-host closure may use must pass the
-[retention test](../MINIMIZATION.md#retention-test): show that authoring the
-compiler with that construct removes more total complexity than implementing
-and auditing it in the bootstrap compiler adds. Update this table and the
-`./target/release/xtask check-rules` check in [`tools/xtask/rules/bootstrap_subset.omg`](../../tools/xtask/rules/bootstrap_subset.omg)
+**Hard ceiling — owner approval required.** Any change that widens what the
+self-host closure may use, adds a new language construct to
+`bootstrap/omega/compiler/`, or adds static proof/bounds/termination/borrow
+checking in Epsilon is **design-blocked** and requires a closed owner ruling in
+[OWNER_QUESTIONS_BOOTSTRAP.md](../../OWNER_QUESTIONS_BOOTSTRAP.md). Before
+escalating, show that refactoring `source/` within the existing subset cannot
+avoid the construct and that it passes the
+[retention test](../MINIMIZATION.md#retention-test). Once approved, update this
+table and `./target/release/xtask check-rules` in
+[`tools/xtask/rules/bootstrap_subset.omg`](../../tools/xtask/rules/bootstrap_subset.omg)
 in the same PR rather than drifting silently.
+
+Shrinking `bootstrap/omega/compiler/` (removing redundant proof/checker code)
+and simplifying `source/` to use fewer features do not require an owner ruling.
