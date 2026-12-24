@@ -320,15 +320,14 @@ fn new_typer<'input>(
     let mut domains_by_source = FlatFnvMap::<usize, Vec<SymbolId>>::new();
     let mut all_domain_items = Vec::new();
     let mut type_alias_items = Vec::new();
-    let mut const_items = Vec::new();
     let mut root_by_symbol = Vec::with_capacity(ast.roots.items.len());
     for &handle in &ast.roots.items {
         match ast.items.item(handle) {
             Item::Domain(_) => all_domain_items.push(handle),
             Item::TypeAlias(_) => type_alias_items.push(handle),
-            Item::Const(_) => const_items.push(handle),
             Item::Capability(_)
             | Item::Conformance(_)
+            | Item::Const(_)
             | Item::Data(_)
             | Item::Machine(_)
             | Item::Measure(_)
@@ -378,7 +377,6 @@ fn new_typer<'input>(
     typer.domains_by_source = DeclarationTable(std::borrow::Cow::Owned(domains_by_source));
     typer.all_domain_items = DeclarationTable(std::borrow::Cow::Owned(all_domain_items));
     typer.type_alias_items = DeclarationTable(std::borrow::Cow::Owned(type_alias_items));
-    typer.const_items = DeclarationTable(std::borrow::Cow::Owned(const_items));
     typer
         .const_values_by_symbol
         .resize(counts.symbol_count, None);
@@ -406,7 +404,6 @@ fn empty_typer<'input>(
         domains_by_source: DeclarationTable::default(),
         all_domain_items: DeclarationTable::default(),
         type_alias_items: DeclarationTable::default(),
-        const_items: DeclarationTable::default(),
         data_names: FlatFnvMap::new(),
         data_symbols_by_name: DeclarationNames::new(),
         data_symbols_by_source_name: DeclarationNames::new(),
@@ -466,7 +463,6 @@ fn empty_typer<'input>(
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
-        top_level_machine_by_source_name: DeclarationNames::new(),
         top_level_machine_by_symbol: FlatFnvMap::new(),
         operator_machines: Vec::new(),
         callback_generic_owners: DeclarationTable::default(),
@@ -967,7 +963,6 @@ struct SideTableTyper<'input> {
     domains_by_source: DeclarationTable<'input, FlatFnvMap<usize, Vec<SymbolId>>>,
     all_domain_items: DeclarationTable<'input, Vec<ItemHandle>>,
     type_alias_items: DeclarationTable<'input, Vec<ItemHandle>>,
-    const_items: DeclarationTable<'input, Vec<ItemHandle>>,
     ast: &'input SyntaxTrees,
     dense_index: &'input DenseSyntaxIndex,
     resolved: &'input ResolvedSideTable,
@@ -1055,7 +1050,6 @@ struct SideTableTyper<'input> {
 
     // Top-level machine lookup tables and contract-mode flag.
     top_level_machines: Vec<RegisteredMachine<'input>>,
-    top_level_machine_by_source_name: DeclarationNames<'input, usize>,
     top_level_machine_by_symbol: FlatFnvMap<u32, usize>,
     operator_machines: Vec<OperatorMachine>,
     // (declaring owner, parameter index) -> generic signature of the callback.

@@ -3110,8 +3110,6 @@ impl<'input> SideTableTyper<'input> {
                 generic_owner_symbol: symbol.map(SymbolId::raw),
             });
         } else {
-            let machine_source_id = machine.name.source_span().source_id;
-            let machine_name = machine.name.as_str(self.ast);
             let machine_index = self.top_level_machines.len();
             self.top_level_machines.push(RegisteredMachine {
                 item_slot,
@@ -3119,11 +3117,6 @@ impl<'input> SideTableTyper<'input> {
                 symbol,
                 signature: machine_type,
             });
-            self.top_level_machine_by_source_name.insert(
-                machine_source_id.0 as u32,
-                machine_name,
-                machine_index,
-            );
             if let Some(sym) = symbol {
                 self.top_level_machine_by_symbol
                     .insert(sym.raw(), machine_index);

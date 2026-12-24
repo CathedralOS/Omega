@@ -13,16 +13,25 @@ impl<'input> SideTableTyper<'input> {
             .is_some_and(|row| row.kind == TypeKind::Int && row.data_first == 0)
     }
 
-    fn local_call_result_type(&self, call: &TableCallExpression) -> Option<TypeId> {
-        let source = call.target.source_span().source_id;
-        let name = call.target.as_str(self.ast);
-        let &index = self
-            .top_level_machine_by_source_name
-            .get(source.0 as u32, name)?;
-        let signature = self
-            .typed
-            .type_pool
-            .row(self.top_level_machines[index].signature)?;
+    fn local_call_result_type(
+        &self,
+        expr: ExpressionHandle,
+        call: &TableCallExpression,
+    ) -> Option<TypeId> {
+        let symbol = self
+            .resolved
+            .expression_symbol(self.dense_index, expr)
+            .or_else(|| {
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                    })
+                    .flatten()
+            })?;
+        let signature_type = self.symbol_type(symbol)?;
+        let signature = self.typed.type_pool.row(signature_type)?;
         if signature.kind != TypeKind::Machine {
             return None;
         }
@@ -48,7 +57,7 @@ impl<'input> SideTableTyper<'input> {
                 true
             }
             ExpressionNode::Call(call) => self
-                .local_call_result_type(call)
+                .local_call_result_type(expr, call)
                 .is_some_and(|ret_ty| !self.is_unsigned_integer_type(ret_ty)),
             ExpressionNode::Integer(literal) => literal
                 .landing()
@@ -1289,7 +1298,7 @@ impl<'input> SideTableTyper<'input> {
                             let non_int_desc = if let ExpressionNode::Call(call) =
                                 self.ast.expressions.expression(*expr)
                             {
-                                self.local_call_result_type(call).and_then(|ret_ty| {
+                                self.local_call_result_type(*expr, call).and_then(|ret_ty| {
                                     self.type_description(ret_ty, 0, None)
                                         .map(|desc| (ret_ty, desc))
                                 })
