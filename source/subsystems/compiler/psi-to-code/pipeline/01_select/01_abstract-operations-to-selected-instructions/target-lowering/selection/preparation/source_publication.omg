@@ -413,63 +413,63 @@ machine encode_u128_little_endian(
     let byte0: u8 = (low_word & 255u64) as u8;
     let byte1: u8 = match byte_width >= 2u64 {
         true -> ((low_word >> 8u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte2: u8 = match byte_width >= 3u64 {
         true -> ((low_word >> 16u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte3: u8 = match byte_width >= 4u64 {
         true -> ((low_word >> 24u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte4: u8 = match byte_width >= 5u64 {
         true -> ((low_word >> 32u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte5: u8 = match byte_width >= 6u64 {
         true -> ((low_word >> 40u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte6: u8 = match byte_width >= 7u64 {
         true -> ((low_word >> 48u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte7: u8 = match byte_width >= 8u64 {
         true -> ((low_word >> 56u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte8: u8 = match byte_width >= 9u64 {
         true -> (high_word & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte9: u8 = match byte_width >= 10u64 {
         true -> ((high_word >> 8u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte10: u8 = match byte_width >= 11u64 {
         true -> ((high_word >> 16u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte11: u8 = match byte_width >= 12u64 {
         true -> ((high_word >> 24u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte12: u8 = match byte_width >= 13u64 {
         true -> ((high_word >> 32u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte13: u8 = match byte_width >= 14u64 {
         true -> ((high_word >> 40u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte14: u8 = match byte_width >= 15u64 {
         true -> ((high_word >> 48u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let byte15: u8 = match byte_width >= 16u64 {
         true -> ((high_word >> 56u64) & 255u64) as u8,
-        _ -> 0u8
+        false -> 0u8
     };
     EncodedScalar {
         ok: true,
@@ -513,12 +513,12 @@ public machine encode_scalar_constant(
 ) -> EncodedScalar {
     match specification.is_observed {
         true -> invalid_encoded_scalar(),
-        _ ->
+        false ->
             match specification.kind == |geometry_bindings|::SCALAR_KIND_BOOL {
                 true -> {
                     let encoded_bool: u8 = match specification.bool_value {
                         true -> 1u8,
-                        _ -> 0u8
+                        false -> 0u8
                     };
                     EncodedScalar {
                         ok: true,

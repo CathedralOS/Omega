@@ -30,9 +30,6 @@
 4 bootstrap/omega/compiler/resolution/services/service_parents.epsilon
 57 bootstrap/omega/compiler/scalar_compilation.epsilon
 1 bootstrap/omega/compiler/source-to-tokens/scan.epsilon
-16 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/selection/preparation/source_publication.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/atomic_access.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/storage/unit_stores_and_case/unit_stores_and_case.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph/analysis/entry_ranges.omg
 10 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/rewrite_pipeline/rewrite_pipeline.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/addressing/address-mode-fold/address_mode_fold.omg

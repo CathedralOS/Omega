@@ -465,7 +465,7 @@ public machine compute_repetition_coverage(
         true -> {
             sort_rows_heapsort(rows, len);
         },
-        _ -> {}
+        false -> {}
     };
     let grouped: CoverageResult = process_groups_loop(rows, len, 0u64, scratch, out, 0u64);
     match grouped.ok {

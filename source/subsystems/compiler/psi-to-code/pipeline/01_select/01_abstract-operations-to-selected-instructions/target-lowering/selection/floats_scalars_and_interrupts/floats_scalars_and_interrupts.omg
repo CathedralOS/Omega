@@ -551,13 +551,13 @@ public machine validate_ieee_float_call_into(
     match (!valid_float_kind || spec.has_suspension_crossing || !spec.execution_matches || !spec.target_supported || !spec.decl_signature_matches
             || !spec.decl_struct_params_empty || !spec.struct_args_empty || !spec.claims_empty || !spec.receipts_empty) {
         true -> ERR_BOUNDARY_MISMATCH,
-        _ ->
+        false ->
             match spec.operation_kind {
                 2u8 -> {
                     // Classify: structural result, 1 float operand, duplicate place check before layout.
                     match spec.result_kind != RESULT_STRUCTURAL || spec.arg_count != 1u64 {
                         true -> ERR_BOUNDARY_MISMATCH,
-                        _ -> {
+                        false -> {
                             let arg0: ScalarDefEntry = resolved_scalar_source_from(
                                 @integers[..],
                                 counts.int_count,
@@ -575,11 +575,11 @@ public machine validate_ieee_float_call_into(
                             );
                             match arg0.source_kind == SRC_NONE {
                                 true -> ERR_UNKNOWN_VALUE,
-                                _ ->
+                                false ->
                                     match (arg0.scalar_kind != spec.float_scalar_kind || !spec.result_unrestricted_plain || spec.place_already_live
                                             || !spec.has_conventional_class_layout) {
                                         true -> ERR_BOUNDARY_MISMATCH,
-                                        _ -> ERR_OK
+                                        false -> ERR_OK
                                     }
                             }
                         }

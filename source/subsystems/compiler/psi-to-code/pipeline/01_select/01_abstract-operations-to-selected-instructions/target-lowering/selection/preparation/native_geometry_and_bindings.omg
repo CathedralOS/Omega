@@ -980,7 +980,7 @@ machine validate_boundary_calls_loop(
     terminates by call_count - cursor {
     transition cursor < call_count {
         false -> AUDIT_OK,
-        _ -> {
+        true -> {
             let call_row: BoundaryCallRow = calls[cursor];
             match call_row.origin_kind == CALL_ORIGIN_AUTHORED {
                 true ->
@@ -988,12 +988,12 @@ machine validate_boundary_calls_loop(
                         true -> AUDIT_AUTHORED_EXTERNAL_COMPLETION,
                         _ -> validate_boundary_calls_loop(program_entry, installed_providers, installed_count, calls, call_count, cursor + 1u64)
                     },
-                _ ->
+                false ->
                     match call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY {
                         true -> {
                             let boundaries_agree: bool8 = match call_row.is_external_completion {
                                 true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
-                                _ -> true
+                                false -> true
                             };
                             let entry_matches: bool8 = program_entry.present && boundaries_agree && program_entry.boundary_identifier == call_row.boundary_identifier
                                 && program_entry.entry_machine == call_row.expected_callee && program_entry.source_signature_hash == call_row.source_signature_hash
@@ -1003,12 +1003,12 @@ machine validate_boundary_calls_loop(
                                 _ -> validate_boundary_calls_loop(program_entry, installed_providers, installed_count, calls, call_count, cursor + 1u64)
                             }
                         },
-                        _ ->
+                        false ->
                             match call_row.origin_kind == CALL_ORIGIN_INSTALLED_PROVIDER {
                                 true -> {
                                     let boundaries_agree: bool8 = match call_row.is_external_completion {
                                         true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
-                                        _ -> true
+                                        false -> true
                                     };
                                     let site_kind: u8 = match call_row.is_external_completion {
                                         true -> INVOCATION_SITE_EXTERNAL_COMPLETION,
@@ -1177,15 +1177,15 @@ machine authorize_installed_interrupts_loop(
     terminates by operation_count - cursor {
     transition cursor < operation_count {
         false -> AUDIT_OK,
-        _ -> {
+        true -> {
             let interrupt_operation: InterruptOperationRow = operations[cursor];
             let operation_status: u8 = match interrupt_operation.is_install {
                 false ->
                     match interrupt_operation.helper_verified {
                         false -> AUDIT_INTERRUPT_OPERAND_OR_HELPER_MISMATCH,
-                        _ -> AUDIT_OK
+                        true -> AUDIT_OK
                     },
-                _ -> {
+                true -> {
                     let matched_scope_count: u64 = count_admitted_scopes_loop(
                         scopes,
                         scope_count,
@@ -1196,7 +1196,7 @@ machine authorize_installed_interrupts_loop(
                     );
                     match matched_scope_count == 1u64 {
                         false -> AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE,
-                        _ -> {
+                        true -> {
                             let scope_index: u64 = find_admitted_scope_loop(
                                 scopes,
                                 scope_count,
@@ -1206,7 +1206,7 @@ machine authorize_installed_interrupts_loop(
                             );
                             match scope_index < scope_count {
                                 false -> AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE,
-                                _ -> {
+                                true -> {
                                     let scope_row: AdmittedInterruptScopeRow = scopes[scope_index];
                                     let operands_and_helpers_ok: bool8 = scope_row.boundary_identifier == interrupt_operation.boundary_identifier
                                         && scope_row.arguments_hash == interrupt_operation.arguments_hash && interrupt_operation.validator_role == INTERRUPT_ROLE_VALIDATE
@@ -1214,10 +1214,10 @@ machine authorize_installed_interrupts_loop(
                                         && interrupt_operation.work_callee == scope_row.work_callee;
                                     match operands_and_helpers_ok {
                                         false -> AUDIT_INTERRUPT_OPERAND_OR_HELPER_MISMATCH,
-                                        _ ->
+                                        true ->
                                             match interrupt_operation.declaration_is_install {
                                                 false -> AUDIT_INTERRUPT_DECLARATION_MISMATCH,
-                                                _ -> AUDIT_OK
+                                                true -> AUDIT_OK
                                             }
                                     }
                                 }
@@ -1469,10 +1469,10 @@ machine validate_site_callbacks_loop(
         false ->
             match matched_count == materialization_count {
                 false -> AUDIT_CALLBACK_COUNT_MISMATCH,
-                _ ->
+                true ->
                     match whole_parameter_count > 1u64 {
                         true -> AUDIT_CALLBACK_MULTIPLE_WHOLE_PARAMETERS,
-                        _ -> AUDIT_OK
+                        false -> AUDIT_OK
                     }
             },
         _ -> {

@@ -134,7 +134,8 @@ public machine bounded_owner_loan_eligible(
 ) -> bool8 {
     let not_linear: bool8 = match multiplicity {
         MultiplicityKind::Linear -> false,
-        _ -> true
+        MultiplicityKind::Unrestricted -> true,
+        MultiplicityKind::Affine -> true
     };
     path_is_empty && is_bounded_owner_loan && types_match && !has_claims && not_linear && !has_projected_qualifications
 }

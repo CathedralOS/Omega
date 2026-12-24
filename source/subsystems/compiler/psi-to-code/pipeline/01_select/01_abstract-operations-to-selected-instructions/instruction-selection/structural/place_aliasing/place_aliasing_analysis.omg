@@ -1859,7 +1859,12 @@ machine compute_pred_counts_loop(
                     _ = bump_pred_count(hdr, pred_counts, blk.target_0);
                     _ = bump_pred_count(hdr, pred_counts, blk.target_1);
                 },
-                _ -> {}
+                PaTermKind::Return -> {},
+                PaTermKind::ReturnCleanup -> {},
+                PaTermKind::InvokeNoNormal -> {},
+                PaTermKind::ExternalCompletion -> {},
+                PaTermKind::PrivilegeExit -> {},
+                PaTermKind::Other -> {}
             };
             compute_pred_counts_loop(blocks, idx + 1u64, hdr, pred_counts)
         }

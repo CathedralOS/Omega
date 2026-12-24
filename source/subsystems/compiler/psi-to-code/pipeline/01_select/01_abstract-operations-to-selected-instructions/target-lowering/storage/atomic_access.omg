@@ -122,13 +122,14 @@ public machine event_operand_count(
     kind: u8
 ) -> u8 {
     match kind {
+        0u8 -> 0u8,
         1u8 -> 0u8,
         2u8 -> 1u8,
         3u8 -> 1u8,
         4u8 -> 1u8,
         5u8 -> 2u8,
         6u8 -> 2u8,
-        _ -> 0u8
+        _ -> 255u8
     }
 }
 

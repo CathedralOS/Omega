@@ -1187,7 +1187,16 @@ public machine shuffle_pattern_is_fast(
 ) -> bool8 {
     match pattern {
         ShufflePatternKind::GeneralShuffle -> false,
-        _ -> true
+        ShufflePatternKind::InterleaveLowWords -> true,
+        ShufflePatternKind::InterleaveHighWords -> true,
+        ShufflePatternKind::InterleaveLowDoublewords -> true,
+        ShufflePatternKind::InterleaveHighDoublewords -> true,
+        ShufflePatternKind::InterleaveLowQuadwords -> true,
+        ShufflePatternKind::InterleaveHighQuadwords -> true,
+        ShufflePatternKind::LowPairDuplicateLow -> true,
+        ShufflePatternKind::LowPairDuplicateHigh -> true,
+        ShufflePatternKind::HighPairDuplicateLow -> true,
+        ShufflePatternKind::HighPairDuplicateHigh -> true
     }
 }
 

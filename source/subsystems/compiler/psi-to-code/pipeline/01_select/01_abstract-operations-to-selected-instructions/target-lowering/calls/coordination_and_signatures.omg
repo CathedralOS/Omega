@@ -129,7 +129,7 @@ machine is_sorted_u64(
                 _ -> is_sorted_u64(arr, len, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -590,7 +590,7 @@ public machine validate_settlement_roster(
                     dst[idx] = src[idx].boundary_id;
                     copy_ib(src, n, dst, idx + 1u64)
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -839,7 +839,7 @@ public machine bind_scalar_plan(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
