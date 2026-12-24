@@ -289,7 +289,7 @@ public machine validate_acyclic(
         && num_types <= row_ids.length
         && num_types < child_offsets.length
         && child_ids.length <= 18446744073709551615u64 - num_types {
-    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+    mutable visits: [TypeVisit; 64];
     validate_acyclic_with_scratch(row_ids, num_types, child_offsets, child_ids, @mutable visits[..])
 }
 
@@ -483,7 +483,7 @@ public machine storage_reachable_from(
         && num_types <= row_ids.length
         && num_types < child_offsets.length
         && child_ids.length <= 18446744073709551615u64 - num_types {
-    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+    mutable visits: [TypeVisit; 64];
     mutable out_bits: [u64; 1];
     let res: GraphCheckResult = storage_reachable_from_with_scratch(
         row_ids,

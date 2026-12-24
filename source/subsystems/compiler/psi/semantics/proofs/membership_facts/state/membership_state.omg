@@ -1038,7 +1038,7 @@ public machine domain_supplies(
     required_kind: u8,
     required_id: u32
 ) -> bool8 {
-    mutable visited: [u32; 64] = zero_value::<[u32; 64]>();
+    mutable visited: [u32; 64];
     let res: DomainSupplyResult = domain_supplies_into(edges, actual_kind, actual_id, required_kind, required_id, @mutable visited[..]);
     res.ok && res.supplies
 }

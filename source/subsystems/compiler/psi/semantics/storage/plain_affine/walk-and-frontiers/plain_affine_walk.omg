@@ -689,18 +689,18 @@ public machine compute_must_execute_effect_mask(
     transition has_effect_mask == 0u64 || block_count == 0u64 || block_count > 8u64 {
         true -> 0u64,
         false -> {
-            mutable offsets: [u64; 9] = zero_value::<[u64; 9]>();
-            mutable targets: [u64; 64] = zero_value::<[u64; 64]>();
+            mutable offsets: [u64; 9];
+            mutable targets: [u64; 64];
             build_mask_csr_loop(succ_mask, block_count, 0u64, @mutable offsets[..], @mutable targets[..], 0u64);
 
-            mutable has_effect: [bool8; 8] = zero_value::<[bool8; 8]>();
+            mutable has_effect: [bool8; 8];
             unpack_mask_to_bools_loop(has_effect_mask, block_count, 0u64, @mutable has_effect[..]);
 
-            mutable entries: [u64; 8] = zero_value::<[u64; 8]>();
+            mutable entries: [u64; 8];
             let entry_count: u64 = unpack_entry_bits_loop(entry_bit, block_count, 0u64, @mutable entries[..], 0u64);
 
-            mutable out_must_out: [bool8; 8] = zero_value::<[bool8; 8]>();
-            mutable worklist: [u64; 8] = zero_value::<[u64; 8]>();
+            mutable out_must_out: [bool8; 8];
+            mutable worklist: [u64; 8];
             let status: u64 = compute_must_execute_effect_entries_slice(
                 block_count,
                 @offsets[..],

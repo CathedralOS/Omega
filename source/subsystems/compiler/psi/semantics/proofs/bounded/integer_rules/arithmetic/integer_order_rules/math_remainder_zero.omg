@@ -2463,7 +2463,7 @@ public machine check_math_remainder_zero(
                                             match shallow == 3u8 {
                                                 true -> MathRemainderVerdict::PolynomialMismatch,
                                                 false -> {
-                                                    mutable divisible: DivisibleTable = zero_value::<DivisibleTable>();
+                                                    mutable divisible: DivisibleTable;
                                                     let divisible_len: u64 = collect_divisible_variables(
                                                         math_terms,
                                                         scalar_terms,
