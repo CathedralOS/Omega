@@ -1,8 +1,8 @@
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use emit_pipeline.omg as pipeline;
-use text_buffer.omg as text;
-use arm64_opcodes.omg as opcodes;
-use hosted_stack.omg;
+use image/text_buffer.omg as text;
+use arm64/arm64_opcodes.omg as opcodes;
+use image/hosted_stack.omg;
 use {backend_image_emission}/image_emission.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 

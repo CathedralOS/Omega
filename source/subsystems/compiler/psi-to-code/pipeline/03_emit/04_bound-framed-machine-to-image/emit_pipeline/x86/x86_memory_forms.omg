@@ -1,5 +1,5 @@
 use emit_pipeline.omg as pipeline;
-use text_buffer.omg as text;
+use image/text_buffer.omg as text;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;

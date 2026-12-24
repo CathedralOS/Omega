@@ -1,11 +1,11 @@
-use alpha_image.omg;
-use patches.omg;
+use image/alpha_image.omg;
+use image/patches.omg;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg as thk;
-use arm64_instructions.omg as arm64;
-use hosted_stack.omg;
+use arm64/arm64_instructions.omg as arm64;
+use image/hosted_stack.omg;
 // Positive and negative twin tests for Stage 04 `emit_native_pipeline`
 // (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
 
@@ -19,9 +19,9 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use emit_pipeline.omg as emitter;
-use x86_flags.omg;
-use x86_instructions.omg as x86;
-use text_buffer.omg as text;
+use x86/x86_flags.omg;
+use x86/x86_instructions.omg as x86;
+use image/text_buffer.omg as text;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
