@@ -1,6 +1,9 @@
-// Stage 02 deferred body frontier indexing, lexical callable-type demand
-// propagation, scope/conformance inclusion policies, and transactional batch
-// partitioning.
+// Package entry point for Stage 02 `deferred_bodies`.
+//
+// Directory map:
+// - `deferred_bodies.omg`: deferred body frontier indexing and scope/conformance inclusion policies.
+// - `demand_closure_and_partition.omg`: closure cursor state, pending-key ordering, and batch partitioning.
+// - `deferred_bodies_test.omg`: Psi + native verification suite.
 
 public const PENDING_NOT_FOUND: u32 = 4294967295u32;
 

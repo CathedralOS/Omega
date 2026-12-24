@@ -2,7 +2,7 @@ use domain_establishment.omg;
 use machine_parameter_requirements.omg;
 use machine_token_bindings.omg;
 use carrier_binder_domain_heads.omg as cbdh;
-use domain_and_token_selections_entrypoints.omg as dtse;
+use domain_and_token_selections.omg as dtse;
 
 public trait Stage02DomainAndTokenSelectionsTests {
     machine run()

@@ -1,7 +1,7 @@
 use domain_aliases.omg as da;
 use domain_constraints_and_qualifications.omg as dcq;
 use carrier_qualifications.omg as cq;
-use domain_constraints_and_aliases_entrypoints.omg as entry;
+use domain_constraints_and_aliases.omg as entry;
 
 public trait DomainConstraintsAndAliasesTests {
     machine run()

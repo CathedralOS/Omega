@@ -1,6 +1,6 @@
 use argument_closure_and_scan.omg as acs;
 use argument_types_and_projections.omg as atp;
-use machine_equations_entrypoints.omg as entrypoints;
+use machine_equations.omg as entrypoints;
 
 public trait MachineEquationsTests {
     machine run()

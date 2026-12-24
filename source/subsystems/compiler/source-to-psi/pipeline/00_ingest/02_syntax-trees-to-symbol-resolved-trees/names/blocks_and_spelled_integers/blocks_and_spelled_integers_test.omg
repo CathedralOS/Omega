@@ -1,6 +1,6 @@
 use block_scope_routing.omg;
 use spelled_integer_carriers.omg;
-use blocks_and_spelled_integers_entrypoints.omg as entrypoints;
+use blocks_and_spelled_integers.omg as entrypoints;
 
 public trait Stage02BlocksAndSpelledIntegersTests {
     machine run()

@@ -1,6 +1,6 @@
 use evidence_and_imports.omg;
 use member_and_public_namespaces.omg;
-use namespace_validation_entrypoints.omg as ep;
+use namespace_validation.omg as ep;
 
 public trait Stage02NamespaceValidationTests {
     machine run()

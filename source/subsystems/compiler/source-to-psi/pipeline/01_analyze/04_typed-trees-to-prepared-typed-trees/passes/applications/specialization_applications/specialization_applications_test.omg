@@ -3,7 +3,7 @@ use provider_method_dispatch.omg;
 use declaration_copy.omg;
 use application_dispatch.omg;
 use argument_and_overload_substitution.omg;
-use specialization_applications_entrypoints.omg as sae;
+use specialization_applications.omg as sae;
 
 public trait Stage04SpecializationApplicationsTests {
     machine run()
