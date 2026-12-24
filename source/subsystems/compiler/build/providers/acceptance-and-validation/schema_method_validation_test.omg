@@ -20,11 +20,7 @@ machine assert_true(
 public machine test_progress_premise_routes_and_bounds()
     satisfies BuildProviderSchemaMethodValidationTests::run
     crashes? Trap {
-    let empty_route: |schema_method_validation|::ProgressRouteRow = |schema_method_validation|::ProgressRouteRow {
-        route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
-        requirement_identity: 0u64
-    };
-    let valid_routes: [|schema_method_validation|::ProgressRouteRow; 8] = [
+    let valid_routes: [|schema_method_validation|::ProgressRouteRow; 2] = [
         |schema_method_validation|::ProgressRouteRow {
             route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
             requirement_identity: 10u64
@@ -32,72 +28,45 @@ public machine test_progress_premise_routes_and_bounds()
         |schema_method_validation|::ProgressRouteRow {
             route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
             requirement_identity: 20u64
-        },
-        empty_route,
-        empty_route,
-        empty_route,
-        empty_route,
-        empty_route,
-        empty_route
+        }
     ];
 
-    let valid_premise: |schema_method_validation|::ProgressPremiseCheck = |schema_method_validation|::ProgressPremiseCheck {
+    let valid_premise: |schema_method_validation|::ProgressPremiseHeader = |schema_method_validation|::ProgressPremiseHeader {
         method_terminates_guarantee: true,
         method_parameter_count: 2u64,
         profile_non_empty: true,
         subject_is_parameter: true,
         subject_parameter_index: 1u64,
-        has_empty_subject_projection: false,
-        routes: valid_routes,
-        route_count: 2u64
+        has_empty_subject_projection: false
     };
-    assert_true(|schema_method_validation|::validate_progress_premise(valid_premise) == |schema_method_validation|::VALIDATION_OK);
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(valid_premise, @valid_routes[..]) == |schema_method_validation|::VALIDATION_OK);
 
-    let duplicate_routes: [|schema_method_validation|::ProgressRouteRow; 8] = [
-        valid_routes[0],
-        valid_routes[0],
-        empty_route,
-        empty_route,
-        empty_route,
-        empty_route,
-        empty_route,
-        empty_route
-    ];
-    let duplicate_premise: |schema_method_validation|::ProgressPremiseCheck = |schema_method_validation|::ProgressPremiseCheck {
+    let duplicate_routes: [|schema_method_validation|::ProgressRouteRow; 2] = [valid_routes[0], valid_routes[0]];
+    let duplicate_premise: |schema_method_validation|::ProgressPremiseHeader = |schema_method_validation|::ProgressPremiseHeader {
         method_terminates_guarantee: true,
         method_parameter_count: 2u64,
         profile_non_empty: true,
         subject_is_parameter: false,
         subject_parameter_index: 0u64,
-        has_empty_subject_projection: false,
-        routes: duplicate_routes,
-        route_count: 2u64
+        has_empty_subject_projection: false
     };
-    assert_true(|schema_method_validation|::validate_progress_premise(duplicate_premise) == |schema_method_validation|::VALIDATION_PREMISE_DUPLICATE_ROUTE);
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(duplicate_premise, @duplicate_routes[..]) == |schema_method_validation|::VALIDATION_PREMISE_DUPLICATE_ROUTE);
 
-    let unguaranteed_premise: |schema_method_validation|::ProgressPremiseCheck = |schema_method_validation|::ProgressPremiseCheck {
+    let unguaranteed_premise: |schema_method_validation|::ProgressPremiseHeader = |schema_method_validation|::ProgressPremiseHeader {
         method_terminates_guarantee: false,
         method_parameter_count: 2u64,
         profile_non_empty: true,
         subject_is_parameter: false,
         subject_parameter_index: 0u64,
-        has_empty_subject_projection: false,
-        routes: valid_routes,
-        route_count: 2u64
+        has_empty_subject_projection: false
     };
-    assert_true(|schema_method_validation|::validate_progress_premise(unguaranteed_premise) == |schema_method_validation|::VALIDATION_PREMISE_WITHOUT_TERMINATION);
+    assert_true(|schema_method_validation|::validate_progress_premise_slice(unguaranteed_premise, @valid_routes[..]) == |schema_method_validation|::VALIDATION_PREMISE_WITHOUT_TERMINATION);
 }
 
 public machine test_entry_and_result_claim_custody_and_order()
     satisfies BuildProviderSchemaMethodValidationTests::run
     crashes? Trap {
-    let empty_entry: |schema_method_validation|::EntryClaimRow = |schema_method_validation|::EntryClaimRow {
-        parameter_index: 0u64,
-        carrier_identity: 0u64,
-        domain_identity: 0u64,
-        carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
-    };
-    let ordered_entry_claims: [|schema_method_validation|::EntryClaimRow; 8] = [
+    let ordered_entry_claims: [|schema_method_validation|::EntryClaimRow; 2] = [
         |schema_method_validation|::EntryClaimRow {
             parameter_index: 0u64,
             carrier_identity: 1u64,
@@ -109,38 +78,14 @@ public machine test_entry_and_result_claim_custody_and_order()
             carrier_identity: 1u64,
             domain_identity: 9u64,
             carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
-        },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        }
     ];
-    assert_true(|schema_method_validation|::validate_entry_claims(ordered_entry_claims, 2u64, 2u64) == |schema_method_validation|::CLAIM_OK);
+    assert_true(|schema_method_validation|::validate_entry_claims_slice(@ordered_entry_claims[..], 2u64) == |schema_method_validation|::CLAIM_OK);
 
-    let permissive_claims: [|schema_method_validation|::EntryClaimRow; 8] = [
-        |schema_method_validation|::EntryClaimRow {
-            parameter_index: 0u64,
-            carrier_identity: 1u64,
-            domain_identity: 5u64,
-            carry_policy: |schema_method_validation|::CARRY_POLICY_PERMISSIVE
-        },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
-    ];
-    assert_true(|schema_method_validation|::validate_entry_claims(permissive_claims, 1u64, 2u64) == |schema_method_validation|::CLAIM_NOT_BORN_STRICT);
+    let permissive_claims: [|schema_method_validation|::EntryClaimRow; 1] = [|schema_method_validation|::EntryClaimRow { parameter_index: 0u64, carrier_identity: 1u64, domain_identity: 5u64, carry_policy: |schema_method_validation|::CARRY_POLICY_PERMISSIVE }];
+    assert_true(|schema_method_validation|::validate_entry_claims_slice(@permissive_claims[..], 2u64) == |schema_method_validation|::CLAIM_NOT_BORN_STRICT);
 
-    let empty_result_claim: |schema_method_validation|::ResultClaimRow = |schema_method_validation|::ResultClaimRow {
-        domain_identity: 0u64,
-        carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
-    };
-    let result_claims: [|schema_method_validation|::ResultClaimRow; 8] = [
+    let result_claims: [|schema_method_validation|::ResultClaimRow; 2] = [
         |schema_method_validation|::ResultClaimRow {
             domain_identity: 3u64,
             carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
@@ -148,17 +93,11 @@ public machine test_entry_and_result_claim_custody_and_order()
         |schema_method_validation|::ResultClaimRow {
             domain_identity: 7u64,
             carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
-        },
-        empty_result_claim,
-        empty_result_claim,
-        empty_result_claim,
-        empty_result_claim,
-        empty_result_claim,
-        empty_result_claim
+        }
     ];
-    assert_true(|schema_method_validation|::validate_result_claims(true, true, result_claims, 2u64) == |schema_method_validation|::CLAIM_OK);
-    assert_true(|schema_method_validation|::validate_result_claims(false, false, result_claims, 1u64) == |schema_method_validation|::CLAIM_RESULT_WITHOUT_RESULT);
-    assert_true(|schema_method_validation|::validate_result_claims(true, false, result_claims, 0u64) == |schema_method_validation|::CLAIM_RESULT_PRESENCE_MISMATCH);
+    assert_true(|schema_method_validation|::validate_result_claims_slice(true, true, @result_claims[..]) == |schema_method_validation|::CLAIM_OK);
+    assert_true(|schema_method_validation|::validate_result_claims_slice(false, false, @result_claims[..1u64]) == |schema_method_validation|::CLAIM_RESULT_WITHOUT_RESULT);
+    assert_true(|schema_method_validation|::validate_result_claims_slice(true, false, @result_claims[..0u64]) == |schema_method_validation|::CLAIM_RESULT_PRESENCE_MISMATCH);
 }
 
 public machine test_calling_application_agreement_and_zero_commitment_scan()
@@ -196,25 +135,9 @@ public machine test_calling_application_agreement_and_zero_commitment_scan()
         commitment_digest: 0u64,
         promise_digest: 999u64
     };
-    let empty_app: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
-        requirement_identity: 0u64,
-        abi_key: 0u64,
-        report_fingerprint: 0u64,
-        commitment_digest: 0u64,
-        promise_digest: 0u64
-    };
-    let applications: [|schema_method_validation|::CallingApplicationRow; 8] = [
-        policy_one,
-        zero_commitment_row,
-        empty_app,
-        empty_app,
-        empty_app,
-        empty_app,
-        empty_app,
-        empty_app
-    ];
-    assert_true(!|schema_method_validation|::requirement_has_zero_calling_commitment(applications, 2u64, 100u64));
-    assert_true(|schema_method_validation|::requirement_has_zero_calling_commitment(applications, 2u64, 200u64));
+    let applications: [|schema_method_validation|::CallingApplicationRow; 2] = [policy_one, zero_commitment_row];
+    assert_true(!|schema_method_validation|::requirement_has_zero_calling_commitment_slice(@applications[..], 100u64));
+    assert_true(|schema_method_validation|::requirement_has_zero_calling_commitment_slice(@applications[..], 200u64));
 }
 
 public machine test_plan_header_row_bindings_and_coverage()

@@ -26,8 +26,6 @@ public data BuildProvidersTestBufs {
     receipt_a: |eb|::EvaluatedBindingReceipt;
     receipt_b: |eb|::EvaluatedBindingReceipt;
     enc: |dde|::DomainDigestEncoder;
-    schema_a: |ss|::ServiceSchemaCallingTable;
-    schema_b: |ss|::ServiceSchemaCallingTable;
 }
 
 public trait BuildProvidersTests {
@@ -402,11 +400,9 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     satisfies BuildProvidersTests::run
     crashes? Trap {
     // Empty schemas agree immediately via empty fast-path.
-    bufs.schema_a.method_count = 1u64;
-    bufs.schema_a.method_requirements[0u64] = 10u32;
-    bufs.schema_a.calling_count = 0u64;
-    bufs.schema_b = bufs.schema_a;
-    require_true(|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_EXACT_APPLICATION));
+    let methods: [u32; 1] = [10u32];
+    let empty_apps: [|ss|::ServiceCallingApplication; 0] = [];
+    require_true(|ss|::schema_calling_matches_slice(@empty_apps[..], 10u32, @empty_apps[..], 10u32, |ss|::AGREE_EXACT_APPLICATION));
 
     // Populate calling applications with same promise but different owner commitment.
     let plan_a: |ss|::ServiceCallingPlan = |ss|::ServiceCallingPlan {
@@ -419,23 +415,11 @@ public machine test_service_schema_calling_applications_and_binding_digests(
         commitment: fill32(2u8),
         promise: fill32(9u8)
     };
-    bufs.schema_a.calling_count = 1u64;
-    bufs.schema_a.calling_applications[0u64] = |ss|::ServiceCallingApplication {
-        requirement: 10u32,
-        abi_requirement: 10u32,
-        abi_key_hash: 777u64,
-        plan: plan_a
-    };
-    bufs.schema_b.calling_count = 1u64;
-    bufs.schema_b.calling_applications[0u64] = |ss|::ServiceCallingApplication {
-        requirement: 10u32,
-        abi_requirement: 10u32,
-        abi_key_hash: 777u64,
-        plan: plan_b
-    };
-    require_true(|ss|::schema_validate_calling_applications(@bufs.schema_a) == |ss|::SCHEMA_OK);
-    require_true(!|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_EXACT_APPLICATION));
-    require_true(|ss|::schema_calling_matches(@bufs.schema_a, 10u32, @bufs.schema_b, 10u32, |ss|::AGREE_PLAN_PROMISE));
+    let apps_a: [|ss|::ServiceCallingApplication; 1] = [|ss|::ServiceCallingApplication { requirement: 10u32, abi_requirement: 10u32, abi_key_hash: 777u64, plan: plan_a }];
+    mutable apps_b: [|ss|::ServiceCallingApplication; 1] = [|ss|::ServiceCallingApplication { requirement: 10u32, abi_requirement: 10u32, abi_key_hash: 777u64, plan: plan_b }];
+    require_true(|ss|::schema_validate_calling_applications_slice(@methods[..], @apps_a[..]) == |ss|::SCHEMA_OK);
+    require_true(!|ss|::schema_calling_matches_slice(@apps_a[..], 10u32, @apps_b[..], 10u32, |ss|::AGREE_EXACT_APPLICATION));
+    require_true(|ss|::schema_calling_matches_slice(@apps_a[..], 10u32, @apps_b[..], 10u32, |ss|::AGREE_PLAN_PROMISE));
     let specialized: [u8; 7] = "read#12";
     let malformed: [u8; 7] = "read#1x";
     require_true(|ss|::native_requirement_base_length(@specialized[..]) == 4u64);
@@ -448,8 +432,8 @@ public machine test_service_schema_calling_applications_and_binding_digests(
     require_true(!|ss|::calling_plan_agrees(@plan_a, @plan_a, 2u8));
 
     // Zero promise is rejected by schema validation.
-    bufs.schema_b.calling_applications[0u64].plan.promise = fill32(0u8);
-    require_true(|ss|::schema_validate_calling_applications(@bufs.schema_b) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
+    apps_b[0u64].plan.promise = fill32(0u8);
+    require_true(|ss|::schema_validate_calling_applications_slice(@methods[..], @apps_b[..]) == |ss|::SCHEMA_ERR_EMPTY_PLAN_EVIDENCE);
 
     // Function field identity and provider binding encoding produce distinct nonzero digests.
     let ff_d: [u8; 32] = |eb|::evaluated_function_field_identity(@TARGET_X64_NAME[..], fill32(5u8), @mutable bufs.enc);
@@ -703,38 +687,7 @@ public machine test_retained_provider_identity(
     crashes? Trap {
     let tables: @[u8] = "\x01\0\0\0\0\0\0\0\x10\0\0\0\0\0\0\0Boundary<opaque>\x08\0\0\0\0\0\0\0Boundary\0\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0opaque\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x19\0\0\0\0\0\0\0Boundary::consume(opaque)\x01\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0consume\x08\0\0\0\0\0\0\0Boundary\0\x19\0\0\0\0\0\0\0Boundary::consume(opaque)\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0opaque\0\0\0\0\0\0\0\0\0\x01\x01\x06\0\0\0\0\0\0\0opaque\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0field\x02\x04\0\0\0\0\0\0\0case\x03I\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0domain-A\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\0\x02\x09\0\0\0\0\0\0\0scheduler\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0[G|\xe1N\xa6\xb7\xa9+\x0a\xd3\xc8ZK:\xf2M\x96\x07M@\xe3\xd5\xb9&\x14r\x15s\x8c@p";
     let expected: [u8; 32] = [
-        125,
-        119,
-        84,
-        222,
-        215,
-        12,
-        199,
-        111,
-        200,
-        225,
-        21,
-        151,
-        134,
-        109,
-        11,
-        118,
-        155,
-        183,
-        117,
-        165,
-        233,
-        28,
-        129,
-        229,
-        216,
-        225,
-        31,
-        165,
-        155,
-        228,
-        132,
-        104
+        125, 119, 84, 222, 215, 12, 199, 111, 200, 225, 21, 151, 134, 109, 11, 118, 155, 183, 117, 165, 233, 28, 129, 229, 216, 225, 31, 165, 155, 228, 132, 104
     ];
     mutable header: |pl|::ProviderPlanHeader = |pl|::ProviderPlanHeader {
         name: short_text("selected-provider"),
@@ -743,38 +696,7 @@ public machine test_retained_provider_identity(
         target: short_text("linux_x86_64"),
         trait_name: short_text("Boundary"),
         schema_digest: [
-            223,
-            58,
-            44,
-            170,
-            4,
-            167,
-            23,
-            185,
-            177,
-            187,
-            120,
-            45,
-            222,
-            170,
-            4,
-            255,
-            230,
-            103,
-            60,
-            23,
-            244,
-            233,
-            132,
-            146,
-            236,
-            196,
-            133,
-            63,
-            241,
-            61,
-            215,
-            128
+            223, 58, 44, 170, 4, 167, 23, 185, 177, 187, 120, 45, 222, 170, 4, 255, 230, 103, 60, 23, 244, 233, 132, 146, 236, 196, 133, 63, 241, 61, 215, 128
         ],
         ..
     };

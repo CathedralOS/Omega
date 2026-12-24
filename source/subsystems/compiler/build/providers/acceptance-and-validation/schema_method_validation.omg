@@ -50,17 +50,6 @@ public data ProgressPremiseHeader [copy] {
     has_empty_subject_projection: bool8;
 }
 
-public data ProgressPremiseCheck [copy] {
-    method_terminates_guarantee: bool8;
-    method_parameter_count: u64;
-    profile_non_empty: bool8;
-    subject_is_parameter: bool8;
-    subject_parameter_index: u64;
-    has_empty_subject_projection: bool8;
-    routes: [ProgressRouteRow; 8];
-    route_count: u64;
-}
-
 public data EntryClaimRow [copy] {
     parameter_index: u64;
     carrier_identity: u64;
@@ -183,24 +172,6 @@ public machine validate_progress_premise_slice(
     }
 }
 
-// Mirrors `plans/validation.rs` termination premise checks.
-public machine validate_progress_premise(
-    check: ProgressPremiseCheck
-) -> u8
-    requires check.route_count <= 8u64 {
-    validate_progress_premise_slice(
-        ProgressPremiseHeader {
-            method_terminates_guarantee: check.method_terminates_guarantee,
-            method_parameter_count: check.method_parameter_count,
-            profile_non_empty: check.profile_non_empty,
-            subject_is_parameter: check.subject_is_parameter,
-            subject_parameter_index: check.subject_parameter_index,
-            has_empty_subject_projection: check.has_empty_subject_projection
-        },
-        @check.routes[0u64..check.route_count]
-    )
-}
-
 machine entry_claim_strictly_less(
     left: EntryClaimRow,
     right: EntryClaimRow
@@ -285,16 +256,6 @@ public machine validate_entry_claims_slice(
     validate_entry_claims_loop(claims, claims.length, parameter_count, 0u64)
 }
 
-// Mirrors `plans/validation.rs` entry-claim custody and ordering checks.
-public machine validate_entry_claims(
-    claims: [EntryClaimRow; 8],
-    claim_count: u64,
-    parameter_count: u64
-) -> u8
-    requires claim_count <= 8u64 {
-    validate_entry_claims_slice(@claims[0u64..claim_count], parameter_count)
-}
-
 machine validate_result_claims_loop(
     claims: @[ResultClaimRow],
     claim_count: u64,
@@ -358,17 +319,6 @@ public machine validate_result_claims_slice(
     }
 }
 
-// Mirrors `plans/validation.rs` result presence and result-claim custody checks.
-public machine validate_result_claims(
-    has_result: bool8,
-    result_type_identity_valid: bool8,
-    claims: [ResultClaimRow; 8],
-    claim_count: u64
-) -> u8
-    requires claim_count <= 8u64 {
-    validate_result_claims_slice(has_result, result_type_identity_valid, @claims[0u64..claim_count])
-}
-
 // Mirrors `service_schemas.rs::ServiceCallingPlan::agrees_with` + zero-commitment check.
 public machine calling_application_agrees(
     left: CallingApplicationRow,
@@ -421,15 +371,6 @@ public machine requirement_has_zero_calling_commitment_slice(
     requirement_identity: u64
 ) -> bool8 {
     has_zero_commitment_loop(applications, applications.length, requirement_identity, 0u64)
-}
-
-public machine requirement_has_zero_calling_commitment(
-    applications: [CallingApplicationRow; 8],
-    application_count: u64,
-    requirement_identity: u64
-) -> bool8
-    requires application_count <= 8u64 {
-    requirement_has_zero_calling_commitment_slice(@applications[0u64..application_count], requirement_identity)
 }
 
 public const PLAN_HEADER_OK: u8 = 0u8;
