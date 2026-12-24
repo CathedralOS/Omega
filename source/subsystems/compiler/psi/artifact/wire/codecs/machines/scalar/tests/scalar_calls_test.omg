@@ -1112,3 +1112,116 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
     |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, lt_goal));
     |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, rev_lt_goal));
 }
+
+public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refuses_unproved()
+    satisfies ScalarCallsTests::run
+    crashes? Trap {
+    let word: |body|::ScalarType = |body|::unsigned_type(64);
+    let params: [|body|::ScalarValue; 2] = [
+        |body|::ScalarValue { id: 1, scalar_type: word },
+        |body|::ScalarValue { id: 2, scalar_type: word }
+    ];
+    let args: [u64; 0] = [];
+    mutable rows: |body|::ScalarBlocks;
+    |body|::reset_blocks(@mutable rows);
+    rows.count = 1;
+    rows.rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 6,
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
+    };
+    mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        parameter_count: 2,
+        block_count: 1,
+        operation_count: 6,
+        ..
+    };
+    // v1 = lower, v2 = upper
+    // v3 = v2 - v1, v4 = 2, v5 = v3 / v4, v6 = v1 + v5, v7 = 1, v8 = v6 + v7
+    mutable ops: [|body|::ScalarOperation; 6];
+    ops[0] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_SUBTRACT,
+        left: 2,
+        right: 1,
+        result: |body|::ScalarValue { id: 3, scalar_type: word },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 2,
+        result: |body|::ScalarValue { id: 4, scalar_type: word },
+        ..
+    };
+    ops[2] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_DIVIDE,
+        left: 3,
+        right: 4,
+        result: |body|::ScalarValue { id: 5, scalar_type: word },
+        ..
+    };
+    ops[3] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        left: 1,
+        right: 5,
+        result: |body|::ScalarValue { id: 6, scalar_type: word },
+        ..
+    };
+    ops[4] = |body|::ScalarOperation {
+        kind: |body|::INTEGER_CONSTANT,
+        constant: 1,
+        result: |body|::ScalarValue { id: 7, scalar_type: word },
+        ..
+    };
+    ops[5] = |body|::ScalarOperation {
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        left: 6,
+        right: 7,
+        result: |body|::ScalarValue { id: 8, scalar_type: word },
+        ..
+    };
+    let lower_le_mid: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Value { id: 6 },
+        ty: word,
+        relation: |proposition|::LESS_OR_EQUAL
+    };
+    let mid_lt_upper: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 6 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: word,
+        relation: |proposition|::LESS
+    };
+    let mid_plus_one_le_upper: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 8 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: word,
+        relation: |proposition|::LESS_OR_EQUAL
+    };
+    let lower_lt_mid: |conditions|::Comparison = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Value { id: 6 },
+        ty: word,
+        relation: |proposition|::LESS
+    };
+
+    // Negative twin: without caller requirement lower < upper, all midpoint inequalities are refused.
+    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, lower_le_mid));
+    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, mid_plus_one_le_upper));
+
+    // Positive twins: with caller requirement lower < upper, L <= M, M < U, and M + 1 <= U hold.
+    caller.requirements.count = 1;
+    caller.requirements.rows[0] = |conditions|::Comparison {
+        left: |conditions|::Term::Value { id: 1 },
+        right: |conditions|::Term::Value { id: 2 },
+        ty: word,
+        relation: |proposition|::LESS
+    };
+    |fixtures|::require_true(|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, lower_le_mid));
+    |fixtures|::require_true(|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, mid_lt_upper));
+    |fixtures|::require_true(|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, mid_plus_one_le_upper));
+    // Negative twin: strict L < M is NOT implied (e.g., L=0, U=1 => M=0).
+    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, lower_lt_mid));
+}

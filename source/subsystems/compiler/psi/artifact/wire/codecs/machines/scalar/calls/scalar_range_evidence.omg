@@ -590,6 +590,221 @@ public machine guarded_comparison(
     }
 }
 
+// For unsigned fixed integers and divisor >= 2, M = L + (U - L) / d satisfies:
+//   L <= M (whenever L <= U), and M < U and M + 1 <= U (whenever L < U).
+data Midpoint [copy] {
+    valid: bool8;
+    lower: u64;
+    upper: u64;
+}
+
+public machine midpoint_comparison(
+    table: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    prior: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    block: u64,
+    goal: |conditions|::Comparison
+) -> bool8 {
+    let left_id: u64 = |conditions|::value_id(goal.left);
+    let right_id: u64 = |conditions|::value_id(goal.right);
+    transition {
+        goal.ty.signed || !|scalar|::fixed_integer(goal.ty) -> false,
+        goal.relation != |proposition|::LESS && goal.relation != |proposition|::LESS_OR_EQUAL -> false,
+        left_id == 0 || right_id == 0 -> false,
+        !(goal.left in |conditions|::Term::Value) || !(goal.right in |conditions|::Term::Value) -> false,
+        _ ->
+            check_left_mid(table, caller, prior, arguments, params, block, goal.ty, goal.relation, left_id, right_id) || check_right_mid(
+                table,
+                caller,
+                prior,
+                arguments,
+                params,
+                block,
+                goal.ty,
+                goal.relation,
+                left_id,
+                right_id
+            )
+    }
+
+    machine parse_midpoint(
+        ops: @[|scalar|::ScalarOperation],
+        ty: |scalar|::ScalarType,
+        id: u64
+    ) -> Midpoint {
+        let invalid: Midpoint = Midpoint { .. };
+        let add_idx: u64 = |crash_guards|::producer(ops, ops.length, id);
+        transition add_idx >= ops.length {
+            true -> invalid,
+            false -> {
+                let add_op: |scalar|::ScalarOperation = ops[add_idx];
+                transition add_op.kind != |structural|::OP_EXACT_INTEGER_ADD || !|scalar|::same_type(add_op.result.scalar_type, ty) {
+                    true -> invalid,
+                    false -> {
+                        let first: Midpoint = try_sum(ops, add_idx, ty, add_op.left, add_op.right);
+                        match first.valid {
+                            true -> first,
+                            false -> try_sum(ops, add_idx, ty, add_op.right, add_op.left)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_sum(
+        ops: @[|scalar|::ScalarOperation],
+        add_idx: u64,
+        ty: |scalar|::ScalarType,
+        lower_id: u64,
+        quot_id: u64
+    ) -> Midpoint
+        requires add_idx <= ops.length {
+        let invalid: Midpoint = Midpoint { .. };
+        let div_idx: u64 = |crash_guards|::producer(ops, add_idx, quot_id);
+        transition lower_id == 0 || div_idx >= add_idx || div_idx >= ops.length {
+            true -> invalid,
+            false -> {
+                let div_op: |scalar|::ScalarOperation = ops[div_idx];
+                let d_idx: u64 = |crash_guards|::producer(ops, div_idx, div_op.right);
+                let sub_idx: u64 = |crash_guards|::producer(ops, div_idx, div_op.left);
+                transition {
+                    div_op.kind != |structural|::OP_EXACT_INTEGER_DIVIDE || !|scalar|::same_type(div_op.result.scalar_type, ty) -> invalid,
+                    d_idx >= div_idx || sub_idx >= div_idx -> invalid,
+                    ops[d_idx].kind != |scalar|::INTEGER_CONSTANT || !|scalar|::same_type(ops[d_idx].result.scalar_type, ty) || ops[d_idx].constant < 2u64 ->
+                        invalid,
+                    ops[sub_idx].kind != |structural|::OP_EXACT_INTEGER_SUBTRACT || !|scalar|::same_type(ops[sub_idx].result.scalar_type, ty) -> invalid,
+                    ops[sub_idx].right != lower_id || ops[sub_idx].left == 0 -> invalid,
+                    _ -> Midpoint { valid: true, lower: lower_id, upper: ops[sub_idx].left }
+                }
+            }
+        }
+    }
+
+    machine knows_order(
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        prior: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        block: u64,
+        ty: |scalar|::ScalarType,
+        relation: u8,
+        left_id: u64,
+        right_id: u64
+    ) -> bool8 {
+        let order: |conditions|::Comparison = |conditions|::Comparison {
+            left: |conditions|::Term::Value { id: left_id },
+            right: |conditions|::Term::Value { id: right_id },
+            ty: ty,
+            relation: relation
+        };
+        |conditions|::proved(@caller.requirements, order) || guarded_comparison(table, caller, prior, arguments, params, block, order)
+    }
+
+    machine plus_one_source(
+        ops: @[|scalar|::ScalarOperation],
+        ty: |scalar|::ScalarType,
+        id: u64
+    ) -> u64 {
+        let add_idx: u64 = |crash_guards|::producer(ops, ops.length, id);
+        transition add_idx >= ops.length {
+            true -> 0u64,
+            false -> {
+                let op: |scalar|::ScalarOperation = ops[add_idx];
+                transition op.kind != |structural|::OP_EXACT_INTEGER_ADD || !|scalar|::same_type(op.result.scalar_type, ty) {
+                    true -> 0u64,
+                    false -> {
+                        let r_idx: u64 = |crash_guards|::producer(ops, add_idx, op.right);
+                        let l_idx: u64 = |crash_guards|::producer(ops, add_idx, op.left);
+                        match {
+                            r_idx < add_idx && ops[r_idx].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(ops[r_idx].result.scalar_type, ty) && ops[r_idx].constant == 1u64 ->
+                                op.left,
+                            l_idx < add_idx && ops[l_idx].kind == |scalar|::INTEGER_CONSTANT && |scalar|::same_type(ops[l_idx].result.scalar_type, ty) && ops[l_idx].constant == 1u64 ->
+                                op.right,
+                            _ -> 0u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Check goals where goal.left is M (M < U, M <= U) or M + 1 (M + 1 <= U).
+    machine check_left_mid(
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        prior: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        block: u64,
+        ty: |scalar|::ScalarType,
+        relation: u8,
+        left_id: u64,
+        right_id: u64
+    ) -> bool8 {
+        let direct: Midpoint = parse_midpoint(prior, ty, left_id);
+        let base_id: u64 = plus_one_source(prior, ty, left_id);
+        let shifted: Midpoint = match base_id != 0u64 && relation == |proposition|::LESS_OR_EQUAL {
+            true -> parse_midpoint(prior, ty, base_id),
+            false -> Midpoint { .. }
+        };
+        (direct.valid && direct.upper == right_id && knows_order(
+            table,
+            caller,
+            prior,
+            arguments,
+            params,
+            block,
+            ty,
+            |proposition|::LESS,
+            direct.lower,
+            direct.upper
+        )) || (shifted.valid && shifted.upper == right_id && knows_order(
+            table,
+            caller,
+            prior,
+            arguments,
+            params,
+            block,
+            ty,
+            |proposition|::LESS,
+            shifted.lower,
+            shifted.upper
+        ))
+    }
+
+    // Check goals where goal.right is M (L <= M).
+    machine check_right_mid(
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        prior: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        params: @[|scalar|::ScalarValue],
+        block: u64,
+        ty: |scalar|::ScalarType,
+        relation: u8,
+        left_id: u64,
+        right_id: u64
+    ) -> bool8 {
+        let mid: Midpoint = parse_midpoint(prior, ty, right_id);
+        relation == |proposition|::LESS_OR_EQUAL && mid.valid && mid.lower == left_id && knows_order(
+            table,
+            caller,
+            prior,
+            arguments,
+            params,
+            block,
+            ty,
+            |proposition|::LESS_OR_EQUAL,
+            mid.lower,
+            mid.upper
+        )
+    }
+}
+
 public machine guarded_range(
     table: @|scalar|::ScalarBlocks,
     body: @|scalar|::ScalarBodyResult,
