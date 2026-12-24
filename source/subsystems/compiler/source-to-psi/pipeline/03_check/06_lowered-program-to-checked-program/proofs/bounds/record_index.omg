@@ -13,10 +13,56 @@ public data Use [copy] {
     case FixedIndex(length: u64);
 }
 
+public data LinearSumUpper [copy] {
+    known: bool8;
+    maximum: u64;
+}
+
+data CountSubject [copy] {
+    local: u32;
+    is_length: bool8;
+}
+
 data Terms [copy] {
     root: u32;
     start: u32;
     cursor: u32;
+}
+
+machine count_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    id: u32
+) -> CountSubject {
+    let idx: u64 = id as u64;
+    transition idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length && program.insts[idx - 1u64].op == |ir|::OP_COLLECTION_LENGTH {
+        true -> CountSubject {
+                local: |bounds|::stable_collection_local(program, facts, program.insts[idx - 1u64].arg_a),
+                is_length: true
+            },
+        false -> CountSubject { local: |bounds|::stable_local(program, id), is_length: false }
+    }
+}
+
+machine linear_rhs_constant_upper(
+    program: @|ir|::LoweredProgram,
+    owner_machine: |ir|::LoweredMachine,
+    right: |ir|::GuardSubject,
+    right_const: u64
+) -> LinearSumUpper {
+    transition {
+        right.local == 0u32 && !right.is_length && right.field == 0u32 -> LinearSumUpper { known: true, maximum: right_const },
+        !right.is_length && right.field == 0u32 && parameter(program, owner_machine, right.local) && (right.local as u64) <= program.locals.length && !program.locals[(right.local as u64) - 1u64].is_mutable ->
+            match |ir|::local_entry_range_at(program, (right.local as u64) - 1u64) {
+                |ir|::EntryRange::Bounded { minimum, maximum } ->
+                    match minimum <= maximum && minimum >= 0i128 && maximum >= 0i128 && maximum <= ((18446744073709551615u64 - right_const) as i128) {
+                        true -> LinearSumUpper { known: true, maximum: (maximum as u64) + right_const },
+                        false -> LinearSumUpper { .. }
+                    },
+                _ -> LinearSumUpper { .. }
+            },
+        _ -> LinearSumUpper { .. }
+    }
 }
 
 // Only a plain field load and a stable cursor qualify. In particular,
@@ -116,21 +162,128 @@ machine bounded_sum(
                 first,
                 program.guard_count
             );
-            let a_local: u32 = |bounds|::stable_local(program, sum.arg_a);
-            let b_local: u32 = |bounds|::stable_local(program, sum.arg_b);
-            by_record || (left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && a_local != 0u32 && b_local != 0u32 && scan_scalar(
-                program,
-                facts,
-                machine_idx,
-                a_local,
-                b_local,
-                purpose,
-                branches,
-                dominators,
-                indexed,
-                first,
-                program.guard_count
-            ))
+            let a_subj: CountSubject = count_subject(program, facts, sum.arg_a);
+            let b_subj: CountSubject = count_subject(program, facts, sum.arg_b);
+            by_record || (left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && a_subj.local != 0u32 && b_subj.local != 0u32
+                && scan_scalar(program, facts, machine_idx, a_subj, b_subj, purpose, branches, dominators, indexed, first, program.guard_count))
+        }
+    }
+}
+
+public machine linear_sum_upper_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    sum: |ir|::LoweredInst,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> LinearSumUpper {
+    let owner: u64 = machine_idx as u64;
+    let a: u64 = sum.arg_a as u64;
+    let b: u64 = sum.arg_b as u64;
+    transition {
+        sum.op != |ir|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0u64 -> LinearSumUpper { .. },
+        machine_idx == 0u32 || machine_idx > program.machine_count || owner > program.machines.length -> LinearSumUpper { .. },
+        program.guard_count == 0u64 || program.guard_count > program.guards.length -> LinearSumUpper { .. },
+        a == 0u64 || b == 0u64 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || a > program.insts.length || b > program.insts.length ->
+            LinearSumUpper { .. },
+        _ -> {
+            let left: |ir|::LoweredInst = program.insts[a - 1u64];
+            let right: |ir|::LoweredInst = program.insts[b - 1u64];
+            let a_subj: CountSubject = count_subject(program, facts, sum.arg_a);
+            let b_subj: CountSubject = count_subject(program, facts, sum.arg_b);
+            transition left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && a_subj.local != 0u32 && b_subj.local != 0u32 {
+                false -> LinearSumUpper { .. },
+                true -> {
+                    let indexed: bool8 = |ir|::guard_index_ready(program);
+                    let first: u64 = match indexed {
+                        true -> |ir|::first_guard_for_machine(program, machine_idx),
+                        false -> program.guard_count
+                    };
+                    scan_linear_upper(program, machine_idx, a_subj, b_subj, branches, dominators, indexed, first, program.guard_count, LinearSumUpper { .. })
+                }
+            }
+        }
+    }
+
+    machine scan_linear_upper(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        a_subj: CountSubject,
+        b_subj: CountSubject,
+        branches: @[|bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64,
+        best: LinearSumUpper
+    ) -> LinearSumUpper
+        terminates by remaining {
+        let owner: u64 = machine_idx as u64;
+        transition {
+            remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length || owner == 0u64 || owner > program.machines.length ->
+                best,
+            _ -> {
+                let guard: |ir|::EntryGuard = program.guards[slot - 1u64];
+                let owner_machine: |ir|::LoweredMachine = program.machines[owner - 1u64];
+                let candidate: LinearSumUpper = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
+                    false -> LinearSumUpper { .. },
+                    true ->
+                        match guard.predicate {
+                            |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } -> {
+                                let rhs_hi: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
+                                let subjects_ok: bool8 = rhs_hi.known && left_a.local != 0u32 && left_b.local != 0u32 && left_a.field == 0u32
+                                    && left_b.field == 0u32 && parameter(program, owner_machine, left_a.local) && parameter(
+                                    program,
+                                    owner_machine,
+                                    left_b.local
+                                );
+                                match subjects_ok {
+                                    false -> LinearSumUpper { .. },
+                                    true -> {
+                                        let strict_ok: bool8 = rhs_hi.maximum > 0u64 && (linear_matches_order(
+                                            program,
+                                            machine_idx,
+                                            a_subj,
+                                            b_subj,
+                                            left_b,
+                                            left_a,
+                                            true,
+                                            branches,
+                                            dominators
+                                        ) || linear_matches_order(program, machine_idx, a_subj, b_subj, left_a, left_b, true, branches, dominators));
+                                        let weak_ok: bool8 = !strict_ok && (linear_matches_order(
+                                            program,
+                                            machine_idx,
+                                            a_subj,
+                                            b_subj,
+                                            left_b,
+                                            left_a,
+                                            false,
+                                            branches,
+                                            dominators
+                                        ) || linear_matches_order(program, machine_idx, a_subj, b_subj, left_a, left_b, false, branches, dominators));
+                                        match {
+                                            strict_ok -> LinearSumUpper { known: true, maximum: rhs_hi.maximum - 1u64 },
+                                            weak_ok -> rhs_hi,
+                                            _ -> LinearSumUpper { .. }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> LinearSumUpper { .. }
+                        }
+                };
+                let next_best: LinearSumUpper = match candidate.known && (!best.known || candidate.maximum < best.maximum) {
+                    true -> candidate,
+                    false -> best
+                };
+                let next: u64 = match indexed {
+                    true -> |ir|::next_guard_for_machine(program, slot),
+                    false -> slot - 1u64
+                };
+                scan_linear_upper(program, machine_idx, a_subj, b_subj, branches, dominators, indexed, next, remaining - 1u64, next_best)
+            }
         }
     }
 }
@@ -187,7 +340,7 @@ machine scan(
 machine scalar_cursor_bounded(
     program: @|ir|::LoweredProgram,
     machine_idx: u32,
-    cursor: u32,
+    cursor: CountSubject,
     limit_param: u32,
     limit_is_length: bool8,
     strict: bool8,
@@ -198,12 +351,12 @@ machine scalar_cursor_bounded(
         branches,
         @dominators.positive,
         @dominators.negative,
-        |bounds|::Operand { local: cursor, .. },
+        |bounds|::Operand { local: cursor.local, .. },
         |bounds|::Operand { local: limit_param, .. }
     );
     let by_branch: bool8 = !rel.greater && (rel.less || (!strict && rel.equal)) && (!strict || !rel.equal);
     transition {
-        !strict && !limit_is_length && cursor == limit_param -> true,
+        !strict && cursor.is_length == limit_is_length && cursor.local == limit_param -> true,
         by_branch -> true,
         machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
         |ir|::comparison_index_ready(program) ->
@@ -222,20 +375,20 @@ machine scalar_cursor_bounded(
 
     machine cmp_matches(
         pair: |ir|::ParameterComparison,
-        cursor: u32,
+        cursor: CountSubject,
         limit_param: u32,
         limit_is_length: bool8,
         strict: bool8,
         neq_branch: bool8
     ) -> bool8 {
-        pair.carrier == |types|::TYPE_U64 && !pair.left_length && pair.right_length == limit_is_length && pair.left == cursor && pair.right == limit_param
-            && (pair.relation in |ir|::ParameterRelation::Less || ((!strict || neq_branch) && pair.relation in |ir|::ParameterRelation::LessOrEqual)
+        pair.carrier == |types|::TYPE_U64 && pair.left_length == cursor.is_length && pair.right_length == limit_is_length && pair.left == cursor.local
+            && pair.right == limit_param && (pair.relation in |ir|::ParameterRelation::Less || ((!strict || neq_branch) && pair.relation in |ir|::ParameterRelation::LessOrEqual)
             || (!strict && pair.relation in |ir|::ParameterRelation::Equal))
     }
 
     machine scan_cmp_chain(
         program: @|ir|::LoweredProgram,
-        cursor: u32,
+        cursor: CountSubject,
         limit_param: u32,
         limit_is_length: bool8,
         strict: bool8,
@@ -268,7 +421,7 @@ machine scalar_cursor_bounded(
     machine scan_cmp_linear(
         program: @|ir|::LoweredProgram,
         owner: u64,
-        cursor: u32,
+        cursor: CountSubject,
         limit_param: u32,
         limit_is_length: bool8,
         strict: bool8,
@@ -290,13 +443,32 @@ machine scalar_cursor_bounded(
     }
 }
 
+machine linear_matches_order(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    a_subj: CountSubject,
+    b_subj: CountSubject,
+    fixed: |ir|::GuardSubject,
+    limit: |ir|::GuardSubject,
+    strict: bool8,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let cursor: CountSubject = match {
+        a_subj.is_length == fixed.is_length && a_subj.local == fixed.local -> b_subj,
+        b_subj.is_length == fixed.is_length && b_subj.local == fixed.local -> a_subj,
+        _ -> CountSubject { .. }
+    };
+    cursor.local != 0u32 && scalar_cursor_bounded(program, machine_idx, cursor, limit.local, limit.is_length, strict, branches, dominators)
+}
+
 machine linear_relation_bounds_sum(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     owner_machine: |ir|::LoweredMachine,
     machine_idx: u32,
-    a_local: u32,
-    b_local: u32,
+    a_subj: CountSubject,
+    b_subj: CountSubject,
     left_a: |ir|::GuardSubject,
     left_b: |ir|::GuardSubject,
     right: |ir|::GuardSubject,
@@ -305,44 +477,26 @@ machine linear_relation_bounds_sum(
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    let subjects_ok: bool8 = left_a.local != 0u32 && left_b.local != 0u32 && !left_a.is_length && !left_b.is_length && left_a.field == 0u32 && left_b.field == 0u32
-        && right.field == 0u32 && parameter(program, owner_machine, left_a.local) && parameter(program, owner_machine, left_b.local);
+    let subjects_ok: bool8 = left_a.local != 0u32 && left_b.local != 0u32 && left_a.field == 0u32 && left_b.field == 0u32 && right.field == 0u32
+        && parameter(program, owner_machine, left_a.local) && parameter(program, owner_machine, left_b.local);
+    let rhs_hi: LinearSumUpper = linear_rhs_constant_upper(program, owner_machine, right, right_const);
     let upper_ok: bool8 = match purpose {
-        Use::Addition -> right.local == 0u32 || (right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose)),
+        Use::Addition -> rhs_hi.known || (right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose)),
         Use::Index { .. } -> right_const == 0u64 && measured_slice(program, facts, owner_machine, right, purpose),
-        Use::FixedIndex { length } -> right.local == 0u32 && right_const <= length
+        Use::FixedIndex { length } -> rhs_hi.known && rhs_hi.maximum <= length
     };
     let strict: bool8 = !(purpose in Use::Addition);
-    let pair_ab: bool8 = matches_order(program, machine_idx, a_local, b_local, left_b.local, left_a.local, strict, branches, dominators);
-    let pair_ba: bool8 = matches_order(program, machine_idx, a_local, b_local, left_a.local, left_b.local, strict, branches, dominators);
+    let pair_ab: bool8 = linear_matches_order(program, machine_idx, a_subj, b_subj, left_b, left_a, strict, branches, dominators);
+    let pair_ba: bool8 = linear_matches_order(program, machine_idx, a_subj, b_subj, left_a, left_b, strict, branches, dominators);
     subjects_ok && upper_ok && (pair_ab || pair_ba)
-
-    machine matches_order(
-        program: @|ir|::LoweredProgram,
-        machine_idx: u32,
-        a_local: u32,
-        b_local: u32,
-        fixed_param: u32,
-        limit_param: u32,
-        strict: bool8,
-        branches: @[|bounds|::Branch],
-        dominators: @|check_workspace|::Dominators
-    ) -> bool8 {
-        let cursor: u32 = match {
-            a_local == fixed_param -> b_local,
-            b_local == fixed_param -> a_local,
-            _ -> 0u32
-        };
-        cursor != 0u32 && scalar_cursor_bounded(program, machine_idx, cursor, limit_param, false, strict, branches, dominators)
-    }
 }
 
 machine scan_scalar(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
-    a_local: u32,
-    b_local: u32,
+    a_subj: CountSubject,
+    b_subj: CountSubject,
     purpose: Use,
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators,
@@ -364,12 +518,12 @@ machine scan_scalar(
                         Use::Index { .. } -> measured_slice(program, facts, owner_machine, upper, purpose),
                         Use::FixedIndex { .. } -> false
                     };
-                    let cursor: u32 = match {
-                        a_local == lower.local -> b_local,
-                        b_local == lower.local -> a_local,
-                        _ -> 0u32
+                    let cursor: CountSubject = match {
+                        !a_subj.is_length && a_subj.local == lower.local -> b_subj,
+                        !b_subj.is_length && b_subj.local == lower.local -> a_subj,
+                        _ -> CountSubject { .. }
                     };
-                    !lower.is_length && lower.field == 0u32 && value.field == 0u32 && upper_ok && cursor != 0u32 && parameter(
+                    !lower.is_length && lower.field == 0u32 && value.field == 0u32 && upper_ok && cursor.local != 0u32 && parameter(
                         program,
                         owner_machine,
                         lower.local
@@ -390,8 +544,8 @@ machine scan_scalar(
                         facts,
                         owner_machine,
                         machine_idx,
-                        a_local,
-                        b_local,
+                        a_subj,
+                        b_subj,
                         left_a,
                         left_b,
                         right,
@@ -408,7 +562,7 @@ machine scan_scalar(
             };
             transition found {
                 true -> true,
-                false -> scan_scalar(program, facts, machine_idx, a_local, b_local, purpose, branches, dominators, indexed, next, remaining - 1)
+                false -> scan_scalar(program, facts, machine_idx, a_subj, b_subj, purpose, branches, dominators, indexed, next, remaining - 1)
             }
         }
     }

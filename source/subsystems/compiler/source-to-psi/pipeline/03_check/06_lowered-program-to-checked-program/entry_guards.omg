@@ -1202,6 +1202,26 @@ public machine admits(
                     negative
                 ),
             |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } -> {
+                let left_a_length: |checks|::Interval = match left_a.is_length {
+                    false -> |checks|::Interval { .. },
+                    true -> {
+                        let left_a_id: u32 = actual(program, call, left_a);
+                        match left_a_id == 0u32 {
+                            true -> |checks|::Interval { .. },
+                            false -> |flow|::collection_length_at(workspace, (left_a_id as u64) - 1u64)
+                        }
+                    }
+                };
+                let left_b_length: |checks|::Interval = match left_b.is_length {
+                    false -> |checks|::Interval { .. },
+                    true -> {
+                        let left_b_id: u32 = actual(program, call, left_b);
+                        match left_b_id == 0u32 {
+                            true -> |checks|::Interval { .. },
+                            false -> |flow|::collection_length_at(workspace, (left_b_id as u64) - 1u64)
+                        }
+                    }
+                };
                 let right_length: |checks|::Interval = match right.is_length {
                     false -> |checks|::Interval { .. },
                     true -> {
@@ -1214,6 +1234,8 @@ public machine admits(
                 };
                 linear_relation_call_holds(
                     program,
+                    left_a_length,
+                    left_b_length,
                     right_length,
                     facts,
                     history,
@@ -1905,6 +1927,7 @@ public machine operand_subject(
 
 machine same_scalar_operand(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     left: u32,
     right: u32
@@ -1915,6 +1938,14 @@ machine same_scalar_operand(
     let right_slot: u64 = right as u64;
     let left_row: |ir|::LoweredInst = instruction(program, left);
     let right_row: |ir|::LoweredInst = instruction(program, right);
+    let left_col: u32 = match left_row.op == |ir|::OP_COLLECTION_LENGTH {
+        true -> |bounds|::stable_collection_local(program, facts, left_row.arg_a),
+        false -> 0u32
+    };
+    let right_col: u32 = match right_row.op == |ir|::OP_COLLECTION_LENGTH {
+        true -> |bounds|::stable_collection_local(program, facts, right_row.arg_a),
+        false -> 0u32
+    };
     let same_const: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot <= |checks|::MAX_CHECKED_VALUES && right_slot <= |checks|::MAX_CHECKED_VALUES
         && (left_row.op == |ir|::OP_CONST_UINT || left_row.op == |ir|::OP_CONST_INT) && (right_row.op == |ir|::OP_CONST_UINT || right_row.op == |ir|::OP_CONST_INT)
         && |checks|::range_known_at(verdict, left_slot - 1u64) && |checks|::range_known_at(verdict, right_slot - 1u64) && |checks|::value_range_at(
@@ -1924,11 +1955,8 @@ machine same_scalar_operand(
         verdict,
         right_slot - 1u64
     ).maximum && |checks|::value_range_at(verdict, left_slot - 1u64).minimum == |checks|::value_range_at(verdict, right_slot - 1u64).minimum;
-    left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || same_const || |bounds|::fixed_field(
-        program,
-        left_row,
-        right_row
-    ))
+    left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || (left_col != 0u32 && left_col == right_col)
+        || same_const || |bounds|::fixed_field(program, left_row, right_row))
 }
 
 machine same_difference_operand(
@@ -1953,7 +1981,7 @@ machine same_difference_operand(
                 true -> |bounds|::stable_collection_local(program, facts, target_row.arg_a),
                 false -> 0u32
             };
-            same_scalar_operand(program, verdict, candidate, target) || (cand_col != 0u32 && cand_col == target_col)
+            same_scalar_operand(program, facts, verdict, candidate, target) || (cand_col != 0u32 && cand_col == target_col)
         },
         true -> {
             let target_col: u32 = |bounds|::stable_collection_local(program, facts, target);
@@ -2203,7 +2231,7 @@ machine shifted_difference_bound(
         rest.arg_b == 0 || upper.local == 0 -> false,
         _ -> {
             let base: u32 = match next.arg_b != 0 {
-                true -> before_step(program, verdict, next, rest.arg_b),
+                true -> before_step(program, facts, verdict, next, rest.arg_b),
                 false -> 0
             };
             transition base != 0 && inherited_difference_bound(
@@ -2235,7 +2263,7 @@ machine shifted_difference_bound(
         start: u32,
         rest: |ir|::LoweredInst
     ) -> |bounds|::Operand {
-        transition same_scalar_operand(program, verdict, rest.arg_b, start) || within(verdict, start, 0) {
+        transition same_scalar_operand(program, facts, verdict, rest.arg_b, start) || within(verdict, start, 0) {
             true -> |bounds|::affine_operand(program, facts, verdict, rest.arg_a),
             false -> {
                 let count: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, |bounds|::unique_immutable_init(program, remaining));
@@ -2267,34 +2295,36 @@ machine exact(
 
 machine remove(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     sum: |ir|::LoweredInst,
     term: u32
 ) -> u32 {
     match {
-        same_scalar_operand(program, verdict, sum.arg_b, term) -> sum.arg_a,
-        same_scalar_operand(program, verdict, sum.arg_a, term) -> sum.arg_b,
+        same_scalar_operand(program, facts, verdict, sum.arg_b, term) -> sum.arg_a,
+        same_scalar_operand(program, facts, verdict, sum.arg_a, term) -> sum.arg_b,
         _ -> 0
     }
 }
 
 machine before_step(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     next: |ir|::LoweredInst,
     consumed: u32
 ) -> u32 {
-    let direct: u32 = remove(program, verdict, next, consumed);
+    let direct: u32 = remove(program, facts, verdict, next, consumed);
     transition direct != 0 {
         true -> direct,
         false -> {
             // A split at a pivot spells the same step as
             // (start + half) + 1 and remaining - (half + 1).
             let sum: |ir|::LoweredInst = exact(program, verdict, consumed, |ir|::OP_ADD);
-            let first: u32 = remove(program, verdict, next, sum.arg_b);
+            let first: u32 = remove(program, facts, verdict, next, sum.arg_b);
             match first != 0 {
-                true -> remove(program, verdict, exact(program, verdict, first, |ir|::OP_ADD), sum.arg_a),
-                false -> remove(program, verdict, exact(program, verdict, remove(program, verdict, next, sum.arg_a), |ir|::OP_ADD), sum.arg_b)
+                true -> remove(program, facts, verdict, exact(program, verdict, first, |ir|::OP_ADD), sum.arg_a),
+                false -> remove(program, facts, verdict, exact(program, verdict, remove(program, facts, verdict, next, sum.arg_a), |ir|::OP_ADD), sum.arg_b)
             }
         }
     }
@@ -3452,41 +3482,50 @@ machine decompose_linear_arg(
     }
 }
 
-machine caller_orders_locals(
+machine caller_orders_subject(
     program: @|ir|::LoweredProgram,
     caller_machine_idx: u32,
-    left_local: u32,
-    right_local: u32,
+    left: |ir|::GuardSubject,
+    right: |ir|::GuardSubject,
     strict: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let order: |bounds|::Order = |bounds|::relative(
-        branches,
-        positive,
-        negative,
-        |bounds|::Operand { local: left_local, .. },
-        |bounds|::Operand { local: right_local, .. }
-    );
-    let by_branch: bool8 = match strict {
-        true -> order.less && !order.equal && !order.greater,
-        false -> (order.less || order.equal) && !order.greater
-    };
-    by_branch || (program.comparison_count <= program.comparisons.length && scan_caller_param_order(
-        program,
-        caller_machine_idx,
-        left_local,
-        right_local,
-        strict,
-        program.comparison_count
-    ))
+    transition left.local == 0u32 || right.local == 0u32 || left.field != 0u32 || right.field != 0u32 {
+        true -> false,
+        false -> {
+            let order: |bounds|::Order = |bounds|::relative(
+                branches,
+                positive,
+                negative,
+                |bounds|::Operand { local: left.local, .. },
+                |bounds|::Operand { local: right.local, .. }
+            );
+            let by_branch: bool8 = match strict {
+                true -> order.less && !order.equal && !order.greater,
+                false -> (order.less || order.equal) && !order.greater
+            };
+            by_branch || (program.comparison_count <= program.comparisons.length && scan_caller_param_order(
+                program,
+                caller_machine_idx,
+                left.local,
+                left.is_length,
+                right.local,
+                right.is_length,
+                strict,
+                program.comparison_count
+            ))
+        }
+    }
 
     machine scan_caller_param_order(
         program: @|ir|::LoweredProgram,
         caller_machine_idx: u32,
         left_local: u32,
+        left_length: bool8,
         right_local: u32,
+        right_length: bool8,
         strict: bool8,
         remaining: u64
     ) -> bool8
@@ -3497,21 +3536,43 @@ machine caller_orders_locals(
             false -> {
                 let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
                 let owner: u64 = (caller_machine_idx - 1u32) as u64;
-                let direct: bool8 = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && !pair.left_length && !pair.right_length && pair.left == left_local
-                    && pair.right == right_local;
-                let sym_eq: bool8 = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && !pair.left_length && !pair.right_length && pair.relation in |ir|::ParameterRelation::Equal
-                    && pair.left == right_local && pair.right == left_local;
+                let direct: bool8 = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.left_length == left_length && pair.right_length == right_length
+                    && pair.left == left_local && pair.right == right_local;
+                let sym_eq: bool8 = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.left_length == right_length && pair.right_length == left_length
+                    && pair.relation in |ir|::ParameterRelation::Equal && pair.left == right_local && pair.right == left_local;
                 let holds: bool8 = match strict {
                     true -> direct && pair.relation in |ir|::ParameterRelation::Less,
                     false -> direct || sym_eq
                 };
                 transition holds {
                     true -> true,
-                    false -> scan_caller_param_order(program, caller_machine_idx, left_local, right_local, strict, remaining - 1u64)
+                    false -> scan_caller_param_order(program, caller_machine_idx, left_local, left_length, right_local, right_length, strict, remaining - 1u64)
                 }
             }
         }
     }
+}
+
+machine caller_orders_locals(
+    program: @|ir|::LoweredProgram,
+    caller_machine_idx: u32,
+    left_local: u32,
+    right_local: u32,
+    strict: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    caller_orders_subject(
+        program,
+        caller_machine_idx,
+        |ir|::GuardSubject { local: left_local, .. },
+        |ir|::GuardSubject { local: right_local, .. },
+        strict,
+        branches,
+        positive,
+        negative
+    )
 }
 
 machine same_base(
@@ -3552,6 +3613,9 @@ machine caller_linear_guard_entails(
     r: LinearArg,
     right_const: u64,
     equal: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
     slot: u64
 ) -> bool8
     requires slot <= program.guards.length
@@ -3569,10 +3633,47 @@ machine caller_linear_guard_entails(
                                 b.base,
                                 left_a
                             ));
+                            let le_lhs: bool8 = !equal && !same_lhs && ((same_base(a.base, left_a) && caller_orders_subject(
+                                program,
+                                caller_machine_idx,
+                                b.base,
+                                left_b,
+                                false,
+                                branches,
+                                positive,
+                                negative
+                            )) || (same_base(b.base, left_b) && caller_orders_subject(
+                                program,
+                                caller_machine_idx,
+                                a.base,
+                                left_a,
+                                false,
+                                branches,
+                                positive,
+                                negative
+                            )) || (same_base(a.base, left_b) && caller_orders_subject(
+                                program,
+                                caller_machine_idx,
+                                b.base,
+                                left_a,
+                                false,
+                                branches,
+                                positive,
+                                negative
+                            )) || (same_base(b.base, left_a) && caller_orders_subject(
+                                program,
+                                caller_machine_idx,
+                                a.base,
+                                left_b,
+                                false,
+                                branches,
+                                positive,
+                                negative
+                            )));
                             let same_rhs: bool8 = same_base(r.base, right);
                             let lhs_total: i128 = a.offset +% b.offset +% (c_rc as i128);
                             let rhs_total: i128 = r.offset +% (right_const as i128);
-                            same_lhs && (
+                            (same_lhs || le_lhs) && (
                                 (
                                     same_rhs && match equal {
                                         true -> c_eq && lhs_total == rhs_total,
@@ -3586,7 +3687,7 @@ machine caller_linear_guard_entails(
             };
             transition matched {
                 true -> true,
-                false -> caller_linear_guard_entails(program, caller_machine_idx, a, b, r, right_const, equal, slot + 1u64)
+                false -> caller_linear_guard_entails(program, caller_machine_idx, a, b, r, right_const, equal, branches, positive, negative, slot + 1u64)
             }
         }
     }
@@ -3601,26 +3702,34 @@ data Addends [copy] {
 
 machine cancel_transfer(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     first: u32,
-    second: u32
-) -> Addends {
-    let left: |ir|::LoweredInst = exact(program, verdict, first, |ir|::OP_SUB);
-    let rest: |ir|::LoweredInst = match left.arg_b != 0 {
-        true -> left,
-        false -> exact(program, verdict, second, |ir|::OP_SUB)
-    };
-    let other: u32 = match left.arg_b != 0 {
-        true -> second,
-        false -> first
-    };
-    let prior: u32 = match rest.arg_b != 0 {
-        true -> before_step(program, verdict, exact(program, verdict, other, |ir|::OP_ADD), rest.arg_b),
-        false -> 0
-    };
-    match prior != 0 && rest.arg_a != 0 {
-        true -> Addends { first: prior, second: rest.arg_a },
-        false -> Addends { first: first, second: second }
+    second: u32,
+    depth: u64
+) -> Addends
+    terminates by depth {
+    transition depth == 0u64 {
+        true -> Addends { first: first, second: second },
+        false -> {
+            let left: |ir|::LoweredInst = exact(program, verdict, first, |ir|::OP_SUB);
+            let rest: |ir|::LoweredInst = match left.arg_b != 0 {
+                true -> left,
+                false -> exact(program, verdict, second, |ir|::OP_SUB)
+            };
+            let other: u32 = match left.arg_b != 0 {
+                true -> second,
+                false -> first
+            };
+            let prior: u32 = match rest.arg_b != 0 {
+                true -> before_step(program, facts, verdict, exact(program, verdict, other, |ir|::OP_ADD), rest.arg_b),
+                false -> 0
+            };
+            transition prior != 0 && rest.arg_a != 0 {
+                true -> cancel_transfer(program, facts, verdict, prior, rest.arg_a, depth - 1u64),
+                false -> Addends { first: first, second: second }
+            }
+        }
     }
 }
 
@@ -3789,6 +3898,8 @@ machine branch_sum_at_most_const(
 
 machine linear_relation_call_holds(
     program: @|ir|::LoweredProgram,
+    left_a_len_range: |checks|::Interval,
+    left_b_len_range: |checks|::Interval,
     right_len_range: |checks|::Interval,
     facts: @|types|::LoweredTypes,
     history: @|projections|::History,
@@ -3817,12 +3928,21 @@ machine linear_relation_call_holds(
         false -> 0u32
     };
     let missing_arg: bool8 = (left_a.local != 0u32 && a_val == 0u32) || (left_b.local != 0u32 && b_val == 0u32) || (right.local != 0u32 && r_val == 0u32);
-    transition missing_arg || left_a.is_length || left_b.is_length || left_a.field != 0u32 || left_b.field != 0u32 || right.field != 0u32 {
+    transition missing_arg || left_a.field != 0u32 || left_b.field != 0u32 || right.field != 0u32 {
         true -> false,
         false -> {
-            let terms: Addends = cancel_transfer(program, verdict, a_val, b_val);
-            let a: LinearArg = decompose_linear_arg(program, facts, verdict, terms.first);
-            let b: LinearArg = decompose_linear_arg(program, facts, verdict, terms.second);
+            let terms: Addends = match left_a.is_length || left_b.is_length {
+                true -> Addends { first: a_val, second: b_val },
+                false -> cancel_transfer(program, facts, verdict, a_val, b_val, 4u64)
+            };
+            let a: LinearArg = match left_a.is_length {
+                true -> length_argument(program, facts, left_a_len_range, terms.first),
+                false -> decompose_linear_arg(program, facts, verdict, terms.first)
+            };
+            let b: LinearArg = match left_b.is_length {
+                true -> length_argument(program, facts, left_b_len_range, terms.second),
+                false -> decompose_linear_arg(program, facts, verdict, terms.second)
+            };
             let r: LinearArg = match right.is_length {
                 true -> length_argument(program, facts, right_len_range, r_val),
                 false -> decompose_linear_arg(program, facts, verdict, r_val)
@@ -3836,17 +3956,8 @@ machine linear_relation_call_holds(
                     a.range.minimum == a.range.maximum && b.range.minimum == b.range.maximum && r.range.minimum == r.range.maximum && a.range.maximum +% b.range.maximum == r.range.minimum +% (right_const as i128),
                 false -> a.range.maximum +% b.range.maximum <= r.range.minimum +% (right_const as i128)
             };
-            let by_branch_diff: bool8 = !by_range && !equal && right.local == 0u32 && a_val != 0u32 && b_val != 0u32 && branch_sum_at_most_const(
-                program,
-                history,
-                verdict,
-                a_val,
-                b_val,
-                right_const,
-                branches,
-                positive,
-                negative
-            );
+            let by_branch_diff: bool8 = !by_range && !equal && !left_a.is_length && !left_b.is_length && right.local == 0u32 && a_val != 0u32
+                && b_val != 0u32 && branch_sum_at_most_const(program, history, verdict, a_val, b_val, right_const, branches, positive, negative);
             transition {
                 by_range || by_branch_diff -> true,
                 !a.exact || !b.exact || !r.exact || !offsets_safe -> false,
@@ -3878,7 +3989,19 @@ machine linear_relation_call_holds(
                         positive,
                         negative
                     )));
-                    same_value || order_le_ok || caller_linear_guard_entails(program, caller_machine_idx, a, b, r, right_const, equal, 0u64)
+                    same_value || order_le_ok || caller_linear_guard_entails(
+                        program,
+                        caller_machine_idx,
+                        a,
+                        b,
+                        r,
+                        right_const,
+                        equal,
+                        branches,
+                        positive,
+                        negative,
+                        0u64
+                    )
                 }
             }
         }

@@ -1152,6 +1152,224 @@ public machine test_linear_relation_single_shift_tightens_param_range()
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
 
+machine build_collection_length_linear_relation_program(
+    program: @mutable |ir|::LoweredProgram,
+    pos_max: i128,
+    strict_name_lt: bool8,
+    extra_shift: u64
+)
+    requires extra_shift <= 1u64
+    crashes? Trap {
+    // Models darwin/arm64/arguments.omg::measure_entry:
+    //   Caller: (raw: @[u8; 65536], start: u64, pos: u64, entry_len: u64, name: @[u8])
+    //   requires start <= 65536, pos <= pos_max, entry_len <= 65536, name.length <= 65536,
+    //            start + entry_len == pos
+    //   In branch `name.length < entry_len` (or `<=` when !strict_name_lt):
+    //     1) reads raw[start + name.length] (proves linear_sum_upper_bound <= 65535)
+    //     2) calls match_name(start, name) with requires s + n.length <= 65536
+    //     3) calls copy_slice((start + name.length) + (1 + extra_shift), (entry_len - name.length) - 1)
+    //        with requires s + l <= 65536
+    |fixture_types|::seed(@mutable program.types);
+    let u64_ty: u32 = |types|::TYPE_U64;
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+    program.types.pool.lengths[0] = |types|::FixedArrayLength::Literal { value: 65536u64 };
+    program.types.pool.length_count = 1u32;
+    let arr_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U8, 1u32, 0u32);
+    let ref_arr_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr_u8, |types|::REF_ACCESS_SHARED, 0u32);
+    |ir|::init_lowered_program(program);
+
+    // Machine 1 (`match_name`): (s: u64, n: @[u8]) requires s + n.length <= 65536
+    let m1_s: u32 = |ir|::append_local(program, 401u32, u64_ty, true, false);
+    let m1_n: u32 = |ir|::append_local(program, 402u32, ref_slice_u8, true, false);
+    let b1: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, u64_ty, m1_s, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, ref_slice_u8, m1_n, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    // Machine 2 (`copy_slice`): (s: u64, l: u64) requires s + l <= 65536
+    let m2_s: u32 = |ir|::append_local(program, 403u32, u64_ty, true, false);
+    let m2_l: u32 = |ir|::append_local(program, 404u32, u64_ty, true, false);
+    let b2: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, u64_ty, m2_s, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, u64_ty, m2_l, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    // Machine 3 (`measure`): (raw, start, pos, entry_len, name)
+    let c_raw: u32 = |ir|::append_local(program, 405u32, ref_arr_u8, true, false);
+    let c_start: u32 = |ir|::append_local(program, 406u32, u64_ty, true, false);
+    let c_pos: u32 = |ir|::append_local(program, 407u32, u64_ty, true, false);
+    let c_elen: u32 = |ir|::append_local(program, 408u32, u64_ty, true, false);
+    let c_name: u32 = |ir|::append_local(program, 409u32, ref_slice_u8, true, false);
+    require_ok(c_start == 6u32 && c_pos == 7u32 && c_elen == 8u32 && c_name == 9u32);
+    |ir|::set_local_entry_range(program, 5u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65536i128 });
+    |ir|::set_local_entry_range(program, 6u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: pos_max });
+    |ir|::set_local_entry_range(program, 7u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65536i128 });
+    |ir|::set_local_entry_range(program, 8u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65536i128 });
+
+    let b_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, ref_arr_u8, c_raw, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, u64_ty, c_start, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, u64_ty, c_pos, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, u64_ty, c_elen, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, ref_slice_u8, c_name, 0u32, 0u64);
+    let e_name: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
+    let e_nlen: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_COLLECTION_LENGTH, u64_ty, e_name, 0u32, 0u64);
+    let e_elen: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, u64_ty, c_elen, 0u32, 0u64);
+    let cmp_op: u8 = match strict_name_lt {
+        true -> |ir|::OP_LT,
+        false -> |ir|::OP_LE
+    };
+    let cond: u32 = |ir|::append_inst(program, b_entry, cmp_op, |types|::TYPE_BOOL, e_nlen, e_elen, 0u64);
+
+    let b_then: u32 = |ir|::append_block(program);
+    let t_raw: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_arr_u8, c_raw, 0u32, 0u64);
+    let t_start: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, u64_ty, c_start, 0u32, 0u64);
+    let t_name: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
+    let t_nlen: u32 = |ir|::append_inst(program, b_then, |ir|::OP_COLLECTION_LENGTH, u64_ty, t_name, 0u32, 0u64);
+    let idx: u32 = |ir|::append_inst(program, b_then, |ir|::OP_ADD, u64_ty, t_start, t_nlen, 0u64);
+    _ = |ir|::append_inst(program, b_then, |ir|::OP_INDEX_READ, |types|::TYPE_U8, t_raw, idx, 0u64);
+
+    let t_start_call: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, u64_ty, c_start, 0u32, 0u64);
+    let t_name_call: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
+    let a1_base: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, t_start_call) && |ir|::append_arg(program, t_name_call));
+    _ = |ir|::append_inst(program, b_then, |ir|::OP_CALL, |types|::TYPE_UNIT, 411u32, a1_base, 2u64);
+
+    let c_shift: u32 = |ir|::append_inst(program, b_then, |ir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 1u64 + extra_shift);
+    let next_start: u32 = |ir|::append_inst(program, b_then, |ir|::OP_ADD, u64_ty, idx, c_shift, 0u64);
+    let t_elen: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, u64_ty, c_elen, 0u32, 0u64);
+    let t_name2: u32 = |ir|::append_inst(program, b_then, |ir|::OP_LOAD_LOCAL, ref_slice_u8, c_name, 0u32, 0u64);
+    let t_nlen2: u32 = |ir|::append_inst(program, b_then, |ir|::OP_COLLECTION_LENGTH, u64_ty, t_name2, 0u32, 0u64);
+    let diff1: u32 = |ir|::append_inst(program, b_then, |ir|::OP_SUB, u64_ty, t_elen, t_nlen2, 0u64);
+    let c_one: u32 = |ir|::append_inst(program, b_then, |ir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 1u64);
+    let next_len: u32 = |ir|::append_inst(program, b_then, |ir|::OP_SUB, u64_ty, diff1, c_one, 0u64);
+    let a2_base: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, next_start) && |ir|::append_arg(program, next_len));
+    _ = |ir|::append_inst(program, b_then, |ir|::OP_CALL, |types|::TYPE_UNIT, 412u32, a2_base, 2u64);
+    |ir|::set_block_terminator(program, b_then, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    let b_else: u32 = |ir|::append_block(program);
+    |ir|::set_block_terminator(program, b_else, |ir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, cond, 0u32, b_then, b_else);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 411u32,
+        spec_id: 411u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: b1,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 412u32,
+        spec_id: 412u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: b2,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[2] = |ir|::LoweredMachine {
+        sym_id: 413u32,
+        spec_id: 413u32,
+        param_start: 4u32,
+        param_count: 5u32,
+        local_start: 4u32,
+        local_count: 5u32,
+        return_type: |types|::TYPE_UNIT,
+        entry_block: b_entry,
+        block_start: 2u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 3u32;
+
+    program.guards[0] = |ir|::EntryGuard {
+        machine_id: 1u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: m1_s, .. },
+            left_b: |ir|::GuardSubject { local: m1_n, is_length: true, .. },
+            right: |ir|::GuardSubject { .. },
+            right_const: 65536u64,
+            equal: false
+        }
+    };
+    program.guards[1] = |ir|::EntryGuard {
+        machine_id: 2u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: m2_s, .. },
+            left_b: |ir|::GuardSubject { local: m2_l, .. },
+            right: |ir|::GuardSubject { .. },
+            right_const: 65536u64,
+            equal: false
+        }
+    };
+    program.guards[2] = |ir|::EntryGuard {
+        machine_id: 3u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: c_start, .. },
+            left_b: |ir|::GuardSubject { local: c_elen, .. },
+            right: |ir|::GuardSubject { local: c_pos, .. },
+            right_const: 0u64,
+            equal: true
+        }
+    };
+    program.guard_count = 3u64;
+}
+
+public machine test_linear_relation_collection_length_positive()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    build_collection_length_linear_relation_program(@mutable program, 65536i128, true, 0u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_linear_relation_collection_length_neg_pos_max()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    build_collection_length_linear_relation_program(@mutable program, 65537i128, true, 0u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted);
+}
+
+public machine test_linear_relation_collection_length_neg_non_strict()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    build_collection_length_linear_relation_program(@mutable program, 65536i128, false, 0u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_linear_relation_collection_length_neg_extra_shift()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    build_collection_length_linear_relation_program(@mutable program, 65536i128, true, 1u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
 public machine test_unique_store_in_owning_machine()
     satisfies ResultProofTests::run
     crashes? Trap {
