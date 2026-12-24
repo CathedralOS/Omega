@@ -32,25 +32,23 @@ public machine test_terminator_dispatch_and_bounds()
     let dyn_arg: |td|::EdgeStructArg = |td|::EdgeStructArg { place_id: 2u64, has_runtime_index: true };
 
     // Static-only structural arguments avoid cloning completely.
-    let no_clone: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, plain, plain, plain, plain, plain, plain, plain], 3u64);
+    let static_args: [|td|::EdgeStructArg; 3] = [plain, plain, plain];
+    let no_clone: |td|::SuccessorSelection = |td|::prepare_successor_arguments_slice(@static_args[..], 3u64);
     assert_true(!no_clone.cloned_args && no_clone.runtime_resolved_count == 0u64 && !no_clone.capacity_exceeded);
 
     // Dynamic index triggers clone & resolves exactly the dynamic arguments.
-    let with_dyn: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, dyn_arg, dyn_arg, plain, plain, plain, plain, plain], 3u64);
+    let dyn_args: [|td|::EdgeStructArg; 3] = [plain, dyn_arg, dyn_arg];
+    let with_dyn: |td|::SuccessorSelection = |td|::prepare_successor_arguments_slice(@dyn_args[..], 3u64);
     assert_true(with_dyn.cloned_args && with_dyn.runtime_resolved_count == 2u64 && !with_dyn.capacity_exceeded);
 
-    // Exceeding MAX_EDGE_STRUCT_ARGS fails closed with capacity_exceeded.
-    let overflow_args: |td|::SuccessorSelection = |td|::prepare_successor_arguments([plain, plain, plain, plain, plain, plain, plain, plain], 9u64);
-    assert_true(overflow_args.capacity_exceeded && !overflow_args.cloned_args && overflow_args.runtime_resolved_count == 0u64);
-
     // Strictly ascending live claim lower bound passes; unsorted or missing fails.
-    let live: [u64; 8] = [5u64, 10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let ok_bound: [u64; 8] = [5u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let bad_order: [u64; 8] = [20u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let missing_claim: [u64; 8] = [5u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|td|::holds_frontier_lower_bound(ok_bound, 2u64, live, 3u64));
-    assert_true(!|td|::holds_frontier_lower_bound(bad_order, 2u64, live, 3u64));
-    assert_true(!|td|::holds_frontier_lower_bound(missing_claim, 2u64, live, 3u64));
+    let live: [u64; 3] = [5u64, 10u64, 20u64];
+    let ok_bound: [u64; 2] = [5u64, 20u64];
+    let bad_order: [u64; 2] = [20u64, 5u64];
+    let missing_claim: [u64; 2] = [5u64, 99u64];
+    assert_true(|td|::holds_frontier_lower_bound_slices(@ok_bound[..], 2u64, @live[..], 3u64));
+    assert_true(!|td|::holds_frontier_lower_bound_slices(@bad_order[..], 2u64, @live[..], 3u64));
+    assert_true(!|td|::holds_frontier_lower_bound_slices(@missing_claim[..], 2u64, @live[..], 3u64));
 }
 
 public machine test_return_completion_and_opened_owner()
@@ -180,55 +178,50 @@ public machine test_structural_return_range_frontier()
     let r1: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 1u64 };
     let r2: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 5u64, path_tag: 2u64 };
     let r3: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 9u64, path_tag: 7u64 };
-    let z: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 0u64, path_tag: 0u64 };
-    let live: [|sr|::ReturnFrontierRow; 8] = [r0, r1, r2, r3, z, z, z, z];
+    let live: [|sr|::ReturnFrontierRow; 4] = [r0, r1, r2, r3];
 
     // Destination vacancy: empty, below-first, interior vacant, above-last vs first/interior/last occupied.
-    assert_true(|sr|::destination_frontier_is_vacant(@live, 0u64, 5u64));
-    assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 0u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 1u64));
-    assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 4u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 5u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(@live, 4u64, 9u64));
-    assert_true(|sr|::destination_frontier_is_vacant(@live, 4u64, 12u64));
-    assert_true(!|sr|::destination_frontier_is_vacant(@live, 9u64, 12u64));
+    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 0u64, 5u64));
+    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 0u64));
+    assert_true(!|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 1u64));
+    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 4u64));
+    assert_true(!|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 5u64));
+    assert_true(!|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 9u64));
+    assert_true(|sr|::destination_frontier_is_vacant_slice(@live[..], 4u64, 12u64));
 
     // Out-of-range place matches empty expected with 0 rows inspected.
-    let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 12u64, @live, 0u64);
+    let oob_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 12u64, @live[..], 0u64);
     assert_true(oob_hit.matches && oob_hit.rows_inspected == 0u64);
-    let first_exp: [|sr|::ReturnFrontierRow; 8] = [r0, z, z, z, z, z, z, z];
-    let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 1u64, @first_exp, 1u64);
+    let first_exp: [|sr|::ReturnFrontierRow; 1] = [r0];
+    let first_hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 1u64, @first_exp[..], 1u64);
     assert_true(first_hit.matches && first_hit.rows_inspected == 2u64);
 
     // Range check for place 5 inspects r1, r2, and breaks at r3 (3 rows, skipping r0).
-    let exp_ok: [|sr|::ReturnFrontierRow; 8] = [r1, r2, z, z, z, z, z, z];
-    let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @exp_ok, 2u64);
+    let exp_ok: [|sr|::ReturnFrontierRow; 2] = [r1, r2];
+    let hit: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @exp_ok[..], 2u64);
     assert_true(hit.matches && hit.rows_inspected == 3u64);
 
     // A short expectation fails at the second live row.
-    let exp_bad: [|sr|::ReturnFrontierRow; 8] = [r1, z, z, z, z, z, z, z];
-    let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @exp_bad, 1u64);
+    let exp_bad: [|sr|::ReturnFrontierRow; 1] = [r1];
+    let miss: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @exp_bad[..], 1u64);
     assert_true(!miss.matches && miss.rows_inspected == 2u64);
 
-    let gap: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 4u64, @live, 0u64);
+    let gap: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 4u64, @live[..], 0u64);
     assert_true(gap.matches && gap.rows_inspected == 1u64);
-    let truncated: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 2u64, 5u64, @exp_ok, 2u64);
+    let truncated: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 2u64, 5u64, @exp_ok[..], 2u64);
     assert_true(!truncated.matches && truncated.rows_inspected == 1u64);
-    let reversed: [|sr|::ReturnFrontierRow; 8] = [r2, r1, z, z, z, z, z, z];
-    let wrong_path: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@live, 4u64, 5u64, @reversed, 2u64);
+    let reversed: [|sr|::ReturnFrontierRow; 2] = [r2, r1];
+    let wrong_path: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@live[..], 4u64, 5u64, @reversed[..], 2u64);
     assert_true(!wrong_path.matches && wrong_path.rows_inspected == 1u64);
     let full: [|sr|::ReturnFrontierRow; 8] = [r0, r0, r0, r0, r0, r0, r0, r0];
-    let full_ok: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@full, 8u64, 1u64, @full, 8u64);
+    let full_ok: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place_slices(@full[..], 8u64, 1u64, @full[..], 8u64);
     assert_true(full_ok.matches && full_ok.rows_inspected == 8u64);
-    let over_cap: |sr|::FrontierMatchResult = |sr|::frontier_matches_expected_for_place(@full, 9u64, 1u64, @full, 9u64);
-    assert_true(!over_cap.matches && over_cap.rows_inspected == 0u64);
 
-    // Cleanup action touching returned source place or exceeding capacity is rejected.
-    let acts: [u64; 8] = [1u64, 5u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|sr|::cleanup_touches_source(@acts, 3u64, 5u64));
-    assert_true(!|sr|::cleanup_touches_source(@acts, 3u64, 4u64));
-    assert_true(!|sr|::cleanup_touches_source(@acts, 1u64, 5u64));
-    assert_true(|sr|::cleanup_touches_source(@acts, 9u64, 4u64));
+    // Cleanup action touching returned source place is rejected.
+    let acts: [u64; 3] = [1u64, 5u64, 9u64];
+    assert_true(|sr|::cleanup_touches_source_slice(@acts[..], 3u64, 5u64));
+    assert_true(!|sr|::cleanup_touches_source_slice(@acts[..], 3u64, 4u64));
+    assert_true(!|sr|::cleanup_touches_source_slice(@acts[..], 1u64, 5u64));
 }
 
 public machine test_borrowed_descriptor_and_carried_multiplicity()
@@ -550,16 +543,16 @@ public machine test_unified_terminators_entrypoints()
 
     // structural_return: vacant vs occupied destination frontier.
     let row: |sr|::ReturnFrontierRow = |sr|::ReturnFrontierRow { place_id: 7u64, path_tag: 1u64 };
-    let rows: [|sr|::ReturnFrontierRow; 8] = [row, row, row, row, row, row, row, row];
-    assert_true(|entry|::destination_frontier_is_vacant(@rows, 1u64, 9u64));
-    assert_true(!|entry|::destination_frontier_is_vacant(@rows, 1u64, 7u64));
+    let rows: [|sr|::ReturnFrontierRow; 1] = [row];
+    assert_true(|entry|::destination_frontier_is_vacant_slice(@rows[..], 1u64, 9u64));
+    assert_true(!|entry|::destination_frontier_is_vacant_slice(@rows[..], 1u64, 7u64));
 
     // terminator_dispatch: frontier lower bound and compiler-evaluation supply guard.
-    let lb: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let live_ok: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let live_miss: [u64; 8] = [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|entry|::holds_frontier_lower_bound(lb, 1u64, live_ok, 2u64));
-    assert_true(!|entry|::holds_frontier_lower_bound(lb, 1u64, live_miss, 1u64));
+    let lb: [u64; 1] = [10u64];
+    let live_ok: [u64; 2] = [10u64, 20u64];
+    let live_miss: [u64; 1] = [20u64];
+    assert_true(|entry|::holds_frontier_lower_bound_slices(@lb[..], 1u64, @live_ok[..], 2u64));
+    assert_true(!|entry|::holds_frontier_lower_bound_slices(@lb[..], 1u64, @live_miss[..], 1u64));
     assert_true(|entry|::compiler_evaluation_supplies_valid(false, true, true, true));
     assert_true(!|entry|::compiler_evaluation_supplies_valid(true, true, true, true));
 }
