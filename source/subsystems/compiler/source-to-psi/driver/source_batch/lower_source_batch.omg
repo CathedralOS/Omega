@@ -30,6 +30,7 @@ use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
 use driver/source_batch/prepare_source_batch.omg as prepare;
+use driver/source_batch/adapter_requests.omg;
 
 // A proved default only needs the active case. Explicit construction
 // requires a supported representation for every field and case.
@@ -1513,7 +1514,13 @@ public machine lower_imported_batch(
             transition count <= imports.length {
                 false -> ImportedBatchResult::ImportCapacity,
                 true -> {
-                    let res02: |resolve|::ModuleResult = |resolve|::resolve_imported_with_entry(
+                    mutable scratch: |syntax|::ParsedText;
+                    let empty_adapters: [|adapter_requests|::Request; 0] = [];
+                    mutable prior: |typing|::TypedPage;
+                    mutable prior_facts: |prepare|::PreparedPage;
+                    mutable scratch_types: |typing|::TypedPage;
+                    mutable scratch_facts: |prepare|::PreparedPage;
+                    let res02: |resolve|::ModuleResult = |resolve|::resolve_imports(
                         source,
                         entry_file,
                         @parsed.roots,
@@ -1523,12 +1530,15 @@ public machine lower_imported_batch(
                         @imports[..count],
                         entry_binding,
                         bindings,
-                        resolved
+                        resolved,
+                        false,
+                        "",
+                        @mutable scratch
                     );
                     transition res02 in |resolve|::ModuleResult::Complete {
                         false -> ImportedBatchResult::ResolveFailed { result: res02 },
                         true -> {
-                            let res03: |typing|::ModuleResult = |typing|::type_with_entry(
+                            let res03: |typing|::ModuleResult = |typing|::type_imports(
                                 source,
                                 @parsed.roots,
                                 entry_binding,
@@ -1537,12 +1547,15 @@ public machine lower_imported_batch(
                                 bindings,
                                 resolved,
                                 typed,
-                                pages
+                                pages,
+                                false,
+                                @mutable scratch,
+                                @mutable scratch_types
                             );
                             transition res03 in |typing|::ModuleResult::Complete {
                                 false -> ImportedBatchResult::TypeFailed { result: res03 },
                                 true -> {
-                                    let res04: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+                                    let res04: |prepare|::ModuleResult = |prepare|::prepare_with_scratch(
                                         @parsed.roots,
                                         entry_binding,
                                         additional,
@@ -1551,12 +1564,17 @@ public machine lower_imported_batch(
                                         resolved,
                                         typed,
                                         prepared,
-                                        facts
+                                        facts,
+                                        @empty_adapters[..],
+                                        @mutable prior,
+                                        @mutable scratch,
+                                        @mutable scratch_types,
+                                        @mutable scratch_facts
                                     );
                                     transition res04 in |prepare|::ModuleResult::Complete {
                                         false -> ImportedBatchResult::PrepareFailed { result: res04 },
                                         true -> {
-                                            let res05: ModuleResult = lower_with_entry(
+                                            let res05: ModuleResult = lower_with_scratch(
                                                 source,
                                                 parsed,
                                                 entry_binding,
@@ -1568,7 +1586,12 @@ public machine lower_imported_batch(
                                                 resolved,
                                                 typed,
                                                 prepared,
-                                                program
+                                                program,
+                                                @mutable prior,
+                                                @mutable prior_facts,
+                                                @mutable scratch,
+                                                @mutable scratch_types,
+                                                @mutable scratch_facts
                                             );
                                             transition res05 in ModuleResult::Complete {
                                                 false -> ImportedBatchResult::LowerFailed { result: res05 },

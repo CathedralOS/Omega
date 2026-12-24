@@ -19,6 +19,7 @@ use driver/source_batch/packed_syntax.omg as packed;
 use driver/source_batch/lower_source_batch.omg as lower;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/prepare_source_batch.omg as prepare;
+use driver/source_batch/adapter_requests.omg;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -473,6 +474,7 @@ public machine compile_multi_file(
                         blocks,
                         imports,
                         workspace,
+                        @mutable scratch,
                         output
                     )
             }
@@ -488,6 +490,7 @@ machine compile_loaded(
     blocks: u64,
     imports: u64,
     w: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
     requires count <= w.bindings.length &&
@@ -495,7 +498,7 @@ machine compile_loaded(
     // Keep each large stage table in its own invocation frame so no single
     // frame holds both front-end typing tables and checking/publication state.
     mutable lowered: |ir|::LoweredProgram;
-    transition lower_loaded(bytes, source, entry, count, blocks, imports, w, @mutable lowered) {
+    transition lower_loaded(bytes, source, entry, count, blocks, imports, w, scratch, @mutable lowered) {
         false -> failed_result(MULTI_FILE_ERR_CHECK),
         true -> check_and_publish_loaded(@lowered, count, imports, output)
     }
@@ -509,13 +512,19 @@ machine lower_loaded(
     blocks: u64,
     imports: u64,
     w: @mutable MultiFileCompileWorkspace,
+    scratch: @mutable |syntax|::ParsedText,
     lowered: @mutable |ir|::LoweredProgram
 ) -> bool8
     requires count <= w.bindings.length &&
     blocks <= w.additional.length && imports <= w.queue.bindings.length {
     mutable typed: |tside|::TypedSyntaxSideTable;
+    let empty_adapters: [|adapter_requests|::Request; 0] = [];
+    mutable prior: |type_batch|::TypedPage;
+    mutable prior_facts: |prepare|::PreparedPage;
+    mutable scratch_types: |type_batch|::TypedPage;
+    mutable scratch_facts: |prepare|::PreparedPage;
     let additional: @[|batch|::ParsedSource] = @w.additional[..blocks];
-    let resolved: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+    let resolved: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imports(
         source,
         entry,
         @w.entry_parsed.roots,
@@ -525,13 +534,16 @@ machine lower_loaded(
         @w.queue.bindings[..imports],
         @mutable w.entry_binding,
         @mutable w.bindings[..count],
-        @mutable w.resolved
+        @mutable w.resolved,
+        false,
+        "",
+        scratch
     );
     let resolved_ok: bool8 = resolved in |resolve_batch|::ModuleResult::Complete;
     transition resolved_ok {
         false -> false,
         true -> {
-            let typed_ok: bool8 = |type_batch|::type_with_entry(
+            let typed_ok: bool8 = |type_batch|::type_imports(
                 source,
                 @w.entry_parsed.roots,
                 @w.entry_binding,
@@ -540,12 +552,15 @@ machine lower_loaded(
                 @w.bindings[..count],
                 @mutable w.resolved,
                 @mutable typed,
-                @mutable w.typed_pages[..]
+                @mutable w.typed_pages[..],
+                false,
+                scratch,
+                @mutable scratch_types
             ) in |type_batch|::ModuleResult::Complete;
             transition typed_ok {
                 false -> false,
                 true -> {
-                    let prepared_ok: bool8 = |prepare|::prepare_with_entry(
+                    let prepared_ok: bool8 = |prepare|::prepare_with_scratch(
                         @w.entry_parsed.roots,
                         @w.entry_binding,
                         additional,
@@ -554,12 +569,17 @@ machine lower_loaded(
                         @mutable w.resolved,
                         @mutable typed,
                         @mutable w.prepared,
-                        @mutable w.prepared_pages[..]
+                        @mutable w.prepared_pages[..],
+                        @empty_adapters[..],
+                        @mutable prior,
+                        scratch,
+                        @mutable scratch_types,
+                        @mutable scratch_facts
                     ) in |prepare|::ModuleResult::Complete;
                     transition prepared_ok {
                         false -> false,
                         true ->
-                            |lower|::lower_with_entry(
+                            |lower|::lower_with_scratch(
                                 source,
                                 @w.entry_parsed,
                                 @w.entry_binding,
@@ -571,7 +591,12 @@ machine lower_loaded(
                                 @mutable w.resolved,
                                 @mutable typed,
                                 @mutable w.prepared,
-                                lowered
+                                lowered,
+                                @mutable prior,
+                                @mutable prior_facts,
+                                scratch,
+                                @mutable scratch_types,
+                                @mutable scratch_facts
                             ) in |lower|::ModuleResult::Complete
                     }
                 }
