@@ -7,29 +7,31 @@
 use processor_state.omg as proc;
 use vm_dispatch.omg as vm;
 
-public machine empty_processor_state(
-) -> |proc|::ProcessorState {
-    |proc|::empty_processor_state()
-}
-
-public machine read_system_register(
-    state: |proc|::ProcessorState,
-    reg: u64
-) -> |proc|::ProcessorReadResult {
-    |proc|::read_system_register(state, reg)
-}
-
-public machine write_system_register(
-    state: |proc|::ProcessorState,
-    reg: u64,
-    val: u64
-) -> |proc|::ProcessorState {
-    |proc|::write_system_register(state, reg, val)
-}
-
 public machine empty_processor_core_state(
 ) -> |proc|::ProcessorCoreState {
     |proc|::empty_processor_core_state()
+}
+
+public machine read_core_system_register(
+    state: |proc|::ProcessorCoreState,
+    register_index: u64
+) -> |proc|::ProcessorReadResult {
+    |proc|::read_core_system_register(state, register_index)
+}
+
+public machine write_core_system_register(
+    state: |proc|::ProcessorCoreState,
+    register_index: u64,
+    value: u64
+) -> |proc|::ProcessorCoreState {
+    |proc|::write_core_system_register(state, register_index, value)
+}
+
+public machine set_core_interrupt_flag(
+    state: |proc|::ProcessorCoreState,
+    enable: bool8
+) -> |proc|::ProcessorSliceUpdateResult {
+    |proc|::set_core_interrupt_flag(state, enable)
 }
 
 public machine read_msr_slice(
