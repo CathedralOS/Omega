@@ -1860,6 +1860,10 @@ public machine validate_input_for_batches(
     };
     match status == |abstract_ir|::ADMIT_OK {
         true -> {
+            out_batch.target_arch = input.target_arch;
+            out_batch.entry_machine_id = input.entry_machine_id;
+            |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
+            state.literal_count = out_batch.literals.count;
             |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
             out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
         },
@@ -1891,7 +1895,18 @@ public machine admit_batch(
             fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, first),
         scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
         _ -> {
-            let entry_status: u32 = admit_entry(input, policy_arch, @mutable out_batch.scalar_types, @mutable state);
+            let header_ready: bool8 = first > 0u64 && out_batch.entry_machine_id == input.entry_machine_id && out_batch.target_arch == input.target_arch
+                && out_batch.literals.count == input.literals.count;
+            let entry_status: u32 = match header_ready {
+                true -> {
+                    out_batch.scalar_types.count = 0u64;
+                    state.fact_count = 0u64;
+                    state.binding_count = 0u64;
+                    state.argument_count = 0u64;
+                    |abstract_ir|::ADMIT_OK
+                },
+                false -> admit_entry(input, policy_arch, @mutable out_batch.scalar_types, @mutable state)
+            };
             match entry_status != |abstract_ir|::ADMIT_OK {
                 true -> entry_status,
                 false -> {
@@ -1924,11 +1939,16 @@ public machine admit_batch(
                             state.admitted = true;
                             state.refusal_code = |abstract_ir|::ADMIT_OK;
                             state.refusal_site = 0;
-                            out_batch.target_arch = input.target_arch;
-                            out_batch.entry_machine_id = input.entry_machine_id;
-                            |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
-                            |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
-                            out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
+                            match header_ready {
+                                true -> {},
+                                false -> {
+                                    out_batch.target_arch = input.target_arch;
+                                    out_batch.entry_machine_id = input.entry_machine_id;
+                                    |literals|::copy_pool(@mutable out_batch.literals, @input.literals);
+                                    |publication|::copy_external_imports(@mutable out_batch.external_imports, @input.external_imports);
+                                    out_batch.external_imports.darwin = |runtime_imports|::darwin_runtime();
+                                }
+                            };
                             state.function_count = limit - first;
                             state.literal_count = out_batch.literals.count;
                             |abstract_ir|::ADMIT_OK
