@@ -791,8 +791,9 @@ public machine resolve_entered_machine(
                 false -> |call_sites|::EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
                 true -> {
                     let kind: u8 = resolved.symbol_kind[symbol_slot];
+                    let has_own_generics: bool8 = symbol_slot < resolved.type_parameters.length && resolved.type_parameters[symbol_slot].count > 0u32;
                     match {
-                        kind == |rside|::KIND_MACHINE ->
+                        kind == |rside|::KIND_MACHINE || (kind == |rside|::KIND_STATE && has_own_generics) ->
                             |call_sites|::EnteredMachineResult {
                                 found: true,
                                 machine_symbol: callee_symbol as u64,
