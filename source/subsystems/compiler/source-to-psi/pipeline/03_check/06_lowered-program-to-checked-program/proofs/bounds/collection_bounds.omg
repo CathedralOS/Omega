@@ -896,9 +896,9 @@ machine result_order_for_call(
             true -> proof,
             false -> {
                 let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
-                let pair: bool8 = first != 0 && row.owner == owner && row.param_local == 0 && row.result_peer == last +| 1 && row.prefix_depth == 1
-                    && row.prefix_offsets[0] == first -| 1 && !row.has_index && row.suffix_depth == 0 && !row.strict && row.upper && !row.lower
-                    && row.value_param == 0 && !row.value_param_is_length;
+                let pair: bool8 = row.guard_field == 0u32 && first != 0 && row.owner == owner && row.param_local == 0 && row.result_peer == last +| 1
+                    && row.prefix_depth == 1 && row.prefix_offsets[0] == first -| 1 && !row.has_index && row.suffix_depth == 0 && !row.strict
+                    && row.upper && !row.lower && row.value_param == 0 && !row.value_param_is_length;
                 let actual: u32 = match collection == 0 ||
                 proof.bounded {
                     true -> 0, false -> |records|::result_bound_argument(program, call, owner, last, row)
@@ -1688,9 +1688,9 @@ public machine window_field_bound_sum(
             true -> 0u32,
             false -> {
                 let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-                let ok_row: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field
-                    && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param != 0u32 && row.value_param_is_length
-                    && row.result_peer == 0u32;
+                let ok_row: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64
+                    && row.prefix_offsets[0] == field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict
+                    && row.value_param != 0u32 && row.value_param_is_length && row.result_peer == 0u32;
                 let win_id: u32 = match ok_row {
                     false -> 0u32,
                     true -> matched_window(program, history, callee, call, row.value_param, start_val)

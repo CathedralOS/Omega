@@ -2791,6 +2791,17 @@ machine collect(
                                         a - 1,
                                         b - 1,
                                         program
+                                    ) || retain_result_field_guard_disjunction(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program.machines[machine_index],
+                                        machine_index,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
                                     ))) || |embed_equations|::retain_embed_disjunction(
                                         tables,
                                         resolved,
@@ -5079,6 +5090,7 @@ machine compare(
                 constant,
                 false,
                 false,
+                false,
                 program
             ),
         sufficient_case == 0 && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Binary && retain_result_binary(tables, resolved, typed, target, variable, constant, program) ->
@@ -6752,11 +6764,11 @@ machine compound(
         // A field below a scalar parameter is an assumption only in requires.
         // The same shape on result must be proved at every normal exit.
         ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Member && (match target { Target::Machine { postcondition,.. } -> postcondition, _ -> false }) ->
-            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, program),
+            retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
         ordered && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && typed.expr_types[upper_slot] == |tside|::TYPE_U64 && lower_slot < typed.member_fields.length && typed.member_fields[lower_slot] != 0 && upper_slot < tables.expressions.nodes.length && tables.expressions.nodes[upper_slot] in |exprs|::ExpressionNode::Name -> {
             transition target {
                 Target::Machine { postcondition,.. } if postcondition ->
-                    retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, program),
+                    retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, lower_slot, upper_slot, false, true, false, program),
                 _ -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
@@ -6768,7 +6780,7 @@ machine compound(
         ordered && typed.expr_types[test.left] == typed.expr_types[test.right] && upper_slot < typed.member_fields.length && typed.member_fields[upper_slot] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
             transition target {
                 Target::Machine { postcondition,.. } if postcondition && typed.expr_types[lower_slot] == |tside|::TYPE_U64 && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name ->
-                    retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, program),
+                    retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, false, program),
                 Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && lower_slot < tables.expressions.nodes.length && tables.expressions.nodes[lower_slot] in |exprs|::ExpressionNode::Name -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let row: |ir|::LoweredMachine = program.machines[machine_index];
@@ -7678,6 +7690,7 @@ machine retain_ensures_field_bound_param(
     input: u64,
     lower: bool8,
     upper: bool8,
+    strict: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     transition target {
@@ -7735,6 +7748,7 @@ machine retain_ensures_field_bound_param(
                                 value_param_is_length: is_length,
                                 lower: lower,
                                 upper: upper,
+                                strict: strict,
                                 ..
                             };
                             let found: bool8 = match upper || lower {
@@ -7757,6 +7771,306 @@ machine retain_ensures_field_bound_param(
             }
         },
         _ -> false
+    }
+}
+
+// Lower `ensures !result.<bool_field> || <conjunction of result field bounds>`
+// into guarded `EnsuresFieldBound` rows (`guard_field = bool_field_offset + 1`).
+// Fails closed and rolls back partial rows if any conjunct is unsupported.
+machine retain_result_field_guard_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target_row: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let left_guard: u32 = negated_bool_field(tables, resolved, typed, prepared, target_row, generation, left_slot, program);
+    let right_guard: u32 = match left_guard == 0u32 {
+        true -> negated_bool_field(tables, resolved, typed, prepared, target_row, generation, right_slot, program),
+        false -> 0u32
+    };
+    let guard_field: u32 = match left_guard != 0u32 {
+        true -> left_guard,
+        false -> right_guard
+    };
+    let body_slot: u64 = match left_guard != 0u32 {
+        true -> right_slot,
+        false -> left_slot
+    };
+    transition guard_field == 0u32 {
+        true -> false,
+        false -> {
+            let saved: u64 = program.ensures_field_bound_count;
+            mutable stack: [u64; 16];
+            stack[0] = body_slot;
+            let ok: bool8 = lower_conj(tables, resolved, typed, prepared, target_row, owner, generation, @mutable stack[..], 1u64, program, 32u64);
+            let after: u64 = program.ensures_field_bound_count;
+            transition ok && after > saved && after <= program.ensures_field_bounds.length {
+                true -> {
+                    stamp_guard(program, saved, after, guard_field);
+                    match owner < program.guarantees.length {
+                        true -> {
+                            program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                        },
+                        false -> {}
+                    };
+                    true
+                },
+                false -> {
+                    program.ensures_field_bound_count = saved;
+                    false
+                }
+            }
+        }
+    }
+
+    machine negated_bool_field(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        generation: u32,
+        slot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        transition slot >= tables.expressions.nodes.length {
+            true -> 0u32,
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Unary { expression } -> {
+                        let op_idx: u64 = expression.operand.arena_index as u64;
+                        transition expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && op_idx > 0u64
+                                && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[op_idx - 1u64]) == |tside|::TY_KIND_BOOL {
+                            false -> 0u32,
+                            true -> {
+                                mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
+                                let ok: bool8 = extract_ensures_field_path(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    op_idx - 1u64,
+                                    target_row,
+                                    program,
+                                    false,
+                                    @mutable probe
+                                );
+                                match ok && probe.param_local == 0u32 && probe.prefix_depth == 1u64 && !probe.has_index && probe.suffix_depth == 0u64
+                                        && probe.prefix_offsets[0] < 4294967295u32 {
+                                    true -> probe.prefix_offsets[0] + 1u32,
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0u32
+                }
+        }
+    }
+
+    machine stamp_guard(
+        program: @mutable |ir|::LoweredProgram,
+        index: u64,
+        limit: u64,
+        guard_field: u32
+    )
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> {},
+            false -> {
+                program.ensures_field_bounds[index].guard_field = guard_field;
+                stamp_guard(program, index + 1u64, limit, guard_field)
+            }
+        }
+    }
+
+    machine lower_conj(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        owner: u64,
+        generation: u32,
+        stack: @mutable [u64],
+        count: u64,
+        program: @mutable |ir|::LoweredProgram,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            count == 0u64 -> true,
+            remaining == 0u64 || count > stack.length -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let slot: u64 = stack[top];
+                transition slot >= tables.expressions.nodes.length {
+                    true -> false,
+                    false -> {
+                        let pair: Pair = binary_pair(tables, typed, slot);
+                        transition {
+                            pair.valid && pair.operator in |exprs|::BinaryOperator::And -> {
+                                transition top + 1u64 >= stack.length {
+                                    true -> false,
+                                    false -> {
+                                        stack[top] = pair.right;
+                                        stack[top + 1u64] = pair.left;
+                                        lower_conj(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target_row,
+                                            owner,
+                                            generation,
+                                            stack,
+                                            top + 2u64,
+                                            program,
+                                            remaining - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            lower_leaf(tables, resolved, typed, prepared, target_row, owner, slot, program) ->
+                                lower_conj(tables, resolved, typed, prepared, target_row, owner, generation, stack, top, program, remaining - 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_leaf(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target_row: |ir|::LoweredMachine,
+        owner: u64,
+        slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let pair: Pair = binary_pair(tables, typed, slot);
+        transition !pair.valid || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
+            true -> false,
+            false -> {
+                let is_eq: bool8 = pair.operator in |exprs|::BinaryOperator::Equal;
+                let is_lt: bool8 = pair.operator in |exprs|::BinaryOperator::Less;
+                let is_le: bool8 = pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+                let is_gt: bool8 = pair.operator in |exprs|::BinaryOperator::Greater;
+                let is_ge: bool8 = pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+                transition !is_eq && !is_lt && !is_le && !is_gt && !is_ge {
+                    true -> false,
+                    false -> {
+                        let target: Target = Target::Machine { machine_index: owner, postcondition: true };
+                        let rconst: i128 = natural(prepared, pair.right);
+                        let lconst: i128 = natural(prepared, pair.left);
+                        let right_is_u64_const: bool8 = rconst >= 0i128 && rconst <= 18446744073709551615i128;
+                        let left_is_u64_const: bool8 = !right_is_u64_const && lconst >= 0i128 && lconst <= 18446744073709551615i128;
+                        transition {
+                            right_is_u64_const -> {
+                                let lo: bool8 = is_eq || is_gt || is_ge;
+                                let hi: bool8 = is_eq || is_lt || is_le;
+                                let st: bool8 = is_lt || is_gt;
+                                retain_ensures_field_bound_const(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    pair.left,
+                                    lo,
+                                    hi,
+                                    st,
+                                    rconst as u64,
+                                    program
+                                )
+                            },
+                            left_is_u64_const -> {
+                                let lo: bool8 = is_eq || is_lt || is_le;
+                                let hi: bool8 = is_eq || is_gt || is_ge;
+                                let st: bool8 = is_lt || is_gt;
+                                retain_ensures_field_bound_const(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    pair.right,
+                                    lo,
+                                    hi,
+                                    st,
+                                    lconst as u64,
+                                    program
+                                )
+                            },
+                            is_eq ->
+                                retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, pair.left, pair.right, false, false, false, program)
+                                    || retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    pair.right,
+                                    pair.left,
+                                    false,
+                                    false,
+                                    false,
+                                    program
+                                ),
+                            _ -> {
+                                let flipped: bool8 = is_gt || is_ge;
+                                let strict: bool8 = is_lt || is_gt;
+                                let lower_slot: u64 = match flipped {
+                                    true -> pair.right,
+                                    false -> pair.left
+                                };
+                                let upper_slot: u64 = match flipped {
+                                    true -> pair.left,
+                                    false -> pair.right
+                                };
+                                retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    lower_slot,
+                                    upper_slot,
+                                    false,
+                                    true,
+                                    strict,
+                                    program
+                                ) || retain_ensures_field_bound_param(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    upper_slot,
+                                    lower_slot,
+                                    true,
+                                    false,
+                                    strict,
+                                    program
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

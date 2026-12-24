@@ -49,7 +49,8 @@ machine proves_record(
 ) -> bool8 {
     let param: u64 = goal.value_param as u64;
     transition {
-        goal.param_local != 0 || goal.prefix_depth != 1 || goal.has_index || goal.suffix_depth != 0 || goal.strict || goal.lower || !goal.upper -> false,
+        goal.param_local != 0 || goal.prefix_depth != 1 || goal.has_index || goal.suffix_depth != 0 || (goal.strict && param == 0) || goal.lower || !goal.upper ->
+            false,
         goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) -> false,
         _ -> {
             let owner: |ir|::LoweredMachine = program.machines[goal.owner];
@@ -671,9 +672,9 @@ machine visit_call_record(
             true -> 0u32,
             false -> {
                 let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-                let matched: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field
-                    && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param == 0u32 && !row.value_param_is_length
-                    && row.result_peer != 0u32 && row.result_peer - 1u32 != field;
+                let matched: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64
+                    && row.prefix_offsets[0] == field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict
+                    && row.value_param == 0u32 && !row.value_param_is_length && row.result_peer != 0u32 && row.result_peer - 1u32 != field;
                 transition matched {
                     true -> row.result_peer,
                     false -> find_peer_field(program, callee_slot, field, index + 1u64, limit)
@@ -901,23 +902,41 @@ machine scalar(
         true -> (goal.owner + 1u64) as u32,
         false -> 0u32
     };
-    let by_comparison: bool8 = goal.value_param != 0 && owner_id != 0u32 && |preconditions|::proves_value_at_most_param(
-        program,
-        facts,
-        workspace,
-        owner_id,
-        eval_block_idx,
-        eval_block_local,
-        |types|::TYPE_U64,
-        raw_id,
-        goal.value_param,
-        goal.value_param_is_length,
-        verdict
-    );
+    let by_comparison: bool8 = goal.value_param != 0 && owner_id != 0u32 && match goal.strict {
+        true ->
+            |preconditions|::proves_value_below_param(
+                program,
+                facts,
+                workspace,
+                owner_id,
+                eval_block_idx,
+                eval_block_local,
+                |types|::TYPE_U64,
+                raw_id,
+                goal.value_param,
+                goal.value_param_is_length,
+                verdict
+            ),
+        false ->
+            |preconditions|::proves_value_at_most_param(
+                program,
+                facts,
+                workspace,
+                owner_id,
+                eval_block_idx,
+                eval_block_local,
+                |types|::TYPE_U64,
+                raw_id,
+                goal.value_param,
+                goal.value_param_is_length,
+                verdict
+            )
+    };
     transition {
         goal.value_param == 0 ->
             id > 0 && id <= |checks|::MAX_CHECKED_VALUES && |integers|::within(|checks|::value_range_at(verdict, id - 1), 0, goal.endpoint as i128),
         by_comparison -> true,
+        goal.strict -> false,
         inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> inst.imm_u64 == 0,
         !goal.value_param_is_length && inst.op == |ir|::OP_LOAD_LOCAL -> id <= 4294967295u64 && |bounds|::stable_local(program, id as u32) == goal.value_param,
         step && (id == 0 || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1]) -> false,
@@ -1004,7 +1023,9 @@ data LowerWork [copy] {
 // walking backward through OP_BLOCK_PARAM joins to each checked predecessor.
 public machine proves_lower(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
     goal: |ir|::EnsuresFieldBound,
     block_idx: u32,
     result_value: u32
@@ -1026,7 +1047,7 @@ public machine proves_lower(
                 _ -> {
                     mutable pending: [LowerWork; |flow|::MAX_MACHINE_EDGES];
                     pending[0] = LowerWork { id: result_value, block: local_block };
-                    visit_lower(program, workspace, owner, goal, @mutable pending[..], 1u64, |flow|::MAX_MACHINE_EDGES)
+                    visit_lower(program, facts, workspace, verdict, owner, goal, @mutable pending[..], 1u64, |flow|::MAX_MACHINE_EDGES)
                 }
             }
         }
@@ -1034,7 +1055,9 @@ public machine proves_lower(
 
     machine visit_lower(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
         owner: |ir|::LoweredMachine,
         goal: |ir|::EnsuresFieldBound,
         pending: @mutable [LowerWork],
@@ -1062,10 +1085,46 @@ public machine proves_lower(
                                     true -> {
                                         let next: u64 = lower_inputs(program, workspace, owner, def_block, id, pending, slot, 0u64);
                                         transition next > slot {
-                                            true -> visit_lower(program, workspace, owner, goal, pending, next, remaining - 1u64),
+                                            true -> visit_lower(program, facts, workspace, verdict, owner, goal, pending, next, remaining - 1u64),
                                             false -> false
                                         }
                                     }
+                                }
+                            },
+                            inst.op == |ir|::OP_STRUCT_INIT -> {
+                                let field_val: u32 = constructor_field(program, inst, goal.prefix_offsets[0]);
+                                let owner_id: u32 = match goal.owner < 4294967295u64 {
+                                    true -> (goal.owner + 1u64) as u32,
+                                    false -> 0u32
+                                };
+                                let raw_block: u64 = (owner.block_start as u64) +| item_block +| 1u64;
+                                let eval_block_id: u32 = match raw_block <= 4294967295u64 {
+                                    true -> raw_block as u32,
+                                    false -> 0u32
+                                };
+                                let param_inst: u32 = |preconditions|::find_entry_param_inst(program, owner_id, goal.value_param);
+                                let rel: |ir|::ParameterRelation = match goal.strict {
+                                    true -> |ir|::ParameterRelation::Less,
+                                    false -> |ir|::ParameterRelation::LessOrEqual
+                                };
+                                let ctor_ok: bool8 = field_val != 0u32 && owner_id != 0u32 && param_inst != 0u32 && |preconditions|::comparison_holds(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    owner_id,
+                                    eval_block_id,
+                                    item_block,
+                                    |types|::TYPE_U64,
+                                    rel,
+                                    param_inst,
+                                    false,
+                                    field_val,
+                                    false,
+                                    verdict
+                                );
+                                transition ctor_ok {
+                                    true -> visit_lower(program, facts, workspace, verdict, owner, goal, pending, slot, remaining - 1u64),
+                                    false -> false
                                 }
                             },
                             _ -> {
@@ -1081,7 +1140,7 @@ public machine proves_lower(
                                         goal.strict,
                                         0u64
                                     ) {
-                                    true -> visit_lower(program, workspace, owner, goal, pending, slot, remaining - 1u64),
+                                    true -> visit_lower(program, facts, workspace, verdict, owner, goal, pending, slot, remaining - 1u64),
                                     false -> false
                                 }
                             }

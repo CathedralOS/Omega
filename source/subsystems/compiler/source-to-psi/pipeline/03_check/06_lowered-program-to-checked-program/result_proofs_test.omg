@@ -3302,3 +3302,184 @@ public machine test_field_difference_bound_window_wrong_slice_refuses_oob()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Guarded EnsuresFieldBound (`ensures !result.ok || result.start <= result.end`):
+// mode 0: positive (callee sets ok=false on reject arm, ok=true with start<=end on accept arm; caller subtracts end - start inside ok==true arm)
+// mode 1: negative (caller subtracts end - start without checking res.ok -> CHECK_REFUSAL_ARITHMETIC_OVERFLOW)
+// mode 2: negative (caller subtracts end - start on the res.ok == false arm -> CHECK_REFUSAL_ARITHMETIC_OVERFLOW)
+// mode 3: negative (callee sets ok=true with start > end -> CHECK_REFUSAL_POSTCONDITION)
+machine build_guarded_ensures_field_bound_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let env_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 54u32, 0u32, 0u32);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 53u64, |ir|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+    program.types.sym_types[120] = test_type_u16(|types|::TYPE_BOOL);
+    program.types.sym_types[121] = test_type_u16(|types|::TYPE_U64);
+    program.types.sym_types[122] = test_type_u16(|types|::TYPE_U64);
+    program.fields[0] = |ir|::SourceField { symbol: 121u32, type_id: |types|::TYPE_BOOL, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 122u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[2] = |ir|::SourceField { symbol: 123u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 3u64;
+
+    // Machine 0 (callee, spec_id=401): frame(a: u64, b: u64) -> Env
+    // ensures !result.ok || result.start <= result.end
+    let m0_a: u32 = |ir|::append_local(program, 201u32, |types|::TYPE_U64, true, false);
+    let m0_b: u32 = |ir|::append_local(program, 202u32, |types|::TYPE_U64, true, false);
+    let b0_entry: u32 = |ir|::append_block(program);
+    let v0_a: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_PARAM, |types|::TYPE_U64, m0_a, 0u32, 0u64);
+    let v0_b: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_PARAM, |types|::TYPE_U64, m0_b, 0u32, 0u64);
+    let v0_cmp: u32 = |ir|::append_inst(program, b0_entry, |ir|::OP_LE, |types|::TYPE_BOOL, v0_a, v0_b, 0u64);
+
+    let b0_ok: u32 = |ir|::append_block(program);
+    let c0_true: u32 = |ir|::append_inst(program, b0_ok, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let a0_ok: u32 = |ir|::append_inst(program, b0_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_a, 0u32, 0u64);
+    let b0_val: u32 = |ir|::append_inst(program, b0_ok, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m0_b, 0u32, 0u64);
+    let ok_args_start: u32 = 0u32;
+    program.args[0] = c0_true;
+    program.args[1] = match mode == 3u8 {
+        true -> b0_val,
+        false -> a0_ok
+    };
+    program.args[2] = match mode == 3u8 {
+        true -> a0_ok,
+        false -> b0_val
+    };
+    let r0_ok: u32 = |ir|::append_inst(program, b0_ok, |ir|::OP_STRUCT_INIT, env_ty, ok_args_start, 3u32, 0u64);
+
+    let b0_bad: u32 = |ir|::append_block(program);
+    let c0_false: u32 = |ir|::append_inst(program, b0_bad, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+    let c0_ten: u32 = |ir|::append_inst(program, b0_bad, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 10u64);
+    let c0_two: u32 = |ir|::append_inst(program, b0_bad, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 2u64);
+    let bad_args_start: u32 = 3u32;
+    program.args[3] = c0_false;
+    program.args[4] = c0_ten;
+    program.args[5] = c0_two;
+    let r0_bad: u32 = |ir|::append_inst(program, b0_bad, |ir|::OP_STRUCT_INIT, env_ty, bad_args_start, 3u32, 0u64);
+
+    let b0_join: u32 = |ir|::append_block(program);
+    let phi0: u32 = |ir|::append_inst(program, b0_join, |ir|::OP_BLOCK_PARAM, env_ty, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b0_entry, |ir|::TERM_BRANCH, v0_cmp, 0u32, b0_ok, b0_bad);
+    |ir|::set_block_terminator(program, b0_ok, |ir|::TERM_JUMP, r0_ok, 0u32, b0_join, 0u32);
+    |ir|::set_block_terminator(program, b0_bad, |ir|::TERM_JUMP, r0_bad, 0u32, b0_join, 0u32);
+    |ir|::set_block_terminator(program, b0_join, |ir|::TERM_RETURN, phi0, 0u32, 0u32, 0u32);
+
+    // Machine 1 (caller, spec_id=402): caller(a: u64, b: u64) -> u64
+    let m1_a: u32 = |ir|::append_local(program, 211u32, |types|::TYPE_U64, true, false);
+    let m1_b: u32 = |ir|::append_local(program, 212u32, |types|::TYPE_U64, true, false);
+    let m1_env: u32 = |ir|::append_local(program, 213u32, env_ty, false, false);
+    let b1_entry: u32 = |ir|::append_block(program);
+    let v1_a: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_PARAM, |types|::TYPE_U64, m1_a, 0u32, 0u64);
+    let v1_b: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_PARAM, |types|::TYPE_U64, m1_b, 0u32, 0u64);
+    let call_args_start: u32 = 6u32;
+    program.args[6] = v1_a;
+    program.args[7] = v1_b;
+    program.arg_count = 8u32;
+    let v1_call: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_CALL, env_ty, 401u32, call_args_start, 2u64);
+    _ = |ir|::append_inst(program, b1_entry, |ir|::OP_STORE_LOCAL, env_ty, m1_env, v1_call, 0u64);
+    let v1_e0: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_LOAD_LOCAL, env_ty, m1_env, 0u32, 0u64);
+    let v1_flag: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_FIELD_READ, |types|::TYPE_BOOL, v1_e0, 0u32, 0u64);
+    let c1_false: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+    let v1_is_false: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_EQ, |types|::TYPE_BOOL, v1_flag, c1_false, 0u64);
+
+    let b1_sub: u32 = |ir|::append_block(program);
+    let v1_e1: u32 = |ir|::append_inst(program, b1_sub, |ir|::OP_LOAD_LOCAL, env_ty, m1_env, 0u32, 0u64);
+    let v1_start: u32 = |ir|::append_inst(program, b1_sub, |ir|::OP_FIELD_READ, |types|::TYPE_U64, v1_e1, 1u32, 0u64);
+    let v1_e2: u32 = |ir|::append_inst(program, b1_sub, |ir|::OP_LOAD_LOCAL, env_ty, m1_env, 0u32, 0u64);
+    let v1_end: u32 = |ir|::append_inst(program, b1_sub, |ir|::OP_FIELD_READ, |types|::TYPE_U64, v1_e2, 2u32, 0u64);
+    let v1_diff: u32 = |ir|::append_inst(program, b1_sub, |ir|::OP_SUB, |types|::TYPE_U64, v1_end, v1_start, 0u64);
+
+    let b1_zero: u32 = |ir|::append_block(program);
+    let c1_zero: u32 = |ir|::append_inst(program, b1_zero, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    match mode {
+        1u8 -> |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_JUMP, 0u32, 0u32, b1_sub, 0u32),
+        2u8 -> |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_BRANCH, v1_is_false, 0u32, b1_sub, b1_zero),
+        _ -> |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_BRANCH, v1_is_false, 0u32, b1_zero, b1_sub)
+    };
+    |ir|::set_block_terminator(program, b1_sub, |ir|::TERM_RETURN, v1_diff, 0u32, 0u32, 0u32);
+    |ir|::set_block_terminator(program, b1_zero, |ir|::TERM_RETURN, c1_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 401u32,
+        spec_id: 401u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: env_ty,
+        entry_block: b0_entry,
+        block_start: 0u32,
+        block_count: 4u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 402u32,
+        spec_id: 402u32,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b1_entry,
+        block_start: 4u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    mutable eb: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+        owner: 0u64,
+        param_local: 0u32,
+        result_peer: 3u32,
+        prefix_depth: 1u64,
+        upper: true,
+        guard_field: 1u32,
+        ..
+    };
+    eb.prefix_offsets[0] = 1u32;
+    program.ensures_field_bounds[0] = eb;
+    program.ensures_field_bound_count = 1u64;
+}
+
+public machine test_guarded_ensures_field_bound_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_guarded_ensures_field_bound_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_guarded_ensures_field_bound_unguarded_caller_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_guarded_ensures_field_bound_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+public machine test_guarded_ensures_field_bound_wrong_sense_caller_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_guarded_ensures_field_bound_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
+
+public machine test_guarded_ensures_field_bound_bad_true_branch_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_guarded_ensures_field_bound_program(@mutable program, 3u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
