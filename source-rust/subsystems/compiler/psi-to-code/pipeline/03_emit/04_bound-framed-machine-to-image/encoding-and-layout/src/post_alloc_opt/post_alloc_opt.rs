@@ -764,17 +764,48 @@ fn solve_x86_64_liveness_worklist_into(n: usize, scratch: &mut LivenessScratch) 
 
 /// Returns the affine backward liveness transfer `(keep, use_mask)` for one
 /// x86-64 instruction row so `live_before = (live_after & keep) | use_mask`.
+fn x86_64_gpr_bit(register: calling_conventions::MachineRegister) -> Option<u8> {
+    use calling_conventions::MachineRegister;
+    match register {
+        MachineRegister::X86Rax => Some(0),
+        MachineRegister::X86Rcx => Some(1),
+        MachineRegister::X86Rdx => Some(2),
+        MachineRegister::X86Rbx => Some(3),
+        MachineRegister::X86Rsp => Some(4),
+        MachineRegister::X86Rbp => Some(5),
+        MachineRegister::X86Rsi => Some(6),
+        MachineRegister::X86Rdi => Some(7),
+        MachineRegister::X86R8 => Some(8),
+        MachineRegister::X86R9 => Some(9),
+        MachineRegister::X86R10 => Some(10),
+        MachineRegister::X86R11 => Some(11),
+        MachineRegister::X86R12 => Some(12),
+        MachineRegister::X86R13 => Some(13),
+        MachineRegister::X86R14 => Some(14),
+        MachineRegister::X86R15 => Some(15),
+        MachineRegister::X86Xmm(_)
+        | MachineRegister::Aarch64X(_)
+        | MachineRegister::Aarch64V(_)
+        | MachineRegister::Alpha(_)
+        | MachineRegister::RiscvX(_)
+        | MachineRegister::RiscvF(_) => None,
+    }
+}
+
 fn x86_64_call_arg_live_mask(
     callee: semantic_vocabulary::MachineId,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
 ) -> u32 {
-    use calling_conventions::{MachineRegister, ValueLocation};
+    use calling_conventions::{IndirectPointerLocation, ValueLocation};
     const CALLEE_SAVED_AND_RSP: u32 =
         (1 << 3) | (1 << 4) | (1 << 5) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15);
     let Some(abi) = contracts.and_then(|c| c.function_abi(callee)) else {
         return 0xffff;
     };
-    if !abi.call_plan.callback_materializations.is_empty() {
+    if !abi.call_plan.callback_materializations.is_empty()
+        || abi.assembly_hardware_entry.is_some()
+        || !abi.assembly_register_versions.is_empty()
+    {
         return 0xffff;
     }
     let mut live = CALLEE_SAVED_AND_RSP;
@@ -782,36 +813,24 @@ fn x86_64_call_arg_live_mask(
         for loc in &param.locations {
             match loc {
                 ValueLocation::Register { register, .. } => {
-                    let bit = match register {
-                        MachineRegister::X86Rax => Some(0),
-                        MachineRegister::X86Rcx => Some(1),
-                        MachineRegister::X86Rdx => Some(2),
-                        MachineRegister::X86Rbx => Some(3),
-                        MachineRegister::X86Rsp => Some(4),
-                        MachineRegister::X86Rbp => Some(5),
-                        MachineRegister::X86Rsi => Some(6),
-                        MachineRegister::X86Rdi => Some(7),
-                        MachineRegister::X86R8 => Some(8),
-                        MachineRegister::X86R9 => Some(9),
-                        MachineRegister::X86R10 => Some(10),
-                        MachineRegister::X86R11 => Some(11),
-                        MachineRegister::X86R12 => Some(12),
-                        MachineRegister::X86R13 => Some(13),
-                        MachineRegister::X86R14 => Some(14),
-                        MachineRegister::X86R15 => Some(15),
-                        MachineRegister::X86Xmm(_)
-                        | MachineRegister::Aarch64X(_)
-                        | MachineRegister::Aarch64V(_)
-                        | MachineRegister::Alpha(_)
-                        | MachineRegister::RiscvX(_)
-                        | MachineRegister::RiscvF(_) => None,
-                    };
-                    if let Some(index) = bit {
+                    if let Some(index) = x86_64_gpr_bit(*register) {
                         live |= 1u32 << index;
                     }
                 }
                 ValueLocation::Stack { .. } => {}
                 ValueLocation::Indirect { .. } => return 0xffff,
+            }
+        }
+    }
+    if let Some(result) = &abi.call_plan.result {
+        for loc in &result.locations {
+            if let ValueLocation::Indirect {
+                pointer: IndirectPointerLocation::Register(register),
+                ..
+            } = loc
+                && let Some(index) = x86_64_gpr_bit(*register)
+            {
+                live |= 1u32 << index;
             }
         }
     }
@@ -841,8 +860,14 @@ fn x86_64_row_liveness_transfer(
                 ..
             } => x86_64_call_arg_live_mask(callee, contracts),
             FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
-                // System V AMD64 and Win64 C ABIs never pass arguments in r10/r11.
-                0xffff & !((1u32 << 10) | (1u32 << 11))
+                // Direct import/fixed-activation calls follow System V AMD64 or Win64
+                // C ABI (never passing arguments in r10/r11); syscalls (r10) and table
+                // dispatch calls have no direct call fixup and may read any GPR.
+                if row.normalized_foreign_call_fixup.is_some() {
+                    0xffff & !((1u32 << 10) | (1u32 << 11))
+                } else {
+                    0xffff
+                }
             }
             FunctionFragmentControlProvenance::Return { .. }
             | FunctionFragmentControlProvenance::TailCall { .. }

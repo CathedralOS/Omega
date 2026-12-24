@@ -524,7 +524,7 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
     let mut slot_counts: Vec<(SlotKey, u32)> = Vec::new();
     let mut changed = false;
 
-    for header in 0..block_count {
+    for header in 1..block_count {
         if claimed_blocks[header] {
             continue;
         }
@@ -631,6 +631,13 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                     }
                     match row.control {
                         FunctionFragmentControlProvenance::None => {}
+                        FunctionFragmentControlProvenance::InternalCall {
+                            owner: target_vocabulary::CallSiteOwner::InvokeNoNormal(_),
+                            ..
+                        } => {
+                            loop_ok = false;
+                            break;
+                        }
                         FunctionFragmentControlProvenance::InternalCall { .. }
                         | FunctionFragmentControlProvenance::NormalizedForeignCall { .. } => {
                             has_call_in_loop = true;
@@ -663,7 +670,7 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                         // Allow known pure register-only ops (`cmovcc`, `setcc`, `movsxd`).
                         if let Some(written) = match_x86_64_reg_only_write(&row.bytes) {
                             used_gprs |= 1u32 << (written & 15);
-                            if let Some(reads) = match_x86_64_cmov_source(&row.bytes) {
+                            if let Some(reads) = match_x86_64_reg_only_source(&row.bytes) {
                                 used_gprs |= 1u32 << (reads & 15);
                             }
                             continue;
@@ -720,7 +727,11 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
             } else {
                 0
             };
-            let available = CALLER_SAVED_MASK & !used_gprs & !exit_live_in & !return_regs;
+            // Hoisted loads overwrite the chosen register at the end of every preheader,
+            // so any register live-in to `header` (including implicit arguments to calls
+            // inside the loop) must never be selected.
+            let available =
+                CALLER_SAVED_MASK & !used_gprs & !exit_live_in & !live_in[header] & !return_regs;
             if !slot_counts.is_empty() && available != 0 {
                 // Sort hottest first; break ties by offset for determinism.
                 slot_counts.sort_unstable_by(|a, b| {
@@ -855,7 +866,7 @@ fn pure_return_exit_live_in(block: &machine_code::FunctionFragmentBlockSpan) -> 
     let mut saw_return = false;
     let mut live: u32 = (1u32 << 0) | (1u32 << 2);
     for row in block.instructions.iter().rev() {
-        if row.branch.is_some() {
+        if row.branch.is_some() || row.alternative.family.is_external_effect_barrier() {
             return None;
         }
         match row.control {
@@ -882,7 +893,11 @@ fn pure_return_exit_live_in(block: &machine_code::FunctionFragmentBlockSpan) -> 
         if decoded.is_barrier {
             return None;
         }
-        let writes = (decoded.writes as u32) & 0xffff;
+        let writes = if super::x86::peephole::is_partial_gpr_write(&row.bytes) {
+            0
+        } else {
+            (decoded.writes as u32) & 0xffff
+        };
         let reads = (decoded.reads as u32) & 0xffff;
         live = (live & !writes) | reads;
     }
@@ -906,8 +921,11 @@ fn encode_x86_64_stack_load(reg: u8, offset: i32) -> machine_code::InstructionBy
     machine_code::InstructionBytes::from_slice(&bytes[..len])
 }
 
-fn match_x86_64_cmov_source(bytes: &[u8]) -> Option<u8> {
+fn match_x86_64_reg_only_source(bytes: &[u8]) -> Option<u8> {
     match bytes {
+        [rex, 0x63, modrm] if (*rex & 0xfa) == 0x48 && (*modrm >> 6) == 3 => {
+            Some((*modrm & 7) | ((*rex & 1) << 3))
+        }
         [0x0f, 0x40..=0x4f, modrm] if (*modrm >> 6) == 3 => Some(*modrm & 7),
         [rex, 0x0f, 0x40..=0x4f, modrm] if (*rex & 0xf2) == 0x40 && (*modrm >> 6) == 3 => {
             Some((*modrm & 7) | ((*rex & 1) << 3))

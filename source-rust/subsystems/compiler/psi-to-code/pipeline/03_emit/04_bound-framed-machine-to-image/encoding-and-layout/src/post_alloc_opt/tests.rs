@@ -3743,3 +3743,253 @@ fn aarch64_decode_and_ramp_registers_harden_bitmasks_and_partial_vector_ins() {
     let (_, fmov_zr_writes) = super::aarch64::ramp::registers(0x9e66_001f).unwrap();
     assert_eq!(fmov_zr_writes, 0);
 }
+
+#[test]
+fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs() {
+    use machine_code::{
+        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
+        FunctionFragmentConditionalBranchPredicate,
+    };
+    use semantic_vocabulary::{BoundaryMachineId, InvocationSite, OperationId};
+    use target_vocabulary::CallSiteOwner;
+
+    let make_cond_branch = |id: u32, offset: u64, src: u32, taken: u32, fall: u32| {
+        let mut row = make_row(
+            id,
+            offset,
+            vec![0x75, 0x00],
+            FunctionFragmentControlProvenance::None,
+        );
+        row.branch = Some(Box::new(FunctionFragmentBranchEvidence::Conditional(
+            FunctionFragmentConditionalBranchEvidence {
+                predicate: FunctionFragmentConditionalBranchPredicate::NonZeroV1,
+                source_block: SelectedBlockId(src),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(taken),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(fall),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                    vec![],
+                    vec![],
+                ),
+                decoded_register_reads: Vec::new(),
+            },
+        )));
+        row
+    };
+
+    // Block 0 (preheader): `mov $0, %edi` (live-in argument for call inside loop).
+    // Block 1 (loop header): uses rax/rcx/rdx/rsi/r8/r9/r10/r11, reloads `0x58(%rsp)` into `%rcx`,
+    //   calls Machine(2) (which implicitly reads `%rdi`), tests `%rax`, branches back to block 1.
+    // Block 2 (exit): `ret`.
+    // Without `!live_in[header]`, `%rdi` was the only caller-saved GPR absent from `used_gprs` and
+    // `exit_live_in`, so promotion hoisted `mov 0x58(%rsp), %rdi` into block 0 and clobbered `%rdi`.
+    let mov_edi_0: &[u8] = &[0xbf, 0x00, 0x00, 0x00, 0x00];
+    let load_rcx_58: &[u8] = &[0x48, 0x8b, 0x4c, 0x24, 0x58];
+    let mov_r8_rsi: &[u8] = &[0x49, 0x89, 0xf0];
+    let mov_r9_rdx: &[u8] = &[0x49, 0x89, 0xd1];
+    let mov_r10_r11: &[u8] = &[0x4d, 0x89, 0xda];
+    let call_rel32: &[u8] = &[0xe8, 0x00, 0x00, 0x00, 0x00];
+    let test_rax: &[u8] = &[0x48, 0x85, 0xc0];
+    let ret: &[u8] = &[0xc3];
+
+    let build_loop_fragment = |use_r11: bool| {
+        let mut offset = 0u64;
+        let mut bytes = Vec::new();
+        let push = |rows: &mut Vec<FunctionFragmentInstructionSpan>,
+                    offset: &mut u64,
+                    bytes: &mut Vec<u8>,
+                    id: u32,
+                    insn: &[u8],
+                    control: FunctionFragmentControlProvenance| {
+            rows.push(make_row(id, *offset, insn.to_vec(), control));
+            bytes.extend_from_slice(insn);
+            *offset += insn.len() as u64;
+        };
+
+        let b0_start = offset;
+        let mut b0 = Vec::new();
+        push(
+            &mut b0,
+            &mut offset,
+            &mut bytes,
+            0,
+            mov_edi_0,
+            FunctionFragmentControlProvenance::None,
+        );
+        let b0_len = offset - b0_start;
+
+        let b1_start = offset;
+        let mut b1 = Vec::new();
+        push(
+            &mut b1,
+            &mut offset,
+            &mut bytes,
+            1,
+            load_rcx_58,
+            FunctionFragmentControlProvenance::None,
+        );
+        push(
+            &mut b1,
+            &mut offset,
+            &mut bytes,
+            2,
+            mov_r8_rsi,
+            FunctionFragmentControlProvenance::None,
+        );
+        push(
+            &mut b1,
+            &mut offset,
+            &mut bytes,
+            3,
+            mov_r9_rdx,
+            FunctionFragmentControlProvenance::None,
+        );
+        if use_r11 {
+            push(
+                &mut b1,
+                &mut offset,
+                &mut bytes,
+                4,
+                mov_r10_r11,
+                FunctionFragmentControlProvenance::None,
+            );
+        }
+        push(
+            &mut b1,
+            &mut offset,
+            &mut bytes,
+            5,
+            call_rel32,
+            FunctionFragmentControlProvenance::InternalCall {
+                owner: CallSiteOwner::Operation(OperationId::new(1).unwrap()),
+                target: selected_instructions::SelectedCallTarget::Machine(
+                    MachineId::new(2).unwrap(),
+                ),
+            },
+        );
+        push(
+            &mut b1,
+            &mut offset,
+            &mut bytes,
+            6,
+            test_rax,
+            FunctionFragmentControlProvenance::None,
+        );
+        let br = make_cond_branch(7, offset, 1, 1, 2);
+        bytes.extend_from_slice(&br.bytes);
+        offset += br.bytes.len() as u64;
+        b1.push(br);
+        let b1_len = offset - b1_start;
+
+        let b2_start = offset;
+        let mut b2 = Vec::new();
+        push(
+            &mut b2,
+            &mut offset,
+            &mut bytes,
+            8,
+            ret,
+            FunctionFragmentControlProvenance::Return {
+                psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+            },
+        );
+        let b2_len = offset - b2_start;
+
+        FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: offset,
+            bytes,
+            blocks: vec![
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(0),
+                    offset: b0_start,
+                    byte_count: b0_len,
+                    instructions: b0,
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(1),
+                    offset: b1_start,
+                    byte_count: b1_len,
+                    instructions: b1,
+                },
+                FunctionFragmentBlockSpan {
+                    block: SelectedBlockId(2),
+                    offset: b2_start,
+                    byte_count: b2_len,
+                    instructions: b2,
+                },
+            ],
+        }
+    };
+
+    // Case 1: Only `%rdi` is unused by explicit loop body instructions, and `%rdi` is live-in
+    // to the loop header (bit 7). Promotion must refuse to clobber `%rdi`.
+    let mut frag_blocked = build_loop_fragment(true);
+    let succs = super::spill_reload::build_successors(&frag_blocked).unwrap();
+    let escape =
+        super::spill_reload::StackEscapeInfo::build(&frag_blocked, Architecture::X86_64, None);
+    let live_in = vec![0u32, 1u32 << 7, (1u32 << 0) | (1u32 << 2)];
+    assert!(
+        !super::spill_reload::promote_loop_invariant_reloads_with_escape(
+            &mut frag_blocked,
+            &succs,
+            &live_in,
+            &escape,
+        ),
+        "must not promote into %rdi when %rdi is live-in to the loop header"
+    );
+    assert_eq!(frag_blocked.blocks[0].instructions.len(), 1);
+    assert_eq!(
+        frag_blocked.blocks[0].instructions[0].bytes.as_slice(),
+        mov_edi_0
+    );
+
+    // Case 2: `%r10`/`%r11` are free while `%rdi` is live-in to the header. Promotion may use
+    // `%r10` (never `%rdi`), keeping `mov $0, %edi` intact in block 0.
+    let mut frag_ok = build_loop_fragment(false);
+    let succs_ok = super::spill_reload::build_successors(&frag_ok).unwrap();
+    let escape_ok =
+        super::spill_reload::StackEscapeInfo::build(&frag_ok, Architecture::X86_64, None);
+    assert!(
+        super::spill_reload::promote_loop_invariant_reloads_with_escape(
+            &mut frag_ok,
+            &succs_ok,
+            &live_in,
+            &escape_ok,
+        ),
+        "should still promote into a genuinely dead caller-saved register such as %r10"
+    );
+    assert_eq!(
+        frag_ok.blocks[0].instructions[0].bytes.as_slice(),
+        mov_edi_0
+    );
+    // Hoisted load must target `%r10` (`4c 8b 54 24 58`), never `%rdi` (`48 8b 7c 24 58`).
+    assert_eq!(
+        frag_ok.blocks[0].instructions[1].bytes.as_slice(),
+        &[0x4c, 0x8b, 0x54, 0x24, 0x58]
+    );
+
+    // Case 3: `NormalizedForeignCall` without a direct call fixup (Linux `syscall` reads `%r10`;
+    // table dispatch may read `%r10`/`%r11`) must keep all GPRs live.
+    let syscall_row = make_row(
+        9,
+        0,
+        vec![0x0f, 0x05],
+        FunctionFragmentControlProvenance::NormalizedForeignCall {
+            invocation_site: InvocationSite::Operation(OperationId::new(2).unwrap()),
+            boundary: BoundaryMachineId::new(1).unwrap(),
+            ordinal: 0,
+        },
+    );
+    assert_eq!(
+        super::x86_64_row_liveness_transfer(&syscall_row, None),
+        (0, 0xffff),
+        "NormalizedForeignCall without direct fixup (syscall/table dispatch) must keep r10/r11 live"
+    );
+}
