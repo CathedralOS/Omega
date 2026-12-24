@@ -3673,21 +3673,42 @@ machine finish_lower_expr(
                                         && suffix <= 2u64 && |s5_policy|::policy_term_kind(strict_op, suffix, true) == 0u64);
                                     match {
                                         typed.call_targets[slot] != 0 -> {
-                                            let spec: u32 = |pside|::machine_spec(prepared.calls[slot]);
-                                            let start: u32 = program.arg_count;
-                                            match {
-                                                spec == |pside|::SPEC_NONE -> {
-                                                    |lpir|::record_refusal(
-                                                        program,
-                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
-                                                        span_start,
-                                                        span_end,
-                                                        typed.call_targets[slot]
-                                                    );
-                                                    |lpir|::VALUE_NONE
+                                            let target_sym: u32 = typed.call_targets[slot];
+                                            let target_slot: u64 = (target_sym as u64) -| 1u64;
+                                            let target_parent: u32 = match target_slot < resolved.symbol_parent.length {
+                                                true -> resolved.symbol_parent[target_slot],
+                                                false -> 0u32
+                                            };
+                                            let parent_slot: u64 = (target_parent as u64) -| 1u64;
+                                            let is_policy_module: bool8 = target_parent > 0u32 && parent_slot < typed.numeric_policy_modules.length
+                                                && typed.numeric_policy_modules[parent_slot];
+                                            let inline_policy_div_rem: bool8 = is_policy_module && (op == |lpir|::OP_DIV || op == |lpir|::OP_MOD)
+                                                && (runtime.policy == 1u8 || runtime.policy == 2u8) && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT
+                                                && |tside|::type_data_b(@typed.pool, expr_ty) != 0u32;
+                                            match inline_policy_div_rem {
+                                                true -> {
+                                                    _ = land_integer_destination(tables, typed, prepared, expression.left, lhs_val, expr_ty, program);
+                                                    _ = land_integer_destination(tables, typed, prepared, expression.right, rhs_val, expr_ty, program);
+                                                    |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, runtime.policy as u64)
                                                 },
-                                                !|lpir|::append_arg(program, lhs_val) || !|lpir|::append_arg(program, rhs_val) -> |lpir|::VALUE_NONE,
-                                                _ -> |lpir|::append_inst(program, block_id, |lpir|::OP_CALL, expr_ty, spec, start, 2)
+                                                false -> {
+                                                    let spec: u32 = |pside|::machine_spec(prepared.calls[slot]);
+                                                    let start: u32 = program.arg_count;
+                                                    match {
+                                                        spec == |pside|::SPEC_NONE -> {
+                                                            |lpir|::record_refusal(
+                                                                program,
+                                                                |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                                span_start,
+                                                                span_end,
+                                                                target_sym
+                                                            );
+                                                            |lpir|::VALUE_NONE
+                                                        },
+                                                        !|lpir|::append_arg(program, lhs_val) || !|lpir|::append_arg(program, rhs_val) -> |lpir|::VALUE_NONE,
+                                                        _ -> |lpir|::append_inst(program, block_id, |lpir|::OP_CALL, expr_ty, spec, start, 2)
+                                                    }
+                                                }
                                             }
                                         },
                                         invalid_policy -> {
