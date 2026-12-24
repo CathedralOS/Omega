@@ -485,7 +485,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     ) -> bool {
         self.context.records.get(record_id).is_some_and(|record| {
             record.erased.iter().any(|field| {
-                field.value_parameter.is_none() && field.case == case && field.identity == name
+                field.value_parameter.is_none()
+                    && field.case == case
+                    && field.identity.as_ref() == name
             })
         })
     }
@@ -536,7 +538,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let mut matching = fields
                     .iter()
-                    .filter(|written| written.name.as_str(syntax) == field_identity);
+                    .filter(|written| written.name.as_str(syntax) == field_identity.as_ref());
                 let (Some(written), None) = (matching.next(), matching.next()) else {
                     return Err(crate::reject(
                         machine_id,
@@ -650,7 +652,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let mut matching = fields
                     .iter()
-                    .filter(|written| written.name.as_str(syntax) == field.identity);
+                    .filter(|written| written.name.as_str(syntax) == field.identity.as_ref());
                 let (Some(written), None) = (matching.next(), matching.next()) else {
                     return Err(invalid());
                 };
@@ -1871,7 +1873,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if metadata.owner?.raw() != owner.arena_index() {
                         return None;
                     }
-                } else if definition.identity != *name {
+                } else if definition.identity.as_ref() != name.as_str() {
                     return None;
                 }
                 let mut lowered = Vec::with_capacity(fields.len());

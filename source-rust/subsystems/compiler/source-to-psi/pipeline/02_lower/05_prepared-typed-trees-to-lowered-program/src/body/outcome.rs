@@ -197,7 +197,7 @@ impl Contributed {
 // Store only occupied words above that range, even for sparse rosters.
 struct CaseProgress {
     closed: u64,
-    higher_words: Box<[CaseWord]>,
+    higher_words: Vec<CaseWord>,
 }
 
 struct CaseWord {
@@ -236,7 +236,7 @@ impl CaseProgress {
         higher_words.dedup_by_key(|word| word.index);
         Self {
             closed: 0,
-            higher_words: higher_words.into_boxed_slice(),
+            higher_words,
         }
     }
 

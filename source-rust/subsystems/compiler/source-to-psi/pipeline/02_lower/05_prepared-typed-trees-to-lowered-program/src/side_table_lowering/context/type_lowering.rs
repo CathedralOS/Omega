@@ -598,7 +598,7 @@ impl<'a> SideTableContext<'a> {
                             declaration_identity: crate::body::RecordIdentity::Structural,
                             multiplicity: StructuralMultiplicity::Unrestricted,
                             cleanup: None,
-                            identity: "str".to_owned(),
+                            identity: std::sync::Arc::from("str"),
                             shape: StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
                                 access: Some(StructuralAccess::SharedBorrow),
                             }),
@@ -660,7 +660,7 @@ impl<'a> SideTableContext<'a> {
                             )
                         })?;
                     let field_id = self.allocate_field_id();
-                    let field_name = index.to_string();
+                    let field_name: std::sync::Arc<str> = std::sync::Arc::from(index.to_string());
                     field_names.push(field_name.clone());
                     fields.push(RecordField {
                         id: field_id,
@@ -698,7 +698,7 @@ impl<'a> SideTableContext<'a> {
                     declaration_identity: crate::body::RecordIdentity::Structural,
                     multiplicity: StructuralMultiplicity::Affine,
                     cleanup: None,
-                    identity,
+                    identity: std::sync::Arc::from(identity),
                     shape: StorageShape::Record(fields),
                     requires: Vec::new(),
                     authored_layout: None,
@@ -708,7 +708,7 @@ impl<'a> SideTableContext<'a> {
                 self.tuple_records.push(record_id);
                 self.record_metadata.push(LoweredRecordMetadata {
                     owner: None,
-                    field_names: field_names.into_iter().map(std::sync::Arc::from).collect(),
+                    field_names,
                     case_names: Vec::new(),
                     case_field_names: CaseFieldNames::new(),
                 });
@@ -772,7 +772,7 @@ impl<'a> SideTableContext<'a> {
                         field_names.push(std::sync::Arc::from(value.to_string()));
                         fields.push(RecordField {
                             id: self.allocate_field_id(),
-                            identity: format!("row_{value}"),
+                            identity: std::sync::Arc::from(format!("row_{value}")),
                             value_type: ValueType::plain(ScalarType::Callable(contract)),
                             byte_predicates: ByteSequencePredicateSet::EMPTY,
                         });
@@ -781,7 +781,7 @@ impl<'a> SideTableContext<'a> {
                         declaration_identity: crate::body::RecordIdentity::Structural,
                         multiplicity: StructuralMultiplicity::Unrestricted,
                         cleanup: None,
-                        identity: format!("family#{}", type_id.raw()),
+                        identity: std::sync::Arc::from(format!("family#{}", type_id.raw())),
                         shape: StorageShape::Record(fields),
                         requires: Vec::new(),
                         authored_layout: None,

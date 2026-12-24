@@ -255,7 +255,7 @@ pub(super) fn declare(
                 names.push(field_name.to_owned());
                 fields.push(RecordField {
                     id: field_id,
-                    identity: field_name.to_owned(),
+                    identity: std::sync::Arc::from(field_name),
                     value_type: ValueType::plain(ScalarType::Integer(
                         scalar.integer().ok_or_else(invalid)?,
                     )),
@@ -271,7 +271,7 @@ pub(super) fn declare(
         metadata.case_field_names.push_case(names);
         shape.push(CaseType {
             id: case,
-            identity: case_name,
+            identity: std::sync::Arc::clone(&case_name_arc),
             fields,
         });
         cases.push(FamilyCase {
@@ -283,10 +283,10 @@ pub(super) fn declare(
     }
     // The clause reader needs a subject with case/field identities. Its
     // projections are proof variables, never members of the executable graph.
-    let identity = data.name.as_str(syntax).to_owned();
+    let identity: std::sync::Arc<str> = std::sync::Arc::from(data.name.as_str(syntax));
     let subject = context.records.push(RecordType {
         declaration_identity: crate::body::RecordIdentity::Structural,
-        identity: identity.clone(),
+        identity: std::sync::Arc::clone(&identity),
         shape: StorageShape::Sum(shape),
         erased: Vec::new(),
         multiplicity: crate::body::source_multiplicity(data.properties.multiplicity),
@@ -302,7 +302,7 @@ pub(super) fn declare(
     context.record_metadata.pop();
     let record =
         StructuralTypeId::new(context.indexed.records.len() as u64 + 1).ok_or_else(invalid)?;
-    context.indexed.names.push(std::sync::Arc::from(identity));
+    context.indexed.names.push(identity);
     context.indexed.records.push(FamilyRecord {
         record,
         declaration: SymbolHandle::from_parts(symbol, 1),

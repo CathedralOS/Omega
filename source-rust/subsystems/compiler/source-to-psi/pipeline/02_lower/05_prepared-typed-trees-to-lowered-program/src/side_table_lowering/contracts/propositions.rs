@@ -2214,7 +2214,7 @@ pub(in super::super) fn lookup_record_or_sum_field(
                             parameter.name.as_str(context.syntax) == field_name
                         })
                 } else {
-                    field.identity == field_name
+                    field.identity.as_ref() == field_name
                 }
             }) {
                 return Some((

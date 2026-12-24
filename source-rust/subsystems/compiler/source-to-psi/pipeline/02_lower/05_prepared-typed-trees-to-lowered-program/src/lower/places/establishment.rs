@@ -348,7 +348,7 @@ impl<'a> Lowering<'a> {
                 ValueType::Scalar(..) => {
                     let value = continuing!(self.scalar(element));
                     if length == CollectionExtent::StoredLength {
-                        let identity = self.record_type(element_type)?.identity.as_str();
+                        let identity: &str = self.record_type(element_type)?.identity.as_ref();
                         let home = self
                             .records
                             .primitive(value_type, Some(identity), self.id)?;

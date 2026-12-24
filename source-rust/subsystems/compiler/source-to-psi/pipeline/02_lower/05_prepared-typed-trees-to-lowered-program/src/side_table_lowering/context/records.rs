@@ -12,7 +12,8 @@ impl<'a> SideTableContext<'a> {
                 .get(*record)
                 .expect("registered existential witness")
                 .identity
-                .clone(),
+                .as_ref()
+                .to_owned(),
             CanonicalGenericArg::ValueIndex => {
                 compound(TypeForm::Named, [atom(Label::Name, "value_index")])
             }
@@ -36,7 +37,7 @@ impl<'a> SideTableContext<'a> {
                     && let Some(rec) = self.records.get(rec_id)
                 {
                     if rec.declaration_identity.is_type_application() {
-                        return rec.identity.clone();
+                        return rec.identity.as_ref().to_owned();
                     }
                     return compound(TypeForm::Named, [atom(Label::Name, &rec.identity)]);
                 }
@@ -165,7 +166,7 @@ impl<'a> SideTableContext<'a> {
                                     })
                                     && let Some(witness_rec) = self.records.get(witness_id)
                                 {
-                                    return witness_rec.identity.clone();
+                                    return witness_rec.identity.as_ref().to_owned();
                                 }
                             }
                             TypeKind::Data => {
@@ -173,7 +174,7 @@ impl<'a> SideTableContext<'a> {
                                     && let Some(rec) = self.records.get(rec_id)
                                 {
                                     if rec.declaration_identity.is_type_application() {
-                                        return rec.identity.clone();
+                                        return rec.identity.as_ref().to_owned();
                                     }
                                     return compound(
                                         TypeForm::Named,
@@ -186,7 +187,7 @@ impl<'a> SideTableContext<'a> {
                                     && let Some(rec) = self.records.get(rec_id)
                                     && rec.declaration_identity.is_type_application()
                                 {
-                                    return rec.identity.clone();
+                                    return rec.identity.as_ref().to_owned();
                                 }
                             }
                             _ => {
@@ -322,11 +323,11 @@ impl<'a> SideTableContext<'a> {
                 declaration_identity: if type_args.is_empty() {
                     crate::body::RecordIdentity::Structural
                 } else {
-                    crate::body::RecordIdentity::Generic(base_name.clone().into_boxed_str())
+                    crate::body::RecordIdentity::Generic(std::sync::Arc::from(base_name.as_str()))
                 },
                 multiplicity,
                 cleanup: None,
-                identity: record_name,
+                identity: std::sync::Arc::from(record_name),
                 shape,
                 requires: Vec::new(),
                 authored_layout: Some(if is_overlay {
@@ -371,12 +372,12 @@ impl<'a> SideTableContext<'a> {
                 let witness_identity =
                     compound(TypeForm::Named, [atom(Label::Name, &witness_name)]);
                 let witness_id = self.records.push(RecordType {
-                    declaration_identity: crate::body::RecordIdentity::Named(
-                        witness_name.into_boxed_str(),
-                    ),
+                    declaration_identity: crate::body::RecordIdentity::Named(std::sync::Arc::from(
+                        witness_name,
+                    )),
                     multiplicity: StructuralMultiplicity::Linear,
                     cleanup: None,
-                    identity: witness_identity,
+                    identity: std::sync::Arc::from(witness_identity),
                     shape: StorageShape::Opaque,
                     requires: Vec::new(),
                     authored_layout: None,
@@ -544,11 +545,11 @@ impl<'a> SideTableContext<'a> {
             declaration_identity: if type_args.is_empty() {
                 crate::body::RecordIdentity::Structural
             } else {
-                crate::body::RecordIdentity::Generic(base_name.clone().into_boxed_str())
+                crate::body::RecordIdentity::Generic(std::sync::Arc::from(base_name.as_str()))
             },
             multiplicity,
             cleanup: None,
-            identity: record_name,
+            identity: std::sync::Arc::from(record_name),
             shape,
             requires: Vec::new(),
             authored_layout: None,
@@ -1330,7 +1331,7 @@ impl<'a> SideTableContext<'a> {
             let field_id = self.allocate_field_id();
             fields.push(RecordField {
                 id: field_id,
-                identity: field_key.clone(),
+                identity: std::sync::Arc::from(field_key.as_str()),
                 value_type: ValueType::plain(ScalarType::Callable(contract_id)),
                 byte_predicates: ByteSequencePredicateSet::EMPTY,
             });
@@ -1376,13 +1377,14 @@ impl<'a> SideTableContext<'a> {
             let field_id = self.allocate_field_id();
             fields.push(RecordField {
                 id: field_id,
-                identity: field_name.clone(),
+                identity: std::sync::Arc::from(field_name.as_str()),
                 value_type,
                 byte_predicates: ByteSequencePredicateSet::EMPTY,
             });
             field_names.push(field_name);
         }
 
+        let trait_name: std::sync::Arc<str> = std::sync::Arc::from(trait_name);
         let record_id = self.records.push(RecordType {
             declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity: StructuralMultiplicity::Unrestricted,
@@ -1400,8 +1402,7 @@ impl<'a> SideTableContext<'a> {
             case_names: Vec::new(),
             case_field_names: CaseFieldNames::new(),
         });
-        self.trait_records
-            .push((record_id, owner, std::sync::Arc::from(trait_name)));
+        self.trait_records.push((record_id, owner, trait_name));
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
         }
@@ -1624,8 +1625,8 @@ impl<'a> SideTableContext<'a> {
     ) -> crate::body::ErasedField {
         crate::body::ErasedField {
             id: self.allocate_field_id(),
-            type_identity: format!("evidence:{identity}"),
-            identity,
+            type_identity: std::sync::Arc::from(format!("evidence:{identity}")),
+            identity: std::sync::Arc::from(identity),
             value_type: ValueType::plain(ScalarType::Boolean),
             evidence: true,
             value_parameter: None,
@@ -1667,7 +1668,7 @@ impl<'a> SideTableContext<'a> {
         }
         Ok(crate::body::ErasedField {
             id: self.allocate_field_id(),
-            identity,
+            identity: std::sync::Arc::from(identity),
             type_identity: super::super::scalar_identity(value_type).ok_or_else(unsupported)?,
             value_type,
             evidence: false,
@@ -1814,7 +1815,7 @@ impl<'a> SideTableContext<'a> {
                             case_field_names.push_field(field_name.clone());
                             payload_fields.push(RecordField {
                                 id: field_id,
-                                identity: field_name,
+                                identity: std::sync::Arc::from(field_name),
                                 value_type,
                                 byte_predicates: ByteSequencePredicateSet::EMPTY,
                             });
@@ -1868,7 +1869,7 @@ impl<'a> SideTableContext<'a> {
                     case_field_names.push_field(field_name.clone());
                     payload_fields.push(RecordField {
                         id: field_id,
-                        identity: field_name,
+                        identity: std::sync::Arc::from(field_name),
                         value_type,
                         byte_predicates: ByteSequencePredicateSet::EMPTY,
                     });
@@ -1878,7 +1879,7 @@ impl<'a> SideTableContext<'a> {
                 case_field_names.finish_case();
                 cases.push(CaseType {
                     id: case_id,
-                    identity: case_name,
+                    identity: std::sync::Arc::from(case_name),
                     fields: payload_fields,
                 });
             }
@@ -1927,7 +1928,7 @@ impl<'a> SideTableContext<'a> {
                         field_names.push(field_name.clone());
                         fields.push(RecordField {
                             id: field_id,
-                            identity: field_name,
+                            identity: std::sync::Arc::from(field_name),
                             value_type,
                             byte_predicates: ByteSequencePredicateSet::EMPTY,
                         });
@@ -1979,7 +1980,7 @@ impl<'a> SideTableContext<'a> {
                 field_names.push(field_name.clone());
                 fields.push(RecordField {
                     id: field_id,
-                    identity: field_name,
+                    identity: std::sync::Arc::from(field_name),
                     value_type,
                     byte_predicates: ByteSequencePredicateSet::EMPTY,
                 });

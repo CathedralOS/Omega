@@ -834,7 +834,7 @@ impl Lowering<'_> {
                     self.sources.predicate_establishments.push((
                         next,
                         terminal_check_tables::program::EstablishedCondition::AssemblyBlockEntry(
-                            label.clone(),
+                            label.as_ref().to_owned(),
                         ),
                     ));
                 }

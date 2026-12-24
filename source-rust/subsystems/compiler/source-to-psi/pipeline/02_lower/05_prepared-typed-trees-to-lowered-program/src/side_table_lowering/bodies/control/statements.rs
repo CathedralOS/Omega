@@ -2103,7 +2103,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     };
                     lowered_blocks.push(AssemblyGraphBlock {
-                        label: block_labels[block_index].clone(),
+                        label: std::sync::Arc::from(block_labels[block_index].as_str()),
                         requires: Vec::new(),
                         ranking: None,
                         statements: block_stmts,

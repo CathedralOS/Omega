@@ -1303,7 +1303,8 @@ pub(super) fn instance_with_argument_refs(
                     .get(*record)
                     .ok_or_else(|| unsupported(machine))?
                     .identity
-                    .clone(),
+                    .as_ref()
+                    .to_owned(),
                 super::context::CanonicalGenericArg::ConstU64(const_val) => {
                     compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
                 }
@@ -1325,7 +1326,7 @@ pub(super) fn instance_with_argument_refs(
                                     })
                                     && let Some(witness_rec) = context.records.get(witness_id)
                                 {
-                                    witness_rec.identity.clone()
+                                    witness_rec.identity.as_ref().to_owned()
                                 } else {
                                     compound(
                                         TypeForm::Named,
@@ -1340,7 +1341,7 @@ pub(super) fn instance_with_argument_refs(
                                     if rec.identity.starts_with("named(")
                                         || rec.identity.starts_with("generic(")
                                     {
-                                        rec.identity.clone()
+                                        rec.identity.as_ref().to_owned()
                                     } else {
                                         compound(
                                             TypeForm::Named,
@@ -1360,7 +1361,7 @@ pub(super) fn instance_with_argument_refs(
                                     && let Some(rec) = context.records.get(rec_id)
                                     && rec.identity.starts_with("generic(")
                                 {
-                                    rec.identity.clone()
+                                    rec.identity.as_ref().to_owned()
                                 } else {
                                     let fallback = context
                                         .nominal_index_label(&canonical)

@@ -1878,7 +1878,9 @@ impl<'a> SideTableContext<'a> {
                 for field in row.fields() {
                     invocations.push(SynchronousInvocation::ProjectedParameter {
                         parameter,
-                        path: vec![InvocationPathSegment::Field(field.identity.clone())],
+                        path: vec![InvocationPathSegment::Field(
+                            field.identity.as_ref().to_owned(),
+                        )],
                     });
                 }
             } else {

@@ -432,7 +432,7 @@ impl<'a> SideTableContext<'a> {
                 carrier,
                 identity: std::sync::Arc::from(label),
                 predicate,
-                subject: std::sync::Arc::from(subject),
+                subject,
             });
         self.nominal_indices.push(arguments);
         Ok(Some(instance))
@@ -1230,23 +1230,25 @@ impl<'a> SideTableContext<'a> {
         &self,
         scalar: ScalarType,
         qualification: Qualification,
-    ) -> String {
+    ) -> std::sync::Arc<str> {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{Label, TypeForm};
 
         if qualification.policy.is_some() {
-            return self.scalar_identity(scalar, qualification);
+            return std::sync::Arc::from(self.scalar_identity(scalar, qualification));
         }
         // Match named scalar witnesses in the source record table. Callable
         // signatures and native addresses retain their distinct storage keys.
         match scalar {
-            ScalarType::Callable(_) => self.scalar_identity(scalar, Qualification::NONE),
+            ScalarType::Callable(_) => {
+                std::sync::Arc::from(self.scalar_identity(scalar, Qualification::NONE))
+            }
             ScalarType::Integer(i) if i.is_address() => {
-                self.scalar_identity(scalar, Qualification::NONE)
+                std::sync::Arc::from(self.scalar_identity(scalar, Qualification::NONE))
             }
             _ => {
                 let name = super::super::contracts::format_scalar_carrier_name(scalar);
-                compound(TypeForm::Named, [atom(Label::Name, &name)])
+                std::sync::Arc::from(compound(TypeForm::Named, [atom(Label::Name, &name)]))
             }
         }
     }
@@ -1663,17 +1665,16 @@ impl<'a> SideTableContext<'a> {
         let identity = if qualification.is_none() {
             self.scalar_home_identity(scalar_type, qualification)
         } else {
-            self.scalar_identity(scalar_type, qualification)
+            std::sync::Arc::from(self.scalar_identity(scalar_type, qualification))
         };
         let record_id = self.records.push(RecordType {
             declaration_identity: if qualification.is_none()
                 && !matches!(scalar_type, ScalarType::Callable(_))
                 && !matches!(scalar_type, ScalarType::Integer(integer) if integer.is_address())
             {
-                crate::body::RecordIdentity::Named(
-                    super::super::contracts::format_scalar_carrier_name(scalar_type)
-                        .into_boxed_str(),
-                )
+                crate::body::RecordIdentity::Named(std::sync::Arc::from(
+                    super::super::contracts::format_scalar_carrier_name(scalar_type),
+                ))
             } else {
                 crate::body::RecordIdentity::Structural
             },

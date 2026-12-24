@@ -44,12 +44,12 @@ impl<'a> SideTableContext<'a> {
             let existing = self
                 .records
                 .iter()
-                .find_map(|(id, row)| (row.identity == identity).then_some(id));
+                .find_map(|(id, row)| (row.identity.as_ref() == identity.as_str()).then_some(id));
             *record_id = if let Some(id) = existing {
                 id
             } else {
                 let descriptor = RecordType {
-                    identity,
+                    identity: std::sync::Arc::from(identity),
                     multiplicity: StructuralMultiplicity::Affine,
                     ..record.clone()
                 };

@@ -925,7 +925,10 @@ fn resolve_pinned_field_mut_field(
             "pinned_field_mut requires a record Value type with named fields",
         ));
     };
-    let Some(field) = fields.iter().find(|field| field.identity == *member_name) else {
+    let Some(field) = fields
+        .iter()
+        .find(|field| field.identity.as_ref() == *member_name)
+    else {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
@@ -2415,7 +2418,7 @@ fn validate_and_constrain_core_each(
                         .and_then(|record| match &record.shape {
                             crate::body::StorageShape::Record(fields) => fields
                                 .iter()
-                                .find(|field| field.identity == "element")
+                                .find(|field| field.identity.as_ref() == "element")
                                 .map(|field| field.id),
                             crate::body::StorageShape::Opaque
                             | crate::body::StorageShape::BorrowingOpaque { .. }
