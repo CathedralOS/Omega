@@ -46,6 +46,6 @@ public machine project_foreign_return(
         },
         cleanup_count: cleanup_count,
         successor_count: successor_count,
-        returned_value: block.terminator_value_id
+        returned_value: block.terminator_value_id as u64
     }
 }

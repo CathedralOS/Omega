@@ -337,24 +337,26 @@ machine match_subtract_arm(
     requires op_count <= operations.length && binding_count <= bindings.length {
     let jump_ok: bool8 = term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id && term.edge_structural_arg_count == 0u32
         && term.scalar_edges.taken.count == 1u64;
+    let arm_start: u64 = block.operations_start as u64;
+    let arm_len: u64 = block.operations_len as u64;
     transition jump_ok {
         false -> no_subtract_arm(),
         true -> {
-            transition block.operations_len >= 1u64 {
+            transition arm_len >= 1u64 {
                 false -> no_subtract_arm(),
                 true -> {
-                    transition block.operations_start <= op_count {
+                    transition arm_start <= op_count {
                         false -> no_subtract_arm(),
                         true -> {
-                            transition block.operations_len <= op_count - block.operations_start {
+                            transition arm_len <= op_count - arm_start && arm_start <= operations.length && arm_len <= operations.length - arm_start {
                                 false -> no_subtract_arm(),
                                 true -> {
                                     let bind_idx: u64 = term.scalar_edges.taken.start as u64;
                                     transition bind_idx < binding_count {
                                         false -> no_subtract_arm(),
                                         true -> {
-                                            let arm_end: u64 = block.operations_start + block.operations_len;
-                                            let arm_ops: @[|ir|::AbstractOperationEntry] = @operations[block.operations_start..arm_end];
+                                            let arm_end: u64 = arm_start + arm_len;
+                                            let arm_ops: @[|ir|::AbstractOperationEntry] = @operations[arm_start..arm_end];
                                             let binding: |ir|::ScalarBinding = bindings[bind_idx];
                                             let prefix_len: u64 = arm_ops.length - 1u64;
                                             let sub_op: |ir|::AbstractOperationEntry = arm_ops[prefix_len];
@@ -400,7 +402,7 @@ machine match_identity_arm(
     binding_count: u64
 ) -> IdentityArmMatch
     requires binding_count <= bindings.length {
-    let ok: bool8 = block.operations_len == 0u64 && term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id
+    let ok: bool8 = (block.operations_len as u64) == 0u64 && term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id
         && term.edge_structural_arg_count == 0u32 && term.scalar_edges.taken.count == 1u64;
     transition ok {
         false -> IdentityArmMatch { found: false, argument: 0u64, merge_param: 0u64 },
@@ -528,10 +530,12 @@ public machine match_vectorize_diff_diamond(
             let body_term: |ir|::AbstractTerminatorEntry = terminators[body_block_index];
             let branch_ok: bool8 = body_term.terminator_kind == |ir|::ADMIT_TERM_BRANCH && body_term.scalar_edges.taken.count == 0u64 && body_term.scalar_edges.other.count == 0u64
                 && body_term.edge_structural_arg_count == 0u32;
-            transition branch_ok && body.operations_start <= op_count {
+            let body_start: u64 = body.operations_start as u64;
+            let body_len: u64 = body.operations_len as u64;
+            transition branch_ok && body_start <= op_count {
                 false -> no_diamond_match(),
                 true -> {
-                    transition body.operations_len <= op_count - body.operations_start {
+                    transition body_len <= op_count - body_start && body_start <= operations.length && body_len <= operations.length - body_start {
                         false -> no_diamond_match(),
                         true -> {
                             let true_idx: OptBlockIndex = find_block_index_by_id(blocks, block_count, body_term.true_target_block);
@@ -555,9 +559,9 @@ public machine match_vectorize_diff_diamond(
                                                             transition merge.scalar_param_count == 1u64 && merge.structural_param_count == 0u64 {
                                                                 false -> no_diamond_match(),
                                                                 true -> {
-                                                                    let body_end: u64 = body.operations_start + body.operations_len;
-                                                                    let body_ops: @[|ir|::AbstractOperationEntry] = @operations[body.operations_start..body_end];
-                                                                    let cmp: ComparisonMatch = resolve_comparison(body_ops, body_term.value_id);
+                                                                    let body_end: u64 = body_start + body_len;
+                                                                    let body_ops: @[|ir|::AbstractOperationEntry] = @operations[body_start..body_end];
+                                                                    let cmp: ComparisonMatch = resolve_comparison(body_ops, body_term.value_id as u64);
                                                                     transition cmp.found {
                                                                         false -> no_diamond_match(),
                                                                         true -> {

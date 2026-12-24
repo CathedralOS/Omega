@@ -45,7 +45,8 @@ machine discover(
             plan.rows[index].incoming = plan.rows[index].incoming || function.machine_id == source.entry_machine_id || (plan.rows[index].group as u64) == 0;
             transition {
                 end == 0 || end > source.blocks.length -> false,
-                operation >= source.blocks[end -| 1].operations_start +| source.blocks[end -| 1].operations_len -> discover(source, plan, index + 1, operation),
+                operation >= (source.blocks[end -| 1].operations_start as u64) +| (source.blocks[end -| 1].operations_len as u64) ->
+                    discover(source, plan, index + 1, operation),
                 operation >= source.operations.length -> false,
                 _ -> {
                     let item: |ir|::AdmittedOpInput = source.operations[operation];
@@ -293,12 +294,13 @@ machine operations(
                     false,
                 _ -> {
                     let other: u64 = output.bindings.count;
-                    transition start <= 4294967295u64 && taken <= 4294967295u64 && other <= 4294967295u64 {
+                    let next_term: u64 = shifted(block.terminator_value_id as u64, (member.base as u64));
+                    transition start <= 4294967295u64 && taken <= 4294967295u64 && other <= 4294967295u64 && next_term <= 0xffffffffu64 {
                         false -> false,
                         true -> {
                             block.returned_fields.start = start as u32;
                             block.scalar_edges.taken.start = taken as u32;
-                            block.terminator_value_id = shifted(block.terminator_value_id, (member.base as u64));
+                            block.terminator_value_id = next_term as u32;
                             transition bindings(@source.bindings, @mutable output.bindings, block.scalar_edges.other, (member.base as u64), 0) {
                                 false -> false,
                                 true -> {
@@ -325,7 +327,7 @@ machine operations(
                         index + 1 != end || (block.terminator_kind != |ir|::ADMIT_TERM_RETURN_UNIT && block.terminator_kind != |ir|::ADMIT_TERM_RETURN_VALUE) ->
                             false,
                         _ -> {
-                            block.operations_len = block.operations_len -| 1;
+                            block.operations_len = block.operations_len -| 1u32;
                             jump(source, output, plan, target, block, false, item.arguments, (member.base as u64))
                         }
                     }
@@ -366,12 +368,12 @@ machine
         index >= source.blocks.length || next >= output.blocks.length || function.blocks_start >= source.blocks.length -> false,
         _ -> {
             mutable block: |ir|::AdmittedBlockInput = source.blocks[index];
-            let start: u64 = block.operations_start;
+            let start: u64 = block.operations_start as u64;
             let header: bool8 = (member.group as u64) != 0 && block.block_id == function.entry_block_id;
             transition {
-                start > source.operations.length || (header && block.scalar_param_count != 0) -> false,
+                start > source.operations.length || output.operation_count > 0xffffffffu64 || (header && block.scalar_param_count != 0) -> false,
                 _ -> {
-                    block.operations_start = output.operation_count;
+                    block.operations_start = output.operation_count as u32;
                     match (member.group as u64) != 0 {
                         true -> {
                             block.block_id = index +| 2;
@@ -384,7 +386,7 @@ machine
                         },
                         false -> {}
                     };
-                    let end: u64 = start +| block.operations_len;
+                    let end: u64 = start +| (block.operations_len as u64);
                     transition operations(source, output, plan, member, function.machine_id, @mutable block, start, end) {
                         false -> false,
                         true -> {
@@ -436,11 +438,15 @@ machine functions(
         index == source.function_count -> true,
         index >= source.functions.length || index >= plan.rows.length -> false,
         !plan.rows[index].incoming -> functions(source, output, plan, index + 1),
-        next >= output.functions.length || start >= output.blocks.length -> false,
+        next >= output.functions.length || start >= output.blocks.length || output.operation_count > 0xffffffffu64 -> false,
         _ -> {
             mutable function: |ir|::AdmittedFunctionInput = source.functions[index];
             let group: u64 = plan.rows[index].group as u64;
-            mutable stub: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { block_id: 1, operations_start: output.operation_count, .. };
+            mutable stub: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput {
+                block_id: 1,
+                operations_start: output.operation_count as u32,
+                ..
+            };
             transition {
                 function.blocks_start >= source.blocks.length -> false,
                 group == 0 && !blocks (source, output, plan, plan.rows[index], function, function.blocks_start) -> false,

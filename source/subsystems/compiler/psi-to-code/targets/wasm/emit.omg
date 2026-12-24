@@ -655,8 +655,8 @@ machine bind_function_locals(
             true -> {
                 let block: |ir|::AbstractBlockEntry = p.blocks[i];
                 let edges: |ir|::ScalarSuccessors = p.terminators[i].scalar_edges;
-                let base: u64 = block.operations_start;
-                let n: u64 = block.operations_len;
+                let base: u64 = block.operations_start as u64;
+                let n: u64 = block.operations_len as u64;
                 transition {
                     base > p.operations.length || n > p.operations.length - base -> false,
                     !results(@p.operations[base..base + n], plan, state, 0) -> false,
@@ -1920,8 +1920,8 @@ machine lower_blocks(
         _ -> {
             let block: |ir|::AbstractBlockEntry = program.blocks[index];
             let term: |ir|::AbstractTerminatorEntry = program.terminators[index];
-            let start: u64 = block.operations_start;
-            let count: u64 = block.operations_len;
+            let start: u64 = block.operations_start as u64;
+            let count: u64 = block.operations_len as u64;
             let guarded: u64 = match flow.header.dispatch {
                 true -> push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_simple(|atomics|::OP_END)),
                 false -> brackets(@mutable state.ops_pool[..], cursor, flow, row.first, row.opens, true)
@@ -2002,7 +2002,7 @@ machine lower_exit(
     requires cursor <= MAX_OPS_POOL && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
     ensures result.next_ops_cursor <= MAX_OPS_POOL {
     let kind: u8 = term.terminator_kind;
-    let value: LocalBinding = lookup_value_binding(state, function.locals, term.value_id);
+    let value: LocalBinding = lookup_value_binding(state, function.locals, term.value_id as u64);
     transition {
         kind == |ir|::ADMIT_TERM_CRASH -> emitted(push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE))),
         kind == |ir|::ADMIT_TERM_RETURN_VALUE && value.value_id == 0 -> OpCursorResult { status: WASM_COMPILE_ERR_UNRESOLVED_VALUE, .. },

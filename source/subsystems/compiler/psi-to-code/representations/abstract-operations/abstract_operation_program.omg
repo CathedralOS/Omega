@@ -403,9 +403,9 @@ public data AdmittedBlockInput [copy] {
     block_id: u64;
     scalar_param_count: u64;
     structural_param_count: u64;
-    operations_start: u64;
-    operations_len: u64;
-    terminator_value_id: u64;
+    operations_start: u32;
+    operations_len: u32;
+    terminator_value_id: u32;
     returned_fields: CallArgumentSpan;
     true_target_block: u64;
     false_target_block: u64;
@@ -633,8 +633,8 @@ public data AbstractFunctionEntry [copy] {
 
 public data AbstractBlockEntry [copy] {
     row: |control_defs|::AbstractBlockRow;
-    operations_start: u64;
-    operations_len: u64;
+    operations_start: u32;
+    operations_len: u32;
     scalar_param_count: u64;
     structural_param_count: u64;
 }
@@ -670,7 +670,7 @@ public data AbstractOperationEntry [copy] {
 }
 
 public data AbstractTerminatorEntry [copy] {
-    value_id: u64;
+    value_id: u32;
     returned_fields: CallArgumentSpan;
     true_target_block: u64;
     false_target_block: u64;
