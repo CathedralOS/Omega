@@ -155,7 +155,7 @@ public machine commit_file_edit(
                             let length: u64 = blocks? |stage|::prepare(@path[..name_start], permissions, replacement, @mutable sibling[..]);
                             transition length > 0 && length <= sibling.length {
                                 false -> |transaction|::TXN_ERR_WRITE_FAILED,
-                                true -> blocks? publish(path, original, @sibling[..length])
+                                true -> blocks? publish(@path[..root_length], path, permissions, original, @sibling[..length])
                             }
                         }
                     }
@@ -164,9 +164,186 @@ public machine commit_file_edit(
     }
 }
 
-// Verify after slow writes and syncs. On any failure the original stays in place.
-machine publish(
+machine valid_manifest_path(
+    path: @[u8]
+) -> bool8 {
+    path.length > 0 && scan(path, 0)
+
+    machine scan(
+        bytes_in: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= bytes_in.length
+        terminates by bytes_in.length - index {
+        transition index == bytes_in.length {
+            true -> true,
+            false -> {
+                let ch: u8 = bytes_in[index];
+                transition ch == 0u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
+                    true -> false,
+                    false -> scan(bytes_in, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine journal_separator(
+    root: @[u8]
+) -> u8 {
+    match root.length > 0 && root[root.length - 1] == 92u8 {
+        true -> 92u8,
+        false -> 47u8
+    }
+}
+
+machine build_journal_entry_path(
+    root: @[u8],
+    entry: @[u8],
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length {
+    let first: |codec|::WriteResult = |codec|::write_bytes(out, 0, root);
+    let second: |codec|::WriteResult = |codec|::write_bytes(out, first.next_pos, ".omega-rewrite-recovery");
+    let sep_pos: u64 = second.next_pos;
+    match first.ok && second.ok && sep_pos < out.length {
+        false -> 0,
+        true -> {
+            out[sep_pos] = journal_separator(root);
+            let third: |codec|::WriteResult = |codec|::write_bytes(out, sep_pos + 1u64, entry);
+            match third.ok && third.next_pos <= out.length {
+                true -> third.next_pos,
+                false -> 0
+            }
+        }
+    }
+}
+
+machine build_journal_path(
+    root: @[u8],
+    suffix: @[u8],
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length {
+    let first: |codec|::WriteResult = |codec|::write_bytes(out, 0, root);
+    let second: |codec|::WriteResult = |codec|::write_bytes(out, first.next_pos, suffix);
+    match first.ok && second.ok && second.next_pos <= out.length {
+        true -> second.next_pos,
+        false -> 0
+    }
+}
+
+machine create_dir_checked(
+    path: @[u8]
+) -> |filesystem|::UnitResult
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks? {
+    transition |bytes|::no_nul(path) {
+        false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
+        true -> blocks? |filesystem|::Filesystem::create_dir(path as + |paths|::Path)
+    }
+}
+
+machine remove_dir_checked(
+    path: @[u8]
+)
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks? {
+    transition |bytes|::no_nul(path) {
+        true -> {
+            _ = blocks? |filesystem|::Filesystem::remove_dir(path as + |paths|::Path);
+        },
+        false -> {}
+    }
+}
+
+machine cleanup_journal(
+    root: @[u8]
+)
+    reaches |authority|::FilesystemNamespaceMutation
+    blocks? {
+    mutable path_buf: [u8; 8256];
+    let manifest_len: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buf[..]);
+    match manifest_len > 0 && manifest_len <= path_buf.length {
+        true -> blocks? |stage|::discard(@path_buf[..manifest_len]),
+        false -> {}
+    };
+    let backup_len: u64 = build_journal_entry_path(root, "backup_000000.orig", @mutable path_buf[..]);
+    match backup_len > 0 && backup_len <= path_buf.length {
+        true -> blocks? |stage|::discard(@path_buf[..backup_len]),
+        false -> {}
+    };
+    let dir_len: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buf[..]);
+    match dir_len > 0 && dir_len <= path_buf.length {
+        true -> blocks? remove_dir_checked(@path_buf[..dir_len]),
+        false -> {}
+    }
+}
+
+machine write_journal(
+    root: @[u8],
     path: @[u8],
+    permissions: |filesystem|::Permissions,
+    original: @[u8]
+) -> u8
+    reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition valid_manifest_path(path) {
+        false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
+        true -> {
+            mutable path_buf: [u8; 8256];
+            let dir_len: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buf[..]);
+            transition dir_len > 0 && dir_len <= path_buf.length {
+                false -> |transaction|::TXN_ERR_CAPACITY_EXCEEDED,
+                true ->
+                    match blocks? create_dir_checked(@path_buf[..dir_len]) {
+                        |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED,
+                        |filesystem|::UnitResult::Ok -> {
+                            let backup_len: u64 = build_journal_entry_path(root, "backup_000000.orig", @mutable path_buf[..]);
+                            let backup_ok: bool8 = match backup_len > 0 && backup_len <= path_buf.length {
+                                true -> blocks? |stage|::write_and_sync_file(@path_buf[..backup_len], permissions, original),
+                                false -> false
+                            };
+                            transition backup_ok {
+                                false -> {
+                                    blocks? cleanup_journal(root);
+                                    |transaction|::TXN_ERR_WRITE_FAILED
+                                },
+                                true -> {
+                                    mutable manifest_buf: [u8; 8256];
+                                    let head: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buf[..], 0, "backup_000000.orig\t");
+                                    let mid: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buf[..], head.next_pos, path);
+                                    let tail: |codec|::WriteResult = |codec|::write_bytes(@mutable manifest_buf[..], mid.next_pos, "\n");
+                                    let manifest_len: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buf[..]);
+                                    let manifest_ok: bool8 = match head.ok && mid.ok && tail.ok && tail.next_pos <= manifest_buf.length && manifest_len > 0
+                                            && manifest_len <= path_buf.length {
+                                        true -> blocks? |stage|::write_and_sync_file(@path_buf[..manifest_len], permissions, @manifest_buf[..tail.next_pos]),
+                                        false -> false
+                                    };
+                                    match manifest_ok {
+                                        true -> |transaction|::TXN_OK,
+                                        false -> {
+                                            blocks? cleanup_journal(root);
+                                            |transaction|::TXN_ERR_WRITE_FAILED
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Verify after slow writes and syncs, record a durable recovery journal with
+// backup + manifest before renaming, and clean up the journal on completion or
+// failed rename. On any failure before rename the original stays in place.
+machine publish(
+    root: @[u8],
+    path: @[u8],
+    permissions: |filesystem|::Permissions,
     original: @[u8],
     staged: @[u8]
 ) -> u8
@@ -176,14 +353,22 @@ machine publish(
     requires |bytes|::no_nul(path) {
     mutable scratch: [u8; 8192];
     let verified: u8 = blocks? verify_file(path, original, @mutable scratch[..]);
+    let journaled: u8 = match verified == |transaction|::TXN_OK {
+        true -> blocks? write_journal(root, path, permissions, original),
+        false -> verified
+    };
     let result: u8 = match {
-        verified != |transaction|::TXN_OK -> verified,
+        journaled != |transaction|::TXN_OK -> journaled,
         |bytes|::no_nul(staged) ->
             match blocks? |filesystem|::Filesystem::rename(staged as + |paths|::Path, path as + |paths|::Path) {
                 |filesystem|::UnitResult::Ok -> |transaction|::TXN_OK,
                 |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED
             },
         _ -> |transaction|::TXN_ERR_INVALID_TARGET_PATH
+    };
+    match journaled == |transaction|::TXN_OK {
+        true -> blocks? cleanup_journal(root),
+        false -> {}
     };
     match result == |transaction|::TXN_OK {
         true -> result,
