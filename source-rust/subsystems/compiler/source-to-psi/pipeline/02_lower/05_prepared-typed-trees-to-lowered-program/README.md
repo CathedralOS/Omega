@@ -77,7 +77,7 @@ field's checked signedness and validate its range. A set high bit in a
 
 For CPU feature queries, each deployment supplies a normalized Build policy. Lowering folds guaranteed and disabled queries in both executable expressions and contracts. Runtime queries retain the ISA and feature in Psi. Packed operations carry their non-guaranteed catalog requirements into the checking tables with a Trap coverage obligation at the instruction.
 
-This stage accepts the `PreparedTypedTrees` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs). It lowers those trees and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [read/typing/casts.rs](src/read/typing/casts.rs) reads the `ResolvedDomainCast` side-table published by stage 03 (`ExpressionTable::resolved_domain_cast`) instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
+This stage accepts frozen `SyntaxTrees` plus the Stage 02–04 additive side tables (`ResolvedSideTable`, `TypedSideTable`, and `PreparedSideTable` issued by [stage 04](../../01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs)). It lowers those inputs through [side_table_lowering](src/side_table_lowering/side_table_lowering.rs) and fills the [check tables](../../../representations/lowered-program/README.md) that stage 06 reads. For simultaneous domain casts (`CastForm::Entry`), [bodies/casts.rs](src/side_table_lowering/bodies/casts.rs) reads the Stage 02/03 resolved domain symbols instead of walking nested `Cast` nodes or inverting `result_type`. It covers scalar code and plain data:
 records (literals, field reads, stores, whole copies) and sums (case literals,
 case tests, dispatch and `match` with payload bindings). It is the second
 piece of [check on the lowered form](../../../../../../../wiki/drafts/designs/check_on_lowered_form.md):
@@ -483,13 +483,13 @@ runtime machine reaches them. A field of any other type in such data, a
 premise on such a machine and a result together with a guarantee are refused
 as not supported yet.
 
-Start at [lib.rs](src/lib.rs) and [compilation.rs](src/compilation/compilation.rs) (`lower`): before
+Start at [lib.rs](src/lib.rs) and [side_table_lowering.rs](src/side_table_lowering/side_table_lowering.rs): before
 the checker runs, it prepares the root machines, the generic forms they need
 and the conformance witnesses through [elaboration/elaboration.rs](src/elaboration/elaboration.rs). The semantic data it produces is defined in
 `terminal-check-tables`; the mapping back to source records and Build
 operands stays in the driver's publication envelope.
-[read/read.rs](src/read/read.rs) resolves a
-machine's typed trees into the closed body of [body.rs](src/body/body.rs);
+[side_table_lowering](src/side_table_lowering/side_table_lowering.rs) resolves
+frozen syntax and side-tables into the closed body of [body.rs](src/body/body.rs);
 [body/outcome.rs](src/body/outcome.rs) then works out, callees first, whether each
 machine can complete normally and which crash routes it publishes;
 [lower.rs](src/lower/lower.rs) turns each body into blocks, values, operations,

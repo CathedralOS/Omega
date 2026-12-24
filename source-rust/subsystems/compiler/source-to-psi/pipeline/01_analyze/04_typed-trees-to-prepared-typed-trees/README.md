@@ -98,9 +98,8 @@ records `StaticRequirementDispatch`, which structural elaboration reads
 (`read/invocations/calls.rs`, `requirement_call`). Two names for one
 implementation share one application. A call applying a trait requirement's own
 parameters (`Probe::take::<Reading>(..)`) works the same way without copying a
-body: `TypedTrees::instantiate_requirement_application` produces one closed
-requirement signature and contract per application, read as any requirement
-(`read/invocations/calls.rs`, `boundary`). Selected machines can also appear
+body: side-table preparation records one closed requirement specialization and
+contract per application, read as any requirement during Stage 05 lowering. Selected machines can also appear
 inside data types: specializing `pack<S, At>` makes `Sequence<S, At>` reference
 the same machine declaration the call enters. Applied types like `Pair<u8>`,
 applied implementations, parameterized requirements on implementation calls, and

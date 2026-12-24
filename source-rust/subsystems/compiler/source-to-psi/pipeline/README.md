@@ -10,10 +10,10 @@ and typing loop for deferred bodies.
 | Operation | Input and output |
 | --- | --- |
 | [Lex and parse one file](../driver/parse_source_batch/parse_source_batch.rs) | The [lexer](00_ingest/00_source-files-to-tokens/src/lexer.rs) emits tokens; the [parser](00_ingest/01_tokens-to-syntax-trees/src/parser.rs) consumes them and returns a syntax page before the worker reuses scratch memory. |
-| [Resolve names](00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve.rs) | Syntax pages become source-owned [resolved trees](../representations/symbol-resolved-trees/symbol_resolved_trees.rs). |
-| [Type declarations and bodies](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) | Resolved trees become [typed source](../representations/typed-trees/typed_trees.rs). |
-| [Prepare typed source](01_analyze/04_typed-trees-to-prepared-typed-trees/src/preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), ordered passes produce prepared trees for stage 05. |
-| [Lower to Terminal](02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and proof records. |
+| [Resolve names](00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/lib.rs) | Syntax pages receive an additive [resolved side-table](../representations/symbol-resolved-trees/side_table.rs). |
+| [Type declarations and bodies](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table.rs) | Resolved syntax receives an additive [typed side-table](../representations/typed-trees/side_table.rs). |
+| [Prepare source inputs](01_analyze/04_typed-trees-to-prepared-typed-trees/src/side_table_preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), ordered passes produce the [prepared side-table](../representations/prepared-source/side_table.rs) for stage 05. |
+| [Lower to Terminal](02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/side_table_lowering.rs) | Frozen syntax plus side-tables become the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and proof records. |
 | [Check the program](03_check/06_lowered-program-to-checked-program/src/verdict/verdict.rs) | The checker verifies the lowered input and produces its verdict and proof records. The [accepted-source factory](03_check/07_checked-program-to-psi/src/production/accepted.rs) binds that verdict to its source. |
 | [Close logical provider demand](03_check/07_checked-program-to-psi/src/provider_supply/provider_supply.rs) | Records reached requirements and selected checked bodies for requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-code/driver/inputs/published_application.rs). |
 
@@ -702,22 +702,19 @@ contract; bodylessness, reach or catalog membership never synthesizes one.
 
 ## Typing and source custody
 
-[Typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/lowerer/lowerer.rs) checks
+[Typing](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table.rs) checks
 type identity and compatibility and builds typed signatures and contracts so
 checking never reparses syntax. A typed reference is not an active loan, and a
 type's cleanup rule is not a drop schedule; proofs, flow invalidation and ABI
 layout run later.
 
 The typing coordinator orders declaration lowering and finalization.
-[Conformances](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/declarations/items.rs)
-own header selection, lifetime arguments, implementation parameter binding and
-publication; proposition definitions live with declarations while proposition
-applications remain expressions. Shared
-[type parameters](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures.rs)
-and [callable signatures](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures.rs)
-stay independent of data and state lowering. Contract facts, invocations and
-parameter-domain checks share owners, while type-reference normalization owns
-domain-alias expansion and domain constraints. Full typing and seeded
+[Declarations](01_analyze/03_symbol-resolved-trees-to-typed-trees/src/side_table/declarations.rs)
+own header selection, lifetime arguments, implementation parameter binding,
+type parameters, callable signatures, and publication; proposition definitions
+live with declarations while proposition applications remain expressions.
+Contract facts, invocations and parameter-domain checks share owners, while
+type-reference normalization owns domain-alias expansion and domain constraints. Full typing and seeded
 continuation run the same operations while keeping their separate publication
 and rollback contracts.
 
