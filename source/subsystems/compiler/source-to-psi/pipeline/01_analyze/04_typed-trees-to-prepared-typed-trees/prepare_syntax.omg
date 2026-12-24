@@ -20,7 +20,7 @@
 //     named conformance call routing.
 //   - `requirement_applications`: callable-parameter binding and unique
 //     implementation row selection.
-// Submodules (`prepare_syntax/`): `templates_and_layouts.omg`, `const_and_calls.omg`, `contracts_and_call_sites.omg`, `worklist_and_constants.omg`, `conformance_and_binders.omg`, `body_and_closing.omg`.
+// Submodules (`prepare_syntax_*.omg`): `templates_and_layouts.omg`, `const_and_calls.omg`, `contracts_and_call_sites.omg`, `worklist_and_constants.omg`, `conformance_and_binders.omg`, `body_and_closing.omg`.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -43,12 +43,12 @@ use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub
 use {stage04_preparation_passes}/conformances/conformance_specialization.omg as conf_pass;
 use {stage04_requirement_applications}/requirement_applications.omg as req_app;
 use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
-use prepare_syntax/templates_and_layouts.omg as ps_tpl;
-use prepare_syntax/const_and_calls.omg as ps_cc;
-use prepare_syntax/contracts_and_call_sites.omg as ps_bc;
-use prepare_syntax/worklist_and_constants.omg as ps_wc;
-use prepare_syntax/conformance_and_binders.omg as ps_cb;
-use prepare_syntax/body_and_closing.omg as ps_body;
+use prepare_syntax_templates_and_layouts.omg as ps_tpl;
+use prepare_syntax_const_and_calls.omg as ps_cc;
+use prepare_syntax_contracts_and_call_sites.omg as ps_bc;
+use prepare_syntax_worklist_and_constants.omg as ps_wc;
+use prepare_syntax_conformance_and_binders.omg as ps_cb;
+use prepare_syntax_body_and_closing.omg as ps_body;
 
 public const WORKLIST_CAP: u64 = |pside|::PREP_WORKLIST_CAP;
 

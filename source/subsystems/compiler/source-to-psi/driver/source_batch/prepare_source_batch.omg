@@ -46,6 +46,7 @@ public machine prepare_file_headers(
 )
     requires roots.count <= roots.items.length {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
+    |pside|::begin_page(prepared, roots.tables.expressions.count);
     let empty_syms: [u32; 0] = [];
     mutable progress: |stage04_prepare|::ConstPassOutcome;
     prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared, @mutable progress);
@@ -813,14 +814,19 @@ public machine prepare_typed_file(
 ) {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     |pside|::begin_page(prepared, roots.tables.expressions.count);
-    let single: [u32; 0] = [];
     transition roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
+            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+            |typing|::collect_file_root_syms(resolved, @mutable root_syms[..]);
+            let summary: |typing|::RootSummary = |typing|::scan_root_summary(roots, roots.count);
             mutable progress: |stage04_prepare|::ConstPassOutcome;
-            prepare_page(roots, resolved, typed, @single[..], Pass::Declarations, prepared, @mutable progress);
-            prepare_page(roots, resolved, typed, @single[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress);
-            prepare_page(roots, resolved, typed, @single[..], Pass::Bodies, prepared, @mutable progress);
+            prepare_page(roots, resolved, typed, @root_syms[..roots.count], Pass::Declarations, prepared, @mutable progress);
+            match summary.has_const {
+                true -> prepare_page(roots, resolved, typed, @root_syms[..roots.count], Pass::Constants { allow_wait: false }, prepared, @mutable progress),
+                false -> {}
+            };
+            prepare_page(roots, resolved, typed, @root_syms[..roots.count], Pass::Bodies, prepared, @mutable progress);
             |stage04_prepare|::close_applications(resolved, typed, prepared);
         }
     }

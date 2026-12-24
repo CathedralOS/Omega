@@ -1,7 +1,7 @@
 // Worklist enqueueing for expressions, patterns, arms, traits, policies, and signatures
 // in Stage 02 syntax resolution (`resolve_syntax.omg`).
 
-use resolve_syntax/table_primitives.omg as primitives;
+use resolve_syntax_table_primitives.omg as primitives;
 use declaration_lookup.omg as declarations;
 use implementation_arguments.omg as implementations;
 use {stage02_service_reaches_and_requirements}/service_reaches.omg;

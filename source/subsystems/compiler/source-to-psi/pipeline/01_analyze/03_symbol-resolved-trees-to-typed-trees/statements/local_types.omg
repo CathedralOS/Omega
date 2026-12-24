@@ -275,13 +275,18 @@ public machine local_type_table_reset(
     table: @mutable LocalTypeTable,
     slots: @mutable [LocalTypeSlot]
 ) {
-    table.row_count = 0u64;
-    table.spilled = false;
-    match table.index.slot_count == slots.length && slots.length >= |probe|::DIRECT_PROBE_MIN_SLOTS && |fnv|::fnv_is_power_of_two(slots.length) {
-        true -> |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots),
+    match !table.spilled && table.row_count == 0u64 {
+        true -> {},
         false -> {
-            table.index = |probe|::DirectProbeHeader { slot_count: slots.length, len: 0u64, epoch: 1u32 };
-            |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots);
+            table.row_count = 0u64;
+            table.spilled = false;
+            match table.index.slot_count == slots.length && slots.length >= |probe|::DIRECT_PROBE_MIN_SLOTS && |fnv|::fnv_is_power_of_two(slots.length) {
+                true -> |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots),
+                false -> {
+                    table.index = |probe|::DirectProbeHeader { slot_count: slots.length, len: 0u64, epoch: 1u32 };
+                    |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots);
+                }
+            };
         }
     };
 }

@@ -27,6 +27,128 @@ use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
 use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 
+// Single-pass summary of top-level root kinds so Stage 03 and Stage 04 skip
+// empty passes without re-scanning all roots.
+public data RootSummary [copy] {
+    has_const: bool8;
+    has_unannotated_const: bool8;
+    has_alias: bool8;
+    has_member: bool8;
+    has_signature: bool8;
+    has_math: bool8;
+}
+
+public machine scan_root_summary(
+    roots: @|parser|::ParsedRootItems,
+    limit: u64
+) -> RootSummary
+    requires limit <= roots.items.length {
+    scan_loop(roots, 0u64, limit, RootSummary { .. })
+
+    machine scan_loop(
+        roots: @|parser|::ParsedRootItems,
+        index: u64,
+        limit: u64,
+        acc: RootSummary
+    ) -> RootSummary
+        requires index <= limit && limit <= roots.items.length
+        terminates by limit - index {
+        transition index < limit {
+            false -> acc,
+            true -> {
+                mutable next: RootSummary = acc;
+                match roots.items[index] {
+                    |parser|::Root::Constant { declaration } -> {
+                        next.has_const = true;
+                        next.has_signature = true;
+                        match declaration.type_reference.arena_index == 0u32 {
+                            true -> {
+                                next.has_unannotated_const = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Alias { .. } -> {
+                                next.has_alias = true;
+                            },
+                            |records|::DataItem::Definition { .. } -> {
+                                next.has_signature = true;
+                            }
+                        },
+                    |parser|::Root::Trait { .. } -> {
+                        next.has_member = true;
+                    },
+                    |parser|::Root::Conformance { .. } -> {
+                        next.has_member = true;
+                    },
+                    |parser|::Root::Mathematical { .. } -> {
+                        next.has_math = true;
+                    },
+                    |parser|::Root::Domain { .. } -> {
+                        next.has_signature = true;
+                    },
+                    |parser|::Root::Measure { .. } -> {
+                        next.has_signature = true;
+                    },
+                    |parser|::Root::Machine { .. } -> {
+                        next.has_signature = true;
+                    },
+                    |parser|::Root::Capability { .. } -> {
+                        next.has_signature = true;
+                    },
+                    |parser|::Root::Package { .. } -> {},
+                    |parser|::Root::Use { .. } -> {}
+                };
+                scan_loop(roots, index + 1u64, limit, next)
+            }
+        }
+    }
+}
+
+// Rebuilds the dense `root_syms[decl_index]` lookup table once from
+// `resolved.symbol_parent` / `symbol_decl_index` so single-file Stage 03 and
+// Stage 04 resolve every root symbol in O(1) instead of FNV-probing per pass.
+public machine collect_file_root_syms(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    out_syms: @mutable [u32]
+) {
+    let limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+        true -> resolved.symbol_count as u64,
+        false -> |rside|::MAX_SYMBOLS
+    };
+    fill_loop(resolved, 0u64, limit, out_syms)
+
+    machine fill_loop(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        out_syms: @mutable [u32]
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                match resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL {
+                    true -> {
+                        let decl_idx: u64 = resolved.symbol_decl_index[slot] as u64;
+                        match decl_idx < out_syms.length {
+                            true -> {
+                                out_syms[decl_idx] = (slot + 1u64) as u32;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                fill_loop(resolved, slot + 1u64, limit, out_syms)
+            }
+        }
+    }
+}
+
 public machine type_resolved_file(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -39,13 +161,33 @@ public machine type_resolved_file(
     transition item_count <= roots.items.length {
         false -> {},
         true -> {
-            let empty: [u32; 1] = [0u32];
-            seed_file_constants(roots, resolved, @empty[..0], typed, item_count);
-            run_file_aliases(roots, resolved, @empty[..0], item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
-            type_page_bodies(source, roots, resolved, @empty[..0], item_count, false, typed);
+            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+            collect_file_root_syms(resolved, @mutable root_syms[..]);
+            let summary: RootSummary = scan_root_summary(roots, item_count);
+            match summary.has_const {
+                true -> seed_file_constants(roots, resolved, @root_syms[..item_count], typed, item_count),
+                false -> {}
+            };
+            match summary.has_alias {
+                true -> {
+                    mutable alias_work: AliasWork = AliasWork { .. };
+                    type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
+                },
+                false -> {}
+            };
+            match summary.has_member {
+                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Members, typed),
+                false -> {}
+            };
+            match summary.has_signature {
+                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Signatures, typed),
+                false -> {}
+            };
+            match summary.has_math {
+                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Mathematics, typed),
+                false -> {}
+            };
+            type_page_bodies_with_summary(source, roots, resolved, @root_syms[..item_count], item_count, false, summary.has_unannotated_const, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
     }
@@ -60,18 +202,39 @@ public machine type_file_headers(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |type_declarations|::init_typed_side_table(resolved, typed);
+    |tside|::begin_page(typed, roots.tables.expressions.count, |resolve_batch|::syntax_extent(roots));
     let item_count: u64 = roots.count;
     transition item_count <= roots.items.length {
         false -> {},
         true -> {
-            let empty: [u32; 1] = [0u32];
-            seed_file_constants(roots, resolved, @empty[..0], typed, item_count);
-            run_file_aliases(roots, resolved, @empty[..0], item_count, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
-            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
+            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+            collect_file_root_syms(resolved, @mutable root_syms[..]);
+            let summary: RootSummary = scan_root_summary(roots, item_count);
+            match summary.has_const {
+                true -> seed_file_constants(roots, resolved, @root_syms[..item_count], typed, item_count),
+                false -> {}
+            };
+            match summary.has_alias {
+                true -> {
+                    mutable alias_work: AliasWork = AliasWork { .. };
+                    type_file_aliases(roots, resolved, @root_syms[..item_count], item_count, typed, @mutable alias_work, item_count);
+                },
+                false -> {}
+            };
+            match summary.has_member {
+                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Members, typed),
+                false -> {}
+            };
+            match summary.has_signature {
+                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Signatures, typed),
+                false -> {}
+            };
+            match summary.has_math {
+                true -> type_signatures(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, 0, false, Pass::Mathematics, typed),
+                false -> {}
+            };
             mutable body_scratch: |stage03_type|::TypeScratch;
-            type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, @mutable body_scratch, typed);
+            type_non_machine_bodies(source, roots, resolved, @root_syms[..item_count], 0u64, item_count, @mutable body_scratch, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
     }
@@ -160,6 +323,21 @@ public machine type_single_machine(
 ) {
     select_projection(source, roots, declaration, machine_sym, resolved, typed);
     |stage03_type|::type_machine_body(@roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
+    typed.projection.machine_symbol = 0;
+    typed.projection.embed = 0;
+}
+
+public machine type_single_machine_reusing(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine,
+    machine_sym: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    scratch: @mutable |stage03_type|::TypeScratch,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    select_projection(source, roots, declaration, machine_sym, resolved, typed);
+    |stage03_type|::type_machine_body_reusing(@roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, scratch, typed);
     typed.projection.machine_symbol = 0;
     typed.projection.embed = 0;
 }
@@ -1000,20 +1178,9 @@ machine type_page_bodies(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires count <= roots.items.length {
-    match has_unannotated_constant(roots, 0u64, count) {
-        true -> {
-            mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
-            match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
-                true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-    mutable body_scratch: |stage03_type|::TypeScratch;
-    type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, @mutable body_scratch, typed)
+    type_page_bodies_with_summary(source, roots, resolved, root_symbols, count, headers_only, has_unannotated_constant_root(roots, 0u64, count), typed)
 
-    machine has_unannotated_constant(
+    machine has_unannotated_constant_root(
         roots: @|parser|::ParsedRootItems,
         root: u64,
         count: u64
@@ -1027,12 +1194,37 @@ machine type_page_bodies(
                     |parser|::Root::Constant { declaration } ->
                         match declaration.type_reference.arena_index == 0 {
                             true -> true,
-                            false -> has_unannotated_constant(roots, root + 1u64, count)
+                            false -> has_unannotated_constant_root(roots, root + 1u64, count)
                         },
-                    _ -> has_unannotated_constant(roots, root + 1u64, count)
+                    _ -> has_unannotated_constant_root(roots, root + 1u64, count)
                 }
         }
     }
+}
+
+machine type_page_bodies_with_summary(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_symbols: @[u32],
+    count: u64,
+    headers_only: bool8,
+    has_unannotated: bool8,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires count <= roots.items.length {
+    match has_unannotated {
+        true -> {
+            mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
+            match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
+                true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    mutable body_scratch: |stage03_type|::TypeScratch;
+    type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, @mutable body_scratch, typed)
 
     machine collect(
         roots: @|parser|::ParsedRootItems,

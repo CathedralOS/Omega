@@ -1,6 +1,6 @@
 // Declaration and symbol indexing for Stage 02 syntax resolution (`resolve_syntax.omg`).
 
-use resolve_syntax/table_primitives.omg as primitives;
+use resolve_syntax_table_primitives.omg as primitives;
 use declaration_lookup.omg as declarations;
 use implementation_arguments.omg as implementations;
 use stored_view.omg;

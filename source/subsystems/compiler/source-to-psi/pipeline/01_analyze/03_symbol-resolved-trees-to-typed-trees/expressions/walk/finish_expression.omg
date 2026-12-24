@@ -29,8 +29,6 @@ use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
 use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {stage03_local_types}/local_types.omg as local_ty;
-use {stage03_selections}/operator_calls.omg as sel_op;
-use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {stage03_typing_queries}/result_types.omg as tq_res;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -200,51 +198,56 @@ machine finish_expression_type(
                                 true -> raw_sym,
                                 false -> |members|::resolve_qualified_name_member(source, tables, resolved, typed, members)
                             };
-                            let local_lookup: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
-                                @local_ctx.table,
-                                @local_ctx.rows[..],
-                                @local_ctx.slots[..],
-                                |local_ty|::SymbolKey {
-                                    valid: sym != |rside|::SYMBOL_NONE,
-                                    arena_index: sym,
-                                    generation: 1u32
-                                }
-                            );
+                            let sym_kind: u8 = match sym != |rside|::SYMBOL_NONE {
+                                true -> |type_declarations|::lookup_symbol_kind(resolved, sym),
+                                false -> 0u8
+                            };
                             let sym_ty: u32 = match {
                                 resolved.result_owner[slot] != 0 ->
                                     |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, resolved.result_owner[slot])),
-                                local_lookup.found -> local_lookup.type_ref,
-                                |rside|::root_builtin_named(resolved, sym, "address_of") -> |tside|::TYPE_ADDRESS,
-                                sym != |rside|::SYMBOL_NONE && is_address_bound_symbol(resolved, sym) ->
+                                sym == |rside|::SYMBOL_NONE -> |tside|::TYPE_NONE,
+                                sym_kind == |rside|::KIND_LOCAL && local_ctx.table.row_count > 0u64 -> {
+                                    let local_lookup: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
+                                        @local_ctx.table,
+                                        @local_ctx.rows[..],
+                                        @local_ctx.slots[..],
+                                        |local_ty|::SymbolKey { valid: true, arena_index: sym, generation: 1u32 }
+                                    );
+                                    match local_lookup.found {
+                                        true -> local_lookup.type_ref,
+                                        false -> |type_declarations|::get_sym_type(typed, sym)
+                                    }
+                                },
+                                sym_kind == |rside|::KIND_BUILTIN_FUNCTION ->
+                                    match |rside|::root_builtin_named(resolved, sym, "address_of") {
+                                        true -> |tside|::TYPE_ADDRESS,
+                                        false -> |tside|::TYPE_U64
+                                    },
+                                sym_kind == |rside|::KIND_MATHEMATICAL_DEFINITION && is_address_bound_symbol(resolved, sym) ->
                                     |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32),
-                                sym != |rside|::SYMBOL_NONE && |type_declarations|::lookup_symbol_kind(resolved, sym) == |rside|::KIND_BUILTIN_FUNCTION ->
-                                    |tside|::TYPE_U64,
                                 _ -> |type_declarations|::get_sym_type(typed, sym)
                             };
-                            let special_ty: u32 = match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
-                                true -> |members|::builtin_special_name_type(source, tables, members),
-                                false -> |tside|::TYPE_NONE
-                            };
-                            match special_ty != |tside|::TYPE_NONE {
-                                true -> special_ty,
-                                false ->
-                                    match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
-                                        true -> {
+                            match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
+                                true -> {
+                                    let special_ty: u32 = |members|::builtin_special_name_type(source, tables, members);
+                                    match special_ty != |tside|::TYPE_NONE {
+                                        true -> special_ty,
+                                        false -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, 0u32);
                                             |tside|::TYPE_NONE
-                                        },
-                                        false -> {
-                                            match |tside|::is_variant(typed, sym) {
-                                                true -> {
-                                                    match work.kind != |work|::WORK_PATTERN_FINISH {
-                                                        true -> |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed),
-                                                        false -> {}
-                                                    };
-                                                    applied_variant_type(tables, resolved, sym, sym_ty, application, typed)
-                                                },
-                                                false -> sym_ty
-                                            }
                                         }
+                                    }
+                                },
+                                false ->
+                                    match sym_kind == |rside|::KIND_VARIANT {
+                                        true -> {
+                                            match work.kind != |work|::WORK_PATTERN_FINISH {
+                                                true -> |calls|::check_case_arity(sym, 0, false, span_start, span_end, typed),
+                                                false -> {}
+                                            };
+                                            applied_variant_type(tables, resolved, sym, sym_ty, application, typed)
+                                        },
+                                        false -> sym_ty
                                     }
                             }
                         },
@@ -332,142 +335,218 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let lhs: u32 = |queries|::get_expr_type(typed, expression.left);
                             let rhs: u32 = |queries|::get_expr_type(typed, expression.right);
-                            let left_ty: u32 = |domains|::policy_operand(tables, expression.left, lhs, rhs, typed);
-                            let right_ty: u32 = |domains|::policy_operand(tables, expression.right, rhs, lhs, typed);
-                            let policy: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
                             let scoped: bool8 = resolved.expr_syms[slot] != |rside|::SYMBOL_NONE;
-                            let term: u32 = match contract_embed != 0 && !scoped {
-                                true -> |projections|::contract_operands(tables, typed, expression, left_ty, right_ty),
-                                false -> 0
-                            };
-                            let math: bool8 = term != 0;
-                            let selected: u32 = match {
-                                policy != 0 || math || scoped -> policy,
-                                !|policy_operators|::local_operands(@typed.pool, expression.operator, left_ty, right_ty) -> 0,
-                                _ -> {
-                                    let left_domain: u32 = |domains|::supplied_domain(@tables.expressions, resolved, expression.left, typed);
-                                    let right_domain: u32 = |domains|::supplied_domain(@tables.expressions, resolved, expression.right, typed);
-                                    |policy_operators|::select_local(
-                                        resolved,
-                                        parameters,
-                                        expression,
-                                        tables.expressions.spans[slot],
-                                        slot,
-                                        left_ty,
-                                        right_ty,
-                                        left_domain,
-                                        right_domain,
-                                        typed
-                                    )
-                                }
-                            };
-                            match {
-                                !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
-                                selected != 0 -> selected,
-                                expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
-                                    let left_bool: bool8 = |queries|::boolean_carrier(resolved, @typed.pool, left_ty);
-                                    match left_bool && |queries|::boolean_carrier(resolved, @typed.pool, right_ty) {
-                                        true -> |tside|::TYPE_BOOL,
-                                        false -> {
-                                            let invalid: u32 = match left_bool {
-                                                true -> right_ty,
-                                                false -> left_ty
-                                            };
-                                            |tside|::record_refusal(
-                                                typed,
-                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                                span_start,
-                                                span_end,
-                                                |tside|::TYPE_BOOL,
-                                                invalid
-                                            );
-                                            |tside|::TYPE_NONE
-                                        }
+                            let no_policy_or_domain: bool8 = contract_embed == 0u32 && !scoped && (typed.symbol_dirty & (|tside|::COLD_POLICY_OPERATORS | |tside|::COLD_BINDING_DOMAINS)) == 0u32;
+                            let lhs_plain_int: bool8 = (lhs >= |tside|::TYPE_U8 && lhs <= |tside|::TYPE_I64) || lhs == |tside|::TYPE_UNTYPED_INT;
+                            let rhs_plain_int: bool8 = (rhs >= |tside|::TYPE_U8 && rhs <= |tside|::TYPE_I64) || rhs == |tside|::TYPE_UNTYPED_INT;
+                            let fast_plain: u32 = match no_policy_or_domain && lhs_plain_int && rhs_plain_int {
+                                false -> |tside|::TYPE_NONE,
+                                true ->
+                                    match expression.operator {
+                                        |exprs|::BinaryOperator::Add ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::Subtract ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::Multiply ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::Divide ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::Modulo ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::BitwiseAnd ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::BitwiseOr ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::BitwiseXor ->
+                                            match lhs == rhs {
+                                                true -> lhs,
+                                                false -> |tside|::unify_types(@typed.pool, lhs, rhs)
+                                            },
+                                        |exprs|::BinaryOperator::ShiftLeft -> lhs,
+                                        |exprs|::BinaryOperator::ShiftRight -> lhs,
+                                        |exprs|::BinaryOperator::Equal -> |tside|::TYPE_BOOL,
+                                        |exprs|::BinaryOperator::NotEqual -> |tside|::TYPE_BOOL,
+                                        |exprs|::BinaryOperator::Less -> |tside|::TYPE_BOOL,
+                                        |exprs|::BinaryOperator::LessOrEqual -> |tside|::TYPE_BOOL,
+                                        |exprs|::BinaryOperator::Greater -> |tside|::TYPE_BOOL,
+                                        |exprs|::BinaryOperator::GreaterOrEqual -> |tside|::TYPE_BOOL,
+                                        _ -> |tside|::TYPE_NONE
                                     }
-                                },
-                                !math && !scoped && |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) && (|domains|::supplied_domain(@tables.expressions, resolved, expression.left, typed) != 0 || |domains|::supplied_domain(@tables.expressions, resolved, expression.right, typed) != 0) && !(|queries|::comparison_operator(expression.operator) && (|ops|::integer_literal(tables, expression.left) || |ops|::integer_literal(tables, expression.right))) -> {
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
-                                    |tside|::TYPE_NONE
-                                },
-                                |queries|::comparison_operator(expression.operator) ->
-                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
-                                left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
-                                    |ops|::address(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
-                                expression.operator in |exprs|::BinaryOperator::ShiftLeft || expression.operator in |exprs|::BinaryOperator::ShiftRight ->
-                                    match |ops|::integer_operand(resolved, typed, left_ty) && |ops|::integer_operand(resolved, typed, right_ty) {
-                                        true -> left_ty,
-                                        false -> {
-                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
-                                            |tside|::TYPE_NONE
-                                        }
-                                    },
-                                expression.operator in |exprs|::BinaryOperator::BitwiseAnd || expression.operator in |exprs|::BinaryOperator::BitwiseOr || expression.operator in |exprs|::BinaryOperator::BitwiseXor -> {
-                                    let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
-                                    match |ops|::integer_operand(resolved, typed, unified) {
-                                        true -> unified,
-                                        false -> {
-                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
-                                            |tside|::TYPE_NONE
-                                        }
-                                    }
-                                },
-                                left_ty == right_ty && |type_declarations|::policy_integer_parameter(resolved, typed, left_ty) -> left_ty,
-                                _ -> {
-                                    // Add, Subtract, Multiply, Divide, Modulo.
-                                    let left_info: |dom_queries|::BinaryOperandInfo = |queries|::make_binary_operand_info(@typed.pool, left_ty);
-                                    let right_info: |dom_queries|::BinaryOperandInfo = |queries|::make_binary_operand_info(@typed.pool, right_ty);
-                                    let both_int_or_anon: bool8 = |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty);
-                                    _ = |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
-                                        policy_is_exact: true,
-                                        is_bool_eq_or_ne: false,
-                                        both_unqualified_bool: false,
-                                        has_scoped_operator: false,
-                                        both_int_or_anon: both_int_or_anon,
-                                        at_least_one_typed_int: !left_info.is_anonymous || !right_info.is_anonymous,
-                                        both_exact_policy: true,
-                                        op_supports_non_exact_policy: true,
-                                        is_shift: false,
-                                        is_comparison: false,
-                                        same_carrier: left_ty == right_ty,
-                                        has_core_signature: true
-                                    });
-                                    let unified: u32 = match !left_info.is_anonymous || !right_info.is_anonymous {
-                                        true -> {
-                                            let canonical_arith: |dom_queries|::TypeJoinResult = |dom_pat|::resolve_arithmetic_binary_canonical(
-                                                false,
-                                                false,
-                                                left_info,
-                                                right_info
-                                            );
-                                            let pool_unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
-                                            match canonical_arith.valid && pool_unified == canonical_arith.type_id {
-                                                true -> canonical_arith.type_id,
-                                                false -> |tside|::TYPE_NONE
-                                            }
-                                        },
-                                        false -> |tside|::unify_types(@typed.pool, left_ty, right_ty)
+                            };
+                            match fast_plain != |tside|::TYPE_NONE {
+                                true -> fast_plain,
+                                false -> {
+                                    let left_ty: u32 = |domains|::policy_operand(tables, expression.left, lhs, rhs, typed);
+                                    let right_ty: u32 = |domains|::policy_operand(tables, expression.right, rhs, lhs, typed);
+                                    let policy: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
+                                    let term: u32 = match contract_embed != 0 && !scoped {
+                                        true -> |projections|::contract_operands(tables, typed, expression, left_ty, right_ty),
+                                        false -> 0
                                     };
-                                    let math_arith_ty: u32 = match local_ctx.in_const_declaration && !scoped && |projections|::integer_arithmetic(expression.operator) {
-                                        false -> |tside|::TYPE_NONE,
-                                        true -> {
-                                            let lk: u8 = |tside|::type_kind(@typed.pool, left_ty);
-                                            let rk: u8 = |tside|::type_kind(@typed.pool, right_ty);
-                                            match {
-                                                lk == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (left_ty == right_ty || rk == |tside|::TY_KIND_UNTYPED_INT) ->
-                                                    left_ty,
-                                                rk == |tside|::TY_KIND_MATHEMATICAL_INTEGER && lk == |tside|::TY_KIND_UNTYPED_INT -> right_ty,
-                                                _ -> |tside|::TYPE_NONE
-                                            }
+                                    let math: bool8 = term != 0;
+                                    let has_binding_domains: bool8 = (typed.symbol_dirty & |tside|::COLD_BINDING_DOMAINS) != 0u32;
+                                    let selected: u32 = match {
+                                        policy != 0 || math || scoped -> policy,
+                                        !|policy_operators|::local_operands(@typed.pool, expression.operator, left_ty, right_ty) -> 0,
+                                        !has_binding_domains -> 0,
+                                        _ -> {
+                                            let left_domain: u32 = |domains|::supplied_domain(@tables.expressions, resolved, expression.left, typed);
+                                            let right_domain: u32 = |domains|::supplied_domain(@tables.expressions, resolved, expression.right, typed);
+                                            |policy_operators|::select_local(
+                                                resolved,
+                                                parameters,
+                                                expression,
+                                                tables.expressions.spans[slot],
+                                                slot,
+                                                left_ty,
+                                                right_ty,
+                                                left_domain,
+                                                right_domain,
+                                                typed
+                                            )
                                         }
                                     };
                                     match {
-                                        math && |projections|::integer_arithmetic(expression.operator) -> term,
-                                        |projections|::sum(typed, expression, left_ty, right_ty) -> left_ty,
-                                        math_arith_ty != |tside|::TYPE_NONE -> math_arith_ty,
-                                        |tside|::is_numeric_type(@typed.pool, unified) -> unified,
-                                        _ -> {
+                                        !|tside|::is_ok(typed) -> |tside|::TYPE_NONE,
+                                        selected != 0 -> selected,
+                                        expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
+                                            let left_bool: bool8 = |queries|::boolean_carrier(resolved, @typed.pool, left_ty);
+                                            match left_bool && |queries|::boolean_carrier(resolved, @typed.pool, right_ty) {
+                                                true -> |tside|::TYPE_BOOL,
+                                                false -> {
+                                                    let invalid: u32 = match left_bool {
+                                                        true -> right_ty,
+                                                        false -> left_ty
+                                                    };
+                                                    |tside|::record_refusal(
+                                                        typed,
+                                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                        span_start,
+                                                        span_end,
+                                                        |tside|::TYPE_BOOL,
+                                                        invalid
+                                                    );
+                                                    |tside|::TYPE_NONE
+                                                }
+                                            }
+                                        },
+                                        has_binding_domains && !math && !scoped && |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) && (|domains|::supplied_domain(@tables.expressions, resolved, expression.left, typed) != 0 || |domains|::supplied_domain(@tables.expressions, resolved, expression.right, typed) != 0) && !(|queries|::comparison_operator(expression.operator) && (|ops|::integer_literal(tables, expression.left) || |ops|::integer_literal(tables, expression.right))) -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
                                             |tside|::TYPE_NONE
+                                        },
+                                        |queries|::comparison_operator(expression.operator) ->
+                                            |ops|::comparison(
+                                                tables,
+                                                resolved,
+                                                parameters,
+                                                left_ty,
+                                                right_ty,
+                                                expression,
+                                                scoped,
+                                                math,
+                                                span_start,
+                                                span_end,
+                                                typed
+                                            ),
+                                        left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
+                                            |ops|::address(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
+                                        expression.operator in |exprs|::BinaryOperator::ShiftLeft || expression.operator in |exprs|::BinaryOperator::ShiftRight ->
+                                            match |ops|::integer_operand(resolved, typed, left_ty) && |ops|::integer_operand(resolved, typed, right_ty) {
+                                                true -> left_ty,
+                                                false -> {
+                                                    |tside|::record_refusal(
+                                                        typed,
+                                                        |tside|::TYPE_REFUSAL_INVALID_OPERATOR,
+                                                        span_start,
+                                                        span_end,
+                                                        left_ty,
+                                                        right_ty
+                                                    );
+                                                    |tside|::TYPE_NONE
+                                                }
+                                            },
+                                        expression.operator in |exprs|::BinaryOperator::BitwiseAnd || expression.operator in |exprs|::BinaryOperator::BitwiseOr || expression.operator in |exprs|::BinaryOperator::BitwiseXor -> {
+                                            let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
+                                            match |ops|::integer_operand(resolved, typed, unified) {
+                                                true -> unified,
+                                                false -> {
+                                                    |tside|::record_refusal(
+                                                        typed,
+                                                        |tside|::TYPE_REFUSAL_INVALID_OPERATOR,
+                                                        span_start,
+                                                        span_end,
+                                                        left_ty,
+                                                        right_ty
+                                                    );
+                                                    |tside|::TYPE_NONE
+                                                }
+                                            }
+                                        },
+                                        left_ty == right_ty && |type_declarations|::policy_integer_parameter(resolved, typed, left_ty) -> left_ty,
+                                        _ -> {
+                                            // Add, Subtract, Multiply, Divide, Modulo.
+                                            let left_info: |dom_queries|::BinaryOperandInfo = |queries|::make_binary_operand_info(@typed.pool, left_ty);
+                                            let right_info: |dom_queries|::BinaryOperandInfo = |queries|::make_binary_operand_info(@typed.pool, right_ty);
+                                            let unified: u32 = match !left_info.is_anonymous || !right_info.is_anonymous {
+                                                true -> {
+                                                    let canonical_arith: |dom_queries|::TypeJoinResult = |dom_pat|::resolve_arithmetic_binary_canonical(
+                                                        false,
+                                                        false,
+                                                        left_info,
+                                                        right_info
+                                                    );
+                                                    let pool_unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
+                                                    match canonical_arith.valid && pool_unified == canonical_arith.type_id {
+                                                        true -> canonical_arith.type_id,
+                                                        false -> |tside|::TYPE_NONE
+                                                    }
+                                                },
+                                                false -> |tside|::unify_types(@typed.pool, left_ty, right_ty)
+                                            };
+                                            let math_arith_ty: u32 = match local_ctx.in_const_declaration && !scoped && |projections|::integer_arithmetic(expression.operator) {
+                                                false -> |tside|::TYPE_NONE,
+                                                true -> {
+                                                    let lk: u8 = |tside|::type_kind(@typed.pool, left_ty);
+                                                    let rk: u8 = |tside|::type_kind(@typed.pool, right_ty);
+                                                    match {
+                                                        lk == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (left_ty == right_ty || rk == |tside|::TY_KIND_UNTYPED_INT) ->
+                                                            left_ty,
+                                                        rk == |tside|::TY_KIND_MATHEMATICAL_INTEGER && lk == |tside|::TY_KIND_UNTYPED_INT -> right_ty,
+                                                        _ -> |tside|::TYPE_NONE
+                                                    }
+                                                }
+                                            };
+                                            match {
+                                                math && |projections|::integer_arithmetic(expression.operator) -> term,
+                                                |projections|::sum(typed, expression, left_ty, right_ty) -> left_ty,
+                                                math_arith_ty != |tside|::TYPE_NONE -> math_arith_ty,
+                                                |tside|::is_numeric_type(@typed.pool, unified) -> unified,
+                                                _ -> {
+                                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                                    |tside|::TYPE_NONE
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -519,13 +598,25 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                            |records|::type_argument_fields(source, tables, resolved, typed, value.machine_arguments, value.machine_arguments.count);
+                            match value.machine_arguments.count > 0u32 {
+                                true -> |records|::type_argument_fields(source, tables, resolved, typed, value.machine_arguments, value.machine_arguments.count),
+                                false -> {}
+                            };
+                            let call_sym: u32 = resolved.expr_syms[slot];
+                            let call_sym_kind: u8 = match call_sym != |rside|::SYMBOL_NONE {
+                                true -> |type_declarations|::lookup_symbol_kind(resolved, call_sym),
+                                false -> 0u8
+                            };
+                            let atomic_ret: u32 = match value.callee.arena_index != 0u32 && (call_sym_kind == 0u8 || call_sym_kind == |rside|::KIND_BUILTIN_FUNCTION) {
+                                true -> |members|::atomic_call_return_type(source, tables, value.callee, typed),
+                                false -> |tside|::TYPE_NONE
+                            };
                             match {
                                 |rside|::is_selection(resolved.call_routes[slot]) ->
                                     |products|::type_build_selection(source, tables, resolved, value, slot, span_start, span_end, typed),
-                                |projections|::selected(typed, resolved.expr_syms[slot]) || (contract_embed != 0 && resolved.expr_syms[slot] == contract_embed) ->
+                                (typed.projection.machine_symbol != 0u32 && |projections|::selected(typed, call_sym)) || (contract_embed != 0 && call_sym == contract_embed) ->
                                     |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
-                                |rside|::layout_builtin(resolved, resolved.expr_syms[slot]) -> {
+                                |rside|::layout_builtin(resolved, call_sym) -> {
                                     // The query returns a byte count. Its separate operand
                                     // is the declared type selected by the static argument.
                                     let index: u64 = value.machine_arguments.start.arena_index as u64;
@@ -538,16 +629,15 @@ machine finish_expression_type(
                                     };
                                     |tside|::TYPE_U64
                                 },
-                                |members|::is_embed_builtin(resolved, resolved.expr_syms[slot]) -> {
+                                |members|::is_embed_builtin(resolved, call_sym) -> {
                                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span_start, span_end, 0u32, 0u32);
                                     |tside|::TYPE_NONE
                                 },
-                                |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION ->
-                                    |members|::builtin_function_call_return_type(resolved, tables, value, resolved.expr_syms[slot], typed),
-                                |members|::atomic_call_return_type(source, tables, value.callee, typed) != |tside|::TYPE_NONE ->
-                                    |members|::atomic_call_return_type(source, tables, value.callee, typed),
+                                call_sym_kind == |rside|::KIND_BUILTIN_FUNCTION ->
+                                    |members|::builtin_function_call_return_type(resolved, tables, value, call_sym, typed),
+                                atomic_ret != |tside|::TYPE_NONE -> atomic_ret,
                                 _ -> {
-                                    let raw_group: u32 = resolved.expr_syms[slot];
+                                    let raw_group: u32 = call_sym;
                                     let group: u32 = match raw_group == |rside|::SYMBOL_NONE && value.target_is_static && value.receiver.arena_index != 0u32 {
                                         false -> raw_group,
                                         true -> {
@@ -571,16 +661,15 @@ machine finish_expression_type(
                                             |calls|::select_direct_call(tables, resolved, group, value, work.expected_domain, slot, span_start, span_end, typed),
                                         false -> group
                                     };
-                                    let callee_sym_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, callee_sym);
+                                    let callee_sym_kind: u8 = match callee_sym == call_sym {
+                                        true -> call_sym_kind,
+                                        false -> |type_declarations|::lookup_symbol_kind(resolved, callee_sym)
+                                    };
                                     match callee_sym_kind == |rside|::KIND_MACHINE && value.machine_arguments.count > 0 {
                                         true ->
                                             |static_values|::check(source, tables, resolved, callee_sym, value.machine_arguments, span_start, span_end, typed),
                                         false -> {}
                                     };
-                                    _ = |call_queries|::classify_declared_call_target_probe(
-                                        callee_sym != |rside|::SYMBOL_NONE,
-                                        |queries|::map_symbol_kind_to_call_probe_kind(callee_sym_kind)
-                                    );
                                     let raw_callee_ty: u32 = match value.callee.arena_index != 0u32 {
                                         true -> |calls|::direct_signature(tables, resolved, value, callee_sym, expected_type, slot, span_start, span_end, typed),
                                         false -> {
@@ -648,9 +737,10 @@ machine finish_expression_type(
                                                 true -> resolved.expr_syms[callee_slot],
                                                 false -> callee_sym
                                             };
-                                            let is_reflect_decl: bool8 = |members|::is_reflection_declaration_primitive(resolved, effective_callee_sym)
-                                                && value.arguments.count == 1u32 && parameter_count == 1u32 && (parameter_start as u64) < typed.pool.args.length
-                                                && typed.pool.args[parameter_start as u64] == |tside|::TYPE_UNIT;
+                                            let is_reflect_decl: bool8 = value.arguments.count == 1u32 && parameter_count == 1u32 && |members|::is_reflection_declaration_primitive(
+                                                resolved,
+                                                effective_callee_sym
+                                            ) && (parameter_start as u64) < typed.pool.args.length && typed.pool.args[parameter_start as u64] == |tside|::TYPE_UNIT;
                                             match is_reflect_decl {
                                                 true -> {},
                                                 false ->

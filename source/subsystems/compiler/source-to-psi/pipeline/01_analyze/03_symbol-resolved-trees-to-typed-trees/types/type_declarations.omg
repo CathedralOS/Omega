@@ -156,54 +156,96 @@ machine decimal_carrier_type(
     }
 }
 
+machine bytes_eq_lit(
+    bytes: @[u8],
+    lit: @[u8]
+) -> bool8 {
+    transition bytes.length != lit.length {
+        true -> false,
+        false -> eq_loop(bytes, lit, 0u64)
+    }
+
+    machine eq_loop(
+        left: @[u8],
+        right: @[u8],
+        idx: u64
+    ) -> bool8
+        requires left.length == right.length && idx <= left.length
+        terminates by left.length - idx {
+        transition idx < left.length {
+            false -> true,
+            true ->
+                match left[idx] == right[idx] {
+                    false -> false,
+                    true -> eq_loop(left, right, idx + 1u64)
+                }
+        }
+    }
+}
+
 machine builtin_type_id_for_name(
     names: @|rside|::NamePool,
     name_id: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    match {
-        |rside|::name_equals(names, name_id, "f32") -> |tside|::TYPE_F32,
-        |rside|::name_equals(names, name_id, "f64") -> |tside|::TYPE_F64,
-        |rside|::name_equals(names, name_id, "bool") -> |tside|::TYPE_BOOL,
-        |rside|::name_equals(names, name_id, "char") -> |tside|::TYPE_U32,
-        |rside|::name_equals(names, name_id, "address") -> |tside|::TYPE_ADDRESS,
-        |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
-        |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
-        |rside|::name_equals(names, name_id, "Unit") -> |tside|::TYPE_UNIT,
-        |rside|::name_equals(names, name_id, "AtomicBool") -> |tside|::TYPE_BOOL,
-        |rside|::name_equals(names, name_id, "AtomicU8") -> |tside|::TYPE_U8,
-        |rside|::name_equals(names, name_id, "AtomicU16") -> |tside|::TYPE_U16,
-        |rside|::name_equals(names, name_id, "AtomicU32") -> |tside|::TYPE_U32,
-        |rside|::name_equals(names, name_id, "AtomicU64") -> |tside|::TYPE_U64,
-        |rside|::name_equals(names, name_id, "AtomicU128") -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32),
-        |rside|::name_equals(names, name_id, "AtomicI8") -> |tside|::TYPE_I8,
-        |rside|::name_equals(names, name_id, "AtomicI16") -> |tside|::TYPE_I16,
-        |rside|::name_equals(names, name_id, "AtomicI32") -> |tside|::TYPE_I32,
-        |rside|::name_equals(names, name_id, "AtomicI64") -> |tside|::TYPE_I64,
-        |rside|::name_equals(names, name_id, "AtomicI128") -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 128u32, 0u32),
-        |rside|::name_equals(names, name_id, "AtomicAddress") -> |tside|::TYPE_ADDRESS,
-        |rside|::name_equals(names, name_id, "AtomicUsize") -> |tside|::TYPE_U64,
-        |rside|::name_equals(names, name_id, "AtomicIsize") -> |tside|::TYPE_I64,
-        // BuiltinTypeAtom::Int is the proof type of embed, already interned
-        // with zero payload. UInt has its own identity. Neither has a width.
-        |rside|::name_equals(names, name_id, "Int") || |rside|::name_equals(names, name_id, "i") -> {
-            let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
-            checked_carrier_type(id, typed)
-        },
-        |rside|::name_equals(names, name_id, "UInt") || |rside|::name_equals(names, name_id, "u") -> {
-            let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
-            checked_carrier_type(id, typed)
-        },
-        name_id > 0 && name_id <= names.count && (name_id as u64) <= |rside|::MAX_NAMES -> {
-            let slot: u64 = (name_id - 1) as u64;
+    transition name_id == 0u32 || name_id > names.count || (name_id as u64) > |rside|::MAX_NAMES {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let slot: u64 = (name_id - 1u32) as u64;
             let start: u64 = names.starts[slot] as u64;
-            let end: u64 = start + (names.lengths[slot] as u64);
-            match start < end && end <= names.bytes.length {
-                true -> decimal_carrier_type(@names.bytes[start..end], typed),
-                false -> |tside|::TYPE_NONE
+            let len: u64 = names.lengths[slot] as u64;
+            let end: u64 = start +| len;
+            transition len == 0u64 || start >= end || end > names.bytes.length {
+                true -> |tside|::TYPE_NONE,
+                false -> {
+                    let spelling: @[u8] = @names.bytes[start..end];
+                    let first: u8 = spelling[0u64];
+                    match {
+                        // Length 1: mathematical integer aliases `i` / `u`.
+                        len == 1u64 && first == 105u8 ->
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32), typed),
+                        len == 1u64 && first == 117u8 ->
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32), typed),
+                        // Length 3: `f32`, `f64`, `str`, `Int`.
+                        len == 3u64 && first == 102u8 && bytes_eq_lit(spelling, "f32") -> |tside|::TYPE_F32,
+                        len == 3u64 && first == 102u8 && bytes_eq_lit(spelling, "f64") -> |tside|::TYPE_F64,
+                        len == 3u64 && first == 115u8 && bytes_eq_lit(spelling, "str") -> |tside|::TYPE_STR,
+                        len == 3u64 && first == 73u8 && bytes_eq_lit(spelling, "Int") ->
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32), typed),
+                        // Length 4: `bool`, `char`, `Unit`, `UInt`.
+                        len == 4u64 && first == 98u8 && bytes_eq_lit(spelling, "bool") -> |tside|::TYPE_BOOL,
+                        len == 4u64 && first == 99u8 && bytes_eq_lit(spelling, "char") -> |tside|::TYPE_U32,
+                        len == 4u64 && first == 85u8 && bytes_eq_lit(spelling, "Unit") -> |tside|::TYPE_UNIT,
+                        len == 4u64 && first == 85u8 && bytes_eq_lit(spelling, "UInt") ->
+                            checked_carrier_type(|tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1u32, 0u32, 0u32), typed),
+                        // Length 5: `Never`.
+                        len == 5u64 && first == 78u8 && bytes_eq_lit(spelling, "Never") -> |tside|::TYPE_NEVER,
+                        // Length 7: `address`.
+                        len == 7u64 && first == 97u8 && bytes_eq_lit(spelling, "address") -> |tside|::TYPE_ADDRESS,
+                        // Length 8..13 starting with `A` (65): `Atomic*`.
+                        first == 65u8 && len == 8u64 && bytes_eq_lit(spelling, "AtomicU8") -> |tside|::TYPE_U8,
+                        first == 65u8 && len == 8u64 && bytes_eq_lit(spelling, "AtomicI8") -> |tside|::TYPE_I8,
+                        first == 65u8 && len == 9u64 && bytes_eq_lit(spelling, "AtomicU16") -> |tside|::TYPE_U16,
+                        first == 65u8 && len == 9u64 && bytes_eq_lit(spelling, "AtomicU32") -> |tside|::TYPE_U32,
+                        first == 65u8 && len == 9u64 && bytes_eq_lit(spelling, "AtomicU64") -> |tside|::TYPE_U64,
+                        first == 65u8 && len == 9u64 && bytes_eq_lit(spelling, "AtomicI16") -> |tside|::TYPE_I16,
+                        first == 65u8 && len == 9u64 && bytes_eq_lit(spelling, "AtomicI32") -> |tside|::TYPE_I32,
+                        first == 65u8 && len == 9u64 && bytes_eq_lit(spelling, "AtomicI64") -> |tside|::TYPE_I64,
+                        first == 65u8 && len == 10u64 && bytes_eq_lit(spelling, "AtomicBool") -> |tside|::TYPE_BOOL,
+                        first == 65u8 && len == 10u64 && bytes_eq_lit(spelling, "AtomicU128") ->
+                            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32),
+                        first == 65u8 && len == 10u64 && bytes_eq_lit(spelling, "AtomicI128") ->
+                            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 128u32, 0u32),
+                        first == 65u8 && len == 11u64 && bytes_eq_lit(spelling, "AtomicUsize") -> |tside|::TYPE_U64,
+                        first == 65u8 && len == 11u64 && bytes_eq_lit(spelling, "AtomicIsize") -> |tside|::TYPE_I64,
+                        first == 65u8 && len == 13u64 && bytes_eq_lit(spelling, "AtomicAddress") -> |tside|::TYPE_ADDRESS,
+                        // Fast decimal carrier fallback (`u*` / `i*` only).
+                        first == 117u8 || first == 105u8 -> decimal_carrier_type(spelling, typed),
+                        _ -> |tside|::TYPE_NONE
+                    }
+                }
             }
-        },
-        _ -> |tside|::TYPE_NONE
+        }
     }
 }
 
