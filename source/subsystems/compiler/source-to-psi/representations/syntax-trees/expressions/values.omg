@@ -197,6 +197,8 @@ public const STRUCT_FIELD_CAPACITY: u64 = 5632u64;
 // Published arms grow from the front and pending arms from the back.
 public const MATCH_ARM_CAPACITY: u64 = 2560u64;
 
+public const MARK_CALL_CAPACITY: u64 = 256u64;
+
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
     patterns: [MatchPattern; MATCH_ARM_CAPACITY];
@@ -232,6 +234,10 @@ public data ExpressionTable {
     pending_arms: u64;
     lifetime_count: u32;
     has_description_call: bool8;
+    // Dense 1-based slots of `Call` nodes that can match `build_operands::mark`.
+    // `mark_call_count > MARK_CALL_CAPACITY` signals overflow so callers fall back to full scan.
+    mark_call_slots: [u32; MARK_CALL_CAPACITY];
+    mark_call_count: u32;
 }
 
 public machine record_qualifier(
@@ -267,6 +273,7 @@ public data ExpressionCheckpoint [copy] {
     lifetime_count: u32;
     owned_len: u64;
     has_description_call: bool8;
+    mark_call_count: u32;
 }
 
 public machine checkpoint(
@@ -287,7 +294,8 @@ public machine checkpoint(
         pending_arms: table.pending_arms,
         lifetime_count: table.lifetime_count,
         owned_len: table.path_text.owned_len,
-        has_description_call: table.has_description_call
+        has_description_call: table.has_description_call,
+        mark_call_count: table.mark_call_count
     }
 }
 
@@ -310,10 +318,43 @@ public machine rewind(
     table.lifetime_count = saved.lifetime_count;
     table.path_text.owned_len = saved.owned_len;
     table.has_description_call = saved.has_description_call;
+    table.mark_call_count = saved.mark_call_count;
 }
 
 // Keep the expression and its span in the same slot. A full page returns
 // the default invalid handle without publishing either column.
+public machine note_mark_call_slot(
+    table: @mutable ExpressionTable,
+    slot: u64
+) {
+    let count: u64 = table.mark_call_count as u64;
+    transition {
+        count > MARK_CALL_CAPACITY -> {},
+        count < MARK_CALL_CAPACITY && slot < EXPRESSION_CAPACITY -> {
+            table.mark_call_slots[count] = (slot + 1u64) as u32;
+            table.mark_call_count = (count + 1u64) as u32;
+        },
+        _ -> {
+            table.mark_call_count = (MARK_CALL_CAPACITY + 1u64) as u32;
+        }
+    }
+}
+
+public machine note_mark_call_node(
+    table: @mutable ExpressionTable,
+    slot: u64,
+    node: ExpressionNode
+) {
+    match node {
+        ExpressionNode::Call { value } ->
+            match value.machine_arguments.count > 0u32 || (value.receiver.arena_index == 0u32 && value.target_is_static && value.arguments.count == 1u32) {
+                true -> note_mark_call_slot(table, slot),
+                false -> {}
+            },
+        _ -> {}
+    };
+}
+
 public machine insert(
     table: @mutable ExpressionTable,
     generation: u32,
@@ -324,6 +365,7 @@ public machine insert(
     transition slot < table.nodes.length && slot < table.spans.length {
         false -> |rel|::PageHandle { .. },
         true -> {
+            note_mark_call_node(table, slot, node);
             table.nodes[slot] = node;
             table.spans[slot] = location;
             table.count = slot + 1;

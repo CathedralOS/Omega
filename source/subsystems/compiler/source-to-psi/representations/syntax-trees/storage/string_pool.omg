@@ -281,7 +281,12 @@ public machine intern_fixed(
     transition pool.epoch <= MAX_BUCKET_EPOCH && slot < CAPACITY && text.length > 0u64 && text.length <= BYTE_CAPACITY && (slot == 0u64 || pool.last_start < start) {
         false -> false,
         true -> {
-            pool.epoch = epoch;
+            match pool.epoch == 0u32 {
+                true -> {
+                    pool.epoch = 1u32;
+                },
+                false -> {}
+            };
             transition pool.fixed_epochs[code as u64] == epoch {
                 true -> {
                     pool.entries[slot] = Occurrence {
@@ -374,10 +379,12 @@ public machine intern(
             };
             let bucket: u64 = full_hash >> BUCKET_SHIFT;
             let epoch: u32 = match pool.epoch == 0u32 {
-                true -> 1u32,
+                true -> {
+                    pool.epoch = 1u32;
+                    1u32
+                },
                 false -> pool.epoch
             };
-            pool.epoch = epoch;
             let slot_entry: BucketSlot = pool.bucket_slots[bucket];
             let meta: u64 = slot_entry.meta;
             let head: u64 = match (meta >> META_EPOCH_SHIFT) == (epoch as u64) {
