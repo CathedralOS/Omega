@@ -205,6 +205,8 @@ public data NamePool {
     indexed_count: u32;
     indexed_byte_len: u32;
     epoch: u16;
+    // False keeps `buckets[0..4096]` L1/L2-resident for <= 2,048 names.
+    index_wide: bool8;
 }
 
 public data ResolveRefusal [copy] {
@@ -437,6 +439,8 @@ public data ResolvedSyntaxSideTable {
     cold_dirty_end: u32;
     indexed_symbol_count: u32;
     symbol_epoch: u16;
+    // False keeps symbol hash buckets `[0..4096]` L1/L2-resident for <= 2,048 symbols.
+    symbol_index_wide: bool8;
     imported_file_count: u64;
     first_fixed_core: u32;
     boundary_parent_count: u64;
@@ -1016,7 +1020,9 @@ machine probe_name_text(
     requires limit <= MAX_NAMES {
     let want_tag: u64 = pack_name_tag(pool.epoch, hash, text.length);
     let epoch_u64: u64 = pool.epoch as u64;
-    probe(pool, text, hash, want_tag, epoch_u64, limit, (hash as u64) & NAME_HASH_MASK, 0u64)
+    let mask: u64 = active_name_mask(pool);
+    let bucket_cap: u64 = active_name_buckets(pool);
+    probe(pool, text, hash, want_tag, epoch_u64, mask, bucket_cap, limit, ((hash as u64) & mask) & NAME_HASH_MASK, 0u64)
 
     machine probe(
         pool: @NamePool,
@@ -1024,13 +1030,15 @@ machine probe_name_text(
         hash: u32,
         want_tag: u64,
         epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         limit: u64,
         bucket: u64,
         steps: u64
     ) -> NameProbeResult
-        requires limit <= MAX_NAMES && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps {
-        transition steps == NAME_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> NameProbeResult { found: false, name_id: 0u32, bucket: NAME_HASH_BUCKETS },
             false -> {
                 let word: u64 = pool.buckets[bucket];
@@ -1044,7 +1052,8 @@ machine probe_name_text(
                         let slot: u64 = (entry as u64) - 1u64;
                         transition (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && pool.hashes[slot] == hash && name_slot_matches(pool, slot, text) {
                             true -> NameProbeResult { found: true, name_id: entry, bucket: bucket },
-                            false -> probe(pool, text, hash, want_tag, epoch_u64, limit, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                            false ->
+                                probe(pool, text, hash, want_tag, epoch_u64, mask, bucket_cap, limit, ((bucket + 1u64) & mask) & NAME_HASH_MASK, steps + 1u64)
                         }
                     }
                 }
@@ -1062,16 +1071,25 @@ public machine rebuild_name_index(
         true -> raw_count,
         false -> MAX_NAMES
     };
-    insert_all(pool, 0u64, limit);
+    pool.index_wide = limit > SMALL_NAME_LIMIT;
+    let mask: u64 = active_name_mask(pool);
+    let bucket_cap: u64 = active_name_buckets(pool);
+    let epoch: u16 = pool.epoch;
+    let epoch_u64: u64 = epoch as u64;
+    insert_all(pool, epoch, epoch_u64, mask, bucket_cap, 0u64, limit);
     pool.indexed_count = pool.count;
     pool.indexed_byte_len = pool.byte_len;
 
     machine insert_all(
         pool: @mutable NamePool,
+        epoch: u16,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_NAMES
+        requires slot <= limit && limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
         terminates by limit - slot {
         transition slot < limit {
             false -> {},
@@ -1082,19 +1100,23 @@ public machine rebuild_name_index(
                     true -> {
                         let hash: u32 = hash_name_bytes(@pool.bytes[start..(start + length)]);
                         pool.hashes[slot] = hash;
-                        place_slot(pool, slot, start, length, hash, (hash as u64) & NAME_HASH_MASK, 0u64);
+                        place_slot(pool, epoch, epoch_u64, mask, bucket_cap, slot, start, length, hash, ((hash as u64) & mask) & NAME_HASH_MASK, 0u64);
                     },
                     false -> {
                         pool.hashes[slot] = 0u32;
                     }
                 };
-                insert_all(pool, slot + 1u64, limit)
+                insert_all(pool, epoch, epoch_u64, mask, bucket_cap, slot + 1u64, limit)
             }
         }
     }
 
     machine place_slot(
         pool: @mutable NamePool,
+        epoch: u16,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         slot: u64,
         start: u64,
         length: u64,
@@ -1102,19 +1124,25 @@ public machine rebuild_name_index(
         bucket: u64,
         steps: u64
     )
-        requires slot < MAX_NAMES && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires slot < MAX_NAMES
+            && start <= MAX_NAME_BYTES
+            && length <= MAX_NAME_BYTES - start
+            && mask <= NAME_HASH_MASK
+            && bucket_cap <= NAME_HASH_BUCKETS
+            && bucket < NAME_HASH_BUCKETS
+            && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps {
-        transition steps == NAME_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> {},
             false -> {
                 let word: u64 = pool.buckets[bucket];
-                let entry: u32 = match (word >> 48u64) == (pool.epoch as u64) {
+                let entry: u32 = match (word >> 48u64) == epoch_u64 {
                     true -> (word & NAME_BUCKET_ID_MASK) as u32,
                     false -> 0u32
                 };
                 transition entry == 0u32 {
                     true -> {
-                        pool.buckets[bucket] = pack_name_bucket(pool.epoch, hash, length, (slot + 1u64) as u32);
+                        pool.buckets[bucket] = pack_name_bucket(epoch, hash, length, (slot + 1u64) as u32);
                     },
                     false -> {
                         let existing_slot: u64 = (entry as u64) - 1u64;
@@ -1137,7 +1165,20 @@ public machine rebuild_name_index(
                         };
                         transition duplicate {
                             true -> {},
-                            false -> place_slot(pool, slot, start, length, hash, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                            false ->
+                                place_slot(
+                                    pool,
+                                    epoch,
+                                    epoch_u64,
+                                    mask,
+                                    bucket_cap,
+                                    slot,
+                                    start,
+                                    length,
+                                    hash,
+                                    ((bucket + 1u64) & mask) & NAME_HASH_MASK,
+                                    steps + 1u64
+                                )
                         }
                     }
                 }
@@ -1212,12 +1253,20 @@ public machine intern_name(
                             pool.lengths[slot] = text.length as u16;
                             pool.hashes[slot] = hash;
                             let new_id: u32 = (slot + 1u64) as u32;
-                            pool.buckets[probe.bucket] = pack_name_bucket(pool.epoch, hash, text.length, new_id);
                             pool.count = new_id;
                             pool.byte_len = (base + text.length) as u32;
-                            pool.indexed_count = new_id;
-                            pool.indexed_byte_len = pool.byte_len;
-                            new_id
+                            transition !pool.index_wide && (new_id as u64) > SMALL_NAME_LIMIT {
+                                true -> {
+                                    rebuild_name_index(pool);
+                                    new_id
+                                },
+                                false -> {
+                                    pool.buckets[probe.bucket] = pack_name_bucket(pool.epoch, hash, text.length, new_id);
+                                    pool.indexed_count = new_id;
+                                    pool.indexed_byte_len = pool.byte_len;
+                                    new_id
+                                }
+                            }
                         }
                     }
                 }
@@ -1277,26 +1326,80 @@ machine symbol_index_fresh(
     resolved.indexed_symbol_count == resolved.symbol_count
 }
 
+// Symbol hash buckets pack `(epoch: u16 << 48) | (tag: u27 << 21) | (first_id: u21)`.
+// `MAX_SYMBOLS = 1_310_720 < 2_097_152 = 1 << 21`. Disjoint 27-bit tag rejects
+// hash collisions without loading `symbol_parent`, `symbol_name`, or `symbol_decl_index`.
+const SYMBOL_BUCKET_ID_MASK: u64 = 2097151u64;
+const SYMBOL_BUCKET_TAG_MASK: u64 = 281474974613504u64;
+const SMALL_SYMBOL_HASH_BUCKETS: u64 = 4096u64;
+const SMALL_SYMBOL_HASH_MASK: u64 = 4095u64;
+const SMALL_SYMBOL_LIMIT: u64 = 2048u64;
+const SMALL_NAME_HASH_BUCKETS: u64 = 4096u64;
+const SMALL_NAME_HASH_MASK: u64 = 4095u64;
+const SMALL_NAME_LIMIT: u64 = 2048u64;
+
+machine active_symbol_mask(
+    resolved: @ResolvedSyntaxSideTable
+) -> u64
+    ensures result <= SYMBOL_HASH_MASK {
+    match resolved.symbol_index_wide {
+        true -> SYMBOL_HASH_MASK,
+        false -> SMALL_SYMBOL_HASH_MASK
+    }
+}
+
+machine active_symbol_buckets(
+    resolved: @ResolvedSyntaxSideTable
+) -> u64
+    ensures result <= SYMBOL_HASH_BUCKETS {
+    match resolved.symbol_index_wide {
+        true -> SYMBOL_HASH_BUCKETS,
+        false -> SMALL_SYMBOL_HASH_BUCKETS
+    }
+}
+
+machine active_name_mask(
+    pool: @NamePool
+) -> u64
+    ensures result <= NAME_HASH_MASK {
+    match pool.index_wide {
+        true -> NAME_HASH_MASK,
+        false -> SMALL_NAME_HASH_MASK
+    }
+}
+
+machine active_name_buckets(
+    pool: @NamePool
+) -> u64
+    ensures result <= NAME_HASH_BUCKETS {
+    match pool.index_wide {
+        true -> NAME_HASH_BUCKETS,
+        false -> SMALL_NAME_HASH_BUCKETS
+    }
+}
+
+machine symbol_bucket_tag(
+    hash: u64
+) -> u64 {
+    hash & SYMBOL_BUCKET_TAG_MASK
+}
+
+machine pack_symbol_bucket(
+    epoch_u64: u64,
+    tag: u64,
+    one_based: u64
+) -> u64 {
+    ((epoch_u64 & 65535u64) << 48u64) | tag | (one_based & SYMBOL_BUCKET_ID_MASK)
+}
+
 machine symbol_bucket_first(
     resolved: @ResolvedSyntaxSideTable,
     bucket: u64
 ) -> u32
     requires bucket < SYMBOL_HASH_BUCKETS {
     let word: u64 = resolved.parent_name_first[bucket];
-    transition (word >> 32u64) == (resolved.symbol_epoch as u64) {
-        true -> (word & 4294967295u64) as u32,
-        false -> 0u32
-    }
-}
-
-machine decl_kind_bucket_first(
-    resolved: @ResolvedSyntaxSideTable,
-    bucket: u64
-) -> u32
-    requires bucket < SYMBOL_HASH_BUCKETS {
-    let word: u64 = resolved.parent_decl_kind_first[bucket];
-    transition (word >> 32u64) == (resolved.symbol_epoch as u64) {
-        true -> (word & 4294967295u64) as u32,
+    transition (word >> 48u64) == (resolved.symbol_epoch as u64) {
+        true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
         false -> 0u32
     }
 }
@@ -1456,29 +1559,56 @@ machine lookup_parent_name_bucket_with_bloom(
     let bloom_miss: bool8 = parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && (resolved.symbol_child_bloom[parent_slot] & bloom_mask) != bloom_mask;
     transition bloom_miss {
         true -> SYMBOL_HASH_BUCKETS,
-        false -> probe(resolved, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+        false -> {
+            let hash: u64 = hash_parent_name(parent_symbol, name_id);
+            let want_tag: u64 = symbol_bucket_tag(hash);
+            let epoch_u64: u64 = resolved.symbol_epoch as u64;
+            let mask: u64 = active_symbol_mask(resolved);
+            let bucket_cap: u64 = active_symbol_buckets(resolved);
+            probe(resolved, parent_symbol, name_id, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64)
+        }
     }
 
     machine probe(
         resolved: @ResolvedSyntaxSideTable,
         parent_symbol: u32,
         name_id: u32,
+        want_tag: u64,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         bucket: u64,
         steps: u64
     ) -> u64
-        requires bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        requires mask <= SYMBOL_HASH_MASK && bucket_cap <= SYMBOL_HASH_BUCKETS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps {
-        transition steps == SYMBOL_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> SYMBOL_HASH_BUCKETS,
             false -> {
-                let first: u32 = symbol_bucket_first(resolved, bucket);
+                let word: u64 = resolved.parent_name_first[bucket];
+                let first: u32 = match (word >> 48u64) == epoch_u64 {
+                    true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
+                    false -> 0u32
+                };
                 transition first == 0u32 {
                     true -> SYMBOL_HASH_BUCKETS,
                     false -> {
                         let slot: u64 = (first as u64) - 1u64;
-                        transition slot < MAX_SYMBOLS && resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id {
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && resolved.symbol_parent[slot] == parent_symbol
+                                && resolved.symbol_name[slot] == name_id {
                             true -> bucket,
-                            false -> probe(resolved, parent_symbol, name_id, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64)
+                            false ->
+                                probe(
+                                    resolved,
+                                    parent_symbol,
+                                    name_id,
+                                    want_tag,
+                                    epoch_u64,
+                                    mask,
+                                    bucket_cap,
+                                    ((bucket + 1u64) & mask) & SYMBOL_HASH_MASK,
+                                    steps + 1u64
+                                )
                         }
                     }
                 }
@@ -1495,7 +1625,12 @@ machine link_symbol_decl_kind(
     kind: u8
 )
     requires slot < MAX_SYMBOLS {
-    place(resolved, slot, parent_symbol, decl_index, kind, hash_parent_decl_kind(parent_symbol, decl_index, kind) & SYMBOL_HASH_MASK, 0u64)
+    let hash: u64 = hash_parent_decl_kind(parent_symbol, decl_index, kind);
+    let want_tag: u64 = symbol_bucket_tag(hash);
+    let epoch_u64: u64 = resolved.symbol_epoch as u64;
+    let mask: u64 = active_symbol_mask(resolved);
+    let bucket_cap: u64 = active_symbol_buckets(resolved);
+    place(resolved, slot, parent_symbol, decl_index, kind, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64)
 
     machine place(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -1503,26 +1638,51 @@ machine link_symbol_decl_kind(
         parent_symbol: u32,
         decl_index: u32,
         kind: u8,
+        want_tag: u64,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         bucket: u64,
         steps: u64
     )
-        requires slot < MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        requires slot < MAX_SYMBOLS
+            && mask <= SYMBOL_HASH_MASK
+            && bucket_cap <= SYMBOL_HASH_BUCKETS
+            && bucket < SYMBOL_HASH_BUCKETS
+            && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps {
-        transition steps == SYMBOL_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> {},
             false -> {
-                let first: u32 = decl_kind_bucket_first(resolved, bucket);
+                let word: u64 = resolved.parent_decl_kind_first[bucket];
+                let first: u32 = match (word >> 48u64) == epoch_u64 {
+                    true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
+                    false -> 0u32
+                };
                 transition first == 0u32 {
                     true -> {
-                        resolved.parent_decl_kind_first[bucket] = ((resolved.symbol_epoch as u64) << 32u64) | (slot + 1u64);
+                        resolved.parent_decl_kind_first[bucket] = pack_symbol_bucket(epoch_u64, want_tag, slot + 1u64);
                     },
                     false -> {
                         let existing_slot: u64 = (first as u64) - 1u64;
-                        transition existing_slot < MAX_SYMBOLS && resolved.symbol_parent[existing_slot] == parent_symbol && resolved.symbol_decl_index[existing_slot] == decl_index
-                                && resolved.symbol_kind[existing_slot] == kind {
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && existing_slot < MAX_SYMBOLS && resolved.symbol_parent[existing_slot] == parent_symbol
+                                && resolved.symbol_decl_index[existing_slot] == decl_index && resolved.symbol_kind[existing_slot] == kind {
                             // Preserve first-match semantics matching forward linear scans.
                             true -> {},
-                            false -> place(resolved, slot, parent_symbol, decl_index, kind, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64)
+                            false ->
+                                place(
+                                    resolved,
+                                    slot,
+                                    parent_symbol,
+                                    decl_index,
+                                    kind,
+                                    want_tag,
+                                    epoch_u64,
+                                    mask,
+                                    bucket_cap,
+                                    (bucket + 1u64) & mask,
+                                    steps + 1u64
+                                )
                         }
                     }
                 }
@@ -1592,7 +1752,12 @@ machine link_symbol_into_index(
                 },
                 false -> {}
             };
-            place(resolved, slot, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+            let hash: u64 = hash_parent_name(parent_symbol, name_id);
+            let want_tag: u64 = symbol_bucket_tag(hash);
+            let epoch_u64: u64 = resolved.symbol_epoch as u64;
+            let mask: u64 = active_symbol_mask(resolved);
+            let bucket_cap: u64 = active_symbol_buckets(resolved);
+            place(resolved, slot, parent_symbol, name_id, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64)
         }
     };
     match kind_needs_decl_index(kind) && decl_index != NO_ROOT_DECLARATION {
@@ -1606,24 +1771,37 @@ machine link_symbol_into_index(
         slot: u64,
         parent_symbol: u32,
         name_id: u32,
+        want_tag: u64,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         bucket: u64,
         steps: u64
     )
-        requires slot < MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        requires slot < MAX_SYMBOLS
+            && mask <= SYMBOL_HASH_MASK
+            && bucket_cap <= SYMBOL_HASH_BUCKETS
+            && bucket < SYMBOL_HASH_BUCKETS
+            && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps {
-        transition steps == SYMBOL_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> {},
             false -> {
-                let first: u32 = symbol_bucket_first(resolved, bucket);
+                let word: u64 = resolved.parent_name_first[bucket];
+                let first: u32 = match (word >> 48u64) == epoch_u64 {
+                    true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
+                    false -> 0u32
+                };
                 let one_based: u32 = (slot + 1u64) as u32;
                 transition first == 0u32 {
                     true -> {
-                        resolved.parent_name_first[bucket] = ((resolved.symbol_epoch as u64) << 32u64) | (one_based as u64);
+                        resolved.parent_name_first[bucket] = pack_symbol_bucket(epoch_u64, want_tag, one_based as u64);
                         resolved.parent_name_last[bucket] = one_based;
                     },
                     false -> {
                         let head_slot: u64 = (first as u64) - 1u64;
-                        transition head_slot < MAX_SYMBOLS && resolved.symbol_parent[head_slot] == parent_symbol && resolved.symbol_name[head_slot] == name_id {
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && head_slot < MAX_SYMBOLS && resolved.symbol_parent[head_slot] == parent_symbol
+                                && resolved.symbol_name[head_slot] == name_id {
                             true -> {
                                 let old_last: u32 = resolved.parent_name_last[bucket];
                                 match old_last > 0u32 && (old_last as u64) <= MAX_SYMBOLS {
@@ -1635,7 +1813,19 @@ machine link_symbol_into_index(
                                 };
                                 resolved.parent_name_last[bucket] = one_based;
                             },
-                            false -> place(resolved, slot, parent_symbol, name_id, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64)
+                            false ->
+                                place(
+                                    resolved,
+                                    slot,
+                                    parent_symbol,
+                                    name_id,
+                                    want_tag,
+                                    epoch_u64,
+                                    mask,
+                                    bucket_cap,
+                                    ((bucket + 1u64) & mask) & SYMBOL_HASH_MASK,
+                                    steps + 1u64
+                                )
                         }
                     }
                 }
@@ -1653,6 +1843,7 @@ public machine rebuild_symbol_index(
         true -> raw_count,
         false -> MAX_SYMBOLS
     };
+    resolved.symbol_index_wide = limit > SMALL_SYMBOL_LIMIT;
     match resolved.symbol_count > resolved.high_water_symbol_count {
         true -> {
             resolved.high_water_symbol_count = resolved.symbol_count;
@@ -2340,8 +2531,14 @@ public machine find_child_by_decl_and_kind(
     let limit: u64 = resolved.symbol_count as u64;
     transition {
         limit == 0u64 || limit > MAX_SYMBOLS -> SYMBOL_NONE,
-        symbol_index_fresh(resolved) ->
-            probe(resolved, parent_symbol, decl_index, kind, hash_parent_decl_kind(parent_symbol, decl_index, kind) & SYMBOL_HASH_MASK, 0u64, limit),
+        symbol_index_fresh(resolved) -> {
+            let hash: u64 = hash_parent_decl_kind(parent_symbol, decl_index, kind);
+            let want_tag: u64 = symbol_bucket_tag(hash);
+            let epoch_u64: u64 = resolved.symbol_epoch as u64;
+            let mask: u64 = active_symbol_mask(resolved);
+            let bucket_cap: u64 = active_symbol_buckets(resolved);
+            probe(resolved, parent_symbol, decl_index, kind, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64, limit)
+        },
         _ -> scan(resolved, parent_symbol, decl_index, kind, 0u64, limit)
     }
 
@@ -2350,24 +2547,49 @@ public machine find_child_by_decl_and_kind(
         parent_symbol: u32,
         decl_index: u32,
         kind: u8,
+        want_tag: u64,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         bucket: u64,
         steps: u64,
         limit: u64
     ) -> u32
-        requires limit <= MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        requires limit <= MAX_SYMBOLS
+            && mask <= SYMBOL_HASH_MASK
+            && bucket_cap <= SYMBOL_HASH_BUCKETS
+            && bucket < SYMBOL_HASH_BUCKETS
+            && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps {
-        transition steps == SYMBOL_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> SYMBOL_NONE,
             false -> {
-                let first: u32 = decl_kind_bucket_first(resolved, bucket);
+                let word: u64 = resolved.parent_decl_kind_first[bucket];
+                let first: u32 = match (word >> 48u64) == epoch_u64 {
+                    true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
+                    false -> 0u32
+                };
                 transition first == 0u32 {
                     true -> SYMBOL_NONE,
                     false -> {
                         let slot: u64 = (first as u64) - 1u64;
-                        transition slot < limit && resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_decl_index[slot] == decl_index
-                                && resolved.symbol_kind[slot] == kind {
+                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < limit && resolved.symbol_parent[slot] == parent_symbol
+                                && resolved.symbol_decl_index[slot] == decl_index && resolved.symbol_kind[slot] == kind {
                             true -> first,
-                            false -> probe(resolved, parent_symbol, decl_index, kind, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64, limit)
+                            false ->
+                                probe(
+                                    resolved,
+                                    parent_symbol,
+                                    decl_index,
+                                    kind,
+                                    want_tag,
+                                    epoch_u64,
+                                    mask,
+                                    bucket_cap,
+                                    (bucket + 1u64) & mask,
+                                    steps + 1u64,
+                                    limit
+                                )
                         }
                     }
                 }
@@ -2454,9 +2676,17 @@ public machine insert_symbol_raw(
                 false -> {}
             };
             resolved.symbol_count = new_id;
-            link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
-            resolved.indexed_symbol_count = new_id;
-            new_id
+            transition !resolved.symbol_index_wide && (new_id as u64) > SMALL_SYMBOL_LIMIT {
+                true -> {
+                    rebuild_symbol_index(resolved);
+                    new_id
+                },
+                false -> {
+                    link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
+                    resolved.indexed_symbol_count = new_id;
+                    new_id
+                }
+            }
         }
     }
 }
@@ -3013,48 +3243,60 @@ machine restore_seeded_name_index(
 )
     requires limit <= MAX_NAMES {
     bump_name_epoch(pool);
-    place_all(pool, 0u64, limit);
+    pool.index_wide = limit > SMALL_NAME_LIMIT;
+    let mask: u64 = active_name_mask(pool);
+    let bucket_cap: u64 = active_name_buckets(pool);
+    let epoch: u16 = pool.epoch;
+    let epoch_u64: u64 = epoch as u64;
+    place_all(pool, epoch, epoch_u64, mask, bucket_cap, 0u64, limit);
     pool.count = limit as u32;
     pool.indexed_count = limit as u32;
 
     machine place_all(
         pool: @mutable NamePool,
+        epoch: u16,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= MAX_NAMES
+        requires slot <= limit && limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
         terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
-                let start: u64 = pool.starts[slot] as u64;
                 let length: u64 = pool.lengths[slot] as u64;
                 let hash: u32 = pool.hashes[slot];
-                place_one(pool, slot, length, hash, (hash as u64) & NAME_HASH_MASK, 0u64);
-                place_all(pool, slot + 1u64, limit)
+                place_one(pool, epoch, epoch_u64, mask, bucket_cap, slot, length, hash, ((hash as u64) & mask) & NAME_HASH_MASK, 0u64);
+                place_all(pool, epoch, epoch_u64, mask, bucket_cap, slot + 1u64, limit)
             }
         }
     }
 
     machine place_one(
         pool: @mutable NamePool,
+        epoch: u16,
+        epoch_u64: u64,
+        mask: u64,
+        bucket_cap: u64,
         slot: u64,
         length: u64,
         hash: u32,
         bucket: u64,
         steps: u64
     )
-        requires slot < MAX_NAMES && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        requires slot < MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps {
-        transition steps == NAME_HASH_BUCKETS {
+        transition steps >= bucket_cap {
             true -> {},
             false -> {
                 let entry: u64 = pool.buckets[bucket];
-                transition entry != 0u64 && ((entry >> 48u64) as u16) == pool.epoch {
+                transition entry != 0u64 && (entry >> 48u64) == epoch_u64 {
                     false -> {
-                        pool.buckets[bucket] = pack_name_bucket(pool.epoch, hash, length, (slot + 1u64) as u32);
+                        pool.buckets[bucket] = pack_name_bucket(epoch, hash, length, (slot + 1u64) as u32);
                     },
-                    true -> place_one(pool, slot, length, hash, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                    true -> place_one(pool, epoch, epoch_u64, mask, bucket_cap, slot, length, hash, ((bucket + 1u64) & mask) & NAME_HASH_MASK, steps + 1u64)
                 }
             }
         }
@@ -3183,6 +3425,7 @@ public machine init_side_table(
     resolved.names.byte_len = 0u32;
     resolved.names.indexed_count = 0u32;
     resolved.names.indexed_byte_len = 0u32;
+    resolved.names.index_wide = false;
     bump_name_epoch(@mutable resolved.names);
     match resolved.cold_dirty != 0u64 {
         true -> {
@@ -3198,6 +3441,7 @@ public machine init_side_table(
     };
     resolved.symbol_count = 0u32;
     resolved.indexed_symbol_count = 0u32;
+    resolved.symbol_index_wide = false;
     bump_symbol_epoch(resolved);
     resolved.boundary_parent_count = 0;
     resolved.domain_count = 0u64;

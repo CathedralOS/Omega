@@ -5,6 +5,7 @@
 // - single-publication `insert` rejecting undeclared or repeated binders
 // - `lookup` returning published `TypeReferenceHandle`
 
+use {omega_arena}/direct_probe.omg as probe;
 use {wire}/hashes/fnv_table.omg as fnv;
 
 public const LT_OK: u8 = 0u8;
@@ -241,17 +242,18 @@ public machine lookup_local_type(
 */
 public const INLINE_LOCAL_TYPE_LIMIT: u64 = 16u64;
 
-const MAX_LOCAL_TYPE_EPOCH: u32 = 4294967295u32;
-
-public data LocalTypeSlot [copy] {
-    epoch: u32;
-    row_index: u64;
-}
+public data LocalTypeSlot = |probe|::DirectProbeSlotU64U32;
 
 public data LocalTypeTable [copy] {
     row_count: u64;
     spilled: bool8;
-    epoch: u32;
+    index: |probe|::DirectProbeHeader;
+}
+
+public machine local_symbol_key(
+    symbol: SymbolKey
+) -> u64 {
+    ((symbol.arena_index as u64) << 32u64) | (symbol.generation as u64)
 }
 
 public machine local_symbol_hash(
@@ -262,7 +264,11 @@ public machine local_symbol_hash(
 
 public machine local_type_table_new(
 ) -> LocalTypeTable {
-    LocalTypeTable { row_count: 0u64, spilled: false, epoch: 1u32 }
+    LocalTypeTable {
+        row_count: 0u64,
+        spilled: false,
+        index: |probe|::DirectProbeHeader { slot_count: 0u64, len: 0u64, epoch: 1u32 }
+    }
 }
 
 public machine local_type_table_reset(
@@ -271,33 +277,13 @@ public machine local_type_table_reset(
 ) {
     table.row_count = 0u64;
     table.spilled = false;
-    transition {
-        table.epoch == 0u32 -> {
-            table.epoch = 1u32;
-        },
-        table.epoch < MAX_LOCAL_TYPE_EPOCH -> {
-            table.epoch = table.epoch + 1u32;
-        },
-        _ -> {
-            table.epoch = 1u32;
-            clear_all_slots(slots, 0u64);
+    match table.index.slot_count == slots.length && slots.length >= |probe|::DIRECT_PROBE_MIN_SLOTS && |fnv|::fnv_is_power_of_two(slots.length) {
+        true -> |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots),
+        false -> {
+            table.index = |probe|::DirectProbeHeader { slot_count: slots.length, len: 0u64, epoch: 1u32 };
+            |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots);
         }
-    }
-
-    machine clear_all_slots(
-        slots: @mutable [LocalTypeSlot],
-        slot_index: u64
-    )
-        requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
-            true -> {
-                slots[slot_index] = LocalTypeSlot { epoch: 0u32, row_index: 0u64 };
-                clear_all_slots(slots, slot_index + 1u64)
-            },
-            false -> {}
-        }
-    }
+    };
 }
 
 machine find_inline_local_row_loop(
@@ -319,40 +305,6 @@ machine find_inline_local_row_loop(
     }
 }
 
-machine find_open_local_row_loop(
-    rows: @[LocalTypeRow],
-    row_count: u64,
-    slots: @[LocalTypeSlot],
-    epoch: u32,
-    symbol: SymbolKey,
-    slot_index: u64,
-    remaining_probes: u64
-) -> u64
-    requires row_count <= rows.length && slots.length > 0u64 && slot_index < slots.length
-    ensures result <= row_count
-    terminates by remaining_probes {
-    match remaining_probes == 0u64 {
-        true -> row_count,
-        false -> {
-            let current: LocalTypeSlot = slots[slot_index];
-            match current.epoch == epoch {
-                false -> row_count,
-                true ->
-                    match current.row_index < row_count && sym_eq(rows[current.row_index].symbol, symbol) {
-                        true -> current.row_index,
-                        false -> {
-                            let next_slot: u64 = match slot_index + 1u64 < slots.length {
-                                true -> slot_index + 1u64,
-                                false -> 0u64
-                            };
-                            find_open_local_row_loop(rows, row_count, slots, epoch, symbol, next_slot, remaining_probes - 1u64)
-                        }
-                    }
-            }
-        }
-    }
-}
-
 machine local_type_position_open(
     table: @LocalTypeTable,
     rows: @[LocalTypeRow],
@@ -368,58 +320,43 @@ machine local_type_position_open(
     match table.spilled {
         false -> find_inline_local_row_loop(rows, limit, symbol, 0u64),
         true -> {
-            let slot_count: u64 = slots.length;
-            let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
-            find_open_local_row_loop(rows, limit, slots, table.epoch, symbol, start_slot, slot_count)
+            let hit: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get_hashed(
+                @table.index,
+                slots,
+                local_symbol_key(symbol),
+                local_symbol_hash(symbol)
+            );
+            match hit.found && (hit.value as u64) < limit {
+                true -> hit.value as u64,
+                false -> limit
+            }
         }
     }
 }
 
-machine insert_local_slot_open_loop(
-    slots: @mutable [LocalTypeSlot],
-    epoch: u32,
-    row_index: u64,
-    slot_index: u64,
-    remaining_probes: u64
-) -> bool8
-    requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes {
-    match remaining_probes == 0u64 {
-        true -> false,
-        false ->
-            match slots[slot_index].epoch == epoch {
-                false -> {
-                    slots[slot_index] = LocalTypeSlot { epoch: epoch, row_index: row_index };
-                    true
-                },
-                true -> {
-                    let next_slot: u64 = match slot_index + 1u64 < slots.length {
-                        true -> slot_index + 1u64,
-                        false -> 0u64
-                    };
-                    insert_local_slot_open_loop(slots, epoch, row_index, next_slot, remaining_probes - 1u64)
-                }
-            }
-    }
-}
-
 machine spill_local_rows_to_slots_loop(
+    header: @mutable |probe|::DirectProbeHeader,
     rows: @[LocalTypeRow],
     row_count: u64,
     slots: @mutable [LocalTypeSlot],
-    epoch: u32,
     row_index: u64
 ) -> bool8
-    requires row_count <= rows.length && slots.length > 0u64 && row_index <= row_count
+    requires row_count <= rows.length && row_count <= 4294967295u64 && slots.length > 0u64 && row_index <= row_count
     terminates by row_count - row_index {
     match row_index < row_count {
         false -> true,
         true -> {
-            let slot_count: u64 = slots.length;
-            let start_slot: u64 = local_symbol_hash(rows[row_index].symbol) % slot_count;
-            match insert_local_slot_open_loop(slots, epoch, row_index, start_slot, slot_count) {
+            let sym: SymbolKey = rows[row_index].symbol;
+            let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(
+                header,
+                slots,
+                local_symbol_key(sym),
+                (row_index & 4294967295u64) as u32,
+                local_symbol_hash(sym)
+            );
+            match inserted.status == |probe|::DIRECT_PROBE_OK {
                 false -> false,
-                true -> spill_local_rows_to_slots_loop(rows, row_count, slots, epoch, row_index + 1u64)
+                true -> spill_local_rows_to_slots_loop(header, rows, row_count, slots, row_index + 1u64)
             }
         }
     }
@@ -443,7 +380,7 @@ public machine declare_block_local_open(
             match existing < current_count {
                 true -> LT_ERR_REPEATED_BINDER,
                 false ->
-                    match current_count < rows.length {
+                    match current_count < rows.length && current_count < 4294967295u64 {
                         false -> LT_ERR_CAPACITY,
                         true -> {
                             rows[current_count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
@@ -452,14 +389,25 @@ public machine declare_block_local_open(
                                 false ->
                                     match next_count > INLINE_LOCAL_TYPE_LIMIT {
                                         true -> {
-                                            let spilled_ok: bool8 = spill_local_rows_to_slots_loop(rows, next_count, slots, table.epoch, 0u64);
-                                            match spilled_ok {
-                                                true -> {
-                                                    table.row_count = next_count;
-                                                    table.spilled = true;
-                                                    LT_OK
-                                                },
-                                                false -> LT_ERR_CAPACITY
+                                            match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv|::fnv_is_power_of_two(slots.length) {
+                                                true -> LT_ERR_CAPACITY,
+                                                false -> {
+                                                    table.index = |probe|::DirectProbeHeader {
+                                                        slot_count: slots.length,
+                                                        len: 0u64,
+                                                        epoch: table.index.epoch
+                                                    };
+                                                    |probe|::direct_probe_u64_u32_clear(@mutable table.index, slots);
+                                                    let spilled_ok: bool8 = spill_local_rows_to_slots_loop(@mutable table.index, rows, next_count, slots, 0u64);
+                                                    match spilled_ok {
+                                                        true -> {
+                                                            table.row_count = next_count;
+                                                            table.spilled = true;
+                                                            LT_OK
+                                                        },
+                                                        false -> LT_ERR_CAPACITY
+                                                    }
+                                                }
                                             }
                                         },
                                         false -> {
@@ -468,9 +416,14 @@ public machine declare_block_local_open(
                                         }
                                     },
                                 true -> {
-                                    let slot_count: u64 = slots.length;
-                                    let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
-                                    match insert_local_slot_open_loop(slots, table.epoch, current_count, start_slot, slot_count) {
+                                    let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(
+                                        @mutable table.index,
+                                        slots,
+                                        local_symbol_key(symbol),
+                                        current_count as u32,
+                                        local_symbol_hash(symbol)
+                                    );
+                                    match inserted.status == |probe|::DIRECT_PROBE_OK {
                                         true -> {
                                             table.row_count = next_count;
                                             LT_OK
