@@ -97,7 +97,7 @@ impl LocalStructuralIdentities {
     }
 
     pub(crate) fn owns_allocated(&self, identity: u64) -> bool {
-        self.next.is_none_or(|next| identity < next) && !self.is_reserved(identity)
+        !self.next.is_some_and(|next| identity >= next) && !self.is_reserved(identity)
     }
 
     pub(crate) fn cursor(&self) -> Option<u64> {
@@ -146,7 +146,7 @@ impl LocalStructuralIdentities {
             return Err(malformed());
         }
         let identity = value.opaque_identity;
-        if cursor.is_none_or(|next| identity < next) && !self.is_reserved(identity) {
+        if !cursor.is_some_and(|next| identity >= next) && !self.is_reserved(identity) {
             return Err(TerminalInterpretError::StructuralArgumentAliasing(identity));
         }
         self.insert_reserved(identity);

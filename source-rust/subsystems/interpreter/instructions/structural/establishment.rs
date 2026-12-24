@@ -732,8 +732,8 @@ impl TerminalExecution<'_> {
                 || previous.structural_type != *structural_type
                 || !previous.path.is_empty()
                 || previous.qualifications != *qualifications
-                || self.byte_sequence_values.get(&destination).is_none_or(
-                    |binding| !matches!(binding.immutable(), Ok(view) if view.matches_descriptor_home(previous) && view.bytes() == bytes),
+                || !self.byte_sequence_values.get(&destination).is_some_and(
+                    |binding| matches!(binding.immutable(), Ok(view) if view.matches_descriptor_home(previous) && view.bytes() == bytes),
                 )
             {
                 return Err(malformed());

@@ -108,8 +108,8 @@ fn completion_changes_case(
         visible_count += 1;
         if !changed && let StorageLeafKind::Case { case, .. } = leaf.kind {
             changed =
-                advance_sorted_by_path(&mut original, &leaf.path, |value| value.path.as_slice())
-                    .is_none_or(|value| value.contents != TerminalStorageContents::Case(case));
+                !advance_sorted_by_path(&mut original, &leaf.path, |value| value.path.as_slice())
+                    .is_some_and(|value| value.contents == TerminalStorageContents::Case(case));
         }
     }
     if visible_count != value_count {

@@ -253,7 +253,7 @@ impl ScalarSlots {
             }
             self.live_count += 1;
             Ok(self.slots[idx].insert(value))
-        } else if self.overflow.last().is_none_or(|(last, _)| *last < key) {
+        } else if !self.overflow.last().is_some_and(|(last, _)| *last >= key) {
             if self.account.is_some() {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
             }
@@ -285,7 +285,7 @@ impl ScalarSlots {
     ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
         if let Some(idx) = Self::dense_index(key) {
             self.set_dense(idx, value)
-        } else if self.overflow.last().is_none_or(|(last, _)| *last < key) {
+        } else if !self.overflow.last().is_some_and(|(last, _)| *last >= key) {
             if self.account.is_some() {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
             }
@@ -363,7 +363,7 @@ impl ScalarSlots {
                 if self.slots[slot_index].replace(value).is_none() {
                     self.live_count += 1;
                 }
-            } else if self.overflow.last().is_none_or(|(last, _)| *last < key) {
+            } else if !self.overflow.last().is_some_and(|(last, _)| *last >= key) {
                 self.overflow.push((key, value));
                 self.live_count += 1;
             } else if let Some((last_key, last_value)) = self.overflow.last_mut()

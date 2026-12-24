@@ -497,7 +497,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         // clear on code reloads before checking GDTR bounds and descriptor access/flag bits.
         if tables.code_segment & 3 == 0
             && !flags.interrupts_enabled()
-            && cr4.is_none_or(|value| value & (1 << 23) == 0)
+            && !cr4.is_some_and(|value| value & (1 << 23) != 0)
         {
             self.write_ten_hardware_bytes(scratch, tables.gdtr_bytes())?;
             let gdtr_ok =

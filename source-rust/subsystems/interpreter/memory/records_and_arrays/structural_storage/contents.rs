@@ -466,7 +466,7 @@ fn collect(
             length: terminal_psi::ArrayExtent::Literal(length),
         } => {
             let types = execution.structural_types();
-            if selected_path.is_none_or(|selected| selected == path.as_slice())
+            if !selected_path.is_some_and(|selected| selected != path.as_slice())
                 && types
                     .scalar_array_leaf_shape(root)
                     .is_some_and(|(_, count)| count == 0)
@@ -550,7 +550,7 @@ fn collect(
                 .iter()
                 .find(|selected| selected.id == case)
                 .ok_or(malformed())?;
-            if selected_path.is_none_or(|selected| selected.len() == path.len()) {
+            if !selected_path.is_some_and(|selected| selected.len() != path.len()) {
                 leaves.leaves.push(StorageLeaf {
                     path: path.clone(),
                     kind: StorageLeafKind::Case {
@@ -561,8 +561,8 @@ fn collect(
                 });
             }
             if let Some(fields) = declaration.shape.direct_fields()
-                && selected_path
-                    .is_none_or(|selected| !matches!(selected.get(path.len()), Some(Path::Case(_))))
+                && !selected_path
+                    .is_some_and(|selected| matches!(selected.get(path.len()), Some(Path::Case(_))))
             {
                 collect_fields(
                     execution,

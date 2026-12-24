@@ -127,10 +127,10 @@ impl TerminalExecution<'_> {
                 if binding.allocation == allocation
                     && *other != home
                     && binding.offset < request_end
-                    && binding
+                    && !binding
                         .offset
                         .checked_add(binding.length)
-                        .is_none_or(|binding_end| offset < binding_end)
+                        .is_some_and(|binding_end| offset >= binding_end)
                     && self.is_live_provider_descriptor(other, binding)
                 {
                     return Err(refusal(

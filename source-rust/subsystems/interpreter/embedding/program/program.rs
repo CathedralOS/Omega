@@ -463,9 +463,9 @@ impl AdmittedTerminalProgram<'_> {
         if let Some(layouts) = layouts {
             let machines = installation.and_then(|supplies| supplies.target_machines.as_ref());
             if layouts.terminal_psi() != self.identity.semantic()
-                || machines.is_none_or(|machines| {
-                    machines.terminal_psi() != self.identity.semantic()
-                        || machines.target() != layouts.target()
+                || !machines.is_some_and(|machines| {
+                    machines.terminal_psi() == self.identity.semantic()
+                        && machines.target() == layouts.target()
                 })
             {
                 return Err(TerminalInterpretError::TargetLayoutSelectionIdentityMismatch);

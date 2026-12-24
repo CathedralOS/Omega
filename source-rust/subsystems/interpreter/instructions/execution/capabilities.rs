@@ -364,13 +364,13 @@ pub(crate) fn check_with_import_paths(
 ) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
     let entry = program.resolve_entry(installation)?;
     if private_entry_ram.iter().any(|recipe| {
-        installation
+        !installation
             .and_then(|supplies| supplies.target_layouts.as_deref())
-            .is_none_or(|layouts| layouts != recipe.layouts())
-            || program
+            .is_some_and(|layouts| layouts == recipe.layouts())
+            || !program
                 .target_layouts
                 .as_deref()
-                .is_none_or(|layouts| layouts != recipe.layouts())
+                .is_some_and(|layouts| layouts == recipe.layouts())
     }) {
         return Err(TerminalInterpretError::TargetLayoutSelectionIdentityMismatch);
     }
@@ -665,7 +665,7 @@ fn check_reach(
             && (selected_target
                 .zip(layout_target)
                 .is_some_and(|(a, b)| a != b)
-                || target.is_none_or(|target| !requirement.accepts_target_name(target)))
+                || !target.is_some_and(|target| requirement.accepts_target_name(target)))
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "assembly catalog target requirement is not established by the target environment",
@@ -991,7 +991,7 @@ fn check_reach(
                             continue;
                         }
                         if let BoundaryCompletion::External(kind) = declaration.completion {
-                            if external_completion.is_none_or(|(found, _)| *boundary < found) {
+                            if !external_completion.is_some_and(|(found, _)| *boundary >= found) {
                                 external_completion = Some((*boundary, kind));
                             }
                             continue;

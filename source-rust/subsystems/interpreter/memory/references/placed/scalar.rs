@@ -90,10 +90,10 @@ impl TerminalExecution<'_> {
                     .ok_or(malformed())?;
                 if width == 0
                     || source.transfer_width_bits % 8 != 0
-                    || selected_projection
+                    || !selected_projection
                         .byte_offset
                         .checked_add(width)
-                        .is_none_or(|end| end > correspondence.source_byte_length)
+                        .is_some_and(|end| end <= correspondence.source_byte_length)
                     || byte_offset
                         .checked_add(selected_projection.byte_offset)
                         .and_then(|start| start.checked_add(width))

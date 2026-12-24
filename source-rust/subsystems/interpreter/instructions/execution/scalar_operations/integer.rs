@@ -1684,7 +1684,7 @@ pub(super) fn try_integer_cast(
             value: IntegerValue::Unsigned(bits),
         } if *bits > i128::MAX as u128
             && target_type.sign() == IntegerSign::Signed
-            && target_type.bits().is_none_or(|width| width > 128) =>
+            && !target_type.bits().is_some_and(|width| width <= 128) =>
         {
             promoted = bignum::BigInt::from_u128(*bits);
             (*scalar_type, &promoted)

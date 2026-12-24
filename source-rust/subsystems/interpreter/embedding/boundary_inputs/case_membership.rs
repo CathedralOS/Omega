@@ -269,7 +269,8 @@ impl TerminalExecution<'_> {
                         return Err(malformed());
                     }
                     actual = Some(ty);
-                    if selected.is_none_or(|previous| candidate.path.len() < previous.path.len()) {
+                    if !selected.is_some_and(|previous| candidate.path.len() >= previous.path.len())
+                    {
                         selected = Some(candidate);
                     }
                 }

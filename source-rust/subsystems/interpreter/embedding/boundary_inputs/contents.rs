@@ -216,10 +216,10 @@ impl TerminalExecution<'_> {
                 home.structural_type = declaration;
                 home.path.push(StructuralPathSegment::Field(field.identity));
                 let destination = StructuralRuntimePlace::from(&home);
-                if self
+                if !self
                     .structural_element_view_fields
                     .get(&destination)
-                    .is_none_or(|view| view.len() != 0)
+                    .is_some_and(|view| view.len() == 0)
                 {
                     return Err(invalid("missing empty sequence backing"));
                 }

@@ -439,10 +439,10 @@ impl TerminalExecution<'_> {
         if tip.id != correspondence.schema
             || region.scalar.is_some()
             || region.byte_length != correspondence.source_byte_length
-            || region
+            || !region
                 .byte_offset
                 .checked_add(region.byte_length)
-                .is_none_or(|end| end > size)
+                .is_some_and(|end| end <= size)
             || alignment % correspondence.required_base.modulus() != 0
             || !correspondence.required_base.admits(region.byte_offset)
         {
@@ -738,10 +738,10 @@ impl TerminalExecution<'_> {
             || !super::access_covers(ram.access, required)
             || ram.carrier() != plan.carrier
             || ram.selected_field != Some(field.access_slot)
-            || declaration
+            || !declaration
                 .structural_parameters
                 .first()
-                .is_none_or(|parameter| presentation.structural_type != parameter.structural_type)
+                .is_some_and(|parameter| presentation.structural_type == parameter.structural_type)
         {
             return Err(malformed());
         }

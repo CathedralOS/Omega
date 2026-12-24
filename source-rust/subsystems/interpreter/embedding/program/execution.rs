@@ -333,8 +333,8 @@ impl<'artifact> TerminalProgram<'artifact> {
             return Err(TerminalInterpretError::TargetContextIdentityMismatch);
         }
         if request.x86_flags.is_some()
-            && request.target_machines.is_none_or(|selected| {
-                !terminal_psi::RegisterTargetApplicability::X86_64
+            && !request.target_machines.is_some_and(|selected| {
+                terminal_psi::RegisterTargetApplicability::X86_64
                     .accepts_target_name(selected.target())
             })
         {
@@ -343,9 +343,9 @@ impl<'artifact> TerminalProgram<'artifact> {
             ));
         }
         if request.memory_ordering.is_some_and(|model| {
-            request
+            !request
                 .target_machines
-                .is_none_or(|selected| !model.accepts_target(selected.target()))
+                .is_some_and(|selected| model.accepts_target(selected.target()))
         }) {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "memory-ordering environment requires its admitted matching target",

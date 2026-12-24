@@ -866,10 +866,10 @@ impl TerminalExecution<'_> {
                         if backing != projected.structural_type
                             || geometry.layout(original_type).ok().map(|(size, _)| size)
                                 != Some(view.byte_length)
-                            || region
+                            || !region
                                 .byte_offset
                                 .checked_add(region.byte_length)
-                                .is_none_or(|end| end > view.byte_length)
+                                .is_some_and(|end| end <= view.byte_length)
                         {
                             return Err(malformed());
                         }
@@ -882,9 +882,9 @@ impl TerminalExecution<'_> {
                     region_referent = Some(projected);
                 } else {
                     let (mut view, region) = if let Some(region) = captured {
-                        if byte_offset
+                        if !byte_offset
                             .checked_add(byte_length)
-                            .is_none_or(|end| end > region.byte_length)
+                            .is_some_and(|end| end <= region.byte_length)
                         {
                             return Err(malformed());
                         }

@@ -311,9 +311,9 @@ impl TerminalExecution<'_> {
             binding.validate_mutable_referent(self, &selected)?;
             let current_length = self.byte_descriptor_length(&binding, &selected)?;
             if claimed_length != current_length
-                || byte_index
+                || !byte_index
                     .checked_add(width)
-                    .is_none_or(|end| end > current_length)
+                    .is_some_and(|end| end <= current_length)
             {
                 return Err(malformed());
             }
@@ -345,9 +345,9 @@ impl TerminalExecution<'_> {
         }
         let (storage, current_length) = self.mutable_byte_sequence_storage(destination.place)?;
         if claimed_length != current_length
-            || byte_index
+            || !byte_index
                 .checked_add(width)
-                .is_none_or(|end| end > current_length)
+                .is_some_and(|end| end <= current_length)
         {
             return Err(malformed());
         }
