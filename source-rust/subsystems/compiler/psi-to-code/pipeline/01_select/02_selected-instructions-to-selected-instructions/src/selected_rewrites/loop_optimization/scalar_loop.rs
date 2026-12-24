@@ -1068,9 +1068,9 @@ fn emit_scalar_loop_inner(
                 kind: original.kind,
                 constraint: original.constraint,
                 operands: operands.into(),
-                implicit_uses: original.implicit_uses.clone(),
-                implicit_defs: original.implicit_defs.clone(),
-                clobbers: original.clobbers.clone(),
+                implicit_uses: original.implicit_uses,
+                implicit_defs: original.implicit_defs,
+                clobbers: original.clobbers,
                 provenance: original.provenance.clone(),
             });
         }

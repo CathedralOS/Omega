@@ -2315,15 +2315,22 @@ fn disjoint_frame_range(
             || u64::from(write_offset) + u64::from(write_width) <= u64::from(load_offset))
 }
 
+#[derive(Clone, Copy)]
+struct DceVregMeta {
+    class: RegisterClassId,
+    scalar_type: ScalarType,
+    source_value: Option<semantic_vocabulary::ValueId>,
+}
+
+const VREG_FLAG_HARD_FIXED: u8 = 1;
+const VREG_FLAG_COPY_SRC: u8 = 2;
+const VREG_FLAG_FIXED_ENTRY: u8 = 4;
+
 #[derive(Default)]
 pub(super) struct DceScratch {
-    reg_class_table: Vec<Option<RegisterClassId>>,
-    scalar_type_table: Vec<Option<ScalarType>>,
-    source_value_table: Vec<Option<semantic_vocabulary::ValueId>>,
-    hard_fixed_vregs: Vec<bool>,
+    vreg_meta: Vec<Option<DceVregMeta>>,
+    vreg_flags: Vec<u8>,
     def_counts: Vec<u8>,
-    copy_source_vregs: Vec<bool>,
-    fixed_entry_vregs: Vec<bool>,
     vreg_to_prot_slot: Vec<usize>,
     block_id_to_idx: Vec<usize>,
     plain_reads: StampMap<bool>,
@@ -2428,20 +2435,15 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         .max()
         .unwrap_or(0)
         + 1;
-    let reg_class_table = &mut scratch.reg_class_table;
-    reg_class_table.clear();
-    reg_class_table.resize(max_vreg, None);
-    let scalar_type_table = &mut scratch.scalar_type_table;
-    scalar_type_table.clear();
-    scalar_type_table.resize(max_vreg, None);
-    let source_value_table = &mut scratch.source_value_table;
-    source_value_table.clear();
-    source_value_table.resize(max_vreg, None);
+    let vreg_meta = &mut scratch.vreg_meta;
+    vreg_meta.clear();
+    vreg_meta.resize(max_vreg, None);
+    let vreg_flags = &mut scratch.vreg_flags;
+    vreg_flags.clear();
+    vreg_flags.resize(max_vreg, 0);
     for r in &function.virtual_registers {
         let idx = r.id.0 as usize;
-        reg_class_table[idx] = Some(r.class);
-        scalar_type_table[idx] = Some(r.scalar_type);
-        source_value_table[idx] = match r.origin {
+        let source_value = match r.origin {
             VirtualRegisterOrigin::EntryParameter { source_value, .. }
             | VirtualRegisterOrigin::BlockParameter { source_value, .. }
             | VirtualRegisterOrigin::InstructionResult { source_value, .. }
@@ -2453,21 +2455,39 @@ pub(super) fn dce_and_copy_prop_with_scratch(
             | VirtualRegisterOrigin::StructuralParameter { .. }
             | VirtualRegisterOrigin::AbiTransport { .. } => None,
         };
+        vreg_meta[idx] = Some(DceVregMeta {
+            class: r.class,
+            scalar_type: r.scalar_type,
+            source_value,
+        });
+        if r.entry_fixed_view.is_some() {
+            vreg_flags[idx] |= VREG_FLAG_FIXED_ENTRY;
+        }
     }
-    let reg_class_of = |v: VirtualRegisterId| reg_class_table.get(v.0 as usize).copied().flatten();
-    let scalar_type_of =
-        |v: VirtualRegisterId| scalar_type_table.get(v.0 as usize).copied().flatten();
-    let source_value_of =
-        |v: VirtualRegisterId| source_value_table.get(v.0 as usize).copied().flatten();
-    let hard_fixed_vregs = &mut scratch.hard_fixed_vregs;
-    hard_fixed_vregs.clear();
-    hard_fixed_vregs.resize(max_vreg, false);
+    let reg_class_of = |v: VirtualRegisterId| {
+        vreg_meta
+            .get(v.0 as usize)
+            .copied()
+            .flatten()
+            .map(|meta| meta.class)
+    };
+    let scalar_type_of = |v: VirtualRegisterId| {
+        vreg_meta
+            .get(v.0 as usize)
+            .copied()
+            .flatten()
+            .map(|meta| meta.scalar_type)
+    };
+    let source_value_of = |v: VirtualRegisterId| {
+        vreg_meta
+            .get(v.0 as usize)
+            .copied()
+            .flatten()
+            .and_then(|meta| meta.source_value)
+    };
     let def_counts = &mut scratch.def_counts;
     def_counts.clear();
     def_counts.resize(max_vreg, 0);
-    let copy_source_vregs = &mut scratch.copy_source_vregs;
-    copy_source_vregs.clear();
-    copy_source_vregs.resize(max_vreg, false);
     let mut has_any_frame_address = false;
     let mut has_any_copy = false;
     let mut has_any_store_or_zero = false;
@@ -2481,9 +2501,9 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         ) {
             has_any_copy = true;
             if let Some(src_op) = inst.operands.first()
-                && let Some(slot) = copy_source_vregs.get_mut(src_op.virtual_register.0 as usize)
+                && let Some(slot) = vreg_flags.get_mut(src_op.virtual_register.0 as usize)
             {
-                *slot = true;
+                *slot |= VREG_FLAG_COPY_SRC;
             }
         } else if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }) {
             has_any_frame_address = true;
@@ -2501,9 +2521,9 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         }
         for op in &inst.operands {
             if (op.fixed_view.is_some() || op.tied_to.is_some())
-                && let Some(slot) = hard_fixed_vregs.get_mut(op.virtual_register.0 as usize)
+                && let Some(slot) = vreg_flags.get_mut(op.virtual_register.0 as usize)
             {
-                *slot = true;
+                *slot |= VREG_FLAG_HARD_FIXED | VREG_FLAG_FIXED_ENTRY;
             }
             if matches!(
                 op.access,
@@ -2517,14 +2537,6 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     let is_multi_def = |v: VirtualRegisterId| -> bool {
         is_multi_def(v) || def_counts.get(v.0 as usize).copied().unwrap_or(0) > 1
     };
-    let fixed_entry_vregs = &mut scratch.fixed_entry_vregs;
-    fixed_entry_vregs.clear();
-    fixed_entry_vregs.extend_from_slice(hard_fixed_vregs);
-    for r in &function.virtual_registers {
-        if r.entry_fixed_view.is_some() {
-            fixed_entry_vregs[r.id.0 as usize] = true;
-        }
-    }
     // Stage 07 assigns every edge-transfer argument and its target block
     // parameter to one `SameHomeComponent` and refuses if any two members
     // interfere (`UnsupportedEdgeTransfer`). Keep edge-transfer registers out
@@ -2539,21 +2551,22 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         | EdgeRegister::Parameter
                         | EdgeRegister::Case
                         | EdgeRegister::CaseParameter
-                ) && let Some(slot) = fixed_entry_vregs.get_mut(register.0 as usize)
+                ) && let Some(slot) = vreg_flags.get_mut(register.0 as usize)
                 {
-                    *slot = true;
+                    *slot |= VREG_FLAG_FIXED_ENTRY;
                 }
             });
         }
     }
     let is_fixed_entry = |v: VirtualRegisterId| -> bool {
-        fixed_entry_vregs
+        vreg_flags
             .get(v.0 as usize)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|&flags| (flags & VREG_FLAG_FIXED_ENTRY) != 0)
     };
     let is_hard_fixed = |v: VirtualRegisterId| -> bool {
-        hard_fixed_vregs.get(v.0 as usize).copied().unwrap_or(false)
+        vreg_flags
+            .get(v.0 as usize)
+            .is_some_and(|&flags| (flags & VREG_FLAG_HARD_FIXED) != 0)
     };
 
     let view_places = &mut scratch.view_places;
@@ -2643,13 +2656,10 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     vreg_to_prot_slot.clear();
     if has_any_copy {
         vreg_to_prot_slot.resize(max_vreg, usize::MAX);
-        for (vid, ((&fe, &hf), &is_copy_src)) in fixed_entry_vregs
-            .iter()
-            .zip(hard_fixed_vregs.iter())
-            .zip(copy_source_vregs.iter())
-            .enumerate()
-        {
-            if fe && !hf && is_copy_src {
+        for (vid, &flags) in vreg_flags.iter().enumerate() {
+            if (flags & (VREG_FLAG_FIXED_ENTRY | VREG_FLAG_HARD_FIXED | VREG_FLAG_COPY_SRC))
+                == (VREG_FLAG_FIXED_ENTRY | VREG_FLAG_COPY_SRC)
+            {
                 vreg_to_prot_slot[vid] = protected_ids.len();
                 protected_ids.push(VirtualRegisterId(vid as u32));
             }
