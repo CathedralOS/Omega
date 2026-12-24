@@ -1583,7 +1583,7 @@ machine supported_default(
         false -> id == 0 && dormant_local(workspace, symbol),
         true -> {
             let local: |lpir|::LoweredLocal = workspace.lowered.locals[id - 1];
-            let ty: u32 = local.type_id;
+            let ty: u32 = local.type_id as u32;
             let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
             let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
             !local.is_param && match {
@@ -2274,7 +2274,7 @@ public machine publish_selected_layout(
                 row.sym_id != symbol || row.spec_id != spec || row.param_count != 2 -> ApplicationPublication { .. },
                 context >= (workspace.lowered.local_count as u64) || context >= workspace.lowered.locals.length -> ApplicationPublication { .. },
                 _ -> {
-                    let ty: u32 = workspace.lowered.locals[context].type_id;
+                    let ty: u32 = workspace.lowered.locals[context].type_id as u32;
                     let owner: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
                     transition |tside|::type_kind(@workspace.typed.pool, ty) == |tside|::TY_KIND_DATA && |lpir|::record_for(@workspace.lowered, owner) in |lpir|::SourceRecord::Opaque {
                         true -> publish_callable(id, symbol, target, workspace, publish_workspace, output),
@@ -2341,7 +2341,8 @@ public machine publish_checked_cli_application(
                     ApplicationPublication { .. },
                 row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
                     ApplicationPublication { .. },
-                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
+                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, workspace.lowered.locals[parameter].type_id as u32) ->
+                    ApplicationPublication { .. },
                 !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
                 _ -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output)
             }

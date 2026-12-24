@@ -1084,7 +1084,7 @@ public machine test_sized_boolean_record_storage_preserves_each_carrier(
 
     let local: @[u8] = "machine fresh() -> bool8 { let flag: bool<8>; flag }";
     check(|envelope|::parse_through_check_text(local, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    check(work.lowered.locals[0].defaulted && |types|::boolean_width(@work.typed.pool, work.lowered.locals[0].type_id) == 8);
+    check(work.lowered.locals[0].defaulted && |types|::boolean_width(@work.typed.pool, work.lowered.locals[0].type_id as u32) == 8);
 
     let payload: @[u8] = "data State [copy] { case Ready(flag: bool1); case Empty; } machine fresh() -> State { let state: State; state }";
     check(|envelope|::parse_through_check_text(payload, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
