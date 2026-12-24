@@ -745,7 +745,12 @@ impl SideTableBuildInterval {
                             mask,
                         )
                     } else {
-                        judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+                        judge_publication(
+                            lowered,
+                            Default::default(),
+                            ProofWorkPolicy::default(),
+                            None,
+                        )
                     }
                 },
                 |result| match result {
@@ -966,7 +971,12 @@ impl LoweredBuildSubject {
                 artifacts::compile_timings::source::CHECK,
                 || {
                     artifacts::compile_timings::counters::record_compile_time_judgment();
-                    judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+                    judge_publication(
+                        lowered,
+                        Default::default(),
+                        ProofWorkPolicy::default(),
+                        None,
+                    )
                 },
                 |result| match result {
                     Ok(_) => artifacts::compile_timings::BoundaryCounts::new(

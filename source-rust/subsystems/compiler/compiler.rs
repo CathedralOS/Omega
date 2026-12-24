@@ -78,7 +78,7 @@ pub use native_compiler::{
 };
 use source_compiler as source_to_psi;
 pub use source_compiler::compile_product::{
-    SideTableCompiledProduct, compile_product_via_side_tables,
+    SideTableCompiledProduct, compile_product_via_side_tables, prior_proof_store,
 };
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
