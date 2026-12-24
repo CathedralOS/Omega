@@ -7,9 +7,6 @@ version.workspace = true
 [lib]
 path = "symbol_resolved_trees.rs"
 
-[features]
-test-support = []
-
 [dependencies]
 syntax-trees = { path = "../syntax-trees" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }

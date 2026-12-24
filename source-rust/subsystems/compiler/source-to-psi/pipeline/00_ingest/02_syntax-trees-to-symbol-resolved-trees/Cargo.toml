@@ -7,9 +7,6 @@ autotests = false
 autoexamples = false
 autobenches = false
 
-[features]
-test-support = ["symbol-resolved-trees/test-support"]
-
 [dependencies]
 source-provenance = { path = "../../../../foundation/source-provenance" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }

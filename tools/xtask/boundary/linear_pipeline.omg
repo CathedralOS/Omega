@@ -183,17 +183,16 @@ public machine is_numbered_stage(
     }
 }
 
-public const ISSUERS_COUNT: u64 = 4u64;
+public const ISSUERS_COUNT: u64 = 3u64;
 
 public machine issuer_crate_at(
     index: u64
 ) -> @[u8]
     reaches none {
     transition index {
-        0u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/issuer",
-        1u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/issuer",
-        2u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/issuer",
-        3u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation/issuer",
+        0u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication/issuer",
+        1u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/checked-program/issuer",
+        2u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation/issuer",
         _ -> ""
     }
 }
@@ -203,10 +202,9 @@ public machine issuer_stage_at(
 ) -> u64
     reaches none {
     transition index {
-        0u64 -> 4u64,
-        1u64 -> 5u64,
-        2u64 -> 6u64,
-        3u64 -> 7u64,
+        0u64 -> 5u64,
+        1u64 -> 6u64,
+        2u64 -> 7u64,
         _ -> 0u64
     }
 }
@@ -216,10 +214,9 @@ public machine issuer_representation_at(
 ) -> @[u8]
     reaches none {
     transition index {
-        0u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/prepared-source",
-        1u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication",
-        2u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/checked-program",
-        3u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation",
+        0u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/lowered-source-publication",
+        1u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/checked-program",
+        2u64 -> "source-rust/subsystems/compiler/source-to-psi/representations/published-source-invocation",
         _ -> ""
     }
 }

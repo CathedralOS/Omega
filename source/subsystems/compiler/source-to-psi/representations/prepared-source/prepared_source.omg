@@ -14,10 +14,6 @@
 use finite_family.omg as ff;
 use values.omg as val;
 
-public data PreparationIssuer [copy] {
-    seal: u8;
-}
-
 public data EntryApplication [copy] {
     source_identity: u64;
     application_handle: u32;
@@ -75,7 +71,6 @@ public machine entry_application_eq(
 }
 
 public machine prepared_new_into(
-    issuer: PreparationIssuer,
     view: @|val|::ProgramValidationView,
     values: @[|val|::ValueInputs],
     const_decls: @[|val|::ConstDeclEntry],
@@ -88,7 +83,6 @@ public machine prepared_new_into(
     out_domain_schemas: @mutable [DomainSchema],
     out_summary: @mutable PreparedTypedTreesSummary
 ) -> u8 {
-    let _seal: u8 = issuer.seal;
     match entries.length > out_entries.length || domain_schemas.length > out_domain_schemas.length {
         true -> |val|::PREP_ERR_CAPACITY_EXCEEDED,
         _ -> {
