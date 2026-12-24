@@ -358,17 +358,17 @@ machine bindings(
                         let supplied: bool8 = |ir|::has_native_binding(program, member) || selected(program, member, 0) || sealed_core;
                         match {
                             member == 0 || member > resolved.symbol_count -> Result::Unresolved,
-                            stream && (service == 0 || position >= typed.boundary_owner.length || typed.boundary_owner[position] != service) ->
+                            stream && (service == 0 || position >= |types|::MAX_SYMBOLS || |types|::boundary_owner_at(typed, position) != service) ->
                                 Result::Unresolved,
                             stream && (product.target != |targets|::PROFILE_ALPHA_BOOTSTRAP || supplied) -> Result::Unbacked { member: member },
                             !stream && member != resolved.primitives.process_exit.primitive && !supplied -> Result::Unbacked { member: member },
                             !product.registered || id == 0 -> Result::Admitted,
-                            position >= typed.boundary_owner.length -> Result::Unresolved,
+                            position >= |types|::MAX_SYMBOLS -> Result::Unresolved,
                             _ -> {
                                 scratch.name_len = 0;
                                 // A requirement has no callable body. The declaring
                                 // boundary trait owns the package identity.
-                                let interface: u32 = typed.boundary_owner[position];
+                                let interface: u32 = |types|::boundary_owner_at(typed, position);
                                 let name: |storage|::Name = |storage|::push_declaration_path(resolved, interface, scratch);
                                 match name.len > 0 {
                                     true ->
