@@ -460,24 +460,14 @@ public machine execute_memory_custody_and_slots(
 public machine construct_and_verify_record(
     request: @RecordConstructionRequest
 ) -> RecordConstructionOutcome {
-    let empty_owned_row: |rcons_stage|::OwnedFrontierRow = |rcons_stage|::OwnedFrontierRow { place_id: 0u64, path_tag: 0u64, overlaps_source: false };
-    let owned_frontier: [|rcons_stage|::OwnedFrontierRow; 8] = [
-        empty_owned_row,
-        empty_owned_row,
-        empty_owned_row,
-        empty_owned_row,
-        empty_owned_row,
-        empty_owned_row,
-        empty_owned_row,
-        empty_owned_row
-    ];
-    let stage_owned: |rcons_stage|::StageOwnedOutcome = |rcons_stage|::check_stage_owned_value(
+    let owned_frontier: [|rcons_stage|::OwnedFrontierRow; 0] = [];
+    let stage_owned: |rcons_stage|::StageOwnedOutcome = |rcons_stage|::check_stage_owned_value_slice(
         request.source_access,
         request.has_live_loan,
         request.multiplicity,
         request.has_claims,
         request.source_place,
-        owned_frontier,
+        @owned_frontier[..],
         0u64
     );
     match stage_owned.status != |rcons_stage|::STAGE_OK {
@@ -488,78 +478,24 @@ public machine construct_and_verify_record(
                 leaf_coord_0: 0u64
             },
         false -> {
-            let empty_decl: |rcons_rec|::RecordDeclField = |rcons_rec|::RecordDeclField { field_id: 0u64, is_erased: false, expected_type: 0u64 };
-            let decls: [|rcons_rec|::RecordDeclField; 8] = [
-                |rcons_rec|::RecordDeclField {
-                    field_id: 1u64,
-                    is_erased: false,
-                    expected_type: request.expected_field_type
-                },
-                empty_decl,
-                empty_decl,
-                empty_decl,
-                empty_decl,
-                empty_decl,
-                empty_decl,
-                empty_decl
-            ];
-            let empty_init: |rcons_rec|::RecordInitField = |rcons_rec|::RecordInitField {
-                field_id: 0u64,
-                kind: |rcons_rec|::INIT_UNINIT,
-                actual_type: 0u64,
-                is_owned: false,
-                replaces_public_owner: false
-            };
-            let inits: [|rcons_rec|::RecordInitField; 8] = [
-                |rcons_rec|::RecordInitField {
-                    field_id: 1u64,
-                    kind: |rcons_rec|::INIT_SCALAR,
-                    actual_type: request.actual_field_type,
-                    is_owned: true,
-                    replaces_public_owner: false
-                },
-                empty_init,
-                empty_init,
-                empty_init,
-                empty_init,
-                empty_init,
-                empty_init,
-                empty_init
-            ];
-            let rec_res: |rcons_rec|::RecordEstablishResult = |rcons_rec|::validate_record_establishment(request.dest_occupied, decls, 1u64, inits, 1u64);
-            let empty_elem: |rcons_arr|::ArrayElementInput = |rcons_arr|::ArrayElementInput {
-                place_id: 0u64,
-                is_owned: false,
-                element_type: 0u64,
-                whole_qual_mask: 0u64,
-                proj_qual_mask: 0u64,
-                inactive_proj_mask: 0u64
-            };
-            let elems: [|rcons_arr|::ArrayElementInput; 8] = [
-                |rcons_arr|::ArrayElementInput {
-                    place_id: 2u64,
-                    is_owned: true,
-                    element_type: request.array_element_type,
-                    whole_qual_mask: 0u64,
-                    proj_qual_mask: 0u64,
-                    inactive_proj_mask: 0u64
-                },
-                empty_elem,
-                empty_elem,
-                empty_elem,
-                empty_elem,
-                empty_elem,
-                empty_elem,
-                empty_elem
-            ];
-            let arr_res: |rcons_arr|::ArrayEstablishOutcome = |rcons_arr|::validate_structural_array_establishment(
+            let decls: [|rcons_rec|::RecordDeclField; 1] = [|rcons_rec|::RecordDeclField { field_id: 1u64, is_erased: false, expected_type: request.expected_field_type }];
+            let inits: [|rcons_rec|::RecordInitField; 1] = [|rcons_rec|::RecordInitField { field_id: 1u64, kind: |rcons_rec|::INIT_SCALAR, actual_type: request.actual_field_type, is_owned: true, replaces_public_owner: false }];
+            let rec_res: |rcons_rec|::RecordEstablishResult = |rcons_rec|::validate_record_establishment_slices(
+                request.dest_occupied,
+                @decls[..],
+                1u64,
+                @inits[..],
+                1u64
+            );
+            let elems: [|rcons_arr|::ArrayElementInput; 1] = [|rcons_arr|::ArrayElementInput { place_id: 2u64, is_owned: true, element_type: request.array_element_type, whole_qual_mask: 0u64, proj_qual_mask: 0u64, inactive_proj_mask: 0u64 }];
+            let arr_res: |rcons_arr|::ArrayEstablishOutcome = |rcons_arr|::validate_structural_array_establishment_slice(
                 |rcons_arr|::SHAPE_FIXED_ARRAY,
                 request.array_declared_length,
                 5u64,
                 request.array_element_type,
                 0u64,
                 0u64,
-                elems,
+                @elems[..],
                 1u64
             );
             match rec_res.status != |rcons_rec|::REC_OK || arr_res.status != |rcons_arr|::ARR_OK {
