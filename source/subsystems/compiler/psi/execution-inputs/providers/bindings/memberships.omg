@@ -4,10 +4,8 @@
 use providers.omg as prov;
 use bindings/component.omg as comp;
 
-public const MAX_DOMAINS: u64 = 16u64;
 public const MAX_REQUIRED_PARENTS: u64 = 4u64;
 public const MAX_ROUTES: u64 = 4u64;
-public const MAX_QUALIFICATIONS: u64 = 8u64;
 
 public const RESULT_UNIT: u8 = 0u8;
 public const RESULT_SCALAR: u8 = 1u8;
@@ -59,25 +57,19 @@ public data StructuralDomainEntry [copy] {
     routes: [EstablishmentRouteEntry; 4];
 }
 
-public data StructuralParamSpec [copy] {
+public data StructuralParamSlice [copy] {
     structural_type: u32;
-    qualification_count: u64;
-    qualifications: [u32; 8];
+    qualification_start: u64;
+    qualification_len: u64;
 }
 
-public data BoundaryResultSpec [copy] {
+public data BoundaryResultSlice [copy] {
     kind: u8;
     scalar_contract_hash: u64;
     structural_type: u32;
     has_projected_qualifications: bool8;
-    qualification_count: u64;
-    qualifications: [u32; 8];
-}
-
-public data DomainModuleView [copy] {
-    identities: |prov|::IdentityTable;
-    domain_count: u64;
-    domains: [StructuralDomainEntry; 16];
+    qualification_start: u64;
+    qualification_len: u64;
 }
 
 public data AdmitMembershipsResult [copy] {
@@ -270,33 +262,6 @@ public machine has_valid_required_closure_slice(
     }
 }
 
-// Mirrors `StructuralDomainDeclaration::required_domain_closure(...).is_some()`:
-// rejects missing required-membership tables, unresolvable/ambiguous parents, and cycles
-// using an explicit-stack 3-state iterative DFS.
-public machine has_valid_required_closure(
-    module: @DomainModuleView,
-    root_idx: u64
-) -> bool8
-    requires root_idx < MAX_DOMAINS {
-    match module.domain_count > MAX_DOMAINS || root_idx >= module.domain_count {
-        true -> false,
-        _ -> {
-            mutable visited: [u8; 16];
-            mutable stack_idx: [u64; 16];
-            mutable stack_child: [u64; 16];
-            has_valid_required_closure_slice(
-                @module.domains[..],
-                module.domain_count,
-                root_idx,
-                @mutable visited[..],
-                @mutable stack_idx[..],
-                @mutable stack_child[..],
-                128u64
-            )
-        }
-    }
-}
-
 machine route_is_valid(
     ids: @|prov|::IdentityTable,
     route: EstablishmentRouteEntry
@@ -429,15 +394,6 @@ public machine same_domain_definition_slice(
             }
         }
     }
-}
-
-public machine same_domain_definition(
-    left: @DomainModuleView,
-    source: StructuralDomainEntry,
-    right: @DomainModuleView,
-    target: StructuralDomainEntry
-) -> bool8 {
-    same_domain_definition_slice(@left.identities, source, @right.identities, target)
 }
 
 // Mirrors `memberships.rs::same_domain` over unbounded caller-owned domain and scratch slices.
@@ -729,43 +685,6 @@ public machine same_domain_slice(
                     }
                 },
             _ -> true
-        }
-    }
-}
-
-// Mirrors `memberships.rs::same_domain`: checks cheap definition compatibility before closure,
-// then verifies bijective transitive parent-domain correspondence across module-local IDs.
-public machine same_domain(
-    left: @DomainModuleView,
-    source_idx: u64,
-    right: @DomainModuleView,
-    target_idx: u64
-) -> bool8
-    requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS {
-    match left.domain_count > MAX_DOMAINS || right.domain_count > MAX_DOMAINS || source_idx >= left.domain_count || target_idx >= right.domain_count {
-        true -> false,
-        _ -> {
-            mutable visited: [u8; 16];
-            mutable stack_idx: [u64; 16];
-            mutable stack_child: [u64; 16];
-            mutable pending: [IndexPair; 64];
-            mutable paired: [DomainPair; 16];
-            same_domain_slice(
-                @left.identities,
-                @left.domains[..],
-                left.domain_count,
-                source_idx,
-                @right.identities,
-                @right.domains[..],
-                right.domain_count,
-                target_idx,
-                @mutable visited[..],
-                @mutable stack_idx[..],
-                @mutable stack_child[..],
-                @mutable pending[..],
-                @mutable paired[..],
-                128u64
-            )
         }
     }
 }
@@ -1258,66 +1177,72 @@ public machine admit_memberships_slice(
     }
 }
 
-public machine admit_memberships(
-    source_module: @DomainModuleView,
-    source_type: u32,
-    source_required: @[u32],
-    target_module: @DomainModuleView,
-    target_type: u32,
-    target_required: @[u32],
-    input_index: u32,
+public machine admit_input_memberships_slice(
+    receiver_ids: @|prov|::IdentityTable,
+    receiver_domains: @[StructuralDomainEntry],
+    receiver_domain_count: u64,
+    required_params: @[StructuralParamSlice],
+    required_quals: @[u32],
+    provider_ids: @|prov|::IdentityTable,
+    provider_domains: @[StructuralDomainEntry],
+    provider_domain_count: u64,
+    supplied_params: @[StructuralParamSlice],
+    supplied_quals: @[u32],
     out: @mutable [|comp|::MembershipMapEntry],
-    out_offset: u64
-) -> AdmitMembershipsResult
-    requires out_offset <= out.length && source_required.length <= MAX_QUALIFICATIONS {
-    mutable mapped_scratch: [u32; 8];
-    mutable visited_scratch: [u8; 16];
-    mutable stack_idx_scratch: [u64; 16];
-    mutable stack_child_scratch: [u64; 16];
-    mutable pending_scratch: [IndexPair; 64];
-    mutable paired_scratch: [DomainPair; 16];
-    admit_memberships_slice(
-        @source_module.identities,
-        @source_module.domains[..],
-        source_module.domain_count,
-        source_type,
-        source_required,
-        @target_module.identities,
-        @target_module.domains[..],
-        target_module.domain_count,
-        target_type,
-        target_required,
-        input_index,
-        out,
-        out_offset,
-        @mutable mapped_scratch[..],
-        @mutable visited_scratch[..],
-        @mutable stack_idx_scratch[..],
-        @mutable stack_child_scratch[..],
-        @mutable pending_scratch[..],
-        @mutable paired_scratch[..],
-        128u64
-    )
-}
-
-public machine admit_input_memberships(
-    receiver: @DomainModuleView,
-    required_params: @[StructuralParamSpec],
-    provider: @DomainModuleView,
-    supplied_params: @[StructuralParamSpec],
-    out: @mutable [|comp|::MembershipMapEntry]
+    mapped_scratch: @mutable [u32],
+    visited_scratch: @mutable [u8],
+    stack_idx_scratch: @mutable [u64],
+    stack_child_scratch: @mutable [u64],
+    pending_scratch: @mutable [IndexPair],
+    paired_scratch: @mutable [DomainPair],
+    max_steps: u64
 ) -> AdmitMembershipsResult {
     match required_params.length != supplied_params.length {
         true -> AdmitMembershipsResult { status: MEM_ERR_INPUT_ARITY_MISMATCH, binding_count: 0u64 },
-        _ -> loop_params(receiver, required_params, provider, supplied_params, out, 0u64, 0u64)
+        _ ->
+            loop_params(
+                receiver_ids,
+                receiver_domains,
+                receiver_domain_count,
+                required_params,
+                required_quals,
+                provider_ids,
+                provider_domains,
+                provider_domain_count,
+                supplied_params,
+                supplied_quals,
+                out,
+                mapped_scratch,
+                visited_scratch,
+                stack_idx_scratch,
+                stack_child_scratch,
+                pending_scratch,
+                paired_scratch,
+                max_steps,
+                0u64,
+                0u64
+            )
     }
 
     machine loop_params(
-        receiver: @DomainModuleView,
-        required_params: @[StructuralParamSpec],
-        provider: @DomainModuleView,
-        supplied_params: @[StructuralParamSpec],
+        receiver_ids: @|prov|::IdentityTable,
+        receiver_domains: @[StructuralDomainEntry],
+        receiver_domain_count: u64,
+        required_params: @[StructuralParamSlice],
+        required_quals: @[u32],
+        provider_ids: @|prov|::IdentityTable,
+        provider_domains: @[StructuralDomainEntry],
+        provider_domain_count: u64,
+        supplied_params: @[StructuralParamSlice],
+        supplied_quals: @[u32],
         out: @mutable [|comp|::MembershipMapEntry],
+        mapped_scratch: @mutable [u32],
+        visited_scratch: @mutable [u8],
+        stack_idx_scratch: @mutable [u64],
+        stack_child_scratch: @mutable [u64],
+        pending_scratch: @mutable [IndexPair],
+        paired_scratch: @mutable [DomainPair],
+        max_steps: u64,
         idx: u64,
         total: u64
     ) -> AdmitMembershipsResult
@@ -1325,27 +1250,64 @@ public machine admit_input_memberships(
         terminates by required_params.length - idx {
         transition idx < required_params.length {
             true -> {
-                let left: StructuralParamSpec = required_params[idx];
-                let right: StructuralParamSpec = supplied_params[idx];
-                match left.qualification_count > MAX_QUALIFICATIONS || right.qualification_count > MAX_QUALIFICATIONS || idx > 4294967295u64 {
+                let left: StructuralParamSlice = required_params[idx];
+                let right: StructuralParamSlice = supplied_params[idx];
+                match left.qualification_start > required_quals.length || left.qualification_len > required_quals.length - left.qualification_start
+                        || right.qualification_start > supplied_quals.length || right.qualification_len > supplied_quals.length - right.qualification_start
+                        || idx > 4294967295u64 {
                     true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
                     false -> {
-                        let step: AdmitMembershipsResult = admit_memberships(
-                            receiver,
+                        let left_end: u64 = left.qualification_start + left.qualification_len;
+                        let right_end: u64 = right.qualification_start + right.qualification_len;
+                        let step: AdmitMembershipsResult = admit_memberships_slice(
+                            receiver_ids,
+                            receiver_domains,
+                            receiver_domain_count,
                             left.structural_type,
-                            @left.qualifications[0u64..left.qualification_count],
-                            provider,
+                            @required_quals[left.qualification_start..left_end],
+                            provider_ids,
+                            provider_domains,
+                            provider_domain_count,
                             right.structural_type,
-                            @right.qualifications[0u64..right.qualification_count],
+                            @supplied_quals[right.qualification_start..right_end],
                             idx as u32,
                             out,
-                            total
+                            total,
+                            mapped_scratch,
+                            visited_scratch,
+                            stack_idx_scratch,
+                            stack_child_scratch,
+                            pending_scratch,
+                            paired_scratch,
+                            max_steps
                         );
                         match step.status != MEM_OK {
                             true -> step,
                             _ ->
                                 match step.binding_count <= out.length - total {
-                                    true -> loop_params(receiver, required_params, provider, supplied_params, out, idx + 1u64, total + step.binding_count),
+                                    true ->
+                                        loop_params(
+                                            receiver_ids,
+                                            receiver_domains,
+                                            receiver_domain_count,
+                                            required_params,
+                                            required_quals,
+                                            provider_ids,
+                                            provider_domains,
+                                            provider_domain_count,
+                                            supplied_params,
+                                            supplied_quals,
+                                            out,
+                                            mapped_scratch,
+                                            visited_scratch,
+                                            stack_idx_scratch,
+                                            stack_child_scratch,
+                                            pending_scratch,
+                                            paired_scratch,
+                                            max_steps,
+                                            idx + 1u64,
+                                            total + step.binding_count
+                                        ),
                                     _ -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 }
                                 }
                         }
@@ -1357,12 +1319,25 @@ public machine admit_input_memberships(
     }
 }
 
-public machine admit_result_memberships(
-    receiver: @DomainModuleView,
-    required: BoundaryResultSpec,
-    provider: @DomainModuleView,
-    supplied: BoundaryResultSpec,
-    out: @mutable [|comp|::MembershipMapEntry]
+public machine admit_result_memberships_slice(
+    receiver_ids: @|prov|::IdentityTable,
+    receiver_domains: @[StructuralDomainEntry],
+    receiver_domain_count: u64,
+    required: BoundaryResultSlice,
+    required_quals: @[u32],
+    provider_ids: @|prov|::IdentityTable,
+    provider_domains: @[StructuralDomainEntry],
+    provider_domain_count: u64,
+    supplied: BoundaryResultSlice,
+    supplied_quals: @[u32],
+    out: @mutable [|comp|::MembershipMapEntry],
+    mapped_scratch: @mutable [u32],
+    visited_scratch: @mutable [u8],
+    stack_idx_scratch: @mutable [u64],
+    stack_child_scratch: @mutable [u64],
+    pending_scratch: @mutable [IndexPair],
+    paired_scratch: @mutable [DomainPair],
+    max_steps: u64
 ) -> AdmitMembershipsResult {
     match supplied.kind == RESULT_UNIT && required.kind == RESULT_UNIT {
         true -> AdmitMembershipsResult { status: MEM_OK, binding_count: 0u64 },
@@ -1378,20 +1353,35 @@ public machine admit_result_memberships(
                                         binding_count: 0u64
                                     },
                                 _ ->
-                                    match supplied.qualification_count > MAX_QUALIFICATIONS || required.qualification_count > MAX_QUALIFICATIONS {
+                                    match supplied.qualification_start > supplied_quals.length || supplied.qualification_len > supplied_quals.length - supplied.qualification_start
+                                            || required.qualification_start > required_quals.length || required.qualification_len > required_quals.length - required.qualification_start {
                                         true -> AdmitMembershipsResult { status: MEM_ERR_CAPACITY_EXCEEDED, binding_count: 0u64 },
-                                        false ->
-                                            admit_memberships(
-                                                provider,
+                                        false -> {
+                                            let sup_end: u64 = supplied.qualification_start + supplied.qualification_len;
+                                            let req_end: u64 = required.qualification_start + required.qualification_len;
+                                            admit_memberships_slice(
+                                                provider_ids,
+                                                provider_domains,
+                                                provider_domain_count,
                                                 supplied.structural_type,
-                                                @supplied.qualifications[0u64..supplied.qualification_count],
-                                                receiver,
+                                                @supplied_quals[supplied.qualification_start..sup_end],
+                                                receiver_ids,
+                                                receiver_domains,
+                                                receiver_domain_count,
                                                 required.structural_type,
-                                                @required.qualifications[0u64..required.qualification_count],
+                                                @required_quals[required.qualification_start..req_end],
                                                 0u32,
                                                 out,
-                                                0u64
+                                                0u64,
+                                                mapped_scratch,
+                                                visited_scratch,
+                                                stack_idx_scratch,
+                                                stack_child_scratch,
+                                                pending_scratch,
+                                                paired_scratch,
+                                                max_steps
                                             )
+                                        }
                                     }
                             },
                         _ -> AdmitMembershipsResult { status: MEM_ERR_RESULT_KIND_MISMATCH, binding_count: 0u64 }
