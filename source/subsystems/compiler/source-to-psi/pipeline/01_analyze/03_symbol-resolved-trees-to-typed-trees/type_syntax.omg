@@ -603,6 +603,7 @@ public machine type_machine_body_reusing(
         parameters: @[|machines|::StateParameterNode],
         clauses: @|machines|::ClausePage,
         span: |rel|::PageHandleSpan,
+        machine_sym: u32,
         offset: u32,
         stack: @mutable |work|::ExprWorkStack,
         local_ctx: @mutable |work|::LocalTypeContext,
@@ -622,9 +623,40 @@ public machine type_machine_body_reusing(
                             true -> |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, stack, local_ctx, typed),
                             false -> {}
                         },
+                    |machines|::Precondition::CallbackDelegation { binding, mapped, facts } -> {
+                        let span_ok: bool8 = binding.kind == |ids|::IDENT_KIND_SOURCE_BACKED && binding.source_span.span.start <= binding.source_span.span.end;
+                        let name_id: u32 = match span_ok {
+                            true ->
+                                |rside|::lookup_name_id(
+                                    @resolved.names,
+                                    |spelling_pool|::spelling(source, binding.source_span.span.start as u64, binding.source_span.span.end as u64)
+                                ),
+                            false -> 0u32
+                        };
+                        let param_sym: u32 = match name_id != 0u32 {
+                            true -> |rside|::find_child_by_name_and_kind(resolved, machine_sym, name_id, |rside|::KIND_GENERIC_PARAM),
+                            false -> |rside|::SYMBOL_NONE
+                        };
+                        match param_sym == |rside|::SYMBOL_NONE {
+                            true ->
+                                |tside|::record_refusal(
+                                    typed,
+                                    |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                                    binding.source_span.span.start as u64,
+                                    binding.source_span.span.end as u64,
+                                    0u32,
+                                    0u32
+                                ),
+                            false ->
+                                match mapped && facts.count > 0u32 {
+                                    true -> |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, stack, local_ctx, typed),
+                                    false -> {}
+                                }
+                        };
+                    },
                     |machines|::Precondition::Other -> {}
                 };
-                type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, stack, local_ctx, typed)
+                type_preconditions(source, tables, resolved, parameters, clauses, span, machine_sym, offset + 1, stack, local_ctx, typed)
             }
         }
     }
@@ -684,7 +716,7 @@ public machine type_machine_body_reusing(
                 };
             }
         };
-        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, stack, local_ctx, typed);
+        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, machine_sym, 0, stack, local_ctx, typed);
         match declaration.generics.type_parameters.count > 0 && |tside|::is_ok(typed) {
             true -> {
                 let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;

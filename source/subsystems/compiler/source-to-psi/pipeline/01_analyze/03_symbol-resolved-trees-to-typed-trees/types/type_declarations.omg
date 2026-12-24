@@ -234,11 +234,6 @@ machine builtin_type_id_for_name(
                         first == 65u8 && len == 10u64 && bytes_eq_lit(spelling, "AtomicBool") -> |tside|::TYPE_BOOL,
                         first == 65u8 && len == 10u64 && bytes_eq_lit(spelling, "AtomicU128") ->
                             |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32),
-                        first == 65u8 && len == 10u64 && bytes_eq_lit(spelling, "AtomicI128") ->
-                            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 128u32, 0u32),
-                        first == 65u8 && len == 11u64 && bytes_eq_lit(spelling, "AtomicUsize") -> |tside|::TYPE_U64,
-                        first == 65u8 && len == 11u64 && bytes_eq_lit(spelling, "AtomicIsize") -> |tside|::TYPE_I64,
-                        first == 65u8 && len == 13u64 && bytes_eq_lit(spelling, "AtomicAddress") -> |tside|::TYPE_ADDRESS,
                         // Fast decimal carrier fallback (`u*` / `i*` / `bool*`).
                         first == 117u8 || first == 105u8 || first == 98u8 -> decimal_carrier_type(spelling, typed),
                         _ -> |tside|::TYPE_NONE

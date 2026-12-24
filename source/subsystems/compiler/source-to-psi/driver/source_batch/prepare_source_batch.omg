@@ -650,6 +650,7 @@ machine covers_memberships(
                 |machine_decl|::Precondition::Invalid -> false,
                 |machine_decl|::Precondition::Requires { facts } ->
                     check_facts(roots, resolved, requirement, declaration.parameters, arguments, caller, facts, facts.count),
+                |machine_decl|::Precondition::CallbackDelegation { .. } -> true,
                 |machine_decl|::Precondition::Other -> true,
                 |machine_decl|::Precondition::Ensures { .. } -> true
             };

@@ -918,7 +918,7 @@ machine check_call_arguments(
                                         )
                                 }
                             },
-                            fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
+                            fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
                                 accepts_generic_call_argument(
                                     resolved,
                                     pool,
@@ -930,7 +930,7 @@ machine check_call_arguments(
                             fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
                                 |compatibility|::compatible_application(pool, infer, formal, actual),
                             fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE ->
-                                |tside|::type_data_b(pool, formal) == |tside|::type_data_b(pool, actual),
+                                |compatibility|::machine_types_compatible(pool, formal, actual, 0u8),
                             _ -> false
                         }
                     }

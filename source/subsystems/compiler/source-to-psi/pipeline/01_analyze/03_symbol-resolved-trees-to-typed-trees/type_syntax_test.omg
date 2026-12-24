@@ -5748,16 +5748,38 @@ public machine test_reference_reborrow_compatibility_twins()
     let shared_slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_SHARED, 0u32);
     let shared_slice_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u32, |tside|::REF_ACCESS_SHARED, 0u32);
 
-    // Positive: shared reborrow from mutable reference (concrete and nested array-to-slice).
+    // Positive: shared reborrow from mutable reference.
     require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_u64, mut_u64));
     require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, mut_u64, mut_u64));
-    require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_slice_u8, mut_arr_u8_4));
 
-    // Negative twins: widening access, mismatched referent, and write-only coercion fail closed.
+    // Negative twins: widening access, mismatched referent, write-only coercion, and implicit array-to-slice coercion fail closed.
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_slice_u8, mut_arr_u8_4));
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, mut_u64, shared_u64));
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_u32, mut_u64));
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, write_u64, mut_u64));
     require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, shared_slice_u32, mut_arr_u8_4));
+
+    // LANG-02 twins: Never coerces into any expected type, never the reverse.
+    require_ok(|tside|::types_compatible(@typed.pool, |tside|::TYPE_U64, |tside|::TYPE_NEVER));
+    require_ok(!|tside|::types_compatible(@typed.pool, |tside|::TYPE_NEVER, |tside|::TYPE_U64));
+
+    // LANG-04 twins: TY_KIND_POLICY_INTEGER requires exact policy match (no implicit carrier unwrap/wrap).
+    let policy_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U32, 1u32, 0u32);
+    require_ok(|tside|::runtime_types_compatible(@typed.pool, policy_u32, policy_u32));
+    require_ok(|tside|::runtime_types_compatible(@typed.pool, policy_u32, |tside|::TYPE_NEVER));
+    require_ok(!|tside|::runtime_types_compatible(@typed.pool, policy_u32, |tside|::TYPE_U32));
+
+    // LANG-12 twins: TY_KIND_MACHINE checks full parameter and return types, not just arity.
+    let p_u64: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let p_u32: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U32));
+    let fn_u64_to_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, p_u64, 1u32, |tside|::TYPE_U64);
+    let fn_u32_to_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, p_u32, 1u32, |tside|::TYPE_U64);
+    let fn_u64_to_u32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, p_u64, 1u32, |tside|::TYPE_U32);
+    require_ok(|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, fn_u64_to_u64, fn_u64_to_u64));
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, fn_u64_to_u64, fn_u32_to_u64));
+    require_ok(!|compatibility|::types_compatible_with_generic(@resolved, @typed.pool, fn_u64_to_u64, fn_u64_to_u32));
 }
 
 public machine test_local_type_capacity_and_overflow_twins()

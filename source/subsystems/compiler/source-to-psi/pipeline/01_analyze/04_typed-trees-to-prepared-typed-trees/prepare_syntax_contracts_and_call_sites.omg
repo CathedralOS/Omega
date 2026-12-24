@@ -77,6 +77,7 @@ machine bind_contract(
     symbol: u32,
     signature: u32,
     arguments: |rel|::PageHandleSpan,
+    runtime_arguments: |rel|::PageHandleSpan,
     site: u64,
     start: u64,
     end: u64,
@@ -84,36 +85,174 @@ machine bind_contract(
 )
     requires site < |pside|::MAX_PREPARED_EXPRS {
     let first: u64 = prepared.open_argument_count as u64;
-    let count: u64 = arguments.count as u64;
+    let explicit_count: u64 = arguments.count as u64;
     let owner: u64 = symbol as u64;
+    let expected_count: u64 = match owner > 0 && owner <= resolved.type_parameters.length {
+        true -> resolved.type_parameters[owner - 1].count as u64,
+        false -> 0u64
+    };
+    let can_infer: bool8 = explicit_count < expected_count && runtime_arguments.count > 0u32 && expected_count <= |ps_root|::MAX_SPEC_TYPE_ARGS;
     transition {
-        owner == 0 || owner > resolved.type_parameters.length || resolved.type_parameters[owner - 1].count != arguments.count ->
+        owner == 0 || owner > resolved.type_parameters.length || (!can_infer && explicit_count != expected_count) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
-        first > prepared.open_arguments.length || count > prepared.open_arguments.length - first ->
+        first > prepared.open_arguments.length || expected_count > prepared.open_arguments.length - first ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, start, end, symbol),
-        count > 0 && (arguments.start.arena_index == 0 || arguments.start.generation == 0 || arguments.start.generation != tables.text.sources[0].generation) ->
+        explicit_count > 0 && (arguments.start.arena_index == 0 || arguments.start.generation == 0 || arguments.start.generation != tables.text.sources[0].generation) ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, symbol),
         _ -> {
             let formals: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
-            let open: bool8 = bind(tables, resolved, typed, caller, symbol, formals, arguments, first, 0, false, prepared);
+            let open_explicit: bool8 = bind(tables, resolved, typed, caller, symbol, formals, arguments, first, 0, false, prepared);
             match {
                 !|pside|::is_ok(prepared) -> {},
-                open && !|pside|::append_open_call(prepared, caller, site as u32, |pside|::OpenTarget::BoundaryContract { symbol: symbol, signature: signature, first: first as u32, count: arguments.count }) ->
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, start, end, symbol),
-                _ -> {
-                    match !open {
-                        true -> {
-                            prepared.calls[site].target = |pside|::CallTarget::BoundaryContract {
-                                symbol: symbol,
-                                signature: signature,
-                                first: first as u32,
-                                count: arguments.count
-                            };
-                        },
-                        false -> {}
-                    };
-                    prepared.open_argument_count = (first + count) as u32;
-                    prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                can_infer -> {
+                    mutable inferred_types: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
+                    mutable inferred_structs: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
+                    mutable inferred_has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[bool8; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
+                    mutable inferred_consts: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u64; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
+                    let total_inferred: u64 = |static_args|::infer_trailing_static_arguments(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        caller,
+                        symbol,
+                        runtime_arguments,
+                        explicit_count,
+                        expected_count,
+                        @mutable inferred_types[..],
+                        @mutable inferred_structs[..],
+                        @mutable inferred_has_consts[..],
+                        @mutable inferred_consts[..]
+                    );
+                    transition total_inferred != expected_count {
+                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, start, end, symbol),
+                        false -> {
+                            let open_all: bool8 = bind_inferred(
+                                resolved,
+                                typed,
+                                caller,
+                                symbol,
+                                formals,
+                                first,
+                                explicit_count,
+                                expected_count,
+                                @inferred_has_consts[..],
+                                @inferred_consts[..],
+                                @inferred_types[..],
+                                open_explicit,
+                                prepared
+                            );
+                            finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_all, prepared);
+                        }
+                    }
+                },
+                _ -> finish_bind_contract(caller, symbol, signature, first, expected_count, site, start, end, open_explicit, prepared)
+            }
+        }
+    }
+
+    machine finish_bind_contract(
+        caller: u32,
+        symbol: u32,
+        signature: u32,
+        first: u64,
+        count: u64,
+        site: u64,
+        start: u64,
+        end: u64,
+        open: bool8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires site < |pside|::MAX_PREPARED_EXPRS && first <= |ps_root|::MAX_U32_U64 && count <= |ps_root|::MAX_U32_U64 - first {
+        match {
+            !|pside|::is_ok(prepared) -> {},
+            open && !|pside|::append_open_call(prepared, caller, site as u32, |pside|::OpenTarget::BoundaryContract { symbol: symbol, signature: signature, first: first as u32, count: count as u32 }) ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, start, end, symbol),
+            _ -> {
+                match !open {
+                    true -> {
+                        prepared.calls[site].target = |pside|::CallTarget::BoundaryContract {
+                            symbol: symbol,
+                            signature: signature,
+                            first: first as u32,
+                            count: count as u32
+                        };
+                    },
+                    false -> {}
+                };
+                prepared.open_argument_count = (first + count) as u32;
+                prepared.metrics.call_sites_bound_count = |ps_tpl|::increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+            }
+        }
+    }
+
+    machine bind_inferred(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        caller: u32,
+        symbol: u32,
+        formals: |rel|::PageHandleSpan,
+        first: u64,
+        offset: u64,
+        expected_count: u64,
+        has_consts: @[bool8],
+        const_vals: @[u64],
+        type_args: @[u32],
+        open: bool8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> bool8
+        requires offset <= expected_count
+            && expected_count <= has_consts.length
+            && expected_count <= const_vals.length
+            && expected_count <= type_args.length
+            && first <= prepared.open_arguments.length
+            && expected_count <= prepared.open_arguments.length - first
+        terminates by expected_count - offset {
+        transition offset >= expected_count {
+            true -> open,
+            false -> {
+                let formal: u64 = ((formals.start.arena_index as u64) -| 1u64) +| offset;
+                transition formals.start.arena_index == 0u32 || formal > |ps_root|::MAX_U32_U64 {
+                    true -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+                        false
+                    },
+                    false -> {
+                        let parameter: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, formal as u32, |rside|::KIND_GENERIC_PARAM);
+                        let operand: |pside|::OpenArgument = match has_consts[offset] {
+                            true -> |pside|::OpenArgument::Constant { value: const_vals[offset] },
+                            false -> |pside|::OpenArgument::Symbol { symbol: |tside|::type_data_a(@typed.pool, type_args[offset]) }
+                        };
+                        transition contract_operand(resolved, typed, caller, parameter, operand) {
+                            false -> {
+                                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, symbol);
+                                false
+                            },
+                            true -> {
+                                prepared.open_arguments[first + offset] = operand;
+                                let next_open: bool8 = open || (!has_consts[offset] && |static_args|::caller_binder(
+                                    resolved,
+                                    caller,
+                                    |tside|::type_data_a(@typed.pool, type_args[offset])
+                                ));
+                                bind_inferred(
+                                    resolved,
+                                    typed,
+                                    caller,
+                                    symbol,
+                                    formals,
+                                    first,
+                                    offset + 1u64,
+                                    expected_count,
+                                    has_consts,
+                                    const_vals,
+                                    type_args,
+                                    next_open,
+                                    prepared
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -434,7 +573,7 @@ public machine prepare_call_expression(
             match {
                 member == 0 || member >(resolved.symbol_count as u64) || member > resolved.symbol_kind.length || resolved.symbol_kind[member - 1] != |rside|::KIND_STATE || owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[owner - 1] || resolved.symbol_kind[owner - 1] != |rside|::KIND_TRAIT || !call_value.target_is_static || declared_boundary != |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                call_value.machine_arguments.count != |pside|::get_sym_generic_param_count(prepared, callee_sym) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 || typed.inferred_calls[expr_slot] != 0 ->
+                (call_value.machine_arguments.count > |pside|::get_sym_generic_param_count(prepared, callee_sym) || (call_value.machine_arguments.count < |pside|::get_sym_generic_param_count(prepared, callee_sym) && call_value.arity == 0u32)) || call_value.lifetime_count != 0 || call_value.evidence_count != 0 || typed.inferred_calls[expr_slot] != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 call_value.arity != |pside|::get_sym_param_count(prepared, callee_sym) || call_value.arity != |tside|::type_data_b(@typed.pool, signature) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
@@ -449,6 +588,7 @@ public machine prepare_call_expression(
                         callee_sym,
                         signature,
                         call_value.machine_arguments,
+                        call_value.arguments,
                         expr_slot,
                         span_start,
                         span_end,
@@ -850,8 +990,7 @@ machine prepare_generic_call_site(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires expr_slot < |pside|::MAX_PREPARED_EXPRS {
-    let can_infer_trailing: bool8 = inferred == 0 && !requirement && supplied_static_count < expected_generic_count && call_value.arity > 0u32
-        && (expected_generic_count as u64) <= |ps_root|::MAX_SPEC_TYPE_ARGS;
+    let can_infer_trailing: bool8 = inferred == 0 && supplied_static_count < expected_generic_count && call_value.arity > 0u32 && (expected_generic_count as u64) <= |ps_root|::MAX_SPEC_TYPE_ARGS;
     match (!can_infer_trailing && supplied_static_count != expected_generic_count) || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
             || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),

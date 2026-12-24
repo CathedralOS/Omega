@@ -877,11 +877,12 @@ machine drain_expr_worklist(
                                     let ann_ty: u32 = work.expected_type;
                                     let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
                                         true -> {
-                                            match |tside|::is_never_type(typed, init_ty) || |tside|::is_never_type(typed, ann_ty) || |compatibility|::types_compatible_with_generic(
+                                            match |tside|::is_never_type(typed, init_ty) || |compatibility|::types_compatible_with_layout_landing(
                                                     resolved,
                                                     @typed.pool,
                                                     ann_ty,
-                                                    init_ty
+                                                    init_ty,
+                                                    |compatibility|::is_fresh_literal_expr(@tables.expressions, work.handle)
                                                 ) {
                                                 true -> ann_ty,
                                                 false -> {
@@ -948,13 +949,17 @@ machine drain_expr_worklist(
                                                                         @typed.pool,
                                                                         target_ty
                                                                     );
-                                                                    match |tside|::is_never_type(typed, rhs_ty) || |tside|::is_never_type(typed, target_ty)
-                                                                            || |compatibility|::types_compatible_with_generic(
+                                                                    let fresh_rhs: bool8 = |compatibility|::is_fresh_literal_expr(
+                                                                        @tables.expressions,
+                                                                        value.value
+                                                                    );
+                                                                    match |tside|::is_never_type(typed, rhs_ty) || |compatibility|::types_compatible_with_layout_landing(
                                                                             resolved,
                                                                             @typed.pool,
                                                                             target_ty,
-                                                                            rhs_ty
-                                                                        ) || (layout_carrier != |tside|::TYPE_NONE && |compatibility|::types_compatible_with_generic(
+                                                                            rhs_ty,
+                                                                            fresh_rhs
+                                                                        ) || (fresh_rhs && layout_carrier != |tside|::TYPE_NONE && |compatibility|::types_compatible_with_generic(
                                                                             resolved,
                                                                             @typed.pool,
                                                                             layout_carrier,
@@ -1030,11 +1035,12 @@ machine drain_expr_worklist(
                                         false -> |tside|::TypeEvidence::None
                                     };
                                     let actual_ty: u32 = |destinations|::destination_type(tables, resolved, work.handle, work.expected_type, typed);
-                                    match |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, work.expected_type) || |compatibility|::types_compatible_with_generic(
+                                    match |tside|::is_never_type(typed, actual_ty) || |compatibility|::types_compatible_with_layout_landing(
                                             resolved,
                                             @typed.pool,
                                             work.expected_type,
-                                            actual_ty
+                                            actual_ty,
+                                            |compatibility|::is_fresh_literal_expr(@tables.expressions, work.handle)
                                         ) {
                                         true -> {},
                                         false ->

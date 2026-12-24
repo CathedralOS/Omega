@@ -1396,7 +1396,7 @@ public machine runtime_types_compatible(
 ) -> bool8 {
     let required: RuntimeType = runtime_type(pool, expected);
     transition type_kind(pool, expected) == TY_KIND_POLICY_INTEGER {
-        true -> required.carrier != TYPE_NONE && (actual == expected || actual == required.carrier),
+        true -> required.carrier != TYPE_NONE && (actual == expected || actual == TYPE_NEVER),
         false -> types_compatible(pool, expected, actual)
     }
 }
@@ -2653,7 +2653,7 @@ public machine types_compatible(
     transition expected == TYPE_NONE || actual == TYPE_NONE {
         true -> false,
         false -> {
-            transition expected == actual || actual == TYPE_NEVER || expected == TYPE_NEVER {
+            transition expected == actual || actual == TYPE_NEVER {
                 true -> true,
                 false -> {
                     let expected_kind: u8 = type_kind(pool, expected);
