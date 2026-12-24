@@ -53,9 +53,6 @@ public const TT_ERR_PRIVATE_SERVICE_REACH: u8 = 18u8;
 public const TT_ERR_UNSUPPORTED_CONFORMANCE_POLICY: u8 = 19u8;
 public const TT_ERR_PRIVATE_CONFORMANCE_TRAIT: u8 = 20u8;
 
-public const SCOPE_MAX_BINDERS: u64 = 64u64;
-public const SCOPE_MAX_LIFETIMES: u64 = 64u64;
-
 // ---------------------------------------------------------------------------
 // 1. Signature binder telescope (`telescope.rs::SignatureScope`)
 // ---------------------------------------------------------------------------
@@ -72,24 +69,10 @@ public data ScopeLifetimeRow [copy] {
     assigned_ordinal: u32;
 }
 
-public data SignatureScopeTable {
-    binder_count: u64;
-    binders: [ScopeBinderRow; 64];
-    lifetime_count: u64;
-    lifetimes: [ScopeLifetimeRow; 64];
-}
-
 public data SignatureScopeExtendOutcome [copy] {
     status: u8;
     binder_count: u64;
     lifetime_count: u64;
-}
-
-public machine signature_scope_init(
-    scope: @mutable SignatureScopeTable
-) {
-    scope.binder_count = 0u64;
-    scope.lifetime_count = 0u64;
 }
 
 machine scope_slice_has_binder(
@@ -269,32 +252,6 @@ public machine signature_scope_extend_slices(
             _ -> {}
         }
     }
-}
-
-// Mirrors `telescope.rs::SignatureScope::extend`: validates namespace kind,
-// non-zero unique binder symbols, and total capacity before mutating scope,
-// assigns lexical ordinals (`$T{start+i}`, `service-parameter:{i}`, or
-// `type-parameter:{i}`), and appends lifetime identities.
-public machine signature_scope_extend(
-    scope: @mutable SignatureScopeTable,
-    owner_symbol: u32,
-    binder_symbols: @[u32],
-    lifetime_count: u32,
-    namespace_kind: u8
-) -> u8 {
-    let outcome: SignatureScopeExtendOutcome = signature_scope_extend_slices(
-        @mutable scope.binders[..],
-        scope.binder_count,
-        @mutable scope.lifetimes[..],
-        scope.lifetime_count,
-        owner_symbol,
-        binder_symbols,
-        lifetime_count,
-        namespace_kind
-    );
-    scope.binder_count = outcome.binder_count;
-    scope.lifetime_count = outcome.lifetime_count;
-    outcome.status
 }
 
 // ---------------------------------------------------------------------------

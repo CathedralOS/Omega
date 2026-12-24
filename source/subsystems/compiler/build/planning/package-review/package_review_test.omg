@@ -27,9 +27,6 @@ public data PackageReviewTestBufs {
     queue: [u64; 71];
     steps: [|ar|::CallableNode; 2555];
     paths: [|ar|::DiscoveredBoundaryCallSpan; 70];
-    carried: |dr|::CarriedTypesTable;
-    visited: |dr|::ArenaHandleVisitedSet;
-    scope: |tt|::SignatureScopeTable;
 }
 
 public trait PackageReviewTests {
@@ -490,35 +487,72 @@ public machine test_carried_types_exposure_promotion_and_service_joins(
     let comm_a: [u8; 32] = fill_digest(3u8);
     let decl_widget: [u8; 32] = fill_digest(11u8);
 
-    |dr|::carried_init(@mutable bufs.carried, 2u8);
-    require_true(|dr|::carried_add_supplier(@mutable bufs.carried, 1u8, pkg_a, comm_a) == |dr|::CARRIED_ERR_TARGET_MISMATCH);
-    require_true(|dr|::carried_add_supplier(@mutable bufs.carried, 2u8, pkg_a, comm_a) == |dr|::CARRIED_OK);
-    require_true(|dr|::carried_add_supplier(@mutable bufs.carried, 2u8, pkg_a, comm_a) == |dr|::CARRIED_ERR_DUPLICATE_SUPPLIER);
+    mutable suppliers: [|dr|::SupplierCommitment; 8];
+    mutable uses: [|dr|::CarriedTypeUse; 8];
+    let sup_mismatch: |dr|::CarriedAddSupplierOutcome = |dr|::carried_add_supplier_slices(2u8, 1u8, @mutable suppliers[..], 0u64, pkg_a, comm_a);
+    require_true(sup_mismatch.status == |dr|::CARRIED_ERR_TARGET_MISMATCH && sup_mismatch.supplier_count == 0u64);
+    let sup_ok: |dr|::CarriedAddSupplierOutcome = |dr|::carried_add_supplier_slices(2u8, 2u8, @mutable suppliers[..], 0u64, pkg_a, comm_a);
+    require_true(sup_ok.status == |dr|::CARRIED_OK && sup_ok.supplier_count == 1u64);
+    let sup_dup: |dr|::CarriedAddSupplierOutcome = |dr|::carried_add_supplier_slices(2u8, 2u8, @mutable suppliers[..], sup_ok.supplier_count, pkg_a, comm_a);
+    require_true(sup_dup.status == |dr|::CARRIED_ERR_DUPLICATE_SUPPLIER && sup_dup.supplier_count == 1u64);
 
     // Private use recorded first, promoted to PublicInterface, never downgraded back to Private.
-    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION) == |dr|::CARRIED_OK);
-    require_true(bufs.carried.use_count == 1u64 && bufs.carried.uses[0].exposure == |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION);
-    require_true(|ar|::bytes_eq(@bufs.carried.uses[0].supplier_commitment[..], @comm_a[..]));
+    let ret1: |dr|::CarriedRetainOutcome = |dr|::carried_retain_slices(
+        @suppliers[..],
+        sup_ok.supplier_count,
+        @mutable uses[..],
+        0u64,
+        pkg_a,
+        decl_widget,
+        |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+    );
+    require_true(ret1.status == |dr|::CARRIED_OK && ret1.use_count == 1u64 && uses[0].exposure == |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION);
+    require_true(|ar|::bytes_eq(@uses[0].supplier_commitment[..], @comm_a[..]));
 
-    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, |dr|::EXPOSURE_PUBLIC_INTERFACE) == |dr|::CARRIED_OK);
-    require_true(bufs.carried.use_count == 1u64 && bufs.carried.uses[0].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
+    let ret2: |dr|::CarriedRetainOutcome = |dr|::carried_retain_slices(
+        @suppliers[..],
+        sup_ok.supplier_count,
+        @mutable uses[..],
+        ret1.use_count,
+        pkg_a,
+        decl_widget,
+        |dr|::EXPOSURE_PUBLIC_INTERFACE
+    );
+    require_true(ret2.status == |dr|::CARRIED_OK && ret2.use_count == 1u64 && uses[0].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
 
-    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION) == |dr|::CARRIED_OK);
-    require_true(bufs.carried.use_count == 1u64 && bufs.carried.uses[0].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
+    let ret3: |dr|::CarriedRetainOutcome = |dr|::carried_retain_slices(
+        @suppliers[..],
+        sup_ok.supplier_count,
+        @mutable uses[..],
+        ret2.use_count,
+        pkg_a,
+        decl_widget,
+        |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+    );
+    require_true(ret3.status == |dr|::CARRIED_OK && ret3.use_count == 1u64 && uses[0].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
 
     // Missing supplier package and invalid exposure are refused.
-    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_b, decl_widget, |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION) == |dr|::CARRIED_ERR_MISSING_SUPPLIER);
-    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, 9u8) == |dr|::CARRIED_ERR_INVALID_EXPOSURE);
+    require_true(|dr|::carried_retain_slices(
+        @suppliers[..],
+        sup_ok.supplier_count,
+        @mutable uses[..],
+        ret3.use_count,
+        pkg_b,
+        decl_widget,
+        |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION
+    ).status == |dr|::CARRIED_ERR_MISSING_SUPPLIER);
+    require_true(|dr|::carried_retain_slices(@suppliers[..], sup_ok.supplier_count, @mutable uses[..], ret3.use_count, pkg_a, decl_widget, 9u8).status == |dr|::CARRIED_ERR_INVALID_EXPOSURE);
 
-    // Dense O(1) ArenaHandleVisitedSet deduplicates by (arena_index, generation) and distinguishes capacity overflow.
-    |dr|::arena_visited_init(@mutable bufs.visited);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 0u32) == |dr|::ARENA_VISITED_INSERTED);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 0u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 1u32) == |dr|::ARENA_VISITED_INSERTED);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 1u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 17u32, 4294967295u32) == |dr|::ARENA_VISITED_INSERTED);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 17u32, 4294967295u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
-    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 128u32, 0u32) == |dr|::ARENA_VISITED_ERR_CAPACITY);
+    // Dense O(1) generation-stamped arena visited set deduplicates by (arena_index, generation) and distinguishes capacity overflow.
+    mutable visited: [u64; 128];
+    |dr|::arena_visited_init_slice(@mutable visited[..]);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 0u32, 0u32) == |dr|::ARENA_VISITED_INSERTED);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 0u32, 0u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 0u32, 1u32) == |dr|::ARENA_VISITED_INSERTED);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 0u32, 1u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 17u32, 4294967295u32) == |dr|::ARENA_VISITED_INSERTED);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 17u32, 4294967295u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
+    require_true(|dr|::arena_visited_insert_slice(@mutable visited[..], 128u32, 0u32) == |dr|::ARENA_VISITED_ERR_CAPACITY);
 
     // Unique service declaration join (`services.rs::unique_entry_by_key`).
     let decls: [|dr|::ServiceDeclRow; 4] = [
@@ -1248,33 +1282,110 @@ public machine test_signature_telescope_and_trait_review(
     satisfies PackageReviewTests::run
     crashes? Trap {
     // 1. SignatureScope binder numbering & duplicate/invalid rejection (`telescope.rs`).
-    |tt|::signature_scope_init(@mutable bufs.scope);
+    mutable binders: [|tt|::ScopeBinderRow; 64];
+    mutable lifetimes: [|tt|::ScopeLifetimeRow; 64];
     let trait_binders: [u32; 2] = [10u32, 20u32];
     let method_binders: [u32; 1] = [30u32];
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 100u32, @trait_binders[..], 2u32, |tt|::BINDER_NS_DECLARATION) == |tt|::TT_OK);
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 200u32, @method_binders[..], 1u32, |tt|::BINDER_NS_DECLARATION) == |tt|::TT_OK);
-    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.binders[2u64].assigned_ordinal == 2u32);
-    require_true(bufs.scope.lifetime_count == 3u64 && bufs.scope.lifetimes[2u64].declaration_symbol == 200u32 && bufs.scope.lifetimes[2u64].assigned_ordinal == 2u32);
+    let ext1: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        0u64,
+        @mutable lifetimes[..],
+        0u64,
+        100u32,
+        @trait_binders[..],
+        2u32,
+        |tt|::BINDER_NS_DECLARATION
+    );
+    require_true(ext1.status == |tt|::TT_OK);
+    let ext2: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext1.binder_count,
+        @mutable lifetimes[..],
+        ext1.lifetime_count,
+        200u32,
+        @method_binders[..],
+        1u32,
+        |tt|::BINDER_NS_DECLARATION
+    );
+    require_true(ext2.status == |tt|::TT_OK);
+    require_true(ext2.binder_count == 3u64 && binders[2u64].assigned_ordinal == 2u32);
+    require_true(ext2.lifetime_count == 3u64 && lifetimes[2u64].declaration_symbol == 200u32 && lifetimes[2u64].assigned_ordinal == 2u32);
 
     // Duplicate binder symbol rejected.
     let dup_binder: [u32; 1] = [20u32];
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @dup_binder[..], 0u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+    let ext_dup: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext2.binder_count,
+        @mutable lifetimes[..],
+        ext2.lifetime_count,
+        300u32,
+        @dup_binder[..],
+        0u32,
+        |tt|::BINDER_NS_TYPE_PARAMETER
+    );
+    require_true(ext_dup.status == |tt|::TT_ERR_INVALID_OR_DUP_BINDER && ext_dup.binder_count == 3u64 && ext_dup.lifetime_count == 3u64);
     // Invalid (zero) binder symbol rejected.
     let zero_binder: [u32; 1] = [0u32];
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @zero_binder[..], 0u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+    let ext_zero: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext2.binder_count,
+        @mutable lifetimes[..],
+        ext2.lifetime_count,
+        300u32,
+        @zero_binder[..],
+        0u32,
+        |tt|::BINDER_NS_TYPE_PARAMETER
+    );
+    require_true(ext_zero.status == |tt|::TT_ERR_INVALID_OR_DUP_BINDER && ext_zero.binder_count == 3u64 && ext_zero.lifetime_count == 3u64);
     // Invalid namespace rejected without mutating scope.
     let fresh_binder: [u32; 1] = [40u32];
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @fresh_binder[..], 1u32, 99u8) == |tt|::TT_ERR_INVALID_NAMESPACE);
-    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
+    let ext_ns: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext2.binder_count,
+        @mutable lifetimes[..],
+        ext2.lifetime_count,
+        300u32,
+        @fresh_binder[..],
+        1u32,
+        99u8
+    );
+    require_true(ext_ns.status == |tt|::TT_ERR_INVALID_NAMESPACE && ext_ns.binder_count == 3u64 && ext_ns.lifetime_count == 3u64);
     // Partial batch with duplicate or zero symbol, or overflowing lifetime capacity, must not partially mutate scope.
     let partial_dup_binders: [u32; 2] = [40u32, 40u32];
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @partial_dup_binders[..], 1u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
-    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
+    let ext_pdup: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext2.binder_count,
+        @mutable lifetimes[..],
+        ext2.lifetime_count,
+        300u32,
+        @partial_dup_binders[..],
+        1u32,
+        |tt|::BINDER_NS_TYPE_PARAMETER
+    );
+    require_true(ext_pdup.status == |tt|::TT_ERR_INVALID_OR_DUP_BINDER && ext_pdup.binder_count == 3u64 && ext_pdup.lifetime_count == 3u64);
     let partial_zero_binders: [u32; 2] = [40u32, 0u32];
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @partial_zero_binders[..], 1u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
-    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
-    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @fresh_binder[..], 64u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_CAPACITY);
-    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.lifetime_count == 3u64);
+    let ext_pzero: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext2.binder_count,
+        @mutable lifetimes[..],
+        ext2.lifetime_count,
+        300u32,
+        @partial_zero_binders[..],
+        1u32,
+        |tt|::BINDER_NS_TYPE_PARAMETER
+    );
+    require_true(ext_pzero.status == |tt|::TT_ERR_INVALID_OR_DUP_BINDER && ext_pzero.binder_count == 3u64 && ext_pzero.lifetime_count == 3u64);
+    let ext_cap: |tt|::SignatureScopeExtendOutcome = |tt|::signature_scope_extend_slices(
+        @mutable binders[..],
+        ext2.binder_count,
+        @mutable lifetimes[..],
+        ext2.lifetime_count,
+        300u32,
+        @fresh_binder[..],
+        64u32,
+        |tt|::BINDER_NS_TYPE_PARAMETER
+    );
+    require_true(ext_cap.status == |tt|::TT_ERR_CAPACITY && ext_cap.binder_count == 3u64 && ext_cap.lifetime_count == 3u64);
 
     // 2. TypeParameterKind & structural machine parameter contract (`telescope.rs`).
     require_true(|tt|::validate_type_parameter_kind(|tt|::TYPE_PARAM_TYPE) == |tt|::TT_OK);
@@ -1839,22 +1950,7 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
     ];
     let parent_pool: [u32; 6] = [20u32, 30u32, 40u32, 40u32, 10u32, 50u32];
     mutable pending: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     mutable out_reach: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
@@ -2147,7 +2243,7 @@ public machine test_join_service_identities_from_declarations(
 )
     satisfies PackageReviewTests::run
     crashes? Trap {
-    let _: u64 = bufs.carried.supplier_count;
+    let _: u64 = bufs.queue[0u64];
     let decls: [|dr|::ReviewedServiceDeclarationSummary; 4] = [
         |dr|::ReviewedServiceDeclarationSummary {
             exact_identity_key: 10u64,
@@ -2258,7 +2354,7 @@ public machine test_shared_scope_merge_same_product_source_and_math_callables(
 )
     satisfies PackageReviewTests::run
     crashes? Trap {
-    let _: u64 = bufs.carried.supplier_count;
+    let _: u64 = bufs.queue[0u64];
 
     // 1. `same_product_source` requires exact cross-scope Build vs Product match (#19941).
     mutable pkg1: [u8; 32];
@@ -2482,8 +2578,10 @@ public machine test_wired_all_package_review_entrypoints(
     require_true(|pre|::review_validate_terminal_permissions_context(true, false, true, true, true) == |tp|::TP_ERR_CONTEXT_MISMATCH);
 
     // declaration-review/declaration_review
-    |pre|::review_carried_init(@mutable bufs.carried, 3u8);
-    require_true(bufs.carried.target_profile == 3u8 && bufs.carried.supplier_count == 0u64 && bufs.carried.use_count == 0u64);
+    mutable smoke_visited: [u64; 4];
+    |pre|::review_arena_visited_init_slice(@mutable smoke_visited[..]);
+    require_true(|pre|::review_arena_visited_insert_slice(@mutable smoke_visited[..], 1u32, 0u32) == |dr|::ARENA_VISITED_INSERTED);
+    require_true(|pre|::review_arena_visited_insert_slice(@mutable smoke_visited[..], 1u32, 0u32) == |dr|::ARENA_VISITED_ALREADY_SEEN);
 
     // declaration-review/declarations_and_callables_review
     require_true(|pre|::review_validate_contract_domain_visibility(true, false, true) == |dc|::DC_OK);
