@@ -520,6 +520,50 @@ public machine test_call_plan_evaluation_all_policies(
         @mutable bufs.scratch_stack[..]
     );
     assert_true(ms_bad_v.error == |cpe|::PLAN_ERR_BAD_VECTOR128);
+    // BA1-06: Wasm32Core & Wasm64Core admit 16-byte Vector128 and reject non-16-byte Vector128.
+    let wasm32_vec_ok: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM32_CORE,
+        @v_p[..],
+        true,
+        v128_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wasm32_vec_ok.error == |cpe|::PLAN_OK);
+    let wasm64_vec_ok: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM64_CORE,
+        @v_p[..],
+        true,
+        v128_s,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wasm64_vec_ok.error == |cpe|::PLAN_OK);
+    let bad_v128: |voc|::ValueShape = |voc|::ValueShape {
+        class_kind: |voc|::VAL_CLASS_VECTOR128,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: 8u32,
+        alignment: 8u16
+    };
+    let wasm32_vec_bad: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_WASM32_CORE,
+        @v_p[..],
+        true,
+        bad_v128,
+        @mutable bufs.params_out[..],
+        @mutable bufs.locs_out[..],
+        @mutable bufs.clobbers[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wasm32_vec_bad.error == |cpe|::PLAN_ERR_BAD_VECTOR128);
 
     // 2. System V AMD64: mixed SystemVAggregate, 3-f32 HFA (2 XMM eightbytes), ZST + borrowed reference, >16B indirect result.
     let sysv_mixed: |voc|::ValueShape = |voc|::shape_system_v_aggregate(16u32, 8u16, |voc|::SYSV_EIGHTBYTE_INTEGER, |voc|::SYSV_EIGHTBYTE_SSE);

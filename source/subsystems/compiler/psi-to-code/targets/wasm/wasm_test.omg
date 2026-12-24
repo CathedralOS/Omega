@@ -1321,20 +1321,24 @@ public machine test_wasm_lower_storage_and_scalar_primitives(
     let scr: |lss|::FrameAllocScratchResult = |lss|::frame_alloc_scratch(a2.next_cursor, 4u64, 4u64);
     require_ok(scr.offset == 16u64 && scr.next_cursor == 20u64 && |lss|::frame_total_size(scr.next_cursor) == 32u64);
 
-    // Shadow-stack prologue (11 ops on wasm32) and epilogue (4 ops on wasm64).
+    // Shadow-stack prologue (17 ops on wasm32, underflow-safe) and epilogue (4 ops on wasm64).
     let pro32: |am|::EmitStreamResult = |lss|::emit_shadow_stack_prologue(@mutable bufs.ops[..], 0u64, 32u64, 1040u64, false, 7u32);
-    require_ok(pro32.ok && pro32.count == 11u64);
+    require_ok(pro32.ok && pro32.count == 17u64);
     require_ok(bufs.ops[0u64].kind == |am|::OP_GLOBAL_GET && bufs.ops[0u64].imm_u32 == |am|::GLOBAL_STACK_POINTER);
     require_ok(bufs.ops[1u64].kind == |am|::OP_I32_CONST && bufs.ops[1u64].imm_u32 == 32u32);
-    require_ok(bufs.ops[2u64].kind == |lss|::OP_I32_SUB_TAG);
-    require_ok(bufs.ops[3u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[3u64].imm_u32 == 7u32);
-    require_ok(bufs.ops[5u64].kind == |am|::OP_I32_LT_U);
-    require_ok(bufs.ops[7u64].kind == |am|::OP_UNREACHABLE);
+    require_ok(bufs.ops[2u64].kind == |am|::OP_I32_LT_U);
+    require_ok(bufs.ops[4u64].kind == |am|::OP_UNREACHABLE);
+    require_ok(bufs.ops[6u64].kind == |am|::OP_GLOBAL_GET && bufs.ops[6u64].imm_u32 == |am|::GLOBAL_STACK_POINTER);
+    require_ok(bufs.ops[7u64].kind == |am|::OP_I32_CONST && bufs.ops[7u64].imm_u32 == 32u32);
+    require_ok(bufs.ops[8u64].kind == |lss|::OP_I32_SUB_TAG);
+    require_ok(bufs.ops[9u64].kind == |am|::OP_LOCAL_TEE && bufs.ops[9u64].imm_u32 == 7u32);
+    require_ok(bufs.ops[11u64].kind == |am|::OP_I32_LT_U);
+    require_ok(bufs.ops[13u64].kind == |am|::OP_UNREACHABLE);
 
     let epi64: |am|::EmitStreamResult = |lss|::emit_shadow_stack_epilogue(@mutable bufs.ops[..], pro32.count, 32u64, true);
-    require_ok(epi64.ok && epi64.count == 15u64);
-    require_ok(bufs.ops[12u64].kind == |am|::OP_I64_CONST && bufs.ops[12u64].imm_u64 == 32u64);
-    require_ok(bufs.ops[13u64].kind == |am|::OP_I64_ADD);
+    require_ok(epi64.ok && epi64.count == 21u64);
+    require_ok(bufs.ops[18u64].kind == |am|::OP_I64_CONST && bufs.ops[18u64].imm_u64 == 32u64);
+    require_ok(bufs.ops[19u64].kind == |am|::OP_I64_ADD);
 
     // Scalar value types & load/store opcode selection across wasm32/wasm64.
     require_ok(|lss|::scalar_to_val_type(|mlay|::SCALAR_KIND_ADDRESS, 0u16, false) == |am|::VALTYPE_I32);

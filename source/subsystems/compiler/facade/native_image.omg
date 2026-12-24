@@ -2,7 +2,6 @@
 // Keep allocation inspection tied to the workspace that emitted the image.
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
-use {canonical_native_pipeline}/tier6b_incremental_backend.omg as tier6b;
 use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -156,7 +155,7 @@ public machine compile_saved_psi_to_native_incremental(
     identities: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> IncrementalEmission {
-    let run: |tier6b|::Tier6bRunResult = |driver|::compile_saved_psi_to_native_incremental(
+    let run: |driver|::IncrementalRunResult = |driver|::compile_saved_psi_to_native_incremental(
         artifact_bytes,
         limits,
         profile,
@@ -172,16 +171,16 @@ public machine compile_saved_psi_to_native_incremental(
     );
     IncrementalEmission {
         emission: emission(run.native),
-        prior_status: run.plan.prior_status,
-        decision: run.plan.decision,
-        reused_machines: run.plan.reused_machines,
-        recompiled_machines: run.plan.recompiled_machines,
-        snapshot_status: run.snapshot.status,
-        snapshot_bytes: run.snapshot.written_bytes
+        prior_status: run.prior_status,
+        decision: run.decision,
+        reused_machines: run.reused_machines,
+        recompiled_machines: run.recompiled_machines,
+        snapshot_status: run.snapshot_status,
+        snapshot_bytes: run.snapshot_bytes
     }
 }
 
-public const TIER6B_OK: u8 = |tier6b|::TIER6B_OK;
-public const TIER6B_DECISION_REUSE_ALL: u8 = |tier6b|::TIER6B_DECISION_REUSE_ALL;
-public const TIER6B_DECISION_PARTIAL_RECOMPILE: u8 = |tier6b|::TIER6B_DECISION_PARTIAL_RECOMPILE;
-public const TIER6B_DECISION_FULL_RECOMPILE: u8 = |tier6b|::TIER6B_DECISION_FULL_RECOMPILE;
+public const TIER6B_OK: u8 = |driver|::TIER6B_OK;
+public const TIER6B_DECISION_REUSE_ALL: u8 = |driver|::TIER6B_DECISION_REUSE_ALL;
+public const TIER6B_DECISION_PARTIAL_RECOMPILE: u8 = |driver|::TIER6B_DECISION_PARTIAL_RECOMPILE;
+public const TIER6B_DECISION_FULL_RECOMPILE: u8 = |driver|::TIER6B_DECISION_FULL_RECOMPILE;

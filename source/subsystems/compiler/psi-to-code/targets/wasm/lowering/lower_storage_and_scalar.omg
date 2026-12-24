@@ -437,7 +437,7 @@ public machine emit_shadow_stack_prologue(
             match !is_memory64 && (frame_size > 0xFFFFFFFFu64 || stack_limit > 0xFFFFFFFFu64) {
                 true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                 _ ->
-                    match (out_ops.length >= 11u64) && (start_cursor <= out_ops.length - 11u64) {
+                    match (out_ops.length >= 17u64) && (start_cursor <= out_ops.length - 17u64) {
                         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                         _ -> {
                             let sub_op: |am|::WasmOp = match is_memory64 {
@@ -448,18 +448,26 @@ public machine emit_shadow_stack_prologue(
                                 true -> |am|::wasm_op_simple(OP_I64_LT_U_TAG),
                                 _ -> |am|::wasm_op_simple(|am|::OP_I32_LT_U)
                             };
+                            // Guard `sp <u frame_size` before subtracting so unsigned wraparound
+                            // can never bypass the `sp - frame_size <u stack_limit` check.
                             out_ops[start_cursor] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
                             out_ops[start_cursor + 1u64] = addr_const_op(frame_size, is_memory64);
-                            out_ops[start_cursor + 2u64] = sub_op;
-                            out_ops[start_cursor + 3u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, frame_ptr_local);
-                            out_ops[start_cursor + 4u64] = addr_const_op(stack_limit, is_memory64);
-                            out_ops[start_cursor + 5u64] = ltu_op;
-                            out_ops[start_cursor + 6u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
-                            out_ops[start_cursor + 7u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
-                            out_ops[start_cursor + 8u64] = |am|::wasm_op_simple(|am|::OP_END);
-                            out_ops[start_cursor + 9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_ptr_local);
-                            out_ops[start_cursor + 10u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
-                            |am|::EmitStreamResult { ok: true, count: start_cursor + 11u64 }
+                            out_ops[start_cursor + 2u64] = ltu_op;
+                            out_ops[start_cursor + 3u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                            out_ops[start_cursor + 4u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                            out_ops[start_cursor + 5u64] = |am|::wasm_op_simple(|am|::OP_END);
+                            out_ops[start_cursor + 6u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER);
+                            out_ops[start_cursor + 7u64] = addr_const_op(frame_size, is_memory64);
+                            out_ops[start_cursor + 8u64] = sub_op;
+                            out_ops[start_cursor + 9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, frame_ptr_local);
+                            out_ops[start_cursor + 10u64] = addr_const_op(stack_limit, is_memory64);
+                            out_ops[start_cursor + 11u64] = ltu_op;
+                            out_ops[start_cursor + 12u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+                            out_ops[start_cursor + 13u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+                            out_ops[start_cursor + 14u64] = |am|::wasm_op_simple(|am|::OP_END);
+                            out_ops[start_cursor + 15u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_ptr_local);
+                            out_ops[start_cursor + 16u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER);
+                            |am|::EmitStreamResult { ok: true, count: start_cursor + 17u64 }
                         }
                     }
             }
