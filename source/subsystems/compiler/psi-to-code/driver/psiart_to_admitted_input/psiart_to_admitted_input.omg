@@ -1402,7 +1402,8 @@ machine translate_machines(
                 total_ops: op_cursor
             },
         true -> {
-            let machine_summary: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(summary, machine_index);
+            mutable machine_summary: |scalar_inspection|::LoadedMachine;
+            let loaded_ok: bool8 = |scalar_inspection|::load_machine_into(summary, machine_index, @mutable machine_summary);
             let machine_param_base: u64 = machine_summary.first_parameter;
             let machine_op_base: u64 = machine_summary.first_operation;
             let machine_op_count: u64 = machine_summary.body.operation_count;
@@ -1444,10 +1445,11 @@ machine translate_machines(
                         0
                     ))
             };
-            transition !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok || bad_params
-                    || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base || runtime_count > params.length - machine_param_base
-                    || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
-                    || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
+            transition !loaded_ok || !valid_record || first_argument > argument_end || argument_end > arguments.length || !machine_summary.body.ok
+                    || bad_params || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base
+                    || runtime_count > params.length - machine_param_base || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base
+                    || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor || first_block > |scalar_body|::MAX_BLOCKS
+                    || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                 true ->
                     BlockTranslationStatus {
                         ok: false,

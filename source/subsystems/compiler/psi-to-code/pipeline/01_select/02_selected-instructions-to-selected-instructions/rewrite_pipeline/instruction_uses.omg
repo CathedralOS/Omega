@@ -14,13 +14,6 @@ const PURE: u64 = REUSABLE | (1u64 << (|selected_ir|::SEL_OP_MOV_IMM64 as u64)) 
 const WITHOUT_LEFT_OPERAND: u64 = (1u64 << (|selected_ir|::SEL_OP_NOP as u64)) | (1u64 << (|selected_ir|::SEL_OP_MOV_IMM64 as u64)) | (1u64 << (|selected_ir|::SEL_OP_MAT_BOOL as u64));
 const READS_RIGHT_OPERAND: u64 = (1u64 << (|selected_ir|::SEL_OP_TRAPPING_INTEGER as u64)) | (1u64 << (|selected_ir|::SEL_OP_SATURATING_INTEGER as u64)) | (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_MNEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_DIV_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_REM_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHIFTED_ALU_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_ALPHA_COMPARE_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_ALPHA_MIN_MAX as u64)) | (1u64 << (|selected_ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_STORE_MEM as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_ADD_SHIFTED as u64)) | (1u64 << (|selected_ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|selected_ir|::SEL_OP_CALL_EXTERNAL as u64)) | (1u64 << (|selected_ir|::SEL_OP_CSEL as u64)) | (1u64 << (|selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE as u64));
 
-machine contains(
-    opcodes: u64,
-    opcode: u8
-) -> bool8 {
-    opcode < 64u8 && ((opcodes >>(opcode as u64)) & 1u64) != 0u64
-}
-
 data Definition [copy] {
     left: u16;
     right: u16;
@@ -44,31 +37,31 @@ public data Uses {
 public machine writes_destination(
     opcode: u8
 ) -> bool8 {
-    !contains (WITHOUT_DESTINATION, opcode)
+    !(opcode < 64u8 && ((WITHOUT_DESTINATION >>(opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine reusable_expression(
     opcode: u8
 ) -> bool8 {
-    contains (REUSABLE, opcode)
+    opcode < 64u8 && ((REUSABLE >>(opcode as u64)) & 1u64) != 0u64
 }
 
 machine opcode_is_pure_dce_candidate(
     opcode: u8
 ) -> bool8 {
-    contains (PURE, opcode)
+    opcode < 64u8 && ((PURE >>(opcode as u64)) & 1u64) != 0u64
 }
 
 public machine opcode_reads_left_operand(
     opcode: u8
 ) -> bool8 {
-    !contains (WITHOUT_LEFT_OPERAND, opcode)
+    !(opcode < 64u8 && ((WITHOUT_LEFT_OPERAND >>(opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine opcode_reads_right_operand(
     opcode: u8
 ) -> bool8 {
-    contains (READS_RIGHT_OPERAND, opcode)
+    opcode < 64u8 && ((READS_RIGHT_OPERAND >>(opcode as u64)) & 1u64) != 0u64
 }
 
 public machine removable(

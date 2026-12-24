@@ -1,7 +1,6 @@
 // Selected instructions publish a single condition-code unit. A flag read
 // before the first writer makes that unit live on entry. Only blocks with
 // no writer can carry another block's demand back to their predecessors.
-use instruction_uses.omg as operands;
 use {native_selected_instructions}/selected_instruction_program.omg as ir;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
@@ -36,7 +35,7 @@ public machine reads(
 machine row_reads(
     inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
-    inst.reads_flags || |operands|::contains (FLAG_READERS, inst.opcode)
+    inst.reads_flags || (inst.opcode < 64u8 && ((FLAG_READERS >>(inst.opcode as u64)) & 1u64) != 0u64)
 }
 
 // A call destroys the condition-code unit even when its implicit
@@ -50,7 +49,7 @@ public machine
 machine row_clobbers(
     inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
-    inst.writes_flags || |operands|::contains (FLAG_CLOBBERS, inst.opcode)
+    inst.writes_flags || (inst.opcode < 64u8 && ((FLAG_CLOBBERS >>(inst.opcode as u64)) & 1u64) != 0u64)
 }
 
 public machine scalar_compare(
@@ -62,9 +61,9 @@ public machine scalar_compare(
 machine row_is_scalar_compare(
     inst: @|ir|::SelectedInstructionEntry
 ) -> bool8 {
-    |operands|::contains (SCALAR_COMPARES, inst.opcode) && inst.writes_flags && !row_reads(inst) && (inst.destination_vreg as u64) == 0 && (inst.high_result_vreg as u64) == 0
-        && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0 && inst.local_storage_bytes == 0
-        && inst.trapping_index == 0u16
+    (inst.opcode < 64u8 && ((SCALAR_COMPARES >>(inst.opcode as u64)) & 1u64) != 0u64) && inst.writes_flags && !row_reads(inst) && (inst.destination_vreg as u64) == 0
+        && (inst.high_result_vreg as u64) == 0 && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0
+        && inst.local_storage_bytes == 0 && inst.trapping_index == 0u16
 }
 
 data Input [copy] {
