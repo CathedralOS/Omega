@@ -1,0 +1,718 @@
+// Canonical stage-boundary accounting report line renderer and parser.
+// Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport/report_format.rs` 1:1.
+
+use semantic-records/proofs/fact_transport.omg as ft;
+
+machine append_bytes(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool8,
+    src: @[u8]
+) {
+    match $ok_flag && $cursor <= out_buf.length && src.length <= out_buf.length - $cursor {
+        true -> copy_loop(out_buf, cursor, src, 0u64),
+        false -> {
+            $ok_flag = false;
+        }
+    }
+
+    machine copy_loop(
+        dst: @mutable [u8],
+        pos: @mutable u64,
+        bytes: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index {
+        transition byte_index < bytes.length && $pos < dst.length {
+            true -> {
+                dst[$pos] = bytes[byte_index];
+                $pos = $pos + 1u64;
+                copy_loop(dst, pos, bytes, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine append_u64_decimal(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool8,
+    value: u64
+) {
+    mutable digits: [u8; 20] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    match value == 0u64 {
+        true -> append_bytes(out_buf, cursor, ok_flag, "0"),
+        false -> {
+            let digit_count: u64 = extract_digits(@mutable digits[..], 0u64, value, 20u64);
+            match digit_count <= digits.length {
+                true -> emit_reversed(out_buf, cursor, ok_flag, @digits[..], digit_count),
+                false -> {}
+            }
+        }
+    }
+
+    machine extract_digits(
+        digits_buf: @mutable [u8],
+        count: u64,
+        remaining: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires count <= digits_buf.length
+        terminates by steps_remaining {
+        transition steps_remaining > 0u64 && remaining > 0u64 && count < digits_buf.length {
+            true -> {
+                let digit: u8 = ((remaining % 10u64) as u8) + 48u8;
+                digits_buf[count] = digit;
+                extract_digits(digits_buf, count + 1u64, remaining / 10u64, steps_remaining - 1u64)
+            },
+            false -> count
+        }
+    }
+
+    machine emit_reversed(
+        dst: @mutable [u8],
+        pos: @mutable u64,
+        ok: @mutable bool8,
+        digits_buf: @[u8],
+        remaining: u64
+    )
+        requires remaining <= digits_buf.length
+        terminates by remaining {
+        transition remaining > 0u64 {
+            true -> {
+                let single: [u8; 1] = [digits_buf[remaining - 1u64]];
+                append_bytes(dst, pos, ok, @single[..]);
+                emit_reversed(dst, pos, ok, digits_buf, remaining - 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine append_compiler_name(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool8,
+    compiler: u8
+) {
+    match compiler {
+        0u8 -> append_bytes(out_buf, cursor, ok_flag, "rust"),
+        1u8 -> append_bytes(out_buf, cursor, ok_flag, "omega"),
+        _ -> {
+            $ok_flag = false;
+        }
+    }
+}
+
+machine append_stage_name(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool8,
+    stage: u8
+) {
+    match stage {
+        0u8 -> append_bytes(out_buf, cursor, ok_flag, "source_check_06"),
+        1u8 -> append_bytes(out_buf, cursor, ok_flag, "psi_optimize"),
+        2u8 -> append_bytes(out_buf, cursor, ok_flag, "psi_publish_07"),
+        3u8 -> append_bytes(out_buf, cursor, ok_flag, "native_admit_00"),
+        4u8 -> append_bytes(out_buf, cursor, ok_flag, "native_target_lower_04"),
+        5u8 -> append_bytes(out_buf, cursor, ok_flag, "native_select_05"),
+        6u8 -> append_bytes(out_buf, cursor, ok_flag, "native_optimize_06"),
+        7u8 -> append_bytes(out_buf, cursor, ok_flag, "native_allocate_07"),
+        8u8 -> append_bytes(out_buf, cursor, ok_flag, "native_emit_11"),
+        _ -> {
+            $ok_flag = false;
+        }
+    }
+}
+
+machine append_kv_u64(
+    out_buf: @mutable [u8],
+    cursor: @mutable u64,
+    ok_flag: @mutable bool8,
+    prefix: @[u8],
+    value: u64
+) {
+    append_bytes(out_buf, cursor, ok_flag, prefix);
+    append_u64_decimal(out_buf, cursor, ok_flag, value);
+}
+
+public machine render_canonical_report_line(
+    report: |ft|::FactBoundaryAccountingReport,
+    out_buf: @mutable [u8]
+) -> |ft|::ReportRenderResult {
+    mutable cursor: u64 = 0u64;
+    mutable ok_flag: bool8 = true;
+    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, "fact_accounting_v1 compiler=");
+    append_compiler_name(out_buf, @mutable cursor, @mutable ok_flag, report.compiler_implementation);
+    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " from_stage=");
+    append_stage_name(out_buf, @mutable cursor, @mutable ok_flag, report.boundary.from_stage);
+    append_bytes(out_buf, @mutable cursor, @mutable ok_flag, " to_stage=");
+    append_stage_name(out_buf, @mutable cursor, @mutable ok_flag, report.boundary.to_stage);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " machine_id=", report.machine_id);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_mask=", report.inventoried_families_mask as u64);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " accounted_families_mask=", report.accounted_families_mask as u64);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_total=", report.inventoried_families_total);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inventoried_families_accounted=", report.inventoried_families_accounted);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " facts_in=", report.facts_in);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " preserved=", report.preserved);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " translated=", report.translated);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " legitimately_invalidated=", report.legitimately_invalidated);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " discharged=", report.discharged);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " retained_as_provenance=", report.retained_as_provenance);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unexplained_loss=", report.unexplained_loss);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " avoidable_rediscovery_count=", report.avoidable_rediscovery_count);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " invalidated_reused_count=", report.invalidated_reused_count);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " silent_substitution_count=", report.silent_substitution_count);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " supported_cases=", report.denominators.supported_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unsupported_cases=", report.denominators.unsupported_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " unresolved_cases=", report.denominators.unresolved_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " inapplicable_cases=", report.denominators.inapplicable_cases);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " wall_ms=", report.telemetry.wall_ms);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " peak_rss_kib=", report.telemetry.peak_rss_kib);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " artifact_bytes=", report.telemetry.artifact_bytes);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " proof_searches=", report.telemetry.proof_searches);
+    append_kv_u64(out_buf, @mutable cursor, @mutable ok_flag, " proof_verifications=", report.telemetry.proof_verifications);
+    |ft|::ReportRenderResult { ok: ok_flag, written: cursor }
+}
+
+// -----------------------------------------------------------------------------
+// Canonical Report Line Parser
+// -----------------------------------------------------------------------------
+
+machine is_ascii_whitespace_not_space(
+    byte_value: u8
+) -> bool8 {
+    byte_value == 9u8 || byte_value == 10u8 || byte_value == 12u8 || byte_value == 13u8
+}
+
+machine line_has_bad_whitespace(
+    line: @[u8]
+) -> bool8 {
+    match line.length == 0u64 {
+        true -> false,
+        false ->
+            match line[0u64] == 32u8 || line[line.length - 1u64] == 32u8 {
+                true -> true,
+                false -> scan_ws(line, 0u64, false)
+            }
+    }
+
+    machine scan_ws(
+        bytes: @[u8],
+        byte_index: u64,
+        prev_space: bool8
+    ) -> bool8
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index {
+        transition byte_index < bytes.length {
+            true -> {
+                let current_byte: u8 = bytes[byte_index];
+                match is_ascii_whitespace_not_space(current_byte) || (prev_space && current_byte == 32u8) {
+                    true -> true,
+                    false -> scan_ws(bytes, byte_index + 1u64, current_byte == 32u8)
+                }
+            },
+            false -> false
+        }
+    }
+}
+
+data TokenBounds [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine tokenize_spaces_28(
+    line: @[u8],
+    out_tokens: @mutable [TokenBounds]
+) -> u64
+    requires out_tokens.length >= 28u64 {
+    mutable token_count: u64 = 0u64;
+    scan_tokens(line, out_tokens, 0u64, 0u64, @mutable token_count);
+    token_count
+
+    machine scan_tokens(
+        bytes: @[u8],
+        tokens: @mutable [TokenBounds],
+        token_start: u64,
+        byte_index: u64,
+        count: @mutable u64
+    )
+        requires token_start <= byte_index && byte_index <= bytes.length && tokens.length >= 28u64
+        terminates by bytes.length - byte_index {
+        transition byte_index < bytes.length {
+            true ->
+                match bytes[byte_index] == 32u8 {
+                    true -> {
+                        match $count < 28u64 {
+                            true -> {
+                                tokens[$count] = TokenBounds { start: token_start, end: byte_index };
+                            },
+                            false -> {}
+                        };
+                        $count = |ft|::saturating_add_u64($count, 1u64);
+                        scan_tokens(bytes, tokens, byte_index + 1u64, byte_index + 1u64, count)
+                    },
+                    false -> scan_tokens(bytes, tokens, token_start, byte_index + 1u64, count)
+                },
+            false -> {
+                match $count < 28u64 {
+                    true -> {
+                        tokens[$count] = TokenBounds { start: token_start, end: bytes.length };
+                    },
+                    false -> {}
+                };
+                $count = |ft|::saturating_add_u64($count, 1u64);
+            }
+        }
+    }
+}
+
+data KeyValueSplit [copy] {
+    error_kind: u8;
+    value_start: u64;
+    value_end: u64;
+}
+
+machine find_equals(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> u64
+    requires start <= end && end <= bytes.length {
+    scan_eq(bytes, start, end)
+
+    machine scan_eq(
+        data_bytes: @[u8],
+        byte_index: u64,
+        limit: u64
+    ) -> u64
+        requires byte_index <= limit && limit <= data_bytes.length
+        terminates by limit - byte_index {
+        transition byte_index < limit {
+            true ->
+                match data_bytes[byte_index] == 61u8 {
+                    true -> byte_index,
+                    false -> scan_eq(data_bytes, byte_index + 1u64, limit)
+                },
+            false -> limit
+        }
+    }
+}
+
+machine parse_key_value_bounds(
+    line: @[u8],
+    token: TokenBounds,
+    expected_key: @[u8]
+) -> KeyValueSplit {
+    match token.start <= token.end && token.end <= line.length {
+        false -> KeyValueSplit {
+                error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                value_start: 0u64,
+                value_end: 0u64
+            },
+        true -> {
+            let eq_pos: u64 = find_equals(line, token.start, token.end);
+            match eq_pos >= token.start && eq_pos < token.end {
+                false -> KeyValueSplit {
+                        error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                        value_start: 0u64,
+                        value_end: 0u64
+                    },
+                true ->
+                    match |ft|::bytes_equal(line[token.start..eq_pos], expected_key) {
+                        false -> KeyValueSplit {
+                                error_kind: |ft|::PARSE_ERR_UNEXPECTED_FIELD_KEY,
+                                value_start: 0u64,
+                                value_end: 0u64
+                            },
+                        true -> KeyValueSplit {
+                                error_kind: |ft|::PARSE_OK,
+                                value_start: eq_pos + 1u64,
+                                value_end: token.end
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine parse_strict_u64(
+    bytes: @[u8]
+) -> |ft|::CheckedU64 {
+    match bytes.length == 0u64 || (bytes.length > 1u64 && bytes[0u64] == 48u8) {
+        true -> |ft|::CheckedU64 { ok: false, value: 0u64 },
+        false -> digit_loop(bytes, 0u64, 0u64)
+    }
+
+    machine digit_loop(
+        digits: @[u8],
+        byte_index: u64,
+        accum: u64
+    ) -> |ft|::CheckedU64
+        requires byte_index <= digits.length
+        terminates by digits.length - byte_index {
+        transition byte_index < digits.length {
+            true -> {
+                let ch: u8 = digits[byte_index];
+                match ch >= 48u8 && ch <= 57u8 {
+                    false -> |ft|::CheckedU64 { ok: false, value: 0u64 },
+                    true -> {
+                        let digit: u64 = (ch - 48u8) as u64;
+                        match accum < 1844674407370955161u64 || (accum == 1844674407370955161u64 && digit <= 5u64) {
+                            false -> |ft|::CheckedU64 { ok: false, value: 0u64 },
+                            true -> digit_loop(digits, byte_index + 1u64, accum * 10u64 + digit)
+                        }
+                    }
+                }
+            },
+            false -> |ft|::CheckedU64 { ok: true, value: accum }
+        }
+    }
+}
+
+machine parse_u64_field(
+    line: @[u8],
+    token: TokenBounds,
+    expected_key: @[u8],
+    out_val: @mutable u64,
+    err_out: @mutable u8
+) {
+    match $err_out != |ft|::PARSE_OK {
+        true -> {},
+        false -> {
+            let kv: KeyValueSplit = parse_key_value_bounds(line, token, expected_key);
+            match kv.error_kind != |ft|::PARSE_OK {
+                true -> {
+                    $err_out = kv.error_kind;
+                },
+                false ->
+                    match kv.value_start <= kv.value_end && kv.value_end <= line.length {
+                        true -> {
+                            let parsed: |ft|::CheckedU64 = parse_strict_u64(line[kv.value_start..kv.value_end]);
+                            match parsed.ok {
+                                true -> {
+                                    $out_val = parsed.value;
+                                },
+                                false -> {
+                                    $err_out = |ft|::PARSE_ERR_INVALID_INTEGER_VALUE;
+                                }
+                            }
+                        },
+                        false -> {
+                            $err_out = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine parse_u16_field(
+    line: @[u8],
+    token: TokenBounds,
+    expected_key: @[u8],
+    out_val: @mutable u16,
+    err_out: @mutable u8
+) {
+    mutable wide: u64 = 0u64;
+    parse_u64_field(line, token, expected_key, @mutable wide, err_out);
+    match $err_out == |ft|::PARSE_OK {
+        true ->
+            match wide <= 65535u64 {
+                true -> {
+                    $out_val = wide as u16;
+                },
+                false -> {
+                    $err_out = |ft|::PARSE_ERR_INVALID_INTEGER_VALUE;
+                }
+            },
+        false -> {}
+    }
+}
+
+public machine parse_canonical_report_line(
+    line: @[u8]
+) -> |ft|::ReportParseResult {
+    let blank_report: |ft|::FactBoundaryAccountingReport = |ft|::empty_report();
+    match line.length == 0u64 {
+        true -> |ft|::ReportParseResult {
+                ok: false,
+                error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
+                report: blank_report
+            },
+        false ->
+            match line_has_bad_whitespace(line) {
+                true -> |ft|::ReportParseResult {
+                        ok: false,
+                        error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                        report: blank_report
+                    },
+                false -> parse_tokenized(line, blank_report)
+            }
+    }
+
+    machine parse_tokenized(
+        bytes: @[u8],
+        blank: |ft|::FactBoundaryAccountingReport
+    ) -> |ft|::ReportParseResult {
+        let zero_tok: TokenBounds = TokenBounds { start: 0u64, end: 0u64 };
+        mutable tokens: [TokenBounds; 28] = [
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok,
+            zero_tok
+        ];
+        let token_count: u64 = tokenize_spaces_28(bytes, @mutable tokens[..]);
+        let prefix_tok: TokenBounds = tokens[0u64];
+        match prefix_tok.start <= prefix_tok.end && prefix_tok.end <= bytes.length {
+            false -> |ft|::ReportParseResult {
+                    ok: false,
+                    error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
+                    report: blank
+                },
+            true ->
+                match !|ft|::bytes_equal(bytes[prefix_tok.start..prefix_tok.end], "fact_accounting_v1") {
+                    true -> |ft|::ReportParseResult {
+                            ok: false,
+                            error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
+                            report: blank
+                        },
+                    false ->
+                        match token_count != 28u64 {
+                            true -> |ft|::ReportParseResult {
+                                    ok: false,
+                                    error_kind: |ft|::PARSE_ERR_UNEXPECTED_TOKEN_COUNT,
+                                    report: blank
+                                },
+                            false -> parse_fields(bytes, @tokens[..], blank)
+                        }
+                }
+        }
+    }
+
+    machine parse_fields(
+        bytes: @[u8],
+        tokens: @[TokenBounds],
+        blank: |ft|::FactBoundaryAccountingReport
+    ) -> |ft|::ReportParseResult
+        requires tokens.length == 28u64 {
+        mutable report: |ft|::FactBoundaryAccountingReport = blank;
+        mutable err_kind: u8 = |ft|::PARSE_OK;
+        // Validate token bounds safely before slicing.
+        match !all_token_bounds_valid(tokens, bytes.length) {
+            true -> |ft|::ReportParseResult {
+                    ok: false,
+                    error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
+                    report: blank
+                },
+            false -> {
+                let comp_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[1u64], "compiler");
+                match comp_kv.error_kind != |ft|::PARSE_OK {
+                    true -> {
+                        err_kind = comp_kv.error_kind;
+                    },
+                    false ->
+                        match comp_kv.value_start <= comp_kv.value_end && comp_kv.value_end <= bytes.length {
+                            true -> {
+                                let comp: u8 = |ft|::compiler_from_canonical_name(bytes[comp_kv.value_start..comp_kv.value_end]);
+                                match comp == |ft|::COMPILER_NONE {
+                                    true -> {
+                                        err_kind = |ft|::PARSE_ERR_INVALID_ENUM_VALUE;
+                                    },
+                                    false -> {
+                                        report.compiler_implementation = comp;
+                                    }
+                                }
+                            },
+                            false -> {
+                                err_kind = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                            }
+                        }
+                };
+                match err_kind == |ft|::PARSE_OK {
+                    true -> {
+                        let from_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[2u64], "from_stage");
+                        match from_kv.error_kind != |ft|::PARSE_OK {
+                            true -> {
+                                err_kind = from_kv.error_kind;
+                            },
+                            false ->
+                                match from_kv.value_start <= from_kv.value_end && from_kv.value_end <= bytes.length {
+                                    true -> {
+                                        let from_stage: u8 = |ft|::stage_from_canonical_name(bytes[from_kv.value_start..from_kv.value_end]);
+                                        match from_stage == |ft|::STAGE_NONE {
+                                            true -> {
+                                                err_kind = |ft|::PARSE_ERR_INVALID_ENUM_VALUE;
+                                            },
+                                            false -> {
+                                                report.boundary.from_stage = from_stage;
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        err_kind = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                                    }
+                                }
+                        }
+                    },
+                    false -> {}
+                };
+                match err_kind == |ft|::PARSE_OK {
+                    true -> {
+                        let to_kv: KeyValueSplit = parse_key_value_bounds(bytes, tokens[3u64], "to_stage");
+                        match to_kv.error_kind != |ft|::PARSE_OK {
+                            true -> {
+                                err_kind = to_kv.error_kind;
+                            },
+                            false ->
+                                match to_kv.value_start <= to_kv.value_end && to_kv.value_end <= bytes.length {
+                                    true -> {
+                                        let to_stage: u8 = |ft|::stage_from_canonical_name(bytes[to_kv.value_start..to_kv.value_end]);
+                                        match to_stage == |ft|::STAGE_NONE {
+                                            true -> {
+                                                err_kind = |ft|::PARSE_ERR_INVALID_ENUM_VALUE;
+                                            },
+                                            false -> {
+                                                report.boundary.to_stage = to_stage;
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        err_kind = |ft|::PARSE_ERR_MALFORMED_FIELD;
+                                    }
+                                }
+                        }
+                    },
+                    false -> {}
+                };
+                match err_kind == |ft|::PARSE_OK && (|ft|::stage_boundary_violates_firewall_a(report.boundary) || |ft|::stage_boundary_is_backward(report.boundary)) {
+                    true -> {
+                        err_kind = |ft|::PARSE_ERR_INVALID_STAGE_BOUNDARY;
+                    },
+                    false -> {}
+                };
+                parse_u64_field(bytes, tokens[4u64], "machine_id", @mutable report.machine_id, @mutable err_kind);
+                parse_u16_field(bytes, tokens[5u64], "inventoried_families_mask", @mutable report.inventoried_families_mask, @mutable err_kind);
+                parse_u16_field(bytes, tokens[6u64], "accounted_families_mask", @mutable report.accounted_families_mask, @mutable err_kind);
+                parse_u64_field(bytes, tokens[7u64], "inventoried_families_total", @mutable report.inventoried_families_total, @mutable err_kind);
+                parse_u64_field(bytes, tokens[8u64], "inventoried_families_accounted", @mutable report.inventoried_families_accounted, @mutable err_kind);
+                match err_kind == |ft|::PARSE_OK {
+                    true -> {
+                        let mask_bad: bool8 = (report.inventoried_families_mask & (~|ft|::FACT_FAMILY_ALL_MASK)) != 0u16 || (report.accounted_families_mask & (~|ft|::FACT_FAMILY_ALL_MASK)) != 0u16
+                            || (report.accounted_families_mask & (~report.inventoried_families_mask)) != 0u16 || report.inventoried_families_total != |ft|::count_ones_u16(report.inventoried_families_mask)
+                            || report.inventoried_families_accounted != |ft|::count_ones_u16(report.accounted_families_mask);
+                        match mask_bad {
+                            true -> {
+                                err_kind = |ft|::PARSE_ERR_INCONSISTENT_FAMILY_MASK;
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {}
+                };
+                parse_u64_field(bytes, tokens[9u64], "facts_in", @mutable report.facts_in, @mutable err_kind);
+                parse_u64_field(bytes, tokens[10u64], "preserved", @mutable report.preserved, @mutable err_kind);
+                parse_u64_field(bytes, tokens[11u64], "translated", @mutable report.translated, @mutable err_kind);
+                parse_u64_field(bytes, tokens[12u64], "legitimately_invalidated", @mutable report.legitimately_invalidated, @mutable err_kind);
+                parse_u64_field(bytes, tokens[13u64], "discharged", @mutable report.discharged, @mutable err_kind);
+                parse_u64_field(bytes, tokens[14u64], "retained_as_provenance", @mutable report.retained_as_provenance, @mutable err_kind);
+                parse_u64_field(bytes, tokens[15u64], "unexplained_loss", @mutable report.unexplained_loss, @mutable err_kind);
+                match err_kind == |ft|::PARSE_OK {
+                    true -> {
+                        let sum: |ft|::CheckedU64 = |ft|::report_checked_disposition_sum(report);
+                        match !sum.ok || report.facts_in != sum.value {
+                            true -> {
+                                err_kind = |ft|::PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH;
+                            },
+                            false ->
+                                match !|ft|::has_consistent_family_accounting(
+                                        report.inventoried_families_mask,
+                                        report.accounted_families_mask,
+                                        report.inventoried_families_total,
+                                        report.inventoried_families_accounted,
+                                        report.facts_in,
+                                        report.unexplained_loss
+                                    ) {
+                                    true -> {
+                                        err_kind = |ft|::PARSE_ERR_INCONSISTENT_FAMILY_MASK;
+                                    },
+                                    false -> {}
+                                }
+                        }
+                    },
+                    false -> {}
+                };
+                parse_u64_field(bytes, tokens[16u64], "avoidable_rediscovery_count", @mutable report.avoidable_rediscovery_count, @mutable err_kind);
+                parse_u64_field(bytes, tokens[17u64], "invalidated_reused_count", @mutable report.invalidated_reused_count, @mutable err_kind);
+                parse_u64_field(bytes, tokens[18u64], "silent_substitution_count", @mutable report.silent_substitution_count, @mutable err_kind);
+                parse_u64_field(bytes, tokens[19u64], "supported_cases", @mutable report.denominators.supported_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[20u64], "unsupported_cases", @mutable report.denominators.unsupported_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[21u64], "unresolved_cases", @mutable report.denominators.unresolved_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[22u64], "inapplicable_cases", @mutable report.denominators.inapplicable_cases, @mutable err_kind);
+                parse_u64_field(bytes, tokens[23u64], "wall_ms", @mutable report.telemetry.wall_ms, @mutable err_kind);
+                parse_u64_field(bytes, tokens[24u64], "peak_rss_kib", @mutable report.telemetry.peak_rss_kib, @mutable err_kind);
+                parse_u64_field(bytes, tokens[25u64], "artifact_bytes", @mutable report.telemetry.artifact_bytes, @mutable err_kind);
+                parse_u64_field(bytes, tokens[26u64], "proof_searches", @mutable report.telemetry.proof_searches, @mutable err_kind);
+                parse_u64_field(bytes, tokens[27u64], "proof_verifications", @mutable report.telemetry.proof_verifications, @mutable err_kind);
+                match err_kind == |ft|::PARSE_OK {
+                    true -> |ft|::ReportParseResult { ok: true, error_kind: |ft|::PARSE_OK, report: report },
+                    false -> |ft|::ReportParseResult { ok: false, error_kind: err_kind, report: blank }
+                }
+            }
+        }
+    }
+
+    machine all_token_bounds_valid(
+        tokens: @[TokenBounds],
+        line_length: u64
+    ) -> bool8 {
+        check_loop(tokens, line_length, 0u64)
+
+        machine check_loop(
+            toks: @[TokenBounds],
+            limit: u64,
+            token_index: u64
+        ) -> bool8
+            requires token_index <= toks.length
+            terminates by toks.length - token_index {
+            transition token_index < toks.length {
+                true ->
+                    match toks[token_index].start <= toks[token_index].end && toks[token_index].end <= limit {
+                        true -> check_loop(toks, limit, token_index + 1u64),
+                        false -> false
+                    },
+                false -> true
+            }
+        }
+    }
+}

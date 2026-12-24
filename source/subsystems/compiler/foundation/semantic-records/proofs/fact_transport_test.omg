@@ -2,6 +2,8 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/fact_transport.rs` tests.
 
 use semantic-records/proofs/fact_transport.omg as ft;
+use semantic-records/proofs/fact_transport/report_format.omg as ft_fmt;
+use semantic-records/proofs/fact_transport/validation.omg as ft_val;
 
 public data FactTransportTestBufs {
     facts: [|ft|::TrackedSemanticFact; 8];
@@ -271,7 +273,7 @@ public machine test_clean_multi_disposition_and_canonical_roundtrip(
         proof_verifications: 11u64
     };
 
-    let res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+    let res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_OMEGA,
         boundary,
         42u64,
@@ -302,11 +304,11 @@ public machine test_clean_multi_disposition_and_canonical_roundtrip(
     require_true(|ft|::accounting_denominators_total_cases(res.report.denominators) == 12u64);
 
     // Canonical line render + parse round-trip
-    let rendered: |ft|::ReportRenderResult = |ft|::render_canonical_report_line(res.report, @mutable bufs.line_buf[..]);
+    let rendered: |ft|::ReportRenderResult = |ft_fmt|::render_canonical_report_line(res.report, @mutable bufs.line_buf[..]);
     require_true(rendered.ok && rendered.written > 0u64 && rendered.written <= 1024u64);
     match rendered.written <= 1024u64 {
         true -> {
-            let parsed: |ft|::ReportParseResult = |ft|::parse_canonical_report_line(@bufs.line_buf[0u64..rendered.written]);
+            let parsed: |ft|::ReportParseResult = |ft_fmt|::parse_canonical_report_line(@bufs.line_buf[0u64..rendered.written]);
             require_true(parsed.ok && parsed.error_kind == |ft|::PARSE_OK);
             require_true(parsed.report.compiler_implementation == |ft|::COMPILER_OMEGA);
             require_true(parsed.report.machine_id == 42u64);
@@ -395,7 +397,7 @@ public machine test_escape_hatch_and_firewall_rejections(
     };
 
     let empty_bytes: [u8; 1] = "x";
-    let res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+    let res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_RUST,
         bad_boundary,
         7u64,
@@ -463,7 +465,7 @@ public machine test_multi_subject_blank_rule_and_parser_rejections(
         disposition: |ft|::disposition_translated(|ft|::subject_ssa_value(55u64), |ft|::BASIS_IDENTITY_REMAP)
     };
 
-    let res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+    let res: |ft|::LedgerValidationResult = |ft_val|::analyze_boundary_ledger(
         |ft|::COMPILER_OMEGA,
         boundary,
         12u64,
@@ -485,13 +487,13 @@ public machine test_multi_subject_blank_rule_and_parser_rejections(
     require_true(errors_contain_kind(@bufs.errors[..], res.error_count, |ft|::ERR_INVALID_SCOPE_WIDENING));
 
     // Parser rejections
-    let empty_parse: |ft|::ReportParseResult = |ft|::parse_canonical_report_line("");
+    let empty_parse: |ft|::ReportParseResult = |ft_fmt|::parse_canonical_report_line("");
     require_true(!empty_parse.ok && empty_parse.error_kind == |ft|::PARSE_ERR_INVALID_PREFIX);
 
-    let double_space: |ft|::ReportParseResult = |ft|::parse_canonical_report_line("fact_accounting_v1  compiler=omega");
+    let double_space: |ft|::ReportParseResult = |ft_fmt|::parse_canonical_report_line("fact_accounting_v1  compiler=omega");
     require_true(!double_space.ok && double_space.error_kind == |ft|::PARSE_ERR_MALFORMED_FIELD);
 
-    let short_line: |ft|::ReportParseResult = |ft|::parse_canonical_report_line("fact_accounting_v1 compiler=omega");
+    let short_line: |ft|::ReportParseResult = |ft_fmt|::parse_canonical_report_line("fact_accounting_v1 compiler=omega");
     require_true(!short_line.ok && short_line.error_kind == |ft|::PARSE_ERR_UNEXPECTED_TOKEN_COUNT);
 
     // Scope widening truth table checks
