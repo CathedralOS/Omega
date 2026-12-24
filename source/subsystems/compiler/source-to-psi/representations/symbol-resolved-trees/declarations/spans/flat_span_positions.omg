@@ -8,23 +8,11 @@ use {omega_source_text}/source_text.omg as st;
 use spans/span_index.omg as si;
 
 public const FSP_INLINE_LIMIT: u64 = 8u64;
-public const FSP_MAX_ENTRIES: u64 = 64u64;
-public const FSP_MAX_OVERFLOW: u64 = 128u64;
-public const FSP_MAX_BUCKETS: u64 = 128u64;
 public const FSP_BUCKET_EMPTY: u32 = 4294967295u32;
 
 public const FSP_INS_OK: u8 = 0u8;
 public const FSP_INS_ERR_DUPLICATE: u8 = 1u8;
 public const FSP_INS_ERR_FULL: u8 = 2u8;
-
-public data FlatSpanPositions [copy] {
-    entries: [|si|::SpanEntry; 64];
-    len: u64;
-    overflow: [|si|::SpanOverflowEdge; 128];
-    overflow_len: u64;
-    buckets: [u32; 128];
-    bucket_count: u64;
-}
 
 machine fsp_span_eq(
     a: |st|::SourceSpan,
@@ -50,22 +38,6 @@ public machine fsp_hash_span(
     let h1: u64 = (h0 ^ (h0 >> 30u64)) ^ span.span.start;
     let h2: u64 = (h1 ^ (h1 >> 27u64)) ^ span.span.end;
     h2 ^ (h2 >> 31u64)
-}
-
-public machine fsp_reset(
-    map: @mutable FlatSpanPositions
-)
-    reaches none {
-    map.len = 0u64;
-    map.overflow_len = 0u64;
-    map.bucket_count = 0u64;
-}
-
-public machine fsp_is_hashed(
-    map: @FlatSpanPositions
-) -> bool8
-    reaches none {
-    map.bucket_count > 0u64
 }
 
 machine fsp_clear_buckets_slice(
@@ -373,32 +345,6 @@ public machine fsp_push_position_slices(
     }
 }
 
-// Mirrors Rust `SpanPositions::push_position`: linear scan <= 8, open-addressed buckets > 8.
-public machine fsp_push_position(
-    map: @mutable FlatSpanPositions,
-    span: |st|::SourceSpan,
-    position: u32
-) -> bool8
-    reaches none {
-    mutable len: u64 = map.len;
-    mutable olen: u64 = map.overflow_len;
-    mutable bc: u64 = map.bucket_count;
-    let ok: bool8 = fsp_push_position_slices(
-        @mutable map.entries[..],
-        @mutable len,
-        @mutable map.overflow[..],
-        @mutable olen,
-        @mutable map.buckets[..],
-        @mutable bc,
-        span,
-        position
-    );
-    map.len = len;
-    map.overflow_len = olen;
-    map.bucket_count = bc;
-    ok
-}
-
 // Unbounded slice-backed `SpanPositions::insert_unique` (rejects duplicate keys on wire decode).
 public machine fsp_insert_unique_slices(
     entries: @mutable [|si|::SpanEntry],
@@ -430,21 +376,6 @@ public machine fsp_insert_unique_slices(
         },
         _ -> FSP_INS_ERR_FULL
     }
-}
-
-// Mirrors Rust `SpanPositions::insert_unique` (rejects duplicate keys on wire decode).
-public machine fsp_insert_unique(
-    map: @mutable FlatSpanPositions,
-    span: |st|::SourceSpan,
-    first_pos: u32
-) -> u8
-    reaches none {
-    mutable len: u64 = map.len;
-    mutable bc: u64 = map.bucket_count;
-    let st: u8 = fsp_insert_unique_slices(@mutable map.entries[..], @mutable len, @mutable map.buckets[..], @mutable bc, span, first_pos);
-    map.len = len;
-    map.bucket_count = bc;
-    st
 }
 
 machine fsp_find_first_overflow_slice(
@@ -498,12 +429,4 @@ public machine fsp_lookup_slices(
         },
         _ -> |si|::SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
     }
-}
-
-public machine fsp_lookup(
-    map: @FlatSpanPositions,
-    span: |st|::SourceSpan
-) -> |si|::SpanPositionHit
-    reaches none {
-    fsp_lookup_slices(@map.entries[..], map.len, @map.overflow[..], map.overflow_len, @map.buckets[..], map.bucket_count, span)
 }

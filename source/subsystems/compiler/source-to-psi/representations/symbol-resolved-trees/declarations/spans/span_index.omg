@@ -7,9 +7,6 @@ Representations/symbol-resolved-trees/declarations/span_index.omg:
 
 use {omega_source_text}/source_text.omg as st;
 
-public const SI_MAX_SPANS: u64 = 64u64;
-public const SI_MAX_OVERFLOW: u64 = 128u64;
-
 public data SpanEntry [copy] {
     span: |st|::SourceSpan;
     first_pos: u32;
@@ -19,13 +16,6 @@ public data SpanEntry [copy] {
 public data SpanOverflowEdge [copy] {
     span_slot: u32;
     position: u32;
-}
-
-public data SpanIndex [copy] {
-    entries: [SpanEntry; 64];
-    len: u64;
-    overflow: [SpanOverflowEdge; 128];
-    overflow_len: u64;
 }
 
 public data SpanPositionHit [copy] {
@@ -108,14 +98,6 @@ public data SpanIndexBuildOutcome [copy] {
     ok: bool8;
     entries_len: u64;
     overflow_len: u64;
-}
-
-public machine si_reset(
-    idx: @mutable SpanIndex
-)
-    reaches none {
-    idx.len = 0u64;
-    idx.overflow_len = 0u64;
 }
 
 machine si_lower_bound_slice(
@@ -298,22 +280,6 @@ public machine si_add_slices(
     }
 }
 
-// Add `(span, position)` keeping entries sorted in canonical wire order and
-// storing single-occurrence spans inline without overflow writes.
-public machine si_add(
-    idx: @mutable SpanIndex,
-    span: |st|::SourceSpan,
-    position: u32
-) -> bool8
-    reaches none {
-    mutable len: u64 = idx.len;
-    mutable olen: u64 = idx.overflow_len;
-    let ok: bool8 = si_add_slices(@mutable idx.entries[..], @mutable len, @mutable idx.overflow[..], @mutable olen, span, position);
-    idx.len = len;
-    idx.overflow_len = olen;
-    ok
-}
-
 machine si_find_first_overflow_slice(
     overflow: @[SpanOverflowEdge],
     slot: u32,
@@ -450,14 +416,6 @@ public machine si_lookup_bulk_slices(
         },
         _ -> SpanPositionHit { count: 0u64, first: 0u32, second: 0u32 }
     }
-}
-
-public machine si_lookup(
-    idx: @SpanIndex,
-    span: |st|::SourceSpan
-) -> SpanPositionHit
-    reaches none {
-    si_lookup_slices(@idx.entries[..], idx.len, @idx.overflow[..], idx.overflow_len, span)
 }
 
 machine si_pair_lt(
