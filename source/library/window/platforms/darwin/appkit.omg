@@ -46,6 +46,21 @@ public machine open<const Count: u64>(
     requires Count > 0
     requires title[Count - 1] == 0
     reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    open_with_minimum::<Count>(title, x, y, width, height, ClientSize { .. }, visible)
+}
+
+public machine open_with_minimum<const Count: u64>(
+    title: @[u8; Count],
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    minimum: ClientSize,
+    visible: bool8
+) -> Window
+    requires Count > 0
+    requires title[Count - 1] == 0
+    reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     _ = |cocoa|::AppKit::load();
     let origin_x: f64 = |float_operations|::F64::from_i32(x);
     let origin_y: f64 = |float_operations|::F64::from_i32(y);
@@ -75,6 +90,21 @@ public machine open<const Count: u64>(
     _ = |cocoa|::ObjectiveC::send_scalar(view, selector, 1);
     selector = |cocoa|::macos_objc_selector("setContentView:");
     _ = |cocoa|::ObjectiveC::send_scalar(window, selector, view);
+
+    // Apply the client constraint after installing the content view and
+    // before the first show. Leave AppKit defaults alone when unset.
+    match minimum.width != 0 || minimum.height != 0 {
+        true -> {
+            selector = |cocoa|::macos_objc_selector("setContentMinSize:");
+            |cocoa|::AppKitWindow::set_size(
+                window,
+                selector,
+                |float_operations|::F64::from_u32(minimum.width),
+                |float_operations|::F64::from_u32(minimum.height)
+            );
+        },
+        false -> {}
+    };
 
     let release_selector: u64 = |cocoa|::macos_objc_selector("release");
     class_handle = |cocoa|::macos_objc_class("NSString");

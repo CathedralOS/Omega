@@ -27,14 +27,17 @@ AppKit centers the window. On Wayland the compositor chooses placement.
 The title must be UTF-8 without embedded NUL bytes, at most 4083 bytes
 so it fits in one Wayland request. The host copies it during the call.
 
-On Linux, set `window.minimum_width` and `window.minimum_height` before
+On Linux and macOS, set `window.minimum_width` and `window.minimum_height` before
 `open` or `open_hidden` to request a minimum client size. Each defaults
 to zero (unrestricted) and cannot exceed the corresponding initial size.
 Wayland sends the request before the initial surface commit. X11 sets
-`WM_NORMAL_HINTS` before mapping. The desktop can override these hints.
+`WM_NORMAL_HINTS` before mapping. AppKit applies the minimum in points to the
+[content view](https://developer.apple.com/documentation/appkit/nswindow/contentminsize)
+before showing the window. With both fields zero it keeps the system defaults.
+The desktop can override size hints.
 Use the reported client size for layout even when it is smaller. The
 hints persist on reuse and do not constrain the submitted pixel buffer.
-Win32 and AppKit do not send these hints.
+Win32 does not send these hints.
 
 To change the pointer over the client, call
 `PointerCursor::set(@mutable window, Cursor::Text)` when handling pointer
