@@ -155,93 +155,134 @@ public machine signature_matches(
     }
 }
 
-public machine selected_sampler(
-    op: SamplerOperand,
+machine sampler_err(
+    status: u64
+) -> SamplerResult {
+    SamplerResult { status: status, symbol_id: 0u64 }
+}
+
+machine selected_machine_param_sampler(
+    operand: SamplerOperand,
     supplied_formals: @[FormalTypeRef],
     declared_formals: @[FormalTypeRef],
     declared_return: FormalTypeRef
 ) -> SamplerResult {
-    match !op.operand_ok {
-        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+    transition !operand.param_found || !operand.param_is_machine {
+        true -> sampler_err(SR_MALFORMED),
         false ->
-            match op.is_const_literal || (!op.symbol_valid && op.has_type_ref) {
-                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
+            match !operand.param_is_structural {
+                true -> sampler_err(SR_UNSERVED),
                 false ->
-                    match !op.symbol_valid {
-                        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
+                    match signature_matches(supplied_formals, operand.return_ref, declared_formals, declared_return) {
+                        true -> SamplerResult { status: SR_OK, symbol_id: operand.symbol_id },
+                        false -> sampler_err(SR_REJECTED)
+                    }
+            }
+    }
+}
+
+machine selected_machine_sampler_contracts(
+    operand: SamplerOperand
+) -> SamplerResult {
+    transition !operand.contracts_complete {
+        true -> sampler_err(SR_MALFORMED),
+        false ->
+            // O(1) empty-contract fast path before scanning premises.
+            match operand.machine_contract_count == 0u64 && operand.entry_contract_count == 0u64 {
+                true -> SamplerResult { status: SR_OK, symbol_id: operand.machine_symbol },
+                false ->
+                    match operand.has_requires_premise {
+                        true -> sampler_err(SR_UNSERVED),
+                        false -> SamplerResult { status: SR_OK, symbol_id: operand.machine_symbol }
+                    }
+            }
+    }
+}
+
+machine selected_machine_or_state_sampler(
+    operand: SamplerOperand,
+    supplied_formals: @[FormalTypeRef],
+    declared_formals: @[FormalTypeRef],
+    declared_return: FormalTypeRef
+) -> SamplerResult {
+    transition operand.symbol_kind != SYM_MACHINE && operand.symbol_kind != SYM_STATE {
+        true -> sampler_err(SR_REJECTED),
+        false ->
+            match !operand.machine_found {
+                true -> sampler_err(SR_MALFORMED),
+                false ->
+                    match operand.machine_has_type_params {
+                        true -> sampler_err(SR_REJECTED),
                         false ->
-                            match op.has_application || op.has_evidence_projection {
-                                true -> SamplerResult { status: SR_UNSERVED, symbol_id: 0u64 },
+                            match !operand.entry_found {
+                                true -> sampler_err(SR_MALFORMED),
                                 false ->
-                                    match op.symbol_kind == SYM_MACHINE_PARAM {
-                                        true ->
-                                            match !op.param_found || !op.param_is_machine {
-                                                true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
-                                                false ->
-                                                    match !op.param_is_structural {
-                                                        true -> SamplerResult { status: SR_UNSERVED, symbol_id: 0u64 },
-                                                        false ->
-                                                            match signature_matches(supplied_formals, op.return_ref, declared_formals, declared_return) {
-                                                                true -> SamplerResult { status: SR_OK, symbol_id: op.symbol_id },
-                                                                false -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 }
-                                                            }
-                                                    }
-                                            },
-                                        false ->
-                                            match op.symbol_kind != SYM_MACHINE && op.symbol_kind != SYM_STATE {
-                                                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
-                                                false ->
-                                                    match !op.machine_found {
-                                                        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
-                                                        false ->
-                                                            match op.machine_has_type_params {
-                                                                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
-                                                                false ->
-                                                                    match !op.entry_found {
-                                                                        true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
-                                                                        false ->
-                                                                            match op.symbol_id != op.machine_symbol && op.symbol_id != op.entry_symbol {
-                                                                                true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
-                                                                                false ->
-                                                                                    match !signature_matches(
-                                                                                            supplied_formals,
-                                                                                            op.return_ref,
-                                                                                            declared_formals,
-                                                                                            declared_return
-                                                                                        ) {
-                                                                                        true -> SamplerResult { status: SR_REJECTED, symbol_id: 0u64 },
-                                                                                        false ->
-                                                                                            match !op.contracts_complete {
-                                                                                                true -> SamplerResult { status: SR_MALFORMED, symbol_id: 0u64 },
-                                                                                                false ->
-                                                                                                    // O(1) empty-contract fast path before scanning premises.
-                                                                                                    match op.machine_contract_count == 0u64 && op.entry_contract_count == 0u64 {
-                                                                                                        true ->
-                                                                                                            SamplerResult {
-                                                                                                                status: SR_OK,
-                                                                                                                symbol_id: op.machine_symbol
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            match op.has_requires_premise {
-                                                                                                                true ->
-                                                                                                                    SamplerResult {
-                                                                                                                        status: SR_UNSERVED,
-                                                                                                                        symbol_id: 0u64
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    SamplerResult {
-                                                                                                                        status: SR_OK,
-                                                                                                                        symbol_id: op.machine_symbol
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
+                                    match (operand.symbol_id != operand.machine_symbol && operand.symbol_id != operand.entry_symbol) || !signature_matches(
+                                            supplied_formals,
+                                            operand.return_ref,
+                                            declared_formals,
+                                            declared_return
+                                        ) {
+                                        true -> sampler_err(SR_REJECTED),
+                                        false -> selected_machine_sampler_contracts(operand)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine selected_sampler(
+    operand: SamplerOperand,
+    supplied_formals: @[FormalTypeRef],
+    declared_formals: @[FormalTypeRef],
+    declared_return: FormalTypeRef
+) -> SamplerResult {
+    transition !operand.operand_ok {
+        true -> sampler_err(SR_MALFORMED),
+        false ->
+            match operand.is_const_literal || (!operand.symbol_valid && operand.has_type_ref) {
+                true -> sampler_err(SR_REJECTED),
+                false ->
+                    match !operand.symbol_valid {
+                        true -> sampler_err(SR_MALFORMED),
+                        false ->
+                            match operand.has_application || operand.has_evidence_projection {
+                                true -> sampler_err(SR_UNSERVED),
+                                false ->
+                                    match operand.symbol_kind == SYM_MACHINE_PARAM {
+                                        true -> selected_machine_param_sampler(operand, supplied_formals, declared_formals, declared_return),
+                                        false -> selected_machine_or_state_sampler(operand, supplied_formals, declared_formals, declared_return)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine check_generic_record_op_arg(
+    arg: RecordOpArg
+) -> u64 {
+    transition !arg.conformance_found {
+        true ->
+            match !arg.symbol_valid || arg.symbol_kind == SYM_CONFORMANCE {
+                true -> SR_MALFORMED,
+                false -> SR_REJECTED
+            },
+        false ->
+            match arg.supplied_lifetime_count != arg.conformance_lifetime_count || arg.supplied_arg_count != arg.conformance_param_count {
+                true -> SR_REJECTED,
+                false ->
+                    match !arg.has_applied_schema {
+                        true -> SR_MALFORMED,
+                        false ->
+                            match arg.schema_has_parameters && (arg.conformance_param_count != 0u64 || arg.conformance_lifetime_count != 0u64)
+                                    && !arg.invocation_ok {
+                                true -> SR_MALFORMED,
+                                false ->
+                                    match arg.same_application {
+                                        true -> SR_OK,
+                                        false -> SR_REJECTED
                                     }
                             }
                     }
@@ -252,7 +293,7 @@ public machine selected_sampler(
 public machine check_record_operations(
     arg: RecordOpArg
 ) -> u64 {
-    match arg.kind == OP_ARG_NAMED {
+    transition arg.kind == OP_ARG_NAMED {
         true ->
             match !arg.schema_ok {
                 true -> SR_REJECTED,
@@ -264,32 +305,7 @@ public machine check_record_operations(
             },
         false ->
             match arg.kind == OP_ARG_GENERIC {
-                true ->
-                    match !arg.conformance_found {
-                        true ->
-                            match !arg.symbol_valid || arg.symbol_kind == SYM_CONFORMANCE {
-                                true -> SR_MALFORMED,
-                                false -> SR_REJECTED
-                            },
-                        false ->
-                            match arg.supplied_lifetime_count != arg.conformance_lifetime_count || arg.supplied_arg_count != arg.conformance_param_count {
-                                true -> SR_REJECTED,
-                                false ->
-                                    match !arg.has_applied_schema {
-                                        true -> SR_MALFORMED,
-                                        false ->
-                                            match arg.schema_has_parameters && (arg.conformance_param_count != 0u64 || arg.conformance_lifetime_count != 0u64)
-                                                    && !arg.invocation_ok {
-                                                true -> SR_MALFORMED,
-                                                false ->
-                                                    match arg.same_application {
-                                                        true -> SR_OK,
-                                                        false -> SR_REJECTED
-                                                    }
-                                            }
-                                    }
-                            }
-                    },
+                true -> check_generic_record_op_arg(arg),
                 false -> SR_REJECTED
             }
     }
@@ -458,13 +474,50 @@ machine spill_inline_handles_loop(
     }
 }
 
+machine probe_expected_symbol_open_slots(
+    open_slots: @mutable [ExpectedSymbolSlot],
+    candidate: ExpectedSymbolHandle
+) -> u8 {
+    match open_slots.length == 0u64 {
+        true -> EXPECTED_SYMBOL_FULL,
+        false -> {
+            let start_slot: u64 = hash_expected_symbol_handle(candidate) % open_slots.length;
+            probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, 0u64)
+        }
+    }
+}
+
+machine spill_and_insert_expected_symbol(
+    symbol_set: @mutable ExpectedSymbolSet,
+    open_slots: @mutable [ExpectedSymbolSlot],
+    count: u64,
+    candidate: ExpectedSymbolHandle
+) -> u8
+    requires count <= EXPECTED_SYMBOL_INLINE_LIMIT {
+    match open_slots.length == 0u64 {
+        true -> EXPECTED_SYMBOL_FULL,
+        false -> {
+            clear_expected_symbol_slots_loop(open_slots, 0u64);
+            let spilled_ok: bool8 = spill_inline_handles_loop(@symbol_set.inline_handles[..], count, open_slots, 0u64);
+            match spilled_ok {
+                false -> EXPECTED_SYMBOL_FULL,
+                true -> {
+                    symbol_set.using_open_slots = true;
+                    probe_expected_symbol_open_slots(open_slots, candidate)
+                }
+            }
+        }
+    }
+}
+
 public machine expected_symbol_set_insert(
     symbol_set: @mutable ExpectedSymbolSet,
     open_slots: @mutable [ExpectedSymbolSlot],
     candidate: ExpectedSymbolHandle
 ) -> u8 {
-    match !symbol_set.using_open_slots {
-        true -> {
+    match symbol_set.using_open_slots {
+        true -> probe_expected_symbol_open_slots(open_slots, candidate),
+        false -> {
             let count: u64 = symbol_set.inline_count;
             match count <= EXPECTED_SYMBOL_INLINE_LIMIT {
                 false -> EXPECTED_SYMBOL_FULL,
@@ -478,33 +531,10 @@ public machine expected_symbol_set_insert(
                                     symbol_set.inline_count = count + 1u64;
                                     EXPECTED_SYMBOL_ADDED
                                 },
-                                false ->
-                                    match open_slots.length == 0u64 {
-                                        true -> EXPECTED_SYMBOL_FULL,
-                                        false -> {
-                                            clear_expected_symbol_slots_loop(open_slots, 0u64);
-                                            let spilled_ok: bool8 = spill_inline_handles_loop(@symbol_set.inline_handles[..], count, open_slots, 0u64);
-                                            match spilled_ok {
-                                                false -> EXPECTED_SYMBOL_FULL,
-                                                true -> {
-                                                    symbol_set.using_open_slots = true;
-                                                    let start_slot: u64 = hash_expected_symbol_handle(candidate) % open_slots.length;
-                                                    probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, 0u64)
-                                                }
-                                            }
-                                        }
-                                    }
+                                false -> spill_and_insert_expected_symbol(symbol_set, open_slots, count, candidate)
                             }
                     }
             }
-        },
-        false ->
-            match open_slots.length == 0u64 {
-                true -> EXPECTED_SYMBOL_FULL,
-                false -> {
-                    let start_slot: u64 = hash_expected_symbol_handle(candidate) % open_slots.length;
-                    probe_expected_symbol_slot_loop(open_slots, candidate, start_slot, 0u64)
-                }
-            }
+        }
     }
 }
