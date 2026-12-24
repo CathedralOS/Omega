@@ -1,7 +1,7 @@
 // Discovers literal package product names and `build.omg` path dependencies for standalone
 // side-table loads; full build evaluation owns computed dependency graphs.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::SymbolId;
 use syntax_trees::SyntaxTrees;
@@ -13,9 +13,9 @@ use super::{SideTableImportRoots, SideTablePipelineRequest, resolve_to_side_tabl
 
 #[derive(Default)]
 struct Manifest {
-    product: Option<String>, // Declared `BuildProduct::Package { name: ... }`; None if omitted or duplicated.
-    dependencies: Vec<(Option<SymbolId>, PathBuf)>, // `(local_binding, joined_path)`; `local_binding` links `with_alias` calls.
-    aliases: Vec<(SymbolId, String)>, // `(target_local, alias_name)` recorded from `with_alias(@mutable local, "...")`.
+    product: Option<Arc<str>>, // Declared `BuildProduct::Package { name: ... }`; None if omitted or duplicated.
+    dependencies: Vec<(Option<SymbolId>, Arc<Path>)>, // `(local_binding, joined_path)`; `local_binding` links `with_alias` calls.
+    aliases: Vec<(SymbolId, Arc<str>)>, // `(target_local, alias_name)` recorded from `with_alias(@mutable local, "...")`.
 }
 
 fn literal(syntax: &SyntaxTrees, expression: ExpressionHandle) -> Option<&str> {
@@ -168,7 +168,7 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
                 continue;
             }
             if let Some(name) = field(syntax, expression, "BuildProduct::Package", "name") {
-                if manifest.product.replace(name.to_owned()).is_some() {
+                if manifest.product.replace(Arc::from(name)).is_some() {
                     return None;
                 }
                 continue;
@@ -188,14 +188,14 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
                         .expression_symbol(&program.dense_index, borrow.target)
                         && let Some(name) = literal(syntax, *name)
                     {
-                        manifest.aliases.push((symbol, name.to_owned()));
+                        manifest.aliases.push((symbol, Arc::from(name)));
                     }
                 }
                 (DependencyOperation::FromSource, [source]) => {
                     if let Some(location) = field(syntax, *source, "Source::Path", "location") {
                         manifest
                             .dependencies
-                            .push((local, directory.join(location)));
+                            .push((local, Arc::from(directory.join(location))));
                     }
                 }
                 (DependencyOperation::Add, [_, description, ..]) => {
@@ -203,7 +203,9 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
                         operation(syntax, *description, alias)
                         && let Some(location) = field(syntax, *source, "Source::Path", "location")
                     {
-                        manifest.dependencies.push((None, directory.join(location)));
+                        manifest
+                            .dependencies
+                            .push((None, Arc::from(directory.join(location))));
                     }
                 }
                 _ => {}
@@ -214,7 +216,9 @@ fn read_manifest(directory: &Path) -> Option<Manifest> {
 }
 
 pub(super) fn read_package_product_name(directory: &Path) -> Option<String> {
-    read_manifest(directory)?.product
+    read_manifest(directory)?
+        .product
+        .map(|product| product.as_ref().to_owned())
 }
 
 impl SideTableImportRoots {
@@ -223,13 +227,13 @@ impl SideTableImportRoots {
             return;
         };
         for (local, path) in manifest.dependencies {
-            let path = std::fs::canonicalize(&path).unwrap_or(path);
+            let path = std::fs::canonicalize(&path).unwrap_or_else(|_| path.to_path_buf());
             let declared = read_package_product_name(&path);
             let directory_name = path.file_name().and_then(|file| file.to_str());
             let aliases = manifest
                 .aliases
                 .iter()
-                .filter_map(|(symbol, name)| (Some(*symbol) == local).then_some(name.as_str()));
+                .filter_map(|(symbol, name)| (Some(*symbol) == local).then_some(name.as_ref()));
             for name in directory_name
                 .into_iter()
                 .chain(declared.as_deref())
