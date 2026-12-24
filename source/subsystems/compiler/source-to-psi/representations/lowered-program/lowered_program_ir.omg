@@ -16,7 +16,7 @@ public const MAX_LOWERED_MACHINES: u64 = MACHINE_PAGE_ROWS * MAX_MACHINE_PAGES;
 const MACHINE_SPEC_BUCKETS: u64 = MAX_LOWERED_MACHINES * 2u64;
 const MACHINE_SPEC_MASK: u64 = MACHINE_SPEC_BUCKETS - 1u64;
 public const MAX_LOWERED_LOCALS: u64 = 262144u64;
-public const MAX_LOWERED_BLOCKS: u64 = 262144u64;
+public const MAX_LOWERED_BLOCKS: u64 = 393216u64;
 // IDs span the whole product, including all instantiated bodies. The
 // instruction stream exhausted 1,048,576 rows before the last machine.
 // Only instructions need corresponding CheckedProgramVerdict rows.
