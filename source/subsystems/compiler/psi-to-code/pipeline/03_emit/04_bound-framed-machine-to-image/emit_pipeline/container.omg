@@ -244,11 +244,11 @@ machine patch_macho_call_sites(
         true -> {
             let site: |thk|::SlotCallSite = calls[index];
             transition {
-                site.import_index >= import_count -> false,
-                data_address > 18446744073709551615u64 - site.import_index * 8 -> false,
+                (site.import_index as u64) >= import_count -> false,
+                data_address > 18446744073709551615u64 - (site.import_index as u64) * 8 -> false,
                 _ -> {
-                    let slot: u64 = data_address + site.import_index * 8;
-                    match |thk|::patch_slot_call(arch, code, site.text_offset, text_address, slot) == |thk|::THUNK_OK {
+                    let slot: u64 = data_address + (site.import_index as u64) * 8;
+                    match |thk|::patch_slot_call(arch, code, site.text_offset as u64, text_address, slot) == |thk|::THUNK_OK {
                         false -> false,
                         true -> patch_macho_call_sites(arch, code, calls, import_count, text_address, data_address, index + 1)
                     }

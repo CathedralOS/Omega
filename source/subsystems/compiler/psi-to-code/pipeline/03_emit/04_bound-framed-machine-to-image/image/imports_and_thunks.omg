@@ -34,8 +34,8 @@ public const X86_64_SLOT_THUNK_BYTES: u64 = 6u64;
 public const AARCH64_SLOT_THUNK_BYTES: u64 = 12u64;
 
 public data SlotCallSite [copy] {
-    text_offset: u64;
-    import_index: u64;
+    text_offset: u32;
+    import_index: u32;
 }
 
 // ADRP X16, page(slot) / LDR X16, [X16, #pageoff(slot)] / BLR X16.
@@ -43,18 +43,7 @@ public data SlotCallSite [copy] {
 public machine arm64_slot_call(
 ) -> [u8; 12] {
     [
-        16u8,
-        0u8,
-        0u8,
-        144u8,
-        16u8,
-        2u8,
-        64u8,
-        249u8,
-        0u8,
-        2u8,
-        63u8,
-        214u8
+        16u8, 0u8, 0u8, 144u8, 16u8, 2u8, 64u8, 249u8, 0u8, 2u8, 63u8, 214u8
     ]
 }
 

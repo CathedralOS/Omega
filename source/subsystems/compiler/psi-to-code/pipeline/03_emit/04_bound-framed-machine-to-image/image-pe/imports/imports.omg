@@ -1348,11 +1348,11 @@ public machine patch_pe_iat_calls(
             true -> {
                 let site: |thk|::SlotCallSite = sites[index];
                 transition {
-                    site.import_index >= offsets.length -> |thk|::THUNK_ERR_BOUNDS,
-                    offsets[site.import_index] > 18446744073709551615u64 - directory -> |thk|::THUNK_ERR_RANGE,
+                    (site.import_index as u64) >= offsets.length -> |thk|::THUNK_ERR_BOUNDS,
+                    offsets[(site.import_index as u64)] > 18446744073709551615u64 - directory -> |thk|::THUNK_ERR_RANGE,
                     _ -> {
-                        let slot: u64 = directory + offsets[site.import_index];
-                        let result_code: u8 = |thk|::patch_slot_call(arch, code, site.text_offset, start, slot);
+                        let slot: u64 = directory + offsets[(site.import_index as u64)];
+                        let result_code: u8 = |thk|::patch_slot_call(arch, code, (site.text_offset as u64), start, slot);
                         match result_code == |thk|::THUNK_OK {
                             false -> result_code,
                             true -> patch_calls_loop(arch, start, directory, sites, offsets, code, index + 1)
@@ -1399,14 +1399,14 @@ public machine patch_pe_thunk_calls(
             false -> |thk|::THUNK_OK,
             true -> {
                 let site: |thk|::SlotCallSite = call_sites[index];
-                match site.import_index >= thunks.length || text.length < 5u64 || site.text_offset > text.length - 5u64 {
+                match (site.import_index as u64) >= thunks.length || text.length < 5u64 || (site.text_offset as u64) > text.length - 5u64 {
                     true -> |thk|::THUNK_ERR_BOUNDS,
                     false ->
-                        match text[site.text_offset] != 0xe8u8 {
+                        match text[(site.text_offset as u64)] != 0xe8u8 {
                             true -> |thk|::THUNK_ERR_NOT_CANONICAL,
                             false -> {
-                                let target_offset: u64 = thunks[site.import_index].text_offset;
-                                let next_offset: u64 = site.text_offset + 5u64;
+                                let target_offset: u64 = thunks[(site.import_index as u64)].text_offset;
+                                let next_offset: u64 = (site.text_offset as u64) + 5u64;
                                 match target_offset >= next_offset {
                                     true -> {
                                         let forward: u64 = target_offset - next_offset;
@@ -1414,10 +1414,10 @@ public machine patch_pe_thunk_calls(
                                             true -> |thk|::THUNK_ERR_RANGE,
                                             false -> {
                                                 let disp: [u8; 4] = |cb|::u32_to_le_bytes(forward as u32);
-                                                text[site.text_offset + 1u64] = disp[0];
-                                                text[site.text_offset + 2u64] = disp[1];
-                                                text[site.text_offset + 3u64] = disp[2];
-                                                text[site.text_offset + 4u64] = disp[3];
+                                                text[(site.text_offset as u64) + 1u64] = disp[0];
+                                                text[(site.text_offset as u64) + 2u64] = disp[1];
+                                                text[(site.text_offset as u64) + 3u64] = disp[2];
+                                                text[(site.text_offset as u64) + 4u64] = disp[3];
                                                 patch_x64_rel32_loop(call_sites, thunks, text, index + 1u64)
                                             }
                                         }
@@ -1429,10 +1429,10 @@ public machine patch_pe_thunk_calls(
                                             false -> {
                                                 let raw: u32 = (4294967296u64 - backward) as u32;
                                                 let disp: [u8; 4] = |cb|::u32_to_le_bytes(raw);
-                                                text[site.text_offset + 1u64] = disp[0];
-                                                text[site.text_offset + 2u64] = disp[1];
-                                                text[site.text_offset + 3u64] = disp[2];
-                                                text[site.text_offset + 4u64] = disp[3];
+                                                text[(site.text_offset as u64) + 1u64] = disp[0];
+                                                text[(site.text_offset as u64) + 2u64] = disp[1];
+                                                text[(site.text_offset as u64) + 3u64] = disp[2];
+                                                text[(site.text_offset as u64) + 4u64] = disp[3];
                                                 patch_x64_rel32_loop(call_sites, thunks, text, index + 1u64)
                                             }
                                         }
@@ -1458,50 +1458,50 @@ public machine patch_pe_thunk_calls(
             false -> |thk|::THUNK_OK,
             true -> {
                 let site: |thk|::SlotCallSite = call_sites[index];
-                match site.import_index >= thunks.length || text.length < 4u64 || site.text_offset > text.length - 4u64 || site.text_offset % 4u64 != 0u64 {
+                match (site.import_index as u64) >= thunks.length || text.length < 4u64 || (site.text_offset as u64) > text.length - 4u64 || (site.text_offset as u64) % 4u64 != 0u64 {
                     true -> |thk|::THUNK_ERR_BOUNDS,
                     false -> {
-                        let target_offset: u64 = thunks[site.import_index].text_offset;
+                        let target_offset: u64 = thunks[(site.import_index as u64)].text_offset;
                         match target_offset % 4u64 != 0u64 {
                             true -> |thk|::THUNK_ERR_ALIGNMENT,
                             false -> {
                                 let word: u32 = |cb|::u32_from_le_bytes(
-                                    text[site.text_offset],
-                                    text[site.text_offset + 1u64],
-                                    text[site.text_offset + 2u64],
-                                    text[site.text_offset + 3u64]
+                                    text[(site.text_offset as u64)],
+                                    text[(site.text_offset as u64) + 1u64],
+                                    text[(site.text_offset as u64) + 2u64],
+                                    text[(site.text_offset as u64) + 3u64]
                                 );
                                 match (word & 0xfc000000u32) != 0x94000000u32 {
                                     true -> |thk|::THUNK_ERR_NOT_CANONICAL,
                                     false ->
-                                        match target_offset >= site.text_offset {
+                                        match target_offset >= (site.text_offset as u64) {
                                             true -> {
-                                                let word_delta: u64 = (target_offset - site.text_offset) / 4u64;
+                                                let word_delta: u64 = (target_offset - (site.text_offset as u64)) / 4u64;
                                                 match word_delta > 33554431u64 {
                                                     true -> |thk|::THUNK_ERR_RANGE,
                                                     false -> {
                                                         let patched: u32 = 0x94000000u32 | ((word_delta as u32) & 0x03ffffffu32);
                                                         let bytes: [u8; 4] = |cb|::u32_to_le_bytes(patched);
-                                                        text[site.text_offset] = bytes[0];
-                                                        text[site.text_offset + 1u64] = bytes[1];
-                                                        text[site.text_offset + 2u64] = bytes[2];
-                                                        text[site.text_offset + 3u64] = bytes[3];
+                                                        text[(site.text_offset as u64)] = bytes[0];
+                                                        text[(site.text_offset as u64) + 1u64] = bytes[1];
+                                                        text[(site.text_offset as u64) + 2u64] = bytes[2];
+                                                        text[(site.text_offset as u64) + 3u64] = bytes[3];
                                                         patch_a64_bl_loop(call_sites, thunks, text, index + 1u64)
                                                     }
                                                 }
                                             },
                                             false -> {
-                                                let back_words: u64 = (site.text_offset - target_offset) / 4u64;
+                                                let back_words: u64 = ((site.text_offset as u64) - target_offset) / 4u64;
                                                 match back_words == 0u64 || back_words > 33554432u64 {
                                                     true -> |thk|::THUNK_ERR_RANGE,
                                                     false -> {
                                                         let imm26: u32 = (67108864u64 - back_words) as u32;
                                                         let patched: u32 = 0x94000000u32 | (imm26 & 0x03ffffffu32);
                                                         let bytes: [u8; 4] = |cb|::u32_to_le_bytes(patched);
-                                                        text[site.text_offset] = bytes[0];
-                                                        text[site.text_offset + 1u64] = bytes[1];
-                                                        text[site.text_offset + 2u64] = bytes[2];
-                                                        text[site.text_offset + 3u64] = bytes[3];
+                                                        text[(site.text_offset as u64)] = bytes[0];
+                                                        text[(site.text_offset as u64) + 1u64] = bytes[1];
+                                                        text[(site.text_offset as u64) + 2u64] = bytes[2];
+                                                        text[(site.text_offset as u64) + 3u64] = bytes[3];
                                                         patch_a64_bl_loop(call_sites, thunks, text, index + 1u64)
                                                     }
                                                 }

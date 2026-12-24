@@ -120,7 +120,7 @@ machine entry_address(
         true -> 0u64,
         false -> {
             let sym: |alpha|::AlphaPackageSymbol = symbols[index];
-            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u64 && !sym.indirect_result {
+            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u8 && !sym.indirect_result {
                 true -> sym.address,
                 false -> entry_address(symbols, entry_machine_id, index + 1u64)
             }

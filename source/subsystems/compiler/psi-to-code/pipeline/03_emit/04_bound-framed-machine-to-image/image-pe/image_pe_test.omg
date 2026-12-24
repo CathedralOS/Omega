@@ -174,14 +174,7 @@ public machine test_pe_section_layout_and_base_relocations()
 
     // Reverse-ordered 8-entry multi-page RVAs exercise heapsort + exact page grouping.
     mutable rev_rvas: [u32; 8] = [
-        20512u32,
-        20488u32,
-        16400u32,
-        16392u32,
-        12304u32,
-        12296u32,
-        4128u32,
-        4112u32
+        20512u32, 20488u32, 16400u32, 16392u32, 12304u32, 12296u32, 4128u32, 4112u32
     ];
     let rev_res: |sec|::RelocEmitResult = |sec|::build_base_relocations(@mutable rev_rvas[..], 8u64, @mutable reloc_buf[..]);
     require_true(rev_res.ok && rev_res.written == 48u64);
@@ -279,18 +272,7 @@ public machine test_pe_unwind_and_imports()
 
     // PE imports: name validation, ordinal/name lookup words, and 8-byte aligned ILT/IAT layout.
     let k32: [u8; 12] = [
-        107u8,
-        101u8,
-        114u8,
-        110u8,
-        101u8,
-        108u8,
-        51u8,
-        50u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
     ];
     let bad_name: [u8; 3] = [97u8, 0u8, 98u8];
     require_true(|imp|::pe_import_name_valid(@k32[..]));
@@ -448,37 +430,11 @@ public machine test_emit_pe_executable_and_dll_end_to_end()
     // 1. Emit a 5-section x86-64 PE32+ executable (.text, .rdata, .data, .reloc, .bss).
     let text_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x31u8, 0xc0u8, 0xc3u8, 0x90u8];
     let rdata_bytes: [u8; 16] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 2u8, 3u8, 4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let data_bytes: [u8; 8] = [0x11u8, 0x22u8, 0x33u8, 0x44u8, 0x55u8, 0x66u8, 0x77u8, 0x88u8];
     let reloc_bytes: [u8; 12] = [
-        0u8,
-        0x30u8,
-        0u8,
-        0u8,
-        12u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0xa0u8,
-        0u8,
-        0u8
+        0u8, 0x30u8, 0u8, 0u8, 12u8, 0u8, 0u8, 0u8, 0u8, 0xa0u8, 0u8, 0u8
     ];
 
     let exe_spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
@@ -766,54 +722,13 @@ public machine test_image_pe_fail_closed_unwind_and_exports()
     // 4. decode_x64_unwind_info rejects truncated chained RUNTIME_FUNCTION (missing parent_info) and inverted parent span.
     // Header: version=1, flags=UNW_FLAG_CHAININFO (4 -> byte0=0x21), prolog=0, count=0, frame=0.
     let trunc_chain: [u8; 12] = [
-        0x21u8,
-        0u8,
-        0u8,
-        0u8,
-        0x00u8,
-        0x10u8,
-        0u8,
-        0u8,
-        0x20u8,
-        0x10u8,
-        0u8,
-        0u8
+        0x21u8, 0u8, 0u8, 0u8, 0x00u8, 0x10u8, 0u8, 0u8, 0x20u8, 0x10u8, 0u8, 0u8
     ];
     let bad_parent_span: [u8; 16] = [
-        0x21u8,
-        0u8,
-        0u8,
-        0u8,
-        0x20u8,
-        0x10u8,
-        0u8,
-        0u8,
-        0x10u8,
-        0x10u8,
-        0u8,
-        0u8,
-        0x00u8,
-        0x20u8,
-        0u8,
-        0u8
+        0x21u8, 0u8, 0u8, 0u8, 0x20u8, 0x10u8, 0u8, 0u8, 0x10u8, 0x10u8, 0u8, 0u8, 0x00u8, 0x20u8, 0u8, 0u8
     ];
     let good_chain: [u8; 16] = [
-        0x21u8,
-        0u8,
-        0u8,
-        0u8,
-        0x00u8,
-        0x10u8,
-        0u8,
-        0u8,
-        0x20u8,
-        0x10u8,
-        0u8,
-        0u8,
-        0x00u8,
-        0x20u8,
-        0u8,
-        0u8
+        0x21u8, 0u8, 0u8, 0u8, 0x00u8, 0x10u8, 0u8, 0u8, 0x20u8, 0x10u8, 0u8, 0u8, 0x00u8, 0x20u8, 0u8, 0u8
     ];
     require_true(!|ur|::decode_x64_unwind_info(@trunc_chain[..], 0u64).ok);
     require_true(!|ur|::decode_x64_unwind_info(@bad_parent_span[..], 0u64).ok);
@@ -1128,29 +1043,7 @@ public machine test_pe_import_table_emission_and_plan_validation()
     crashes? Trap {
     // Pool: "a.dll" (0..5), "b.dll" (5..10), "Sleep" (10..15), "Exit" (15..19), "bad\0x" (19..24).
     let pool: [u8; 24] = [
-        97u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8,
-        98u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8,
-        83u8,
-        108u8,
-        101u8,
-        101u8,
-        112u8,
-        69u8,
-        120u8,
-        105u8,
-        116u8,
-        98u8,
-        97u8,
-        100u8,
-        0u8,
+        97u8, 46u8, 100u8, 108u8, 108u8, 98u8, 46u8, 100u8, 108u8, 108u8, 83u8, 108u8, 101u8, 101u8, 112u8, 69u8, 120u8, 105u8, 116u8, 98u8, 97u8, 100u8, 0u8,
         120u8
     ];
     let lib_a: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 0u64, length: 5u64 };
@@ -1358,18 +1251,7 @@ public machine test_component_export_directory_emission_and_custody_refusals()
     crashes? Trap {
     // Pool: "beta" (0..4), "alpha" (4..9), "a\0b" (9..12)
     let pool: [u8; 12] = [
-        98u8,
-        101u8,
-        116u8,
-        97u8,
-        97u8,
-        108u8,
-        112u8,
-        104u8,
-        97u8,
-        97u8,
-        0u8,
-        98u8
+        98u8, 101u8, 116u8, 97u8, 97u8, 108u8, 112u8, 104u8, 97u8, 97u8, 0u8, 98u8
     ];
     mutable commit_a: [u8; 32];
     mutable commit_b: [u8; 32];
@@ -1674,8 +1556,8 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
     x64_text[7u64] = 0x15u8;
     x64_text[12u64] = 0xc3u8;
     let call_sites: [|thk|::SlotCallSite; 2] = [
-        |thk|::SlotCallSite { text_offset: 0u64, import_index: 0u64 },
-        |thk|::SlotCallSite { text_offset: 6u64, import_index: 1u64 }
+        |thk|::SlotCallSite { text_offset: 0u32, import_index: 0u32 },
+        |thk|::SlotCallSite { text_offset: 6u32, import_index: 1u32 }
     ];
     let empty_thunks: [|imp|::PeImportThunkRecord; 0] = [];
     let empty_bytes: [u8; 0] = [];
@@ -1801,7 +1683,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
         @mutable a64_text[..]
     );
     require_true(inst_res.status == |thk|::THUNK_OK && inst_res.new_text_length == 20u64 && a64_thunks[0u64].text_offset == 8u64);
-    let a64_calls: [|thk|::SlotCallSite; 1] = [|thk|::SlotCallSite { text_offset: 0u64, import_index: 0u64 }];
+    let a64_calls: [|thk|::SlotCallSite; 1] = [|thk|::SlotCallSite { text_offset: 0u32, import_index: 0u32 }];
     require_true(|pe_ep|::pe_patch_thunk_calls(|hdr|::PE_ISA_AARCH64, @a64_calls[..], @a64_thunks[..], @mutable a64_text[0u64..20u64]) == |thk|::THUNK_OK);
     let a64_imports: [|imp|::PeImportSpec; 1] = [imports[1u64]];
     mutable a64_next: [u64; 1];
@@ -1859,22 +1741,7 @@ public machine test_pe_executable_with_imports_and_iat_call_patching()
 
     // 3b. Malformed import name (embedded NUL byte) refuses fail-closed.
     let bad_pool: [u8; 16] = [
-        107u8,
-        0u8,
-        51u8,
-        50u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8,
-        87u8,
-        114u8,
-        105u8,
-        116u8,
-        101u8,
-        0u8,
-        0u8,
-        0u8
+        107u8, 0u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8, 87u8, 114u8, 105u8, 116u8, 101u8, 0u8, 0u8, 0u8
     ];
     let bad_imports: [|imp|::PeImportSpec; 1] = [|imp|::PeImportSpec { library: |imp|::PeImportNameSpan { offset: 0u64, length: 8u64 }, is_ordinal: false, ordinal: 0u16, export_name: |imp|::PeImportNameSpan { offset: 8u64, length: 5u64 } }];
     let bad_name_res: |epe|::PeEmitWithImportsResult = |pe_ep|::pe_emit_executable_with_imports(
