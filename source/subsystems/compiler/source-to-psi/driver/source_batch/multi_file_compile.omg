@@ -492,12 +492,28 @@ machine compile_loaded(
 ) -> MultiFileCompileResult
     requires count <= w.bindings.length &&
     blocks <= w.additional.length && imports <= w.queue.bindings.length {
-    // Keep these tables in the callee. Together with the caller's source
-    // pages, request and response they exceed one Alpha invocation frame.
-    mutable typed: |tside|::TypedSyntaxSideTable;
+    // Keep each large stage table in its own invocation frame so no single
+    // frame holds both front-end typing tables and checking/publication state.
     mutable lowered: |ir|::LoweredProgram;
-    mutable checked: |verdict|::CheckedProgramVerdict;
-    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+    transition lower_loaded(bytes, source, entry, count, blocks, imports, w, @mutable lowered) {
+        false -> failed_result(MULTI_FILE_ERR_CHECK),
+        true -> check_and_publish_loaded(@lowered, count, imports, output)
+    }
+}
+
+machine lower_loaded(
+    bytes: @[u8],
+    source: @[u8],
+    entry: |custody|::SourceFile,
+    count: u64,
+    blocks: u64,
+    imports: u64,
+    w: @mutable MultiFileCompileWorkspace,
+    lowered: @mutable |ir|::LoweredProgram
+) -> bool8
+    requires count <= w.bindings.length &&
+    blocks <= w.additional.length && imports <= w.queue.bindings.length {
+    mutable typed: |tside|::TypedSyntaxSideTable;
     let additional: @[|batch|::ParsedSource] = @w.additional[..blocks];
     let resolved: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
         source,
@@ -511,47 +527,107 @@ machine compile_loaded(
         @mutable w.bindings[..count],
         @mutable w.resolved
     );
-    transition {
-        !(resolved in |resolve_batch|::ModuleResult::Complete) -> failed_result(MULTI_FILE_ERR_CHECK),
-        !(|type_batch|::type_with_entry(source, @w.entry_parsed.roots, @w.entry_binding, bytes, additional, @w.bindings[..count], @mutable w.resolved, @mutable typed, @mutable w.typed_pages[..]) in |type_batch|::ModuleResult::Complete) ->
-            failed_result(MULTI_FILE_ERR_CHECK),
-        !(|prepare|::prepare_with_entry(@w.entry_parsed.roots, @w.entry_binding, additional, @w.bindings[..count], @w.typed_pages[..], @mutable w.resolved, @mutable typed, @mutable w.prepared, @mutable w.prepared_pages[..]) in |prepare|::ModuleResult::Complete) ->
-            failed_result(MULTI_FILE_ERR_CHECK),
-        !(|lower|::lower_with_entry(source, @w.entry_parsed, @w.entry_binding, bytes, additional, @w.bindings[..count], @w.typed_pages[..], @w.prepared_pages[..], @mutable w.resolved, @mutable typed, @mutable w.prepared, @mutable lowered) in |lower|::ModuleResult::Complete) ->
-            failed_result(MULTI_FILE_ERR_CHECK),
-        _ -> {
-            |checking|::check_lowered_program(@lowered, @mutable checked);
-            // The default Build binds the root machine. A library or an
-            // imported declaration cannot substitute for that binding.
-            let selected: u64 = |stage07|::select_entry(@lowered, "main");
-            transition {
-                !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length -> failed_result(MULTI_FILE_ERR_CHECK),
-                _ -> {
-                    mutable custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-                    custody.package_key = lowered.types.publication.product_package.digest;
-                    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_checked_callable(
-                        @lowered,
-                        @checked,
-                        @custody,
-                        |stage07|::CallablePurpose::Application,
-                        selected as u32,
-                        lowered.machines[selected - 1].sym_id,
-                        @mutable publication,
-                        output
-                    );
-                    transition published.result.ok && published.result.written > 0 {
+    let resolved_ok: bool8 = resolved in |resolve_batch|::ModuleResult::Complete;
+    transition resolved_ok {
+        false -> false,
+        true -> {
+            let typed_ok: bool8 = |type_batch|::type_with_entry(
+                source,
+                @w.entry_parsed.roots,
+                @w.entry_binding,
+                bytes,
+                additional,
+                @w.bindings[..count],
+                @mutable w.resolved,
+                @mutable typed,
+                @mutable w.typed_pages[..]
+            ) in |type_batch|::ModuleResult::Complete;
+            transition typed_ok {
+                false -> false,
+                true -> {
+                    let prepared_ok: bool8 = |prepare|::prepare_with_entry(
+                        @w.entry_parsed.roots,
+                        @w.entry_binding,
+                        additional,
+                        @w.bindings[..count],
+                        @w.typed_pages[..],
+                        @mutable w.resolved,
+                        @mutable typed,
+                        @mutable w.prepared,
+                        @mutable w.prepared_pages[..]
+                    ) in |prepare|::ModuleResult::Complete;
+                    transition prepared_ok {
+                        false -> false,
                         true ->
-                            MultiFileCompileResult {
-                                status: MULTI_FILE_OK,
-                                written: published.result.written,
-                                entry_machine_id: published.result.entry_machine_id,
-                                loaded_file_count: count +| 1,
-                                import_count: imports
-                            },
-                        false -> failed_result(MULTI_FILE_ERR_PUBLISH)
+                            |lower|::lower_with_entry(
+                                source,
+                                @w.entry_parsed,
+                                @w.entry_binding,
+                                bytes,
+                                additional,
+                                @w.bindings[..count],
+                                @w.typed_pages[..],
+                                @w.prepared_pages[..],
+                                @mutable w.resolved,
+                                @mutable typed,
+                                @mutable w.prepared,
+                                lowered
+                            ) in |lower|::ModuleResult::Complete
                     }
                 }
             }
         }
+    }
+}
+
+machine check_and_publish_loaded(
+    lowered: @|ir|::LoweredProgram,
+    count: u64,
+    imports: u64,
+    output: @mutable [u8]
+) -> MultiFileCompileResult {
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(lowered, @mutable checked);
+    // The default Build binds the root machine. A library or an
+    // imported declaration cannot substitute for that binding.
+    let selected: u64 = |stage07|::select_entry(lowered, "main");
+    transition {
+        !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length -> failed_result(MULTI_FILE_ERR_CHECK),
+        _ -> publish_loaded(lowered, @checked, selected, count, imports, output)
+    }
+}
+
+machine publish_loaded(
+    lowered: @|ir|::LoweredProgram,
+    checked: @|verdict|::CheckedProgramVerdict,
+    selected: u64,
+    count: u64,
+    imports: u64,
+    output: @mutable [u8]
+) -> MultiFileCompileResult
+    requires selected > 0 && selected <= lowered.machines.length {
+    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+    mutable custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+    custody.package_key = lowered.types.publication.product_package.digest;
+    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_checked_callable(
+        lowered,
+        checked,
+        @custody,
+        |stage07|::CallablePurpose::Application,
+        selected as u32,
+        lowered.machines[selected - 1].sym_id,
+        @mutable publication,
+        output
+    );
+    transition published.result.ok && published.result.written > 0 {
+        true ->
+            MultiFileCompileResult {
+                status: MULTI_FILE_OK,
+                written: published.result.written,
+                entry_machine_id: published.result.entry_machine_id,
+                loaded_file_count: count +| 1,
+                import_count: imports
+            },
+        false -> failed_result(MULTI_FILE_ERR_PUBLISH)
     }
 }
