@@ -856,41 +856,6 @@ public machine eliminate_dead_stores_in_block_into(
     }
 }
 
-public machine eliminate_dead_stores_in_block(
-    insts: @[DseInstruction],
-    inst_count: u64,
-    term_accepts_prov: bool8,
-    has_host_inst: bool8,
-    is_entry_pre_escape_block: bool8,
-    entry_first_escape: @[u64],
-    escaped: @[bool8],
-    never_elide: @[bool8],
-    addr_clean: @[bool8],
-    slot_reads: @[ReadByteRange],
-    has_protected_origin: @[bool8],
-    written_scratch: @mutable [|lsf|::WrittenByteRange],
-    deleted_out: @mutable [bool8]
-) -> DseBlockResult
-    requires inst_count <= insts.length {
-    mutable clipped_scratch: [|lsf|::ClippedInterval; 16];
-    eliminate_dead_stores_in_block_into(
-        insts,
-        inst_count,
-        term_accepts_prov,
-        has_host_inst,
-        is_entry_pre_escape_block,
-        entry_first_escape,
-        escaped,
-        never_elide,
-        addr_clean,
-        slot_reads,
-        has_protected_origin,
-        written_scratch,
-        @mutable clipped_scratch[..],
-        deleted_out
-    )
-}
-
 // 1:1 port of the O(1) OriginAttachment table + backward pure-producer cleanup
 // (`MaterializeI64`, `PackedMaterializeZero`, `CopyI64`, `AddressOffset`).
 public machine record_origin_attachment(

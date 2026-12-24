@@ -262,9 +262,10 @@ public machine test_aggregate_result_placements_and_home_forwarding()
             has_copy_stack_offset: false
         }
     ];
+    mutable place_scratch: [|ari|::PlacementLocation; 4];
     assert_true(|ari|::direct_fragments(shape16, @two_regs[..]));
     assert_true(|ari|::inline_argument_fragments(shape16, @two_regs[..]));
-    assert_true(|ari|::owned_argument_placement(shape16, @two_regs[..]));
+    assert_true(|ari|::owned_argument_placement_with_scratch(shape16, @two_regs[..], @mutable place_scratch[..]));
 
     // Vector128 single 16B register placement.
     let shape_vec: |ari|::PlacementShape = |ari|::PlacementShape {
@@ -284,12 +285,12 @@ public machine test_aggregate_result_placements_and_home_forwarding()
     let ind_ok_loc: [|ari|::PlacementLocation; 1] = [|ari|::PlacementLocation { kind: |ari|::LOC_INDIRECT, value_byte_offset: 0u64, byte_size: 32u64, stack_byte_offset: 32u64, alignment: 16u64, has_copy_stack_offset: true }];
     let ind_match: |ari|::IndirectArgumentMatch = |ari|::indirect_argument(shape32, @ind_ok_loc[..]);
     assert_true(ind_match.matched && ind_match.copy_stack_byte_offset == 32u64);
-    assert_true(|ari|::owned_argument_placement(shape32, @ind_ok_loc[..]));
+    assert_true(|ari|::owned_argument_placement_with_scratch(shape32, @ind_ok_loc[..], @mutable place_scratch[..]));
 
     // Unknown value_class fails closed.
     let shape_unk: |ari|::PlacementShape = |ari|::PlacementShape { value_class: 99u8, byte_size: 32u64, alignment: 16u64 };
     assert_true(!|ari|::indirect_argument(shape_unk, @ind_ok_loc[..]).matched);
-    assert_true(!|ari|::owned_argument_placement(shape_unk, @ind_ok_loc[..]));
+    assert_true(!|ari|::owned_argument_placement_with_scratch(shape_unk, @ind_ok_loc[..], @mutable place_scratch[..]));
 
     // Out-of-order mixed Register + Stack fragments tiling 16B cleanly.
     let mixed_ooo: [|ari|::PlacementLocation; 2] = [
@@ -310,7 +311,7 @@ public machine test_aggregate_result_placements_and_home_forwarding()
             has_copy_stack_offset: false
         }
     ];
-    assert_true(|ari|::owned_argument_placement(shape16, @mixed_ooo[..]));
+    assert_true(|ari|::owned_argument_placement_with_scratch(shape16, @mixed_ooo[..], @mutable place_scratch[..]));
     assert_true(!|ari|::direct_fragments(shape16, @mixed_ooo[..]));
 
     // Owned register-to-register forwarding does not require a home, whereas
@@ -384,22 +385,18 @@ public machine test_owned_argument_placement_above_64_locations_fast_and_sorted(
     };
 
     // Positive twin 1: 128 in-order locations (> legacy 64 cap) via O(N) fast path.
-    assert_true(|ari|::owned_argument_placement(shape1024, @ordered_locs[..]));
     assert_true(|ari|::owned_argument_placement_with_scratch(shape1024, @ordered_locs[..], @mutable scratch[..]));
     assert_true(scratch[0u64].value_byte_offset == 777u64);
 
     // Positive twin 2: 128 reverse-ordered locations via O(N log N) heapsort fallback.
     assert_true(|ari|::owned_argument_placement_with_scratch(shape1024, @reversed_locs[..], @mutable scratch[..]));
     assert_true(scratch[0u64].value_byte_offset == 0u64);
-    assert_true(|ari|::owned_argument_placement(shape1024, @reversed_locs[..]));
 
     // Negative twin 1: duplicate/gap in reversed tiling fails closed.
     reversed_locs[0u64].value_byte_offset = 0u64;
     assert_true(!|ari|::owned_argument_placement_with_scratch(shape1024, @reversed_locs[..], @mutable scratch[..]));
-    assert_true(!|ari|::owned_argument_placement(shape1024, @reversed_locs[..]));
 
     // Negative twin 2: misaligned stack offset in ordered slice fails closed in the O(N) prelude.
     ordered_locs[64u64].stack_byte_offset = 515u64;
     assert_true(!|ari|::owned_argument_placement_with_scratch(shape1024, @ordered_locs[..], @mutable scratch[..]));
-    assert_true(!|ari|::owned_argument_placement(shape1024, @ordered_locs[..]));
 }
