@@ -58,16 +58,16 @@ pub(super) fn combine_formation_sorts(
     }
 }
 
-pub(super) fn resume_inferred_frame<'a>(
+pub(super) fn resume_inferred_frame(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
     inferred_types: &mut InferredTypes,
-    frame: Pending<'a>,
+    frame: Pending,
     mut inferred: TermHandle,
     budget: &mut Budget,
-) -> Result<StepOutcome<'a>, CoreError> {
+) -> Result<StepOutcome, CoreError> {
     match frame {
         Pending::FormationDomain {
             formation,

@@ -18,8 +18,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/package_publication.rs
 3 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/comparison.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/judgments.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/synchronous_calls/synchronous_calls.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/proofs/theorems/theorems.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/machine.rs
