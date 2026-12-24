@@ -12,9 +12,6 @@
 
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
-public const MAX_FDS: u64 = 16u64;
-public const MAX_SYSCALLS: u64 = 16u64;
-
 // Stream capture outcomes (`bounded_process.rs`)
 public const CAPTURE_OK: u8 = 0u8;
 public const CAPTURE_OVERFLOW: u8 = 1u8;
@@ -198,8 +195,7 @@ machine u32_in_slice_loop(
 }
 
 /// Evaluates the classic-BPF seccomp syscall allowlist over an arbitrarily sized
-/// slice (lifting the legacy `MAX_SYSCALLS = 16` ceiling so full Linux x86_64
-/// and aarch64 syscall profiles evaluate directly).
+/// slice (supporting full Linux x86_64 and aarch64 syscall profiles directly).
 public machine evaluate_seccomp_filter_slice(
     expected_arch: u32,
     actual_arch: u32,
@@ -217,23 +213,12 @@ public machine evaluate_seccomp_filter_slice(
     }
 }
 
-public machine evaluate_seccomp_filter(
-    expected_arch: u32,
-    actual_arch: u32,
-    allowed_nrs: @[u32; 16],
-    allowed_count: u64,
-    syscall_nr: u32
-) -> u32
-    requires allowed_count <= MAX_SYSCALLS {
-    evaluate_seccomp_filter_slice(expected_arch, actual_arch, @allowed_nrs[0u64..allowed_count], syscall_nr)
-}
-
 // ---------------------------------------------------------------------------
 // 3. Ambient descriptor CLOEXEC & explicit retention (`descriptors.rs`)
 // ---------------------------------------------------------------------------
 
 /// Checks whether `fd` survives `exec` over an arbitrarily sized `retained`
-/// descriptor slice (lifting the legacy `MAX_FDS = 16` ceiling).
+/// descriptor slice.
 public machine descriptor_survives_exec_slice(
     fd: u32,
     retained: @[u32]
@@ -244,15 +229,6 @@ public machine descriptor_survives_exec_slice(
         true -> true,
         _ -> u32_in_slice_loop(retained, retained.length, fd)
     }
-}
-
-public machine descriptor_survives_exec(
-    fd: u32,
-    retained: @[u32; 16],
-    retained_count: u64
-) -> bool8
-    requires retained_count <= MAX_FDS {
-    descriptor_survives_exec_slice(fd, @retained[0u64..retained_count])
 }
 
 // ---------------------------------------------------------------------------
@@ -851,31 +827,27 @@ public data FlatOutputPathSliceResult [copy] {
 
 machine copy_flat_bytes(
     src: @[u8],
-    src_start: u64,
     dst: @mutable [u8],
-    dst_start: u64,
-    len: u64,
     idx: u64
 )
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    requires idx <= len
-    terminates by len - idx {
+    requires src.length == dst.length
+    requires idx <= src.length
+    terminates by src.length - idx {
     transition {
-        len >= 32u64 && idx <= len - 32u64 -> {
-            |byte_obs|::store_u64_le(dst, dst_start + idx, |byte_obs|::load_u64_le(src, src_start + idx));
-            |byte_obs|::store_u64_le(dst, dst_start + idx + 8u64, |byte_obs|::load_u64_le(src, src_start + idx + 8u64));
-            |byte_obs|::store_u64_le(dst, dst_start + idx + 16u64, |byte_obs|::load_u64_le(src, src_start + idx + 16u64));
-            |byte_obs|::store_u64_le(dst, dst_start + idx + 24u64, |byte_obs|::load_u64_le(src, src_start + idx + 24u64));
-            copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 32u64)
+        src.length >= 32u64 && idx <= src.length - 32u64 -> {
+            |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
+            |byte_obs|::store_u64_le(dst, idx + 8u64, |byte_obs|::load_u64_le(src, idx + 8u64));
+            |byte_obs|::store_u64_le(dst, idx + 16u64, |byte_obs|::load_u64_le(src, idx + 16u64));
+            |byte_obs|::store_u64_le(dst, idx + 24u64, |byte_obs|::load_u64_le(src, idx + 24u64));
+            copy_flat_bytes(src, dst, idx + 32u64)
         },
-        len >= 8u64 && idx <= len - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, dst_start + idx, |byte_obs|::load_u64_le(src, src_start + idx));
-            copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 8u64)
+        src.length >= 8u64 && idx <= src.length - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
+            copy_flat_bytes(src, dst, idx + 8u64)
         },
-        idx < len -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 1u64)
+        idx < src.length -> {
+            dst[idx] = src[idx];
+            copy_flat_bytes(src, dst, idx + 1u64)
         },
         _ -> {}
     }
@@ -1013,7 +985,7 @@ public machine build_flat_output_paths(
                 transition item.start <= src.length && item.len <= src.length - item.start && item.len <= dst.length - cursor {
                     false -> FlatOutputPathsSummary { ok: false, path_count: 0u64, byte_len: 0u64 },
                     true -> {
-                        copy_flat_bytes(src, item.start, dst, cursor, item.len, 0u64);
+                        copy_flat_bytes(@src[item.start..item.start + item.len], @mutable dst[cursor..cursor + item.len], 0u64);
                         let next_cursor: u64 = cursor + item.len;
                         ends[idx] = next_cursor;
                         pack_loop(src, items, dst, ends, idx + 1u64, next_cursor)
