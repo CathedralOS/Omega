@@ -31,11 +31,31 @@ machine fail_if(
     }
 }
 
+data TestModuleView {
+    schema_req_count: u64;
+    schema_reqs: [|selections|::SchemaRequestInfo; 32];
+    pool_len: u64;
+    pool: [u8; 4096];
+}
+
+data TestPacket {
+    decl_count: u64;
+    decls: [|selections|::SelectionDeclaration; 64];
+    pool_len: u64;
+    pool: [u8; 4096];
+}
+
+data TestOwners {
+    artifact: |authorization|::TerminalArtifactIdentity;
+    count: u64;
+    rows: [|selections|::SchemaDeclarationRow; 32];
+}
+
 public data EntryBuffers {
     artifact: |authorization|::TerminalArtifactIdentity;
-    module_view: |selections|::SelectionModuleView;
-    packet: |selections|::SelectionPacket;
-    owners: |selections|::ProductSchemaCustody;
+    module_view: TestModuleView;
+    packet: TestPacket;
+    owners: TestOwners;
     metadata: |publication|::PublishedEntryMetadata;
     decoded: |publication|::PublishedEntryMetadata;
     bytes: [u8; 1024];
@@ -55,10 +75,17 @@ public machine with_entry_buffers<const Test: EntryTest>()
     mutable buffers: EntryBuffers;
     buffers.artifact[0] = 7;
     buffers.artifact[31] = 9;
-    |selections|::module_view_init(@mutable buffers.module_view, false);
-    |selections|::packet_init(@mutable buffers.packet);
+    buffers.module_view.schema_req_count = 0;
+    buffers.module_view.pool_len = 0;
+    buffers.packet.decl_count = 0;
+    buffers.packet.pool_len = 0;
+    buffers.owners.count = 0;
     |publication|::pub_init(@mutable buffers.metadata, false);
-    let declaration: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, "pkg::Entry");
+    let declaration: |selections|::TextSpan = |selections|::push_bytes_slice(
+        @mutable buffers.module_view.pool[..],
+        @mutable buffers.module_view.pool_len,
+        "pkg::Entry"
+    );
     buffers.module_view.schema_reqs[0] = |selections|::SchemaRequestInfo {
         identity_index: 2416,
         identity_text: declaration,
@@ -66,7 +93,7 @@ public machine with_entry_buffers<const Test: EntryTest>()
         ..
     };
     buffers.module_view.schema_req_count = 1;
-    let selected: |selections|::TextSpan = |selections|::packet_push_bytes(@mutable buffers.packet, "pkg::Entry");
+    let selected: |selections|::TextSpan = |selections|::push_bytes_slice(@mutable buffers.packet.pool[..], @mutable buffers.packet.pool_len, "pkg::Entry");
     let package: |source|::PackageKeyIdentity = |source|::PackageKeyIdentity {
         digest: "\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01"
     };
@@ -84,7 +111,20 @@ public machine with_entry_buffers<const Test: EntryTest>()
 machine prepare_owners(
     buffers: @mutable EntryBuffers
 ) {
-    |selections|::product_schema_custody_build(buffers.artifact, @buffers.module_view, @buffers.packet, @mutable buffers.owners);
+    buffers.owners.artifact = buffers.artifact;
+    buffers.owners.count = 0;
+    mutable row_texts: [|selections|::TextSpan; 32];
+    _ = |selections|::product_schema_custody_build_slice(
+        @buffers.module_view.schema_reqs[..],
+        buffers.module_view.schema_req_count,
+        @buffers.module_view.pool[..],
+        @buffers.packet.decls[..],
+        buffers.packet.decl_count,
+        @buffers.packet.pool[..],
+        @mutable buffers.owners.rows[..],
+        @mutable row_texts[..],
+        @mutable buffers.owners.count
+    );
 }
 
 machine issue(
@@ -92,7 +132,19 @@ machine issue(
     state: u8,
     reason: @[u8]
 ) -> bool8 {
-    |ent|::issue_entry_metadata(@buffers.artifact, @buffers.module_view, @buffers.owners, state, reason, @mutable buffers.metadata)
+    |ent|::issue_entry_metadata(
+        @buffers.artifact,
+        @buffers.module_view.schema_reqs[..],
+        buffers.module_view.schema_req_count,
+        @buffers.module_view.pool[..],
+        buffers.module_view.pool_len,
+        @buffers.owners.artifact,
+        @buffers.owners.rows[..],
+        buffers.owners.count,
+        state,
+        reason,
+        @mutable buffers.metadata
+    )
 }
 
 machine same_bytes(
@@ -157,14 +209,14 @@ public machine linux_entry_and_policy_record(
     // declaration owns both the program entry and its calling policy.
     let expected: @[u8] = "\0\x01$\x02\0\0\0\x04\0\x01$\x02\0\0\0\x04\x01$\x02\0\0\x26entry/platforms/linux/x86_64/entry.omg\x0d\x01\0\0d\0\0\0";
     let name: @[u8] = "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application";
-    let declaration: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, name);
+    let declaration: |selections|::TextSpan = |selections|::push_bytes_slice(@mutable buffers.module_view.pool[..], @mutable buffers.module_view.pool_len, name);
     buffers.module_view.schema_reqs[0] = |selections|::SchemaRequestInfo {
         identity_index: 548,
         identity_text: declaration,
         is_entry: true,
         is_calling_policy: true
     };
-    let selected: |selections|::TextSpan = |selections|::packet_push_bytes(@mutable buffers.packet, name);
+    let selected: |selections|::TextSpan = |selections|::push_bytes_slice(@mutable buffers.packet.pool[..], @mutable buffers.packet.pool_len, name);
     buffers.packet.decls[0].identity = selected;
     buffers.packet.decls[0].custody = |scope|::custody_kind(|scope|::CUSTODY_TOOLCHAIN_CONTRACT);
     let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "entry/platforms/linux/x86_64/entry.omg");
@@ -181,7 +233,11 @@ public machine shared_schema_and_calling_owners(
 )
     satisfies EntryTests::run
     crashes? Trap {
-    let missing: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, "pkg::Missing");
+    let missing: |selections|::TextSpan = |selections|::push_bytes_slice(
+        @mutable buffers.module_view.pool[..],
+        @mutable buffers.module_view.pool_len,
+        "pkg::Missing"
+    );
     buffers.module_view.schema_reqs[1] = |selections|::SchemaRequestInfo {
         identity_index: 20,
         identity_text: missing,
@@ -532,7 +588,19 @@ public machine test_wired_all_source_entrypoints(
     crashes? Trap {
     // entry.omg through facade
     prepare_owners(buffers);
-    fail_if(!|ep|::issue_entry_metadata(@buffers.artifact, @buffers.module_view, @buffers.owners, |ent|::OWNERS_OK, "", @mutable buffers.metadata));
+    fail_if(!|ep|::issue_entry_metadata(
+        @buffers.artifact,
+        @buffers.module_view.schema_reqs[..],
+        buffers.module_view.schema_req_count,
+        @buffers.module_view.pool[..],
+        buffers.module_view.pool_len,
+        @buffers.owners.artifact,
+        @buffers.owners.rows[..],
+        buffers.owners.count,
+        |ent|::OWNERS_OK,
+        "",
+        @mutable buffers.metadata
+    ));
 
     // selections.omg through facade
     let sm: |sel|::SelectionMetadata = |sel|::SelectionMetadata {

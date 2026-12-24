@@ -15,27 +15,28 @@ public const OWNERS_OK: u8 = 2;
 // back the whole issuance so a prefix cannot pass for the complete roster.
 public machine issue_entry_metadata(
     artifact: @|authorization|::TerminalArtifactIdentity,
-    module_view: @|selections|::SelectionModuleView,
-    owners: @|selections|::ProductSchemaCustody,
+    schema_reqs: @[|selections|::SchemaRequestInfo],
+    schema_req_count: u64,
+    module_pool: @[u8],
+    module_pool_len: u64,
+    owners_artifact: @|authorization|::TerminalArtifactIdentity,
+    owners_rows: @[|selections|::SchemaDeclarationRow],
+    owners_count: u64,
     owners_state: u8,
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool8 {
     let saved_length: u64 = metadata.pool_len;
-    let count: u64 = module_view.schema_req_count;
     transition {
-        count > module_view.schema_reqs.length || module_view.pool_len > module_view.pool.length -> false,
+        schema_req_count > schema_reqs.length || module_pool_len > module_pool.length -> false,
         owners_state > OWNERS_OK || (owners_state == OWNERS_ERR && owner_error.length == 0) -> false,
-        owners_state == OWNERS_OK && owners.count > owners.rows.length -> false,
+        owners_state == OWNERS_OK && owners_count > owners_rows.length -> false,
         metadata.has_bound_applications || metadata.entry_custody_count != 0 || metadata.calling_custody_count != 0 || !metadata.calling_custody_ok -> false,
         saved_length > metadata.pool.length || metadata.calling_location_count > metadata.calling_locations.length -> false,
         _ -> {
-            let requests: @[|selections|::SchemaRequestInfo] = @module_view.schema_reqs[..count];
-            transition issue_rows(artifact, requests, module_view.pool_len, owners, owners_state, owner_error, metadata, 0) && issue_calling_status(
-                    owners_state,
-                    owner_error,
-                    metadata
-                ) {
+            let requests: @[|selections|::SchemaRequestInfo] = @schema_reqs[..schema_req_count];
+            transition issue_rows(artifact, requests, module_pool_len, owners_artifact, owners_rows, owners_count, owners_state, owner_error, metadata, 0)
+                    && issue_calling_status(owners_state, owner_error, metadata) {
                 true -> {
                     |publication|::pub_canonicalize(metadata);
                     true
@@ -80,7 +81,9 @@ machine issue_rows(
     artifact: @|authorization|::TerminalArtifactIdentity,
     requests: @[|selections|::SchemaRequestInfo],
     pool_length: u64,
-    owners: @|selections|::ProductSchemaCustody,
+    owners_artifact: @|authorization|::TerminalArtifactIdentity,
+    owners_rows: @[|selections|::SchemaDeclarationRow],
+    owners_count: u64,
     owners_state: u8,
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
@@ -98,11 +101,11 @@ machine issue_rows(
             let size: u64 = request.identity_text.len as u64;
             let present: bool8 = declaration != 0 && size != 0 && start <= pool_length && size <= pool_length - start;
             transition {
-                request.is_entry && !seen(previous, declaration, true, 0) && !issue_owner(artifact, owners, owners_state, owner_error, declaration, present, true, metadata) ->
+                request.is_entry && !seen(previous, declaration, true, 0) && !issue_owner(artifact, owners_artifact, owners_rows, owners_count, owners_state, owner_error, declaration, present, true, metadata) ->
                     false,
-                owners_state == OWNERS_OK && request.is_calling_policy && !seen(previous, declaration, false, 0) && !issue_owner(artifact, owners, owners_state, owner_error, declaration, present, false, metadata) ->
+                owners_state == OWNERS_OK && request.is_calling_policy && !seen(previous, declaration, false, 0) && !issue_owner(artifact, owners_artifact, owners_rows, owners_count, owners_state, owner_error, declaration, present, false, metadata) ->
                     false,
-                _ -> issue_rows(artifact, requests, pool_length, owners, owners_state, owner_error, metadata, index + 1)
+                _ -> issue_rows(artifact, requests, pool_length, owners_artifact, owners_rows, owners_count, owners_state, owner_error, metadata, index + 1)
             }
         }
     }
@@ -134,7 +137,9 @@ machine seen(
 
 machine issue_owner(
     artifact: @|authorization|::TerminalArtifactIdentity,
-    owners: @|selections|::ProductSchemaCustody,
+    owners_artifact: @|authorization|::TerminalArtifactIdentity,
+    owners_rows: @[|selections|::SchemaDeclarationRow],
+    owners_count: u64,
     owners_state: u8,
     owner_error: @[u8],
     declaration: u32,
@@ -161,7 +166,14 @@ machine issue_owner(
             row.err_msg = |publication|::pub_push_bytes(metadata, owner_error);
         },
         _ -> {
-            let result: |selections|::SchemaCustodyResult = |selections|::product_schema_custody_lookup(owners, artifact, declaration, entry);
+            let result: |selections|::SchemaCustodyResult = |selections|::product_schema_custody_lookup_slice(
+                owners_artifact,
+                owners_rows,
+                owners_count,
+                artifact,
+                declaration,
+                entry
+            );
             match result.status {
                 |selections|::SQ_OK -> {
                     row.is_ok = true;
