@@ -2,14 +2,14 @@
 // disjoint source roots, snake_case names/aliases, reachability, acyclicity,
 // and toolchain disjointness.
 
-use super::dependency_graph::dependency_cycle;
-use super::{
+use crate::BuildDeclarationKind;
+use crate::build_declarations::DependencyPurpose;
+use crate::package::dependency_graph::dependency_cycle;
+use crate::package::{
     PackageCompilationInputError, PackageCompilationInputs, PackageCompilationSourceInputs,
     PackageCompilationSourceRecord, PackageCompilationTargetInputs, PackageDependencyBinding,
     PackageSourceBinding, display_identity,
 };
-use crate::BuildDeclarationKind;
-use crate::build_declarations::DependencyPurpose;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
 use std::path::{Path, PathBuf};
@@ -175,7 +175,7 @@ impl PackageCompilationInputs {
                 {
                     acquired_roots.push((normalized_acquired, identity, package_index));
                 } else {
-                    match super::search_sorted_by(&acquired_roots, |(existing, _, _)| {
+                    match crate::package::search_sorted_by(&acquired_roots, |(existing, _, _)| {
                         existing.cmp(&normalized_acquired)
                     }) {
                         Ok(index) => {
@@ -197,8 +197,9 @@ impl PackageCompilationInputs {
             append_overlapping_source_root_refs(&acquired_roots, &canonical_packages, &mut errors);
         }
 
-        let root_index =
-            super::lookup_sorted_by(&canonical_packages, |(existing, _)| existing.cmp(&root));
+        let root_index = crate::package::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+            existing.cmp(&root)
+        });
         if root_index.is_none() {
             errors.push(PackageCompilationInputError::MissingRootPackage { root });
         }
@@ -216,9 +217,10 @@ impl PackageCompilationInputs {
                 .filter(|&(identity, _)| identity == dependency.requester)
                 .map(|(_, index)| index)
                 .or_else(|| {
-                    let found = super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
-                        existing.cmp(&dependency.requester)
-                    });
+                    let found =
+                        crate::package::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                            existing.cmp(&dependency.requester)
+                        });
                     if let Some(index) = found {
                         last_requester = Some((dependency.requester, index));
                     }
@@ -230,7 +232,7 @@ impl PackageCompilationInputs {
                 });
                 continue;
             };
-            if super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+            if crate::package::lookup_sorted_by(&canonical_packages, |(existing, _)| {
                 existing.cmp(&dependency.target)
             })
             .is_none()
@@ -257,12 +259,13 @@ impl PackageCompilationInputs {
                     &mut requester.build_dependencies
                 }
             };
-            let entry = super::PackageUse {
+            let entry = crate::package::PackageUse {
                 target: dependency.target,
                 max_reach: dependency.max_reach,
             };
-            match super::search_sorted_by(aliases, |(existing, _)| existing.cmp(&dependency.alias))
-            {
+            match crate::package::search_sorted_by(aliases, |(existing, _)| {
+                existing.cmp(&dependency.alias)
+            }) {
                 Ok(index) => {
                     aliases[index].1 = entry;
                     errors.push(PackageCompilationInputError::DuplicateAlias {
@@ -289,7 +292,7 @@ impl PackageCompilationInputs {
                 let (identity, record) = &canonical_packages[package_index];
                 for (_, edge) in &record.dependencies {
                     if let Some(target_index) =
-                        super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
+                        crate::package::lookup_sorted_by(&canonical_packages, |(existing, _)| {
                             existing.cmp(&edge.target)
                         })
                         && !reachable[target_index]
@@ -299,11 +302,10 @@ impl PackageCompilationInputs {
                 }
                 if *identity == root {
                     for (_, edge) in &record.build_dependencies {
-                        if let Some(target_index) =
-                            super::lookup_sorted_by(&canonical_packages, |(existing, _)| {
-                                existing.cmp(&edge.target)
-                            })
-                            && !reachable[target_index]
+                        if let Some(target_index) = crate::package::lookup_sorted_by(
+                            &canonical_packages,
+                            |(existing, _)| existing.cmp(&edge.target),
+                        ) && !reachable[target_index]
                         {
                             pending_indices.push(target_index);
                         }
@@ -501,7 +503,8 @@ impl PackageCompilationInputs {
         }
         // Any package root that is an ancestor of `target` equals one of `target.ancestors()`.
         for ancestor in target.ancestors() {
-            if super::lookup_sorted_by(roots, |existing| existing.as_path().cmp(ancestor)).is_some()
+            if crate::package::lookup_sorted_by(roots, |existing| existing.as_path().cmp(ancestor))
+                .is_some()
             {
                 return true;
             }
@@ -569,7 +572,7 @@ fn append_overlapping_source_root_refs(
 }
 
 #[cfg(test)]
-pub(super) fn append_overlapping_source_roots(
+pub(in crate::package) fn append_overlapping_source_roots(
     roots: &[(PathBuf, PackageKeyIdentity)],
     packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
     errors: &mut Vec<PackageCompilationInputError>,
@@ -577,8 +580,9 @@ pub(super) fn append_overlapping_source_roots(
     let refs: Vec<(std::borrow::Cow<'_, Path>, PackageKeyIdentity, usize)> = roots
         .iter()
         .map(|(root, identity)| {
-            let slot = super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(identity))
-                .unwrap_or(usize::MAX);
+            let slot =
+                crate::package::lookup_sorted_by(packages, |(existing, _)| existing.cmp(identity))
+                    .unwrap_or(usize::MAX);
             (std::borrow::Cow::Borrowed(root.as_path()), *identity, slot)
         })
         .collect();
@@ -747,7 +751,7 @@ pub(crate) fn canonical_source_root(path: &Path) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot canonicalize source root: {error}"))
 }
 
-pub(super) fn is_snake_case(value: &str) -> bool {
+pub(in crate::package) fn is_snake_case(value: &str) -> bool {
     value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && !value.ends_with('_')
         && !value.contains("__")

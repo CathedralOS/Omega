@@ -2,7 +2,7 @@
     Package Build entries validation, flat sorted deduplication, captured-tree
     commitment checks, and record decoding.
 
-    Mirrors `source-rust/subsystems/compiler/build/inputs/package/build_entries.rs`
+    Mirrors `source-rust/subsystems/compiler/build/inputs/package/entries/build_entries.rs`
     over flat zero-allocation tables with structural totality proofs.
 */
 

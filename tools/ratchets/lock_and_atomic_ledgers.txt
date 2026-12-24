@@ -14,7 +14,7 @@
 1 source-rust/subsystems/compiler/build/evaluation/host/requests/workspace.rs
 3 source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/delegated.rs
 1 source-rust/subsystems/compiler/build/inputs/build_execution/filesystem_scope/preparation.rs
-2 source-rust/subsystems/compiler/build/inputs/package/construction.rs
+2 source-rust/subsystems/compiler/build/inputs/package/graph/construction.rs
 1 source-rust/subsystems/compiler/build/inputs/source/assembly/assembly.rs
 2 source-rust/subsystems/compiler/build/inputs/source/source_snapshot/source_snapshot.rs
 22 source-rust/subsystems/compiler/build/model/accounting/invocation.rs

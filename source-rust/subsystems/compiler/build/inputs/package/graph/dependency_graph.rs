@@ -1,10 +1,12 @@
 // Dependency graph queries, cycle detection, and `PackageDependencyClosure`
 // projection over `PackageCompilationInputs`.
 
-use super::construction::is_snake_case;
-use super::{PackageCompilationInputs, PackageCompilationSourceRecord, PackageDependencyBinding};
 use crate::BuildDeclarationKind;
 use crate::build_declarations::DependencyPurpose;
+use crate::package::construction::is_snake_case;
+use crate::package::{
+    PackageCompilationInputs, PackageCompilationSourceRecord, PackageDependencyBinding,
+};
 use declaration_scope::PackageDeclarationScope;
 use semantic_vocabulary::PackageKeyIdentity;
 
@@ -58,7 +60,7 @@ impl PackageDependencyClosure {
         if packages.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("internal compiler error: package dependency list is not in sorted order");
         }
-        let Some(root_index) = super::lookup_sorted(&packages, &root) else {
+        let Some(root_index) = crate::package::lookup_sorted(&packages, &root) else {
             return Err("package dependency closure does not contain its root package");
         };
 
@@ -82,8 +84,8 @@ impl PackageDependencyClosure {
                 return Err("package dependency closure contains a noncanonical alias");
             }
             let (Some(requester_index), Some(target_index)) = (
-                super::lookup_sorted(&packages, &dependency.requester),
-                super::lookup_sorted(&packages, &dependency.target),
+                crate::package::lookup_sorted(&packages, &dependency.requester),
+                crate::package::lookup_sorted(&packages, &dependency.target),
             ) else {
                 return Err("package dependency closure contains an open edge");
             };
@@ -307,7 +309,7 @@ impl PackageCompilationInputs {
         visited
     }
 
-    pub(super) fn product_dependencies_of(
+    pub(in crate::package) fn product_dependencies_of(
         &self,
         root: PackageKeyIdentity,
     ) -> Vec<PackageKeyIdentity> {
@@ -434,7 +436,7 @@ impl PackageCompilationInputs {
     }
 }
 
-pub(super) fn dependency_cycle(
+pub(in crate::package) fn dependency_cycle(
     packages: &[(PackageKeyIdentity, PackageCompilationSourceRecord)],
 ) -> Option<Vec<PackageKeyIdentity>> {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -472,7 +474,7 @@ pub(super) fn dependency_cycle(
             .map(|(_, edge)| edge.target)
         {
             if let Some(target_index) =
-                super::lookup_sorted_by(packages, |(existing, _)| existing.cmp(&target))
+                crate::package::lookup_sorted_by(packages, |(existing, _)| existing.cmp(&target))
                 && let Some(cycle) = visit(target_index, packages, states, stack)
             {
                 return Some(cycle);

@@ -1,8 +1,8 @@
 // Discovers source seeds and admits retained Product declarations and provider selections against immutable `SourceFileSystem` and Build handoff custody.
 
-use super::provider_defaults::CompletedProviderDefaults;
-use super::{PackageBuildHandoff, PackageCompilationInputs, SelectedPaths};
 use crate::build_declarations::DependencyPurpose;
+use crate::package::provider_defaults::CompletedProviderDefaults;
+use crate::package::{PackageBuildHandoff, PackageCompilationInputs, SelectedPaths};
 use diagnostics::Diagnostic;
 use retained_product_selections::{RetainedProductApplication, RetainedProviderSelection};
 use semantic_vocabulary::PackageKeyIdentity;
@@ -220,21 +220,24 @@ impl VerifiedSourceTable {
             .collect()
     }
 
-    pub(super) fn has_verified_activation(&self, package: PackageKeyIdentity) -> bool {
-        super::lookup_sorted(&self.verified_activations, &package).is_some()
+    pub(in crate::package) fn has_verified_activation(&self, package: PackageKeyIdentity) -> bool {
+        crate::package::lookup_sorted(&self.verified_activations, &package).is_some()
     }
 
-    pub(super) fn record_verified_activation(&mut self, package: PackageKeyIdentity) {
+    pub(in crate::package) fn record_verified_activation(&mut self, package: PackageKeyIdentity) {
         if let Err(slot) = self.verified_activations.binary_search(&package) {
             self.verified_activations.insert(slot, package);
         }
     }
 
-    pub(super) fn admitted_path(&self, entry_index: usize) -> &Path {
+    pub(in crate::package) fn admitted_path(&self, entry_index: usize) -> &Path {
         self.entries[entry_index].admitted_path.as_path()
     }
 
-    pub(super) fn admitted_stratum(&self, entry_index: usize) -> SourceResolutionStratum {
+    pub(in crate::package) fn admitted_stratum(
+        &self,
+        entry_index: usize,
+    ) -> SourceResolutionStratum {
         self.entries[entry_index].admitted_stratum
     }
 
@@ -315,7 +318,7 @@ impl PackageCompilationInputs {
                 })
             });
             let package_sliced = selected.as_ref().is_some_and(|(selected_packages, _)| {
-                super::lookup_sorted(selected_packages, &bundle.package()).is_some()
+                crate::package::lookup_sorted(selected_packages, &bundle.package()).is_some()
             });
             for declaration in bundle.native_declarations() {
                 let entry_index = self.admit_retained_product_source_entry_index_in(
@@ -427,21 +430,20 @@ impl PackageCompilationInputs {
         &self,
         bundle: &PackageBuildHandoff,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-        match CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
+        let Some(defaults) = CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
             vec![
                 Diagnostic::error(reason)
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
-        })? {
-            Some(defaults) => {
-                let mut verified_sources = VerifiedSourceTable::default();
-                defaults.admit_with_cache(self, &mut verified_sources)
-            }
-            None => Ok(Vec::new()),
-        }
+        })?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut verified_sources = VerifiedSourceTable::default();
+        defaults.admit_with_cache(self, &mut verified_sources)
     }
 
-    pub(super) fn admit_provider_activation(
+    pub(in crate::package) fn admit_provider_activation(
         &self,
         bundle: &PackageBuildHandoff,
     ) -> Result<(), Vec<Diagnostic>> {
@@ -491,7 +493,7 @@ impl PackageCompilationInputs {
         Ok(())
     }
 
-    pub(super) fn admit_retained_product_declaration_indexed(
+    pub(in crate::package) fn admit_retained_product_declaration_indexed(
         &self,
         bundle: &PackageBuildHandoff,
         anchor: &RetainedDeclaration,
@@ -509,7 +511,7 @@ impl PackageCompilationInputs {
             .map_err(|reason| refuse(reason.into()))
     }
 
-    pub(super) fn admit_retained_product_application_indexed(
+    pub(in crate::package) fn admit_retained_product_application_indexed(
         &self,
         bundle: &PackageBuildHandoff,
         application: &RetainedProductApplication,
@@ -532,7 +534,7 @@ impl PackageCompilationInputs {
             .sources
             .files()
             .map(|file| {
-                if super::lookup_sorted_by(&needed_sources, |source_id| {
+                if crate::package::lookup_sorted_by(&needed_sources, |source_id| {
                     source_id.0.cmp(&file.source_id.0)
                 })
                 .is_some()
@@ -548,7 +550,7 @@ impl PackageCompilationInputs {
         Ok(admitted)
     }
 
-    pub(super) fn admit_retained_product_source_entry_index_in(
+    pub(in crate::package) fn admit_retained_product_source_entry_index_in(
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
@@ -564,7 +566,7 @@ impl PackageCompilationInputs {
         Ok(verified_sources.insert(key, path, package_root, stratum))
     }
 
-    pub(super) fn admit_retained_product_source_indexed(
+    pub(in crate::package) fn admit_retained_product_source_indexed(
         &self,
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,

@@ -1,6 +1,6 @@
 // Package dependency closure validation, snake_case identifier checks, and
 // flat CSR reachability / cycle detection.
-// Mirrors `source-rust/subsystems/compiler/build/inputs/package/dependency_graph.rs`,
+// Mirrors `source-rust/subsystems/compiler/build/inputs/package/graph/dependency_graph.rs`,
 // `package/construction.rs::is_snake_case`, and `declarations/{build_declaration,dependencies}.rs`.
 // Canonical BuildDeclarationKind tags (matching `build_declaration.rs`).
 public const DECL_PACKAGE: u8 = 0u8;

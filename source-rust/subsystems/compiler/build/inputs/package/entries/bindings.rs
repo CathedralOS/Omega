@@ -1,8 +1,8 @@
 // Caller-supplied package source, dependency, and independent-component
 // binding carriers for one package compilation.
 
-use super::canonical_source_root;
 use crate::build_declarations::DependencyPurpose;
+use crate::package::canonical_source_root;
 use crate::source::source_snapshot;
 use build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex;
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
@@ -13,17 +13,19 @@ use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Debug, Clone)]
 pub struct PackageSourceBinding {
-    pub(super) build_entries: super::PackageBuildEntries, // Entered Build files verified against `captured_source`.
-    pub(super) identity: PackageKeyIdentity,
-    pub(super) canonical_name: String, // Must be lowercase `snake_case`; validated during graph construction.
-    pub(super) resolution: Option<[u8; 32]>, // Optional `ImmutableSourceResolution` digest from the resolver.
-    pub(super) source_root: PathBuf, // Physical root (or logical root when `captured_source` is set).
-    pub(super) local_lineage: Option<build_consent::source_acquisition::ExternalLocalLineage>, // Authored directory preserved across immutable snapshots for overlap checks.
-    pub(super) preparing_source: Option<crate::CapturedLocalSource>, // Original acquisition before a Build returned a successor directory.
-    pub(super) canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>, // Allowed only on the root package when `captured_source` is absent.
-    pub(super) captured_source:
+    pub(in crate::package) build_entries: crate::package::PackageBuildEntries, // Entered Build files verified against `captured_source`.
+    pub(in crate::package) identity: PackageKeyIdentity,
+    pub(in crate::package) canonical_name: String, // Must be lowercase `snake_case`; validated during graph construction.
+    pub(in crate::package) resolution: Option<[u8; 32]>, // Optional `ImmutableSourceResolution` digest from the resolver.
+    pub(in crate::package) source_root: PathBuf, // Physical root (or logical root when `captured_source` is set).
+    pub(in crate::package) local_lineage:
+        Option<build_consent::source_acquisition::ExternalLocalLineage>, // Authored directory preserved across immutable snapshots for overlap checks.
+    pub(in crate::package) preparing_source: Option<crate::CapturedLocalSource>, // Original acquisition before a Build returned a successor directory.
+    pub(in crate::package) canonical_source_metadata: Option<CanonicalFilesystemMetadataIndex>, // Allowed only on the root package when `captured_source` is absent.
+    pub(in crate::package) captured_source:
         Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
-    pub(super) captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>, // Retained Build input derived from `captured_source`.
+    pub(in crate::package) captured_build_source:
+        Option<build_consent::build_output::CapturedBuildSourceInput>, // Retained Build input derived from `captured_source`.
 }
 
 impl PartialEq for PackageSourceBinding {
@@ -80,7 +82,7 @@ impl PackageSourceBinding {
     pub fn can_reuse_for(
         &self,
         requested: &Self,
-        entries: &super::PackageBuildEntries,
+        entries: &crate::package::PackageBuildEntries,
         selected: Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     ) -> bool {
         let same_captured = match (self.captured_source.as_ref(), selected) {
@@ -100,7 +102,7 @@ impl PackageSourceBinding {
 
     pub fn with_build_entries(
         mut self,
-        entries: super::PackageBuildEntries,
+        entries: crate::package::PackageBuildEntries,
     ) -> Result<Self, String> {
         let tree = self
             .captured_source
@@ -158,7 +160,7 @@ impl PackageSourceBinding {
         &self.canonical_name
     }
 
-    pub fn build_entries(&self) -> &super::PackageBuildEntries {
+    pub fn build_entries(&self) -> &crate::package::PackageBuildEntries {
         &self.build_entries
     }
 
@@ -177,11 +179,11 @@ impl PackageSourceBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PackageDependencyBinding {
-    pub(super) max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
-    pub(super) requester: PackageKeyIdentity,
-    pub(super) alias: String,
-    pub(super) target: PackageKeyIdentity,
-    pub(super) purpose: DependencyPurpose,
+    pub(in crate::package) max_reach: semantic_vocabulary::dependency_reach::DependencyReach,
+    pub(in crate::package) requester: PackageKeyIdentity,
+    pub(in crate::package) alias: String,
+    pub(in crate::package) target: PackageKeyIdentity,
+    pub(in crate::package) purpose: DependencyPurpose,
 }
 
 impl PackageDependencyBinding {
@@ -273,7 +275,7 @@ impl Record for IndependentComponentDescription {
                 {
                     independent_suppliers.push(supplier);
                 } else {
-                    match super::search_sorted(&independent_suppliers, &supplier) {
+                    match crate::package::search_sorted(&independent_suppliers, &supplier) {
                         Ok(_) => return Err(input.error("duplicate set entry")),
                         Err(index) => independent_suppliers.insert(index, supplier),
                     }

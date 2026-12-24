@@ -227,10 +227,6 @@
 6 source/subsystems/compiler/build/inputs/build_handoffs.omg
 1 source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library/build_library.omg
 1 source/subsystems/compiler/build/inputs/declarations/build-declarations-and-library/toolchain_library.omg
-2 source/subsystems/compiler/build/inputs/package/compilation-inputs/package_inputs_core.omg
-2 source/subsystems/compiler/build/inputs/package/provider-and-native-bindings/provider_selections.omg
-1 source/subsystems/compiler/build/inputs/package/selection-and-generated/package_selection_and_contracts.omg
-3 source/subsystems/compiler/build/inputs/package_construction.omg
 6 source/subsystems/compiler/build/inputs/source/anonymous-owner/anonymous_owner.omg
 1 source/subsystems/compiler/build/inputs/source/import-resolution/import_bindings.omg
 1 source/subsystems/compiler/build/inputs/source/source-consumption/source_consumption.omg

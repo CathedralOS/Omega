@@ -118,7 +118,7 @@ public machine validate_reconciled_import_file(
                                 true -> {
                                     match req.dependency_build_forbidden && resolved_is_dep_build {
                                         true -> IMPORT_ERR_DEPENDENCY_BUILD_FORBIDDEN,
-                                        _ -> IMPORT_OK
+                                        false -> IMPORT_OK
                                     }
                                 }
                             }
@@ -138,14 +138,14 @@ public machine source_import_scope(
 ) -> u8 {
     let requested: u8 = match instance_scope == SCOPE_BUILD {
         true -> PURPOSE_BUILD,
-        _ -> PURPOSE_PRODUCT
+        false -> PURPOSE_PRODUCT
     };
     transition !has_requester_package {
         true -> PURPOSE_PRODUCT,
         false -> {
             match requester_is_root {
                 true -> requested,
-                _ -> PURPOSE_PRODUCT
+                false -> PURPOSE_PRODUCT
             }
         }
     }
@@ -173,7 +173,7 @@ public machine contract_closure_len(
         false ->
             match contract == CONTRACT_UEFI_X64 {
                 true -> 8u64,
-                _ -> 3u64
+                false -> 3u64
             }
     }
 }

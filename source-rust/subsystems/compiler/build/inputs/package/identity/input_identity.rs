@@ -170,12 +170,12 @@ fn hash_generated_bundle(digest: &mut DomainDigestEncoder, bundle: &PackageBuild
     hash_dependency_closure(digest, bundle.dependency_closure());
     digest.raw(&bundle.source_consumption_commitment().digest());
     digest.raw(
-        &super::provider_identity::package_provider_selections_digest(
+        &crate::package::provider_identity::package_provider_selections_digest(
             bundle.provider_selections(),
             bundle.selection_observation(),
         ),
     );
-    digest.raw(&super::native_output_identity::digest(bundle));
+    digest.raw(&crate::package::native_output_identity::digest(bundle));
     digest.u64(bundle.enabled_unsafe_atoms().len() as u64);
     for atom in bundle.enabled_unsafe_atoms() {
         digest.bytes(atom.name().as_bytes());

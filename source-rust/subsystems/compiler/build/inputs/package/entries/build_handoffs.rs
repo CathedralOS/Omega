@@ -2,9 +2,11 @@
 // Builds, plus closure, purpose, target, and execution-profile validation on
 // `PackageCompilationInputs`.
 
-use super::{PackageCompilationInputError, PackageCompilationInputs, PackageDependencyClosure};
 use crate::PackageSourceConsumptionCommitment;
 use crate::build_declarations::DependencyPurpose;
+use crate::package::{
+    PackageCompilationInputError, PackageCompilationInputs, PackageDependencyClosure,
+};
 use build_consent::build_output::PackageGeneratedSource;
 use retained_product_selections::{CapturedNativeDeclaration, RetainedProviderSelection};
 use semantic_vocabulary::PackageKeyIdentity;
@@ -34,7 +36,7 @@ struct PackageBuildHandoffContents {
     sources: Vec<PackageGeneratedSource>, // Generated `.omg` files emitted by the dependency Build.
     provider_selections: Arc<[RetainedProviderSelection]>, // All entries share one Build activation; non-empty requires `selection_observation`.
     selection_observation: Option<[u8; 32]>, // Must match `native.evaluation.observation_digest` when both are present.
-    native: super::native_bindings::NativeBuildOutputs,
+    native: crate::package::native_bindings::NativeBuildOutputs,
     enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
     deferred_services: Vec<(String, [u8; 32])>, // `(path, declaration_digest)` pairs deferred until Product lowering.
 }
@@ -187,7 +189,7 @@ impl PackageBuildHandoff {
         &self.contents.native.intents
     }
 
-    pub fn native_evaluation(&self) -> Option<&Arc<super::NativeBuildEvaluation>> {
+    pub fn native_evaluation(&self) -> Option<&Arc<crate::package::NativeBuildEvaluation>> {
         self.contents.native.evaluation.as_ref()
     }
 
@@ -196,7 +198,7 @@ impl PackageBuildHandoff {
         self,
         declarations: Vec<CapturedNativeDeclaration>,
         intents: Vec<CapturedNativeIntent>,
-        evaluation: Option<Arc<super::NativeBuildEvaluation>>,
+        evaluation: Option<Arc<crate::package::NativeBuildEvaluation>>,
     ) -> Result<Self, String> {
         if let (Some(provider_observation), Some(native)) =
             (self.selection_observation(), evaluation.as_ref())
@@ -204,7 +206,7 @@ impl PackageBuildHandoff {
         {
             return Err("one package handoff mixes different original Build observations".into());
         }
-        let native = super::native_bindings::NativeBuildOutputs::checked(
+        let native = crate::package::native_bindings::NativeBuildOutputs::checked(
             self.package(),
             declarations,
             intents,
@@ -349,7 +351,9 @@ impl PackageCompilationInputs {
             if enabled_unsafe.last().is_none_or(|(last, _)| *last < key) {
                 enabled_unsafe.push((key, atoms));
             } else {
-                match super::search_sorted_by(&enabled_unsafe, |(existing, _)| existing.cmp(&key)) {
+                match crate::package::search_sorted_by(&enabled_unsafe, |(existing, _)| {
+                    existing.cmp(&key)
+                }) {
                     Ok(index) => enabled_unsafe[index].1 = atoms,
                     Err(index) => enabled_unsafe.insert(index, (key, atoms)),
                 }
@@ -407,7 +411,7 @@ impl PackageCompilationInputs {
                 continue;
             }
             let key = (package, purpose);
-            if super::lookup_sorted(&required, &key).is_none() {
+            if crate::package::lookup_sorted(&required, &key).is_none() {
                 errors.push(PackageCompilationInputError::BuildHandoffPurposeMismatch {
                     package,
                     purpose,
@@ -420,7 +424,9 @@ impl PackageCompilationInputs {
             if generated.last().is_some_and(|(last, _)| *last < key) || generated.is_empty() {
                 generated.push((key, bundle));
             } else {
-                match super::search_sorted_by(&generated, |(existing, _)| existing.cmp(&key)) {
+                match crate::package::search_sorted_by(&generated, |(existing, _)| {
+                    existing.cmp(&key)
+                }) {
                     Ok(index) => {
                         generated[index].1 = bundle;
                         errors
@@ -431,7 +437,9 @@ impl PackageCompilationInputs {
             }
         }
         for key in required {
-            if super::lookup_sorted_by(&generated, |(existing, _)| existing.cmp(&key)).is_none() {
+            if crate::package::lookup_sorted_by(&generated, |(existing, _)| existing.cmp(&key))
+                .is_none()
+            {
                 errors.push(PackageCompilationInputError::MissingBuildHandoff { package: key.0 });
             }
         }
@@ -458,7 +466,7 @@ impl PackageCompilationInputs {
         package: PackageKeyIdentity,
         scope: DependencyPurpose,
     ) -> Option<&PackageBuildHandoff> {
-        super::lookup_sorted(self.dependency_source_instances(), &(package, scope))?;
+        crate::package::lookup_sorted(self.dependency_source_instances(), &(package, scope))?;
         self.handoff_for_instance(package, scope)
     }
 
@@ -469,7 +477,7 @@ impl PackageCompilationInputs {
     ) -> Option<&PackageBuildHandoff> {
         let key = (package, self.instance_purpose(scope));
         let handoffs = &self.target.dependency_build_handoffs;
-        super::lookup_sorted_by(handoffs, |(existing, _)| existing.cmp(&key))
+        crate::package::lookup_sorted_by(handoffs, |(existing, _)| existing.cmp(&key))
             .map(|index| &handoffs[index].1)
     }
 

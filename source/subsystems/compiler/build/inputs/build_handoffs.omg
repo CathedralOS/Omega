@@ -3,7 +3,7 @@ Build/inputs/build_handoffs.omg:
 1:1 Omega port of `PackageBuildHandoff` validation, flat dependency-instance
 closure (`dependency_source_instances` / `required_dependency_source_instances`),
 complete dependency handoff bundle admission, and target/execution-profile
-checks from `source-rust/subsystems/compiler/build/inputs/package/build_handoffs.rs`.
+checks from `source-rust/subsystems/compiler/build/inputs/package/entries/build_handoffs.rs`.
 */
 
 use dependency_graph.omg as graph;
