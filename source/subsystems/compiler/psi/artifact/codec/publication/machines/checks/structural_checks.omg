@@ -13,8 +13,6 @@ use publication/machines/graph/machine_graph.omg;
 use publication/machines/encoding/operand_paths.omg;
 use publication/machines/checks/operation_checks.omg;
 
-const MAX_TARGETS_WITH_EXIT: u64 = |scalar|::MAX_BLOCKS_PER_MACHINE + 1u64;
-
 machine validate_param_order_counts(
     input: @|canon|::CanonicalPublishInput,
     first: u64,
@@ -531,18 +529,18 @@ machine validate_machine_structural_spec(
 machine prove_unsigned_return_paths(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
-    prop: |evidence|::ScalarContractProp
+    prop: |evidence|::ScalarContractProp,
+    targets: @mutable [u64]
 ) -> bool8 {
     // The general contract checker already validated the carrier and result
     // operand. This walk also handles jumps forwarding a block parameter.
     transition {
         spec.block_ext_count != 0 || prop.carrier.signed || prop.carrier.width == 0 || prop.carrier.width > 64 -> false,
         prop.left_value_id != 0 && prop.right_value_id != 0 -> false,
-        spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
+        targets.length == 0 || spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
         _ -> {
-            mutable targets: [u64; MAX_TARGETS_WITH_EXIT];
             targets[0] = 0;
-            prove(input, spec, prop, @mutable targets[..], 0, 1)
+            prove(input, spec, prop, targets, 0, 1)
         }
     }
 

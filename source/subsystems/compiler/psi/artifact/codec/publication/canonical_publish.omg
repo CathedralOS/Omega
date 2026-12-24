@@ -1313,66 +1313,94 @@ public machine publish_sum_field_bounds(
         case_count: u64,
         out_full: @mutable bool8
     ) -> bool8 {
-        mutable disj_buf: [u8; SUM_REQ_SCRATCH_BYTES];
-        mutable disj_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-        mutable spans: [SumReqSpan; SUM_REQ_MAX_DISJUNCTS];
-        transition !build_disjuncts(bounds, ids, bare, case_count, 0u64, @mutable disj_buf[..], @mutable disj_writer, @mutable spans[..]) {
-            true -> false,
-            false -> {
-                let unique_count: u64 = sum_req_sort_and_dedup_spans(@disj_buf[..], @mutable spans[..], case_count);
-                let body_rows: u64 = sum_rows(@spans[..], 0u64, unique_count, 0u64);
-                let total_rows: u64 = match unique_count == 1u64 {
-                    true -> body_rows,
-                    false -> body_rows +| 1u64
+        let list_count: u64 = input.requirement_list_count;
+        transition {
+            owner == 0u64 -> false,
+            list_count >= input.requirement_lists.length -> {
+                $out_full = true;
+                false
+            },
+            list_count != 0u64 && input.requirement_lists[list_count - 1u64].owner >= owner -> false,
+            _ -> {
+                let start: u64 = match list_count == 0u64 {
+                    true -> 0u64,
+                    false -> input.requirement_lists[list_count - 1u64].end
                 };
-                mutable final_buf: [u8; SUM_REQ_SCRATCH_BYTES];
-                mutable final_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-                mutable roots: [u32; SUM_REQ_MAX_DISJUNCTS];
-                transition |decl_wire|::write_len(@mutable final_writer, @mutable final_buf[..], 1u64) != |decl_err|::CODEC_OK || |decl_wire|::write_len(
-                        @mutable final_writer,
-                        @mutable final_buf[..],
-                        total_rows
-                    ) != |decl_err|::CODEC_OK || !assemble_disjunction(
-                        @disj_buf[..],
-                        @spans[..],
-                        0u64,
-                        unique_count,
-                        0u64,
-                        @mutable roots[..],
-                        @mutable final_buf[..],
-                        @mutable final_writer
-                    ) {
-                    true -> false,
+                transition start > input.requirement_bytes.length {
+                    true -> {
+                        $out_full = true;
+                        false
+                    },
                     false -> {
-                        let ok_tail: bool8 = match unique_count == 1u64 {
-                            true -> true,
-                            false ->
-                                |decl_wire|::write_u8(@mutable final_writer, @mutable final_buf[..], |prop_table|::DISJUNCTION) == |decl_err|::CODEC_OK
-                                    && |decl_wire|::write_len(@mutable final_writer, @mutable final_buf[..], unique_count) == |decl_err|::CODEC_OK
-                                    && sum_req_write_child_indices(@mutable final_writer, @mutable final_buf[..], @roots[..], 0u64, unique_count)
-                        };
-                        transition !ok_tail {
+                        mutable disj_buf: [u8; SUM_REQ_SCRATCH_BYTES];
+                        mutable disj_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+                        mutable spans: [SumReqSpan; SUM_REQ_MAX_DISJUNCTS];
+                        transition !build_disjuncts(bounds, ids, bare, case_count, 0u64, @mutable disj_buf[..], @mutable disj_writer, @mutable spans[..]) {
                             true -> false,
                             false -> {
+                                let unique_count: u64 = sum_req_sort_and_dedup_spans(@disj_buf[..], @mutable spans[..], case_count);
+                                let body_rows: u64 = sum_rows(@spans[..], 0u64, unique_count, 0u64);
+                                let total_rows: u64 = match unique_count == 1u64 {
+                                    true -> body_rows,
+                                    false -> body_rows +| 1u64
+                                };
+                                mutable final_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+                                mutable roots: [u32; SUM_REQ_MAX_DISJUNCTS];
+                                let ok_body: bool8 = |decl_wire|::write_len(@mutable final_writer, @mutable input.requirement_bytes[start..], 1u64) == |decl_err|::CODEC_OK
+                                    && |decl_wire|::write_len(@mutable final_writer, @mutable input.requirement_bytes[start..], total_rows) == |decl_err|::CODEC_OK
+                                    && assemble_disjunction(
+                                    @disj_buf[..],
+                                    @spans[..],
+                                    0u64,
+                                    unique_count,
+                                    0u64,
+                                    @mutable roots[..],
+                                    @mutable input.requirement_bytes[start..],
+                                    @mutable final_writer
+                                );
+                                let ok_tail: bool8 = match ok_body {
+                                    false -> false,
+                                    true ->
+                                        match unique_count == 1u64 {
+                                            true -> true,
+                                            false ->
+                                                |decl_wire|::write_u8(
+                                                    @mutable final_writer,
+                                                    @mutable input.requirement_bytes[start..],
+                                                    |prop_table|::DISJUNCTION
+                                                ) == |decl_err|::CODEC_OK && |decl_wire|::write_len(
+                                                    @mutable final_writer,
+                                                    @mutable input.requirement_bytes[start..],
+                                                    unique_count
+                                                ) == |decl_err|::CODEC_OK && sum_req_write_child_indices(
+                                                    @mutable final_writer,
+                                                    @mutable input.requirement_bytes[start..],
+                                                    @roots[..],
+                                                    0u64,
+                                                    unique_count
+                                                )
+                                        }
+                                };
                                 let written: u64 = final_writer.offset;
-                                let list_count: u64 = input.requirement_list_count;
-                                transition list_count >= input.requirement_lists.length {
-                                    true -> {
+                                transition {
+                                    !ok_tail -> {
+                                        match written > input.requirement_bytes.length - start || input.requirement_bytes.length - start < SUM_REQ_SCRATCH_BYTES {
+                                            true -> {
+                                                $out_full = true;
+                                            },
+                                            false -> {}
+                                        };
+                                        false
+                                    },
+                                    written > input.requirement_bytes.length - start -> {
                                         $out_full = true;
                                         false
                                     },
-                                    false -> {
-                                        let start: u64 = match list_count == 0u64 {
-                                            true -> 0u64,
-                                            false -> input.requirement_lists[list_count - 1u64].end
-                                        };
-                                        transition written > final_buf.length || start > input.requirement_bytes.length || written > input.requirement_bytes.length - start {
-                                            true -> {
-                                                $out_full = true;
-                                                false
-                                            },
-                                            false -> push_structural_requirements(input, owner, @final_buf[..written])
-                                        }
+                                    !framed_requirements(@input.requirement_bytes[start..start + written]) -> false,
+                                    _ -> {
+                                        input.requirement_lists[list_count] = StructuralRequirementList { owner: owner, end: start + written };
+                                        input.requirement_list_count = list_count + 1u64;
+                                        true
                                     }
                                 }
                             }
