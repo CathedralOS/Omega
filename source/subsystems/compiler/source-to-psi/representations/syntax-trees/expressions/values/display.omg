@@ -279,7 +279,7 @@ machine write_integer(
         },
         digits.start >= digits.end || digits.end > source.length -> false,
         _ -> {
-            let raw: @[u8] = @source[digits.start..digits.end];
+            let raw: @[u8] = @source[(digits.start as u64)..(digits.end as u64)];
             let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(value.negative, value.radix, raw);
             transition {
                 !parsed.ok || parsed.significant_start >= raw.length -> false,

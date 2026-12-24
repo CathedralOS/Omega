@@ -1291,7 +1291,7 @@ public machine index_domain_declaration(
                         slot >= resolved.domains.length ->
                             record_refusal(resolved, REFUSAL_CAPACITY, span.start as u64, span.end as u64, SYMBOL_NONE, SYMBOL_NONE),
                         span.start < span.end && span.end <= source.length -> {
-                            let leaf: u32 = intern_name(@mutable resolved.names, @source[span.start..span.end]);
+                            let leaf: u32 = intern_name(@mutable resolved.names, @source[(span.start as u64)..(span.end as u64)]);
                             let owner: |declarations|::ImportedMember = match declaration.carrier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                                 true -> |declarations|::domain_carrier(source, tables, declaration.target_type, resolved),
                                 false -> |declarations|::ImportedMember { .. }
@@ -2789,7 +2789,7 @@ machine resolve_imported_proof_call(
     let at: u64 = call.callee.arena_index as u64;
     transition {
         !call.target_is_static || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 -> false,
-        span.start >= span.end || span.end > source.length || source[span.start] != 124u8 -> false,
+        span.start >= span.end || span.end > source.length || source[span.start as u64] != 124u8 -> false,
         _ -> {
             let name: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
             let fixed: u32 = |declarations|::resolve_named_path(
@@ -2837,7 +2837,7 @@ machine resolve_description(
         !resolved.has_file_selection || owner == 0 || owner > MAX_SYMBOLS || !resolved.module_in_build_scope[owner - 1] -> false,
         !call.target_is_static || call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             false,
-        span.start >= span.end || span.end > source.length || source[span.start] != 124u8 -> false,
+        span.start >= span.end || span.end > source.length || source[span.start as u64] != 124u8 -> false,
         generation == 0 || call.callee.generation != generation || at == 0 || at > MAX_EXPR_SYMS || at > tables.expressions.count -> false,
         call.arguments.count != 1 || call.arguments.start.generation != generation || arg == 0 || arg >(tables.expressions.handle_count as u64) || arg > tables.expressions.expression_handles.length ->
             false,
@@ -2907,7 +2907,7 @@ machine resolve_description(
                                 let head: |ids|::Identifier = tables.expressions.path_members[offset];
                                 let span: |rel|::SyntaxSpan = head.source_span.span;
                                 transition {
-                                    head.source_span.source_id != source_id || span.start >= span.end || span.end > source.length || source[span.start] != 124u8 ->
+                                    head.source_span.source_id != source_id || span.start >= span.end || span.end > source.length || source[span.start as u64] != 124u8 ->
                                         false,
                                     _ -> {
                                         let id: u32 = intern_identifier(source, @tables.expressions.path_text, head, resolved);
@@ -2967,7 +2967,7 @@ machine resolve_tests_facet(
         _ ->
             match tables.expressions.nodes[at - 1] {
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> {
-                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[span.start..span.end]);
+                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
                     match (member_slot as u64) < tables.expressions.member_expressions.length && op.found && |build_ops|::build_op_uses_tests_facet(op.op) {
                         false -> {},
                         true -> {
@@ -3046,7 +3046,7 @@ machine resolve_namespace_call(
                                     resolved.expr_syms[callee - 1] = choice.symbol;
                                 },
                                 member == SYMBOL_NONE && module == resolved.selection_module && span.start < span.end && span.end <= source.length -> {
-                                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[span.start..span.end]);
+                                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
                                     match {
                                         !op.found || |build_ops|::build_op_uses_tests_facet(op.op) || !|build_ops|::build_op_has_designated_operands(op.op) ->
                                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start as u64, span.end as u64, 0, 0),
@@ -5380,7 +5380,7 @@ machine drain_worklist(
                                     true -> {
                                         let result_span: |rel|::SyntaxSpan = name.source_span.span;
                                         match name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && result_span.start <= result_span.end && result_span.end <= source.length {
-                                            true -> |rside|::spelling_equals(@source[result_span.start..result_span.end], "result"),
+                                            true -> |rside|::spelling_equals(@source[(result_span.start as u64)..(result_span.end as u64)], "result"),
                                             false -> true
                                         }
                                     }
@@ -6367,7 +6367,7 @@ machine resolve_access_policy(
                                 false -> SYMBOL_NONE
                             };
                             let selected: u32 = match direct_selected == SYMBOL_NONE && path.count == 1 && span.start < span.end && span.end <= source.length
-                                    && source[span.start] == 124u8 {
+                                    && source[span.start as u64] == 124u8 {
                                 true -> {
                                     let leaf_start: u64 = find_module_leaf(source, (span.start + 1) as u64, span.end as u64);
                                     match leaf_start < span.end {

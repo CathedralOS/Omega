@@ -2580,7 +2580,7 @@ public machine publish_checked_test(
                     refused,
                 span.start >= span.end || span.end > source.length -> refused,
                 _ -> {
-                    let name: @[u8] = @source[span.start..span.end];
+                    let name: @[u8] = @source[(span.start as u64)..(span.end as u64)];
                     let selected: u64 = |stage07_canonical|::select_application_entry(@workspace.lowered, name);
                     transition {
                         selected == 0 || selected != (entries[root].machine_id as u64) || !|rside|::name_equals(@workspace.resolved.names, workspace.resolved.symbol_name[slot], name) ->

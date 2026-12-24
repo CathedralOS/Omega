@@ -141,7 +141,7 @@ machine mark_call(
         count == 0 || first == 0 || first - 1 + count >(table.static_count as u64) || first - 1 + count > table.static_argument_ends.length -> {},
         at == 0 || at > table.count || at > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
         _ -> {
-            let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[span.start..span.end]);
+            let operation: |ops|::BuildOperationResult = |ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
             let tests: bool8 = |ops|::build_op_uses_tests_facet(operation.op);
             let receiver: bool8 = match table.nodes[at - 1] {
                 |values|::ExpressionNode::Member { slot } ->
@@ -262,7 +262,7 @@ machine description_member(
     let owned_len: u64 = target.owned_len as u64;
     transition {
         target.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
-            matches(@source[span.start..span.end], alias_length),
+            matches(@source[(span.start as u64)..(span.end as u64)], alias_length),
         target.kind == |ids|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && owned_len <= text.owned_len - start -> {
             let end: u64 = start + owned_len;
             transition start <= end && end <= text.owned_bytes.length {

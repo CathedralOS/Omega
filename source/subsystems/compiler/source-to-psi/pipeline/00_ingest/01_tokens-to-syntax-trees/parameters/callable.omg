@@ -318,7 +318,7 @@ machine duplicate_callback(
             let span: |spans|::SyntaxSpan = prior[index].name.source_span.span;
             transition {
                 span.start >= span.end || span.end > source.length -> true,
-                |keywords|::lexeme_equals(@source[span.start..span.end], |text|::spelling(source, name)) -> true,
+                |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) -> true,
                 _ -> duplicate_callback(source, prior, name, index + 1u64)
             }
         }

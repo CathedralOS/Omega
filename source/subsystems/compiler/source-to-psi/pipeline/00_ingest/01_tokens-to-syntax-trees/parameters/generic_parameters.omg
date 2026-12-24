@@ -213,8 +213,8 @@ machine same_name(
 ) -> bool8
     crashes? Trap {
     left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length && |keywords|::lexeme_equals(
-        @source[left.start..left.end],
-        @source[right.start..right.end]
+        @source[(left.start as u64)..(left.end as u64)],
+        @source[(right.start as u64)..(right.end as u64)]
     )
 }
 

@@ -401,7 +401,12 @@ machine finish_generic(
             // built-in type. The caller owns the following ::requirement.
             let kind: u32 = match !post_check.application_only && name.path.count == 1 && name.qualifier.kind == |ids|::IDENT_KIND_MISSING && location.start < location.end
                     && location.end <= source.length {
-                true -> |dispatch|::classify_generic_type_completion(@source[location.start..location.end], lifetimes.count as u64, argument_count),
+                true ->
+                    |dispatch|::classify_generic_type_completion(
+                        @source[(location.start as u64)..(location.end as u64)],
+                        lifetimes.count as u64,
+                        argument_count
+                    ),
                 false -> |dispatch|::GENERIC_COMPLETION_GENERIC
             };
             transition {

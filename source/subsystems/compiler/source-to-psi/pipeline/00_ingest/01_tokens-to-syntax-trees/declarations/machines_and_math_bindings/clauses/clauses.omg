@@ -668,7 +668,7 @@ machine has_selector(
         true -> {
             let span: |spans|::SyntaxSpan = clauses[index].binding.source_span.span;
             transition span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
-                    @source[span.start..span.end],
+                    @source[(span.start as u64)..(span.end as u64)],
                     |text|::spelling(source, name)
                 ) {
                 true -> true,

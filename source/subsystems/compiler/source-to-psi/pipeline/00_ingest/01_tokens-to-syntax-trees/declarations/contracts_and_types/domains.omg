@@ -115,7 +115,7 @@ machine type_parameter(
             let parameter: |decl|::TypeParameter = page.types[first - 1 + (offset as u64)];
             let name: |spans|::SyntaxSpan = parameter.name.source_span.span;
             transition {
-                parameter.kind in |decl|::TypeParameterKind::Type && target.start <= target.end && target.end <= source.length && name.start <= name.end && name.end <= source.length && |keywords|::lexeme_equals(@source[target.start..target.end], @source[name.start..name.end]) ->
+                parameter.kind in |decl|::TypeParameterKind::Type && target.start <= target.end && target.end <= source.length && name.start <= name.end && name.end <= source.length && |keywords|::lexeme_equals(@source[(target.start as u64)..(target.end as u64)], @source[(name.start as u64)..(name.end as u64)]) ->
                     true,
                 _ -> type_parameter(source, target, page, parameters, offset + 1u32)
             }
@@ -482,7 +482,7 @@ machine append_name(
 ) -> u64 {
     let span: |spans|::SyntaxSpan = name.source_span.span;
     transition offset <= bytes.length && span.start < span.end && span.end <= source.length && span.end - span.start <= bytes.length - offset {
-        true -> |src|::append_bytes(bytes, offset, @source[span.start..span.end]),
+        true -> |src|::append_bytes(bytes, offset, @source[(span.start as u64)..(span.end as u64)]),
         false -> 0u64
     }
 }

@@ -28,8 +28,8 @@ machine named(
     transition span.start <= span.end && span.end <= source.length {
         false -> false,
         true ->
-            span.start != span.end && !|side|::spelling_equals(@source[span.start..span.end], "static") && !|side|::spelling_equals(
-                @source[span.start..span.end],
+            span.start != span.end && !|side|::spelling_equals(@source[(span.start as u64)..(span.end as u64)], "static") && !|side|::spelling_equals(
+                @source[(span.start as u64)..(span.end as u64)],
                 "_"
             )
     }
@@ -41,7 +41,7 @@ machine matches(
     right: |rel|::SyntaxSpan
 ) -> bool8 {
     transition left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length {
-        true -> |side|::spelling_equals(@source[left.start..left.end], @source[right.start..right.end]),
+        true -> |side|::spelling_equals(@source[(left.start as u64)..(left.end as u64)], @source[(right.start as u64)..(right.end as u64)]),
         false -> false
     }
 }

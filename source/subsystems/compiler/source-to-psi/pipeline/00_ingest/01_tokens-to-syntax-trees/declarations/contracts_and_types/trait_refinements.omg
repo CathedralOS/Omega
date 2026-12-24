@@ -169,8 +169,8 @@ machine matches_base(
                     let a: |spans|::SyntaxSpan = qualifier.source_span.span;
                     let b: |spans|::SyntaxSpan = table.names[first - 1].source_span.span;
                     a.start < a.end && a.end <= source.length && b.start < b.end && b.end <= source.length && |traits|::matches_refinement_qualifier(
-                        @source[a.start..a.end],
-                        @source[b.start..b.end]
+                        @source[(a.start as u64)..(a.end as u64)],
+                        @source[(b.start as u64)..(b.end as u64)]
                     )
                 }
             }

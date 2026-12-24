@@ -201,7 +201,7 @@ public machine spell_test_group_facet(
         let span: |relocation|::SyntaxSpan = name.source_span.span;
         transition {
             name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->
-                |keywords|::lexeme_equals(@source[span.start..span.end], word),
+                |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], word),
             name.kind == |identifiers|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && (name.owned_start as u64) <= arena.owned_len && (name.owned_len as u64) <= arena.owned_len - (name.owned_start as u64) -> {
                 let start: u64 = name.owned_start as u64;
                 let end: u64 = start + (name.owned_len as u64);
