@@ -729,8 +729,7 @@ pub(super) fn validate_machine(
                 && inhabitation
                     .get_or_init(|| {
                         #[cfg(test)]
-                        operation_permissions::qualification_benchmark::PREPARATIONS
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        operation_permissions::qualification_benchmark::record_preparation();
                         crate::inhabitation::Inhabitation::prepare(
                             &crate::inhabitation::TerminalContracts::from_slice(
                                 &module.types.structural_types,

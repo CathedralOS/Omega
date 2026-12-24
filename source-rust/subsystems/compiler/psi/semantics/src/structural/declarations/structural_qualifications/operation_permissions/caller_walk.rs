@@ -2,7 +2,7 @@
 // Only a fully checked component with no policies or retained owners along
 // any reachable path is independent of the original instruction.
 use super::{AccessOperation, FlatMap, MachineId, Subject, SubjectCallers};
-use std::sync::Mutex;
+use std::cell::{Ref, RefCell, RefMut};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Check {
@@ -38,7 +38,7 @@ impl From<Check> for CheckKey {
 type Branches = FlatMap<(Subject, CheckKey), ()>;
 
 pub(super) struct UnrestrictedBranches {
-    shards: Box<[Mutex<Branches>]>,
+    shards: Box<[RefCell<Branches>]>,
     shard_limit: usize,
     pub(super) parameters: super::BareParameters,
 }
@@ -50,7 +50,7 @@ impl UnrestrictedBranches {
         // cannot permanently displace later shared caller components.
         const SHARDS: usize = 256;
         Self {
-            shards: (0..SHARDS).map(|_| Mutex::default()).collect(),
+            shards: (0..SHARDS).map(|_| RefCell::default()).collect(),
             shard_limit: 256.max(machine_count.saturating_mul(128) / SHARDS),
             parameters: super::BareParameters::default(),
         }
@@ -67,11 +67,14 @@ impl UnrestrictedBranches {
         (subject, CheckKey::from(check))
     }
 
-    fn shard(&self, key: &(Subject, CheckKey)) -> std::sync::MutexGuard<'_, Branches> {
+    fn shard(&self, key: &(Subject, CheckKey)) -> Ref<'_, Branches> {
         let index = (Branches::key_hash(key) >> 32) as usize % self.shards.len();
-        self.shards[index]
-            .lock()
-            .expect("permission branch table poisoned")
+        self.shards[index].borrow()
+    }
+
+    fn shard_mut(&self, key: &(Subject, CheckKey)) -> RefMut<'_, Branches> {
+        let index = (Branches::key_hash(key) >> 32) as usize % self.shards.len();
+        self.shards[index].borrow_mut()
     }
 }
 
@@ -198,7 +201,7 @@ impl<'a> CallerWalk<'a> {
             *state = State::Complete { unrestricted };
             if unrestricted && (member != 0 || self.branches.parameters.get(subject).is_some()) {
                 let key = self.branches.key(subject.clone(), self.check);
-                let mut shard = self.branches.shard(&key);
+                let mut shard = self.branches.shard_mut(&key);
                 if shard.rows.len() == self.branches.shard_limit {
                     // Forgetting a completed proof only causes a fresh walk.
                     // Active components and barriers stay local to this DFS.

@@ -78,7 +78,7 @@ fn with_permissions<ResultValue>(
         .descriptor_closure(kind, module.machines.iter().map(|body| body.id))
         .unwrap();
     let mut context = PermissionsContext {
-        shared_callers: (0..256).map(|_| std::sync::Mutex::default()).collect(),
+        shared_callers: (0..256).map(|_| std::cell::RefCell::default()).collect(),
         unrestricted: UnrestrictedBranches::new(module.machines.len()),
         module,
         any_scalar_rules: false,
