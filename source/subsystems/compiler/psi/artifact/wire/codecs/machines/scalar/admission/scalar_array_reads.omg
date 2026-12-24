@@ -269,8 +269,14 @@ public machine check_array_reads(
                         false -> {}
                     };
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let outer_carrier: |scalar|::ScalarType = match runtime.outer_value != 0 {
+                        true -> |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.outer_value),
+                        false -> |scalar|::unknown_type()
+                    };
+                    let outer_ok: bool8 = runtime.outer_value == 0 || (|scalar|::fixed_integer(outer_carrier) && outer_carrier.width <= 64);
+                    ops[index].runtime_index.outer_carrier = outer_carrier;
                     ops[index].runtime_index.carrier = carrier;
-                    |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
+                    outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
                 },
                 predicate -> {
                     let length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
@@ -313,8 +319,14 @@ public machine check_array_reads(
                         false -> {}
                     };
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let outer_carrier: |scalar|::ScalarType = match runtime.outer_value != 0 {
+                        true -> |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.outer_value),
+                        false -> |scalar|::unknown_type()
+                    };
+                    let outer_ok: bool8 = runtime.outer_value == 0 || (|scalar|::fixed_integer(outer_carrier) && outer_carrier.width <= 64);
+                    ops[index].runtime_index.outer_carrier = outer_carrier;
                     ops[index].runtime_index.carrier = carrier;
-                    |scalar|::fixed_integer(carrier) && carrier.width <= 64
+                    outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64
                 },
                 measure -> {
                     ops[index].left = 0;
@@ -323,8 +335,14 @@ public machine check_array_reads(
                 runtime.value == 0 -> true,
                 _ -> {
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let outer_carrier: |scalar|::ScalarType = match runtime.outer_value != 0 {
+                        true -> |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.outer_value),
+                        false -> |scalar|::unknown_type()
+                    };
+                    let outer_ok: bool8 = runtime.outer_value == 0 || (|scalar|::fixed_integer(outer_carrier) && outer_carrier.width <= 64);
+                    ops[index].runtime_index.outer_carrier = outer_carrier;
                     ops[index].runtime_index.carrier = carrier;
-                    |scalar|::fixed_integer(carrier) && carrier.width <= 64
+                    outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64
                 }
             };
             transition ok {

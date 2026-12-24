@@ -349,7 +349,7 @@ machine is_codec_portable_propositions_consumer(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    reads_from(owner, file, has_imported, imported, "/publication/sections/contract_digest.omg", "integer_comparisons.omg")
+    reads_from(owner, file, has_imported, imported, "/publication/sections/contracts/contract_digest.omg", "integer_comparisons.omg")
 }
 
 machine permits_interpreter_owner(

@@ -899,7 +899,8 @@ public machine test_projected_move_transfer_member_and_plain_linear_retire_twins
         width: 2,
         next: 3,
         child: 2,
-        nested: true
+        nested: true,
+        ..
     };
     locals.members[2] = |homes|::Member { id: 3, identity: 13, first: 1, width: 2, next: 3, .. };
     locals.slots[0] = |homes|::Place {

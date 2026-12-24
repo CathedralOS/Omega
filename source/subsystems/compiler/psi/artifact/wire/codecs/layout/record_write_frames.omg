@@ -45,7 +45,7 @@ public machine read(
         tag.value == 0 -> true,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-            count.ok && count.value <= 64 && read_paths(bytes, pos, locals, frame, count.value as u64) && (frame.fields & locals.written_parameters) == locals.written_parameters
+            count.ok && count.value <= 64 && !locals.written_beyond_64 && read_paths(bytes, pos, locals, frame, count.value as u64) && (frame.fields & locals.written_parameters) == locals.written_parameters
         }
     }
 }

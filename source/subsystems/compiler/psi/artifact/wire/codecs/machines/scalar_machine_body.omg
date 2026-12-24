@@ -339,6 +339,11 @@ public data RuntimeIndex [copy] {
     // Only a subslice has an exclusive end. Point reads use value alone.
     end: u64;
     value: u64;
+    outer_value: u64;
+    outer_obligation: u64;
+    outer_extent: u64;
+    outer_carrier: ScalarType;
+    inner_extent: u64;
     obligation: u64;
     extent: u64;
     // Byte width of a projected scalar field on OP_ELEMENT_VIEW_WRITE; zero otherwise.
@@ -470,14 +475,14 @@ public data FieldLayout [copy] {
     // Materialize at construction so the address dominates every indexed load and conditional borrow.
     frame_required: [bool8; |sets|::CAPACITY];
     byte_views: |sets|::PlaceSet;
-    fields: [ScalarType; 320];
-    field_keys: [|local_records|::FieldKey; 320];
+    fields: [ScalarType; 512];
+    field_keys: [|local_records|::FieldKey; 512];
     // Sum payload invariants apply once the active variant is established.
     place_requirements: [|inputs|::RequirementSpan; |sets|::CAPACITY];
-    field_cases: [u64; 320];
+    field_cases: [u64; 512];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
-    element_sources: [u16; 320];
+    element_sources: [u16; 512];
 }
 
 public machine local_field_type(

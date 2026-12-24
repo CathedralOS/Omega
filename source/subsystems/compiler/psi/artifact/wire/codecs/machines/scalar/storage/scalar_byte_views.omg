@@ -171,6 +171,8 @@ public machine subslice(
                 !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
                     locals.slots[result - 1].origin = place;
+                    locals.slots[result - 1].origin_first = source_home.origin_first;
+                    locals.slots[result - 1].origin_width = source_home.origin_width;
                     op.kind = |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
                     op.left = result;
                     op.right = place;
@@ -222,7 +224,7 @@ public machine establish_byte_view(
         element.status != |err|::CODEC_OK || source.access != expected_access -> false,
         !|row_fields|::byte_is(bytes, pos, |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION) -> false,
         place == 0 || place > locals.slots.length -> false,
-        locals.open_reference != 0 || |local_records|::open_view_conflicts_borrow(locals, place, writable) -> false,
+        locals.open_reference != 0 -> false,
         source.path.len > 0 -> {
             let record: |local_records|::Place = locals.slots[place - 1];
             let target: |local_records|::Place = locals.slots[result - 1];
@@ -232,6 +234,7 @@ public machine establish_byte_view(
             transition {
                 !record.live || record.byte_view || record.extent != 0 || element.value == 0 || target.view_field_count != 0 -> false,
                 member.storage == 0 || member.nested || member.width == 0 || member.first >= record.count || member.width > record.count - member.first -> false,
+                |local_records|::open_view_conflicts_borrow_range(locals, place, member.first, member.width, writable) -> false,
                 target.element_storage != 0 && target.element_storage != element.value -> false,
                 |element_views|::view_stride(target_element) == 0 || !|scalar|::same_type(source_element, target_element) -> false,
                 writable && (|local_records|::is_shared(locals, place) || record.requirements.end != 0) -> false,
@@ -240,6 +243,8 @@ public machine establish_byte_view(
                 !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
                     locals.slots[result - 1].origin = place;
+                    locals.slots[result - 1].origin_first = member.first;
+                    locals.slots[result - 1].origin_width = member.width;
                     op.left = result;
                     op.right = place;
                     op.constant = member.width;
@@ -248,6 +253,7 @@ public machine establish_byte_view(
                 }
             }
         },
+        |local_records|::open_view_conflicts_borrow(locals, place, writable) -> false,
         _ -> {
             let array: |local_records|::Place = locals.slots[place - 1];
             let target: |local_records|::Place = locals.slots[result - 1];
@@ -265,6 +271,8 @@ public machine establish_byte_view(
                                 !|local_records|::add_open_view(locals, result) -> false,
                                 _ -> {
                                     locals.slots[result - 1].origin = place;
+                                    locals.slots[result - 1].origin_first = array.origin_first;
+                                    locals.slots[result - 1].origin_width = array.origin_width;
                                     op.kind = |structural|::OP_STRUCTURAL_LEAF_COPY;
                                     op.left = result;
                                     op.right = place;
@@ -311,6 +319,8 @@ public machine establish_byte_view(
                         !|local_records|::add_open_view(locals, result) -> false,
                         _ -> {
                             locals.slots[result - 1].origin = place;
+                            locals.slots[result - 1].origin_first = array.origin_first;
+                            locals.slots[result - 1].origin_width = array.origin_width;
                             op.left = result;
                             op.right = place;
                             match array.byte_view {
