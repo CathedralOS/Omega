@@ -1033,7 +1033,6 @@
 60 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/prelude/imported_interface_loader.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg
 84 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/authored_selection_ledger/selection_reconciliation_and_groups.omg
-116 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/call_selection_and_inference/call_identity_and_retarget.omg
 92 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/call_selection_and_inference/static_arguments_and_inference.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/call_selection_and_inference/structural_signature_combine.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/domain_and_token_selections/domain_establishment.omg
