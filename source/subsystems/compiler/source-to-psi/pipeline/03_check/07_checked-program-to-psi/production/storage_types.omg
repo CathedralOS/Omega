@@ -64,16 +64,26 @@ machine scalar_fields(
     input: @|canonical_publish|::CanonicalPublishInput,
     start: u64,
     count: u64
-) -> bool8
-    terminates by count {
+) -> bool8 {
     transition {
         input.structural_field_count > input.structural_fields.length || start > input.structural_field_count -> false,
         count > input.structural_field_count - start -> false,
-        count == 0 -> true,
-        start >= input.structural_fields.length -> false,
-        input.structural_fields[start].relevance == |field_wire|::TAG_RELEVANCE_ERASED -> scalar_fields(input, start + 1, count - 1),
-        !(input.structural_fields[start].field_type in |field_wire|::FieldType::Scalar) -> false,
-        _ -> scalar_fields(input, start + 1, count - 1)
+        _ -> step(input, start, start + count)
+    }
+
+    machine step(
+        input: @|canonical_publish|::CanonicalPublishInput,
+        index: u64,
+        end: u64
+    ) -> bool8
+        requires index <= end && end <= input.structural_fields.length
+        terminates by end - index {
+        transition {
+            index == end -> true,
+            input.structural_fields[index].relevance == |field_wire|::TAG_RELEVANCE_ERASED -> step(input, index + 1, end),
+            !(input.structural_fields[index].field_type in |field_wire|::FieldType::Scalar) -> false,
+            _ -> step(input, index + 1, end)
+        }
     }
 }
 
@@ -156,31 +166,45 @@ public machine admits_storage(
         parent: u64,
         first: u64,
         count: u64
-    ) -> bool8
-        terminates by count {
+    ) -> bool8 {
         transition {
             first > input.structural_field_count || input.structural_field_count > input.structural_fields.length -> false,
             count > input.structural_field_count - first -> false,
-            count == 0 -> true,
-            first >= input.structural_fields.length -> false,
-            _ -> {
-                let field: |canonical_publish|::PublishedStructuralField = input.structural_fields[first];
-                let valid: bool8 = match {
-                    field.relevance == |field_wire|::TAG_RELEVANCE_ERASED -> !native,
-                    field.relevance != |field_wire|::TAG_RELEVANCE_RELEVANT -> false,
-                    field.field_type in |field_wire|::FieldType::Scalar -> true,
-                    _ ->
-                        match field.field_type {
-                            |field_wire|::FieldType::Structural { type_id } -> child(reached, parent, type_id),
-                            |field_wire|::FieldType::ByteSequence { carrier } ->
-                                native && !in_case && carrier.tag == |field_wire|::TAG_CARRIER_BORROWED_VIEW && (carrier.access == |field_wire|::TAG_ACCESS_NONE
-                                    || carrier.access == |field_wire|::TAG_ACCESS_SHARED_BORROW),
-                            _ -> false
-                        }
-                };
-                transition valid {
-                    false -> false,
-                    true -> fields(input, native, in_case, reached, parent, first + 1, count - 1)
+            _ -> step(input, native, in_case, reached, parent, first, first + count)
+        }
+
+        machine step(
+            input: @|canonical_publish|::CanonicalPublishInput,
+            native: bool8,
+            in_case: bool8,
+            reached: @mutable [bool8],
+            parent: u64,
+            index: u64,
+            end: u64
+        ) -> bool8
+            requires index <= end && end <= input.structural_fields.length
+            terminates by end - index {
+            transition index == end {
+                true -> true,
+                false -> {
+                    let field: |canonical_publish|::PublishedStructuralField = input.structural_fields[index];
+                    let valid: bool8 = match {
+                        field.relevance == |field_wire|::TAG_RELEVANCE_ERASED -> !native,
+                        field.relevance != |field_wire|::TAG_RELEVANCE_RELEVANT -> false,
+                        field.field_type in |field_wire|::FieldType::Scalar -> true,
+                        _ ->
+                            match field.field_type {
+                                |field_wire|::FieldType::Structural { type_id } -> child(reached, parent, type_id),
+                                |field_wire|::FieldType::ByteSequence { carrier } ->
+                                    native && !in_case && carrier.tag == |field_wire|::TAG_CARRIER_BORROWED_VIEW && (carrier.access == |field_wire|::TAG_ACCESS_NONE
+                                        || carrier.access == |field_wire|::TAG_ACCESS_SHARED_BORROW),
+                                _ -> false
+                            }
+                    };
+                    transition valid {
+                        false -> false,
+                        true -> step(input, native, in_case, reached, parent, index + 1, end)
+                    }
                 }
             }
         }
@@ -193,18 +217,31 @@ public machine admits_storage(
         parent: u64,
         first: u64,
         count: u64
-    ) -> bool8
-        terminates by count {
+    ) -> bool8 {
         transition {
             first > input.structural_case_count || input.structural_case_count > input.structural_cases.length -> false,
             count > input.structural_case_count - first -> false,
-            count == 0 -> true,
-            first >= input.structural_cases.length -> false,
-            _ -> {
-                let variant: |canonical_publish|::PublishedStructuralCase = input.structural_cases[first];
-                transition fields(input, native, true, reached, parent, variant.first_field, variant.field_count) {
-                    false -> false,
-                    true -> cases(input, native, reached, parent, first + 1, count - 1)
+            _ -> step(input, native, reached, parent, first, first + count)
+        }
+
+        machine step(
+            input: @|canonical_publish|::CanonicalPublishInput,
+            native: bool8,
+            reached: @mutable [bool8],
+            parent: u64,
+            index: u64,
+            end: u64
+        ) -> bool8
+            requires index <= end && end <= input.structural_cases.length
+            terminates by end - index {
+            transition index == end {
+                true -> true,
+                false -> {
+                    let variant: |canonical_publish|::PublishedStructuralCase = input.structural_cases[index];
+                    transition fields(input, native, true, reached, parent, variant.first_field, variant.field_count) {
+                        false -> false,
+                        true -> step(input, native, reached, parent, index + 1, end)
+                    }
                 }
             }
         }
