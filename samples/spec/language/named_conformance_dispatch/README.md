@@ -78,7 +78,7 @@ refused `invalid_local` at the required bounds on the right operand of `apply`.
 ## Run record
 
 Fresh (`macos_arm64`, `Darwin arm64`, based on `6422f866eee` with the
-rigid-carrier trait-schema fix): `mbx xtask sample-gate --filter
+rigid-carrier trait-schema fix): `./target/release/xtask sample-gate --filter
 samples/cli/facts/core/named_conformance_dispatch` completed 19/19 on
 `macos_arm64` (full gate). The root and all nine positive places (`local`,
 `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`,
@@ -87,7 +87,7 @@ unit return (native/Psi agreement), and all nine `invalid_*` twins rejected
 with their pinned diagnostic fragments. `linux_x86_64`, `linux_arm64`,
 `macos_x86_64`, `windows_x86_64`, and `windows_arm64` were not run here.
 
-Fresh (`macos_x86_64`, `Darwin x86_64`): `mbx xtask sample-gate --filter
+Fresh (`macos_x86_64`, `Darwin x86_64`): `./target/release/xtask sample-gate --filter
 samples/cli/facts/core/named_conformance_dispatch` completed 19/19 on
 `macos_x86_64`. The root and all nine positive places (`local`, `field`,
 `parameter`, `call_result`, `match_join`, `const_name`, `other_state`,

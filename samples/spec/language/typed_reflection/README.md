@@ -6,4 +6,4 @@ The callback dispatches Boolean and unsigned values to separate nested machines.
 
 The [invalid program](invalid_local/main.omg) excludes `u8` from the callback’s requirement. The first field is a `u8`, so the compiler must reject the callback application when it checks the visit.
 
-Run both with `mbx xtask sample-gate --filter typed_reflection`.
+Run both with `./target/release/xtask sample-gate --filter typed_reflection`.

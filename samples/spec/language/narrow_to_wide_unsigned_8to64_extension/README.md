@@ -31,7 +31,7 @@ Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hos
 The sample gate verifies Terminal Psi interpreter and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/narrow_to_wide_unsigned_8to64_extension
+./target/release/xtask sample-gate --filter samples/cli/facts/narrow_to_wide_unsigned_8to64_extension
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.

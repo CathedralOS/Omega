@@ -39,7 +39,7 @@ From the repository root on Linux x86-64, Linux ARM64, macOS ARM64 or Windows
 x86-64, run the sample on that host:
 
 ```sh
-mbx xtask sample-gate --no-cache --exact --filter samples/spec/build/foreign_retained_shared_borrow/local
+./target/release/xtask sample-gate --no-cache --exact --filter samples/spec/build/foreign_retained_shared_borrow/local
 ```
 
 The gate builds the C library, checks its registration lifecycle and supplies

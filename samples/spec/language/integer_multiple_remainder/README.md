@@ -3,7 +3,7 @@
 Fact: For a u64 count from 1 through 4095, the exact u16 byte count count * 2 + 0 has remainder zero modulo 2 and constructs an EvenLength.
 
 Each place returns 14 at count 7 and binds all four hosted ProgramEntry targets. Run
-`mbx xtask sample-gate --filter samples/cli/facts/integer_multiple_remainder/<place>`. The
+`./target/release/xtask sample-gate --filter samples/cli/facts/integer_multiple_remainder/<place>`. The
 places are `local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`,
 `other_state`, `other_machine`, and `target_body`. Each `invalid/` twin changes only
 `OFFSET` from 0 to 1 and declares its authored rejection identity in `sample.json`:

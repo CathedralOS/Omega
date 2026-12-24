@@ -27,7 +27,7 @@ four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm
 declares `Expected exit: 0`, and passes the native/Psi comparison:
 
 ```bash
-mbx xtask sample-gate --filter samples/cli/facts/scoped_scalar_initializer
+./target/release/xtask sample-gate --filter samples/cli/facts/scoped_scalar_initializer
 ```
 
 ## Places and witnesses

@@ -24,10 +24,10 @@ The root application and nine fact-place projects expose the public omitted-caus
 The root application and all nine place projects bind `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declare `Expected exit: 0`. Run any positive directly:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/indexed_crash_guard
+./target/release/xtask sample-gate --filter samples/cli/facts/indexed_crash_guard
 ```
 
-`parameter`, `local`, `const_name` and `other_machine` pass `omega --check` and run with native/Psi agreement on `windows_x86_64` (exit 0, empty stdout and stderr on both engines); `field`, `call_result` and `match_join` do the same on `linux_x86_64`. The root application, `other_state` and every positive, `target_body` included, pass `mbx xtask sample-gate` with native/Psi agreement on `linux_x86_64` (2026-11-27). Package review publishes `target_body`'s requirement route `items[index] == 0` over its formal positions and accepts a provider that publishes that same guard. `other_state` calls a nested machine whose omitted crash route is inferred as unconditional.
+`parameter`, `local`, `const_name` and `other_machine` pass `omega --check` and run with native/Psi agreement on `windows_x86_64` (exit 0, empty stdout and stderr on both engines); `field`, `call_result` and `match_join` do the same on `linux_x86_64`. The root application, `other_state` and every positive, `target_body` included, pass `./target/release/xtask sample-gate` with native/Psi agreement on `linux_x86_64` (2026-11-27). Package review publishes `target_body`'s requirement route `items[index] == 0` over its formal positions and accepts a provider that publishes that same guard. `other_state` calls a nested machine whose omitted crash route is inferred as unconditional.
 
 The root application and the place projects are separate projects that share a directory. A package checked with no source list is its whole directory, unimported subdirectories included ([validation subjects](../../../../../wiki/spec/build/validation_subjects.md#admission-and-release)), so a bare `omega --check main.omg` here also compiles every place project, `invalid_*` twins included, and is refused for their errors. Name the root's own files instead, as `sample-gate` does ([source capture](../../../../../wiki/spec/build/scoped_execution.md#snapshot-and-staging-protocol)):
 

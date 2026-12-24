@@ -9,7 +9,7 @@ omega run samples/cli/basics/brightness_control/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/basics/brightness_control` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/basics/brightness_control` from the repository root.
 
 The public command uses ordinary package and entry review. No acceptance
 policy is committed. Matching-host qualification here is macOS ARM64;

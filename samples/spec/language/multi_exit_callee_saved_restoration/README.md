@@ -28,7 +28,7 @@ The nine places carry the preserved caller-live sum through each language constr
 All positive places and root bind `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and pass the native/Psi comparison with exit 0 (Terminal Psi and native execution agreement):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/multi_exit_callee_saved_restoration
+./target/release/xtask sample-gate --filter samples/cli/facts/multi_exit_callee_saved_restoration
 ```
 
 Each place has an `invalid/` twin whose caller live value is broken (`k3 = 29u64` instead of `30u64`, or `BASE_K1 = 9u64` instead of `10u64`), causing the combined sum to be `99u64` and exact subtraction `total - 100u64` to fail compilation with `exact arithmetic in machine ... may overflow \`u64\`` (`exact subtraction underflow`). Check each twin with:

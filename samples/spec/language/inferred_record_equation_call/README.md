@@ -11,5 +11,5 @@ passing the same `Token<SEVEN>`. It must reject with
 `has conflicting constructor constants`.
 
 Run all three projects with
-`mbx xtask sample-gate --filter samples/spec/language/inferred_record_equation_call`.
+`./target/release/xtask sample-gate --filter samples/spec/language/inferred_record_equation_call`.
 [Earlier placement tests and Linux x86-64 execution records](https://github.com/CathedralOS/Omega/blob/e0f13131a2acdbfb30c017e3be47d9c7b61b586e/samples/spec/language/inferred_record_equation_call/README.md)

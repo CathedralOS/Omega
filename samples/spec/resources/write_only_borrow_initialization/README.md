@@ -26,7 +26,7 @@ The original `main.omg` remains the starting witness. The nine places are:
 Each positive place is an application that exits 0 in both Terminal Psi and native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/write_only_borrow_initialization
+./target/release/xtask sample-gate --filter samples/cli/facts/write_only_borrow_initialization
 ```
 
 All 10 applications pass with `native exit 0` and `interp exit: 0`.

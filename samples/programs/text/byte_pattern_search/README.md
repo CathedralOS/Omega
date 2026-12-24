@@ -13,7 +13,7 @@ mbx run -p omega -- run samples/cli/text/byte_pattern_search/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/text/byte_pattern_search` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/text/byte_pattern_search` from the repository root.
 
 At `81a0434130f`, first-match search ran, but the collector's nonempty-pattern
 contract rejected the literal `"aa"`: the shared extent evaluator omitted

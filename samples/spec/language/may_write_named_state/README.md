@@ -10,7 +10,7 @@ The nested machine `hand` returns whichever mutable reference `choose` selects. 
 The local pair differs only in that Boolean argument. The array read precedes the runtime comparisons in both programs. Each Build binds the same program entry for the six hosted targets.
 
 ```sh
-mbx xtask sample-gate --filter samples/spec/language/may_write_named_state
+./target/release/xtask sample-gate --filter samples/spec/language/may_write_named_state
 ```
 
 ## Historical validation

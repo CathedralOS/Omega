@@ -10,7 +10,7 @@ native and Psi from the repository root.
 
 ```sh
 omega run samples/cli/simulation/traffic_light/build.omg < samples/cli/simulation/traffic_light/input.txt
-mbx xtask sample-gate --filter samples/cli/simulation/traffic_light
+./target/release/xtask sample-gate --filter samples/cli/simulation/traffic_light
 ```
 
 The machine starts in `Red` (zero-initialized) and calls `advance(@mutable light)` four

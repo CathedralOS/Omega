@@ -28,7 +28,7 @@ and declares `Expected exit: 0`. The native/Psi comparison reports Terminal Psi 
 and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/write_only_borrow_struct_destination
+./target/release/xtask sample-gate --filter samples/cli/facts/write_only_borrow_struct_destination
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.

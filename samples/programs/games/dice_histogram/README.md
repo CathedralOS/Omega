@@ -8,7 +8,7 @@ mbx run -p omega -- run samples/cli/games/dice_histogram/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/games/dice_histogram` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/games/dice_histogram` from the repository root.
 
 Use Cargo if `mbx` is unavailable. Complete the ordinary
 [package review](../../../../omega-rust/omega/application/README.md#command-surface)

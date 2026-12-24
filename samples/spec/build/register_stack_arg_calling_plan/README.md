@@ -35,7 +35,7 @@ Pinned fixture twins, one pair per place:
 Each positive place is an application that exits 0, and every positive place (and the root `main.omg`) carries an authored `expected_native_exit.txt` declaring `0`. The sample gate verifies agreement between Terminal Psi interpreter and native compilation:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/register_stack_arg_calling_plan
+./target/release/xtask sample-gate --filter samples/cli/facts/register_stack_arg_calling_plan
 ```
 
 All ten positive places produce `native exit 0` and `interp exit: 0`.

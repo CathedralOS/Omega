@@ -93,7 +93,7 @@ reject the cast that attempts to add `Extent::Vacant`.
 - Encoding/runtime: the native/Psi comparison must return 0 on both engines. The middle
   update and neighbor canaries make incorrect offsets observable.
 
-From a case directory, run `mbx xtask sample-gate --filter samples/cli/facts/resident_backing`. From its sibling
+From a case directory, run `./target/release/xtask sample-gate --filter samples/cli/facts/resident_backing`. From its sibling
 `invalid_<place>/` directory, run `omega run build.omg` and check
 that the diagnostic identifies missing `Extent::Vacant` establishment.
 

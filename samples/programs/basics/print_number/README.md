@@ -5,5 +5,5 @@ The program sums `[10, 20, 30, 40, 50]`, converts the result into three decimal 
 From the repository root, run the native executable and the Psi interpreter against the same expected output:
 
 ```sh
-mbx xtask sample-gate --exact --filter samples/programs/basics/print_number
+./target/release/xtask sample-gate --exact --filter samples/programs/basics/print_number
 ```

@@ -19,5 +19,5 @@ holds. The compiler must reject the read of `items[other]`.
 Run the maintained pair from the repository root.
 
 ```sh
-mbx xtask sample-gate --target linux_x86_64 --filter samples/spec/layouts/may_write_codec_argument
+./target/release/xtask sample-gate --target linux_x86_64 --filter samples/spec/layouts/may_write_codec_argument
 ```

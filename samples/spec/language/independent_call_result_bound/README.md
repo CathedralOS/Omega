@@ -59,7 +59,7 @@ linux_x86_64` refuses these twins too, naming the `windows_x86_64` Build row.
 
 Each place has `invalid_<place>/main.omg`. The root duplicates local. Every
 positive binds all four hosted ProgramEntry targets, expects zero and must run with
-`mbx xtask sample-gate --filter samples/cli/facts/independent_call_result_bound`. A returned difference is tested only after the subtraction;
+`./target/release/xtask sample-gate --filter samples/cli/facts/independent_call_result_bound`. A returned difference is tested only after the subtraction;
 that observation does not supply its formation proof. Replacing the final
 `difference == 0` with `difference == 1` makes every place trap on both engines.
 

@@ -26,7 +26,7 @@ prerequisite of **bump allocator canary**: copied contracts keep their own proof
 context and formal parameters. This counted model does not grant access to
 storage, establish vacancy or implement initialization.
 
-Run `mbx xtask sample-gate --filter samples/cli/facts/generic_content_transfer/<place>` for `local`, `field`, `parameter`,
+Run `./target/release/xtask sample-gate --filter samples/cli/facts/generic_content_transfer/<place>` for `local`, `field`, `parameter`,
 `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, and
 `target_body`. Each declares exit 0 and four hosted `ProgramEntry` bindings. Its
 `invalid/main.omg` changes only the transfer body: it drops the original region

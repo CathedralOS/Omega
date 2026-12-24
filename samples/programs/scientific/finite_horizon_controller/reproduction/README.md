@@ -7,5 +7,5 @@ From the repository root on an ARM64 Mac, run the supplied input through the
 sample gate.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/scientific/finite_horizon_controller/reproduction --target macos_arm64
+./target/release/xtask sample-gate --filter samples/cli/scientific/finite_horizon_controller/reproduction --target macos_arm64
 ```

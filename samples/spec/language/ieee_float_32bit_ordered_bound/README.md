@@ -22,10 +22,10 @@ Claim Ticket: `b5becca237e84675af8d8e357421e5a9`
 
 ## Execution
 
-Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`), declares `Expected exit: 0`, and carries `expected_native_exit.txt` (`0`). Run each positive program with `mbx xtask sample-gate --filter samples/cli/facts/ieee_float_32bit_ordered_bound`:
+Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`), declares `Expected exit: 0`, and carries `expected_native_exit.txt` (`0`). Run each positive program with `./target/release/xtask sample-gate --filter samples/cli/facts/ieee_float_32bit_ordered_bound`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/ieee_float_32bit_ordered_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/ieee_float_32bit_ordered_bound
 ```
 
 All ten positive programs produce `native exit 0` and `interp exit: 0`.

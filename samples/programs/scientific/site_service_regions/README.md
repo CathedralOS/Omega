@@ -51,7 +51,7 @@ the frozen two-site split. The negative must fail at the constraint on `quota`.
 
 ```sh
 project=samples/programs/scientific/site_service_regions
-mbx xtask sample-gate --target linux_x86_64 --no-cache --jobs 1 --exact \
+./target/release/xtask sample-gate --target linux_x86_64 --no-cache --jobs 1 --exact \
   --filter "$project,$project/invalid"
 ```
 

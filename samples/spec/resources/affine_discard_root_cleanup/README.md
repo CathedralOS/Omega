@@ -24,7 +24,7 @@ The root program and nine cases exercise this behavior with the resource stored 
 Run the positive programs and their negative twins from the repository root.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/affine_discard_root_cleanup
+./target/release/xtask sample-gate --filter samples/cli/facts/affine_discard_root_cleanup
 ```
 
 All ten positive programs returned normally on `omega-mac` with status 0 and empty standard streams. Psi targeting `macos_arm64` also returned normally. Each of the nine negative programs must report `cannot prove requires contract for call drop_resource` and identify the unproved condition `resource.valid == 1`.

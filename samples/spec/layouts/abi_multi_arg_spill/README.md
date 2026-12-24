@@ -31,7 +31,7 @@ containing `0` beside its entry. The native/Psi comparison must report Terminal 
 and native execution agreeing, so each line below observes both engines:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/abi_multi_arg_spill
+./target/release/xtask sample-gate --filter samples/cli/facts/abi_multi_arg_spill
 ```
 
 Every one of the ten places was observed with `native exit 0` and

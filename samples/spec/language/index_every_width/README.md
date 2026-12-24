@@ -29,10 +29,10 @@ and carries an authored `expected_native_exit.txt` containing `0` beside its ent
 
 Every positive place has an authored native exit oracle of zero and exercises `[1, 2, 4, 8]`
 indexed at `0, 1, 2, 3, 0, 1, 2, 2` XORing to 12. The match witness also executes its other
-arm whose indices are all 3 and whose XOR is 0. A wrong result crashes `Trap`. Run with `mbx xtask sample-gate --filter samples/cli/facts/index_every_width`:
+arm whose indices are all 3 and whose XOR is 0. A wrong result crashes `Trap`. Run with `./target/release/xtask sample-gate --filter samples/cli/facts/index_every_width`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/index_every_width
+./target/release/xtask sample-gate --filter samples/cli/facts/index_every_width
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

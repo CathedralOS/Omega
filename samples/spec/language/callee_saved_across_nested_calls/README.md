@@ -30,7 +30,7 @@ Every place performs the same operation: establish or transport a bounded scalar
 Root `main.omg` and all nine place projects bind `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`), declare `Expected exit: 0`, and carry `expected_native_exit.txt` (`0`). Run any positive directly:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/callee_saved_across_nested_calls
+./target/release/xtask sample-gate --filter samples/cli/facts/callee_saved_across_nested_calls
 ```
 
 Each place has an `invalid/` twin that sets `saved = 71u64` (violating `saved <= 70u64`), causing exact subtraction `remaining = 70u64 - saved` to underflow. The control must reject with `may overflow `u64``. Check each twin with:

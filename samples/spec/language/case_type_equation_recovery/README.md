@@ -51,7 +51,7 @@ recorded list. Every place only transports the `Value<i32>`/`Value<bool8>` pair.
 ## Places
 
 All projects bind `ProgramEntry` for the four hosted targets, declare
-`Expected exit: 0` and are run with `mbx xtask sample-gate --filter samples/cli/facts/case_type_equation_recovery`, which requires the
+`Expected exit: 0` and are run with `./target/release/xtask sample-gate --filter samples/cli/facts/case_type_equation_recovery`, which requires the
 Terminal Psi interpreter and the native image to agree. `main` observes `7`
 and `9` from `Value<i32>` and `true` and `false` from `Value<bool8>`, so an
 extractor that returns a constant, the wrong payload, or the other case's

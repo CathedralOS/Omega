@@ -7,7 +7,7 @@ omega run samples/cli/algorithms/maze_flood/build.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/algorithms/maze_flood` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/algorithms/maze_flood` from the repository root.
 
 Press Enter at the closing prompt (EOF also works). Native execution and the
 Psi interpreter must both exit **0**. For the comparison, provide finite input

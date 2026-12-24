@@ -28,7 +28,7 @@ targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and
 exit 0 under both Terminal Psi and native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/remainder_width_index
+./target/release/xtask sample-gate --filter samples/cli/facts/remainder_width_index
 ```
 
 Each place has an `invalid/` twin whose width is one greater than the view

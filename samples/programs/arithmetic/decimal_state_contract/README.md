@@ -5,5 +5,5 @@ The program extracts the decimal digits of 999 by repeated subtraction. Each rec
 The program returns normally when the tens and units digits are both 9. A different result traps. Run the Linux x86-64 sample gate from the repository root to check package review and compare the native and Psi results.
 
 ```sh
-mbx xtask sample-gate --target linux_x86_64 --no-cache --exact --filter samples/programs/arithmetic/decimal_state_contract
+./target/release/xtask sample-gate --target linux_x86_64 --no-cache --exact --filter samples/programs/arithmetic/decimal_state_contract
 ```

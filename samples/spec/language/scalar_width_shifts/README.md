@@ -29,7 +29,7 @@ declares `Expected exit: 0`, and passes the native/Psi comparison — Terminal P
 native execution agreeing:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/scalar_width_shifts
+./target/release/xtask sample-gate --filter samples/cli/facts/scalar_width_shifts
 omega run samples/cli/facts/scalar_width_shifts/<place>/main.omg
 ```
 

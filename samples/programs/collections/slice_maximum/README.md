@@ -12,7 +12,7 @@ omega run samples/cli/collections/slice_maximum/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/collections/slice_maximum` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/collections/slice_maximum` from the repository root.
 
 Press Enter when prompted. Both native execution and the checked interpreter
 must return **9**. For unattended execution, macOS's shell can redirect stdin

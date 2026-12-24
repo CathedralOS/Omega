@@ -43,7 +43,7 @@ call-result control also runs through native and Terminal execution; it retains 
 supplier without inventing an address. The image-backed descriptor control now also executes
 in both engines; its former sequence-cleanup refusal is retained in the baseline evidence.
 
-Host acceptance is `mbx xtask sample-gate --filter samples/cli/facts/copied_call_argument_snapshot/<place>/descriptor` with native
+Host acceptance is `./target/release/xtask sample-gate --filter samples/cli/facts/copied_call_argument_snapshot/<place>/descriptor` with native
 and Terminal exit 0, plus each twin rejecting `receive`'s 7 obligation.
 Windows native execution is owner-deferred to a Windows host. Linux native
 execution is unverified; declaring four hosted entries does not execute them.

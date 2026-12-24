@@ -30,7 +30,7 @@ The root retains the original once-only effectful producer reproduction. The nin
 Root `main.omg` and all nine place projects bind `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declare `Expected exit: 0`. Run any positive directly:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/result_cleanup_guarantees
+./target/release/xtask sample-gate --filter samples/cli/facts/result_cleanup_guarantees
 ```
 
 Each place has an `invalid/` twin whose transported `Seed` has `ready: false`, breaking the prerequisite required by `drop_token`. The control must reject with `cannot prove requires contract for call drop_token`. Check each twin with:

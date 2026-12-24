@@ -26,7 +26,7 @@ mbx run -p omega -- run samples/cli/simulation/calendar/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/simulation/calendar` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/simulation/calendar` from the repository root.
 
 Use Cargo if `mbx` is unavailable. Enter closes the native program.
 `run` interprets for the host target by default. The same

@@ -62,7 +62,7 @@ native and Terminal exit 0 on macOS ARM64, with all nine ownership twins
 rejecting. The retained Windows report was not revalidated by those runs.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/content_reunion
+./target/release/xtask sample-gate --filter samples/cli/facts/content_reunion
 ```
 
 Each original twin keeps the reunion expression and changes only the

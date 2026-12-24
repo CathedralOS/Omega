@@ -9,7 +9,7 @@ identical unqualified model executed successfully.
 
 Each place starts with 48 units, splits 16, reconstructs a strategy with 32
 units remaining and observes both the residual and allocated lengths. Run
-`mbx xtask sample-gate --filter samples/cli/facts/qualified_field_capacity/<place>`.
+`./target/release/xtask sample-gate --filter samples/cli/facts/qualified_field_capacity/<place>`.
 The nine places are `local`, `field`, `parameter`, `call_result`, `match_join`,
 `const_name`, `other_state`, `other_machine`, and `target_body`. Every
 `invalid/main.omg` differs only by retaining the original remaining count

@@ -29,7 +29,7 @@ reject for the unproved requirement, independently of suspension acknowledgement
 The match join executes two different implementation tables and both branches;
 the first result remains live across the second suspension-capable call.
 
-Run each positive with `mbx xtask sample-gate --filter samples/cli/facts/dynamic_suspension/<place>` and each twin with
+Run each positive with `./target/release/xtask sample-gate --filter samples/cli/facts/dynamic_suspension/<place>` and each twin with
 `omega --check <place>/invalid/main.omg`.
 
 ## Evidence and remaining acceptance

@@ -24,7 +24,7 @@ Parent outcome: `explicit entry storage` in `TASKS.md`. This row establishes the
 Every positive place, and the root `main.omg`, binds `ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64`, and `linux_arm64`, and declares `Expected exit: 0`.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/free_entry_local_state
+./target/release/xtask sample-gate --filter samples/cli/facts/free_entry_local_state
 ```
 
 The exit code 0 discriminates the cleanup. The tally starts at 0. `drop_mark` requires code 7 and writes that code into the tally. The following transition accepts only `tally.total == 7`. A skipped hook leaves 0, and the `bad` state crashes.

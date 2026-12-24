@@ -25,7 +25,7 @@ Run one place or root directly:
 
 ```sh
 omega --check samples/cli/facts/call_result_bound_discharge/main.omg
-mbx xtask sample-gate --filter samples/cli/facts/call_result_bound_discharge
+./target/release/xtask sample-gate --filter samples/cli/facts/call_result_bound_discharge
 ```
 
 On Linux x86-64 the executables exit 0, and Psi returns normally with the same output.

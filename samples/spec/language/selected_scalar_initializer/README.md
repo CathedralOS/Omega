@@ -25,10 +25,10 @@ Every twin substitutes one authored `[1, 38]` initializer with `[1, 2]`. The mat
 
 ## Execution
 
-Run each positive place with `mbx xtask sample-gate --filter samples/cli/facts/selected_scalar_initializer`:
+Run each positive place with `./target/release/xtask sample-gate --filter samples/cli/facts/selected_scalar_initializer`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/selected_scalar_initializer
+./target/release/xtask sample-gate --filter samples/cli/facts/selected_scalar_initializer
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

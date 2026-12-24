@@ -1,6 +1,6 @@
 # Five-node Raft simulator
 
-Run the sample with `mbx xtask sample-gate --filter samples/programs/systems/raft_consensus_sim --no-cache`.
+Run the sample with `./target/release/xtask sample-gate --filter samples/programs/systems/raft_consensus_sim --no-cache`.
 
 The driver chooses election timeouts and network changes in a fixed order.
 Each round delivers requests in node order, drops traffic across the partition,

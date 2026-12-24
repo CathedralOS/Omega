@@ -55,7 +55,7 @@ unit in Psi. All nine `invalid_<place>` twins reject.
 The diagnostic fragment is `` `Other` implements `Loose<>`, which neither is
 nor inherits `Reading` ``.
 
-On macOS x86-64 (`Darwin x86_64`), `mbx xtask sample-gate --filter
+On macOS x86-64 (`Darwin x86_64`), `./target/release/xtask sample-gate --filter
 samples/cli/facts/core/positional_implementation_binder` reports native exit 0
 and Psi unit return for the root and all nine positive places (`local`, `field`,
 `parameter`, `call_result`, `match_join`, `const_name`, `other_state`,

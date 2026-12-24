@@ -46,7 +46,7 @@ and declares `Expected exit: 0`. The native/Psi comparison reports Terminal Psi
 interpreter and native execution agreement (`native exit 0` and `interp exit: 0`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/match_loan_last_use
+./target/release/xtask sample-gate --filter samples/cli/facts/match_loan_last_use
 ```
 
 ### The oracle discriminates

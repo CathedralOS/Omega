@@ -36,7 +36,7 @@ to `library::read`. The negative constructs the token declared by `copied` and
 passes it to the same reader. Run both projects from the repository root.
 
 ```sh
-mbx xtask sample-gate --exact --filter samples/spec/language/nominal_declaration_owner/local,samples/spec/language/nominal_declaration_owner/invalid_local
+./target/release/xtask sample-gate --exact --filter samples/spec/language/nominal_declaration_owner/local,samples/spec/language/nominal_declaration_owner/invalid_local
 ```
 
 The historical [anonymous-owner integration test](https://github.com/CathedralOS/Omega/blob/5f88b0f9be36fd4c32fef6674269c613469b435e/source-rust/subsystems/compiler/tests/anonymous_module_owner.rs)

@@ -30,7 +30,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 Each positive place is an application that exits 0, and every positive place (and the root `main.omg`) carries an authored `expected_native_exit.txt` declaring `0`. The sample gate verifies agreement between Terminal Psi interpreter and native compilation:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/unsigned_64bit_wrapping_multiplication_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/unsigned_64bit_wrapping_multiplication_bound
 ```
 
 All ten positive places produce `native exit 0` and `interp exit: 0`.

@@ -21,7 +21,7 @@ omega run samples/cli/text/byte_checksum/main.omg < samples/cli/text/byte_checks
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/text/byte_checksum` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/text/byte_checksum` from the repository root.
 
 The Build file retains all four hosted entry bindings. The source-migration
 qualification requires native and Terminal execution to agree on every case;

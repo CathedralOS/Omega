@@ -13,5 +13,5 @@ it needs for unsigned subtraction. The CLI test exercises both contracts.
 [Verification-unit boundary](../../../../wiki/spec/language/state_contracts.md#verification-unit-boundary)
 
 ```sh
-mbx xtask sample-gate --filter samples/spec/language/checked_dependency_reuse
+./target/release/xtask sample-gate --filter samples/spec/language/checked_dependency_reuse
 ```

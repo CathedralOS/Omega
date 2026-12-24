@@ -70,7 +70,7 @@ and [call markers](../../../../../wiki/spec/language/effects.md#call-site-acknow
 - Omega 07–09 and emission: the native image must execute the same branch and
   subtraction result as Terminal Psi. Cross-production is not foreign execution.
 
-Run a positive with `mbx xtask sample-gate --filter samples/cli/facts/target_recursive_bound/<place>`; both engines must exit
+Run a positive with `./target/release/xtask sample-gate --filter samples/cli/facts/target_recursive_bound/<place>`; both engines must exit
 0. Run its twin with `omega --check <place>/invalid/main.omg`; it must reject the
 authored precondition. Host/producer-bound observations belong in the
 qualification and claim records. Windows native execution remains deferred to a

@@ -105,7 +105,7 @@ native executable and in Psi. Both must report the five timestamps, one wrap
 and one dropped observation, match the frozen report byte for byte, and exit 0.
 
 ```sh
-mbx xtask sample-gate --filter samples/programs/scientific/wrapping_clock
+./target/release/xtask sample-gate --filter samples/programs/scientific/wrapping_clock
 ```
 
 The other frozen cases remain under `data/`. The intended-invalid control

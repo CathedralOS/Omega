@@ -41,7 +41,7 @@ fail its own bound or receiving contract, not a caller equality guard.
 
 The [root](main.omg) and [root reject](invalid/main.omg) retain the initial
 observation. After ordinary project preparation, run each positive with
-`mbx xtask sample-gate --filter samples/cli/facts/stored_exclusive_byte_view/<place>`. Its authored result is exit 0 in both engines.
+`./target/release/xtask sample-gate --filter samples/cli/facts/stored_exclusive_byte_view/<place>`. Its authored result is exit 0 in both engines.
 
 ## Requirements established by this row
 

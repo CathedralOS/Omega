@@ -43,10 +43,10 @@ differ in kind:
 
 ## Execution
 
-Run each positive place with `mbx xtask sample-gate --filter samples/cli/facts/narrow_to_narrow_truncation_64to8_mask_bound`:
+Run each positive place with `./target/release/xtask sample-gate --filter samples/cli/facts/narrow_to_narrow_truncation_64to8_mask_bound`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/narrow_to_narrow_truncation_64to8_mask_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/narrow_to_narrow_truncation_64to8_mask_bound
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

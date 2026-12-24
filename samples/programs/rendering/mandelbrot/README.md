@@ -10,7 +10,7 @@ omega run samples/cli/rendering/mandelbrot/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/rendering/mandelbrot` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/rendering/mandelbrot` from the repository root.
 
 Press Enter at the final prompt. A POSIX shell can redirect stdin from
 `/dev/null` for unattended execution. The named entry and explicit state

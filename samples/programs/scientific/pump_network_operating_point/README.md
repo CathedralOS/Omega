@@ -83,7 +83,7 @@ run with `expected_stdout.txt` and `expected_native_exit.txt`. The expected
 Run it and both fixed-array controls from the repository root:
 
 ```sh
-mbx xtask sample-gate --filter samples/programs/scientific/pump_network_operating_point
+./target/release/xtask sample-gate --filter samples/programs/scientific/pump_network_operating_point
 ```
 
 The invalid control calls `branch_total` with a one-element array where the

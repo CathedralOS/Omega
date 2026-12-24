@@ -12,7 +12,7 @@ Lifetime evidence supplies neither a new loan nor an address.
 
 ## Acceptance
 
-Run `mbx xtask sample-gate --filter samples/cli/facts/case_payload_stored_loan`.
+Run `./target/release/xtask sample-gate --filter samples/cli/facts/case_payload_stored_loan`.
 The root must write 41 into the caller's original Cell, preserve the sibling's
 19, and exit 0 in both Terminal Psi and native execution. The consuming store
 requires its input equal 41. Each place's twin changes only the later

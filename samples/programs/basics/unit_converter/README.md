@@ -22,7 +22,7 @@ omega run samples/cli/basics/unit_converter/build.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/basics/unit_converter` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/basics/unit_converter` from the repository root.
 
 Press Enter at the final prompt. On Linux x86-64, the program prints
 `PASS: all five conversions landed in tolerance (exit 70)` and both engines

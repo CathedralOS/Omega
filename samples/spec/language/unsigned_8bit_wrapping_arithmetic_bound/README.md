@@ -31,7 +31,7 @@ Every positive place (and the root `main.omg`) binds `ProgramEntry` for all four
 `Expected exit: 0`. The sample gate verifies Terminal Psi interpretation against native execution:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/unsigned_8bit_wrapping_arithmetic_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/unsigned_8bit_wrapping_arithmetic_bound
 ```
 
 All ten positives (the root and the nine places) report `native exit 0` and `interp exit: 0`.

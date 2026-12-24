@@ -33,7 +33,7 @@ Existing controls under `controls/invalid_<place>` are preserved intact.
 Root `main.omg` and all place projects bind `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and declare `Expected exit: 0`. Run any positive directly:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/computed_record_window
+./target/release/xtask sample-gate --filter samples/cli/facts/computed_record_window
 omega run samples/cli/facts/computed_record_window/case_payload/main.omg
 ```
 

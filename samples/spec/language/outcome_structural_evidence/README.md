@@ -35,7 +35,7 @@ Every positive place (and root `main.omg`) binds `ProgramEntry` for all four hos
 The native/Psi comparison reports Terminal Psi interpreter and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/outcome_structural_evidence
+./target/release/xtask sample-gate --filter samples/cli/facts/outcome_structural_evidence
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.

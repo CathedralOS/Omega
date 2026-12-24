@@ -24,7 +24,7 @@ The write stores 100. The owner reads the updated value and tests both bounds be
 Run the root, nine placements and nine invalid twins with the current-source compiler:
 
 ```sh
-mbx xtask sample-gate --facts-core --filter borrowed_restoration_window --target linux_x86_64
+./target/release/xtask sample-gate --facts-core --filter borrowed_restoration_window --target linux_x86_64
 ```
 
 At `e1610faceed006ce51a2c7ada9f258797620cbb6`, all ten positives exited 0 natively and returned unit in Psi. All nine twins were refused at the competing borrow with “while local borrow `held` is still active”. The field diagnostic identifies `@mutable holder.cell`, the forwarding call identifies `forward`, and the target-body diagnostic identifies the competing borrow of `@mutable cell`.

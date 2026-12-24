@@ -26,10 +26,10 @@ Every positive place and the root witness bind `ProgramEntry` across all four ho
 
 ## Execution
 
-Run each positive place with `mbx xtask sample-gate --filter samples/cli/facts/zero_byte_erased_carrier`:
+Run each positive place with `./target/release/xtask sample-gate --filter samples/cli/facts/zero_byte_erased_carrier`:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/zero_byte_erased_carrier
+./target/release/xtask sample-gate --filter samples/cli/facts/zero_byte_erased_carrier
 ```
 
 All 10 samples report `native exit 0` and `interp exit: 0`.

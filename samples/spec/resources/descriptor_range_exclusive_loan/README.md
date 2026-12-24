@@ -50,7 +50,7 @@ targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and dec
 (`interp exit: 0` and `native exit 0`) for each:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/descriptor_range_exclusive_loan
+./target/release/xtask sample-gate --filter samples/cli/facts/descriptor_range_exclusive_loan
 ```
 
 ## Reject Twins

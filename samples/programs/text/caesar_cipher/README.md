@@ -10,7 +10,7 @@ omega run samples/cli/text/caesar_cipher/main.omg < /dev/null
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/text/caesar_cipher` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/text/caesar_cipher` from the repository root.
 
 In PowerShell, run the same command without the redirection and press Enter at
 the final prompt. The named entry and its state arguments run natively and in

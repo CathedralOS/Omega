@@ -12,7 +12,7 @@ omega run build.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/games/fixed_timestep` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/games/fixed_timestep` from the repository root.
 
 The first 4 ms frame runs zero ticks. The next frame adds 16 ms and runs
 two ticks. After the 27 ms frame, 7 ms are left over. The point's two latest

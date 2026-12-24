@@ -7,7 +7,7 @@ by those two samples. The entry traps if the writer reports a short write.
 The build selects the hosted filesystem providers for Linux x86-64 and ARM64,
 macOS ARM64, and Windows x86-64 and ARM64.
 
-Run `mbx xtask sample-gate --filter samples/cli/audio/wave_file` to execute
+Run `./target/release/xtask sample-gate --filter samples/cli/audio/wave_file` to execute
 the application on native and Psi. Its declared file oracle compares each
 engine's bytes to `expected/two_frames.wav`, generated independently with
 Python's standard `wave` encoder. A change to either PCM byte should fail

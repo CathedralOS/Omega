@@ -28,7 +28,7 @@ targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and dec
 The native/Psi comparison reports Terminal Psi interpreter and native execution agreement:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/runtime_count_index
+./target/release/xtask sample-gate --filter samples/cli/facts/runtime_count_index
 ```
 
 Every positive place and the root witness observe `native exit 0` and `interp exit: 0`.

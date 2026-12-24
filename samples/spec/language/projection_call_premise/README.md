@@ -43,15 +43,15 @@ Every positive place binds `ProgramEntry` for all four hosted targets
 native execution agreement (`native exit 0` and `interp exit: 0`):
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/local
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/field
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/parameter
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/call_result
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/match_join
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/const_name
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/other_state
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/other_machine
-mbx xtask sample-gate --filter samples/cli/facts/projection_call_premise/target_body
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/local
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/field
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/parameter
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/call_result
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/match_join
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/const_name
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/other_state
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/other_machine
+./target/release/xtask sample-gate --filter samples/cli/facts/projection_call_premise/target_body
 ```
 
 ### The oracle discriminates

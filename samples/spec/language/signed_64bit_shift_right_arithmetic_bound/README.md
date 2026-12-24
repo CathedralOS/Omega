@@ -22,7 +22,7 @@ accompanied by `<place>/invalid/` reject twins:
 | another machine | [other_machine/main.omg](other_machine/main.omg) | [invalid_other_machine/main.omg](invalid_other_machine/main.omg) | shifted result forwarded through intermediate machine |
 | another target body | [target_body/main.omg](target_body/main.omg) | [invalid_target_body/main.omg](invalid_target_body/main.omg) | shifted result verified across target-scoped machine bodies |
 
-Run each place with `mbx xtask sample-gate --filter samples/cli/facts/signed_64bit_shift_right_arithmetic_bound/<place>`.
+Run each place with `./target/release/xtask sample-gate --filter samples/cli/facts/signed_64bit_shift_right_arithmetic_bound/<place>`.
 
 ## Requirements and Evidence
 

@@ -12,4 +12,4 @@ right). An independent OpenSSL calculation gives the root
 The verifier needs a trusted root. A Merkle proof alone cannot authenticate
 the sender. Use authenticated encryption for actual messages.
 
-Run `mbx xtask sample-gate --filter samples/programs/systems/chacha_merkle_audit --no-cache` from the repository root.
+Run `./target/release/xtask sample-gate --filter samples/programs/systems/chacha_merkle_audit --no-cache` from the repository root.

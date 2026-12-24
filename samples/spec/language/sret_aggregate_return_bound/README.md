@@ -30,7 +30,7 @@ Every place performs the same operation: construct and return a 24-byte (three-`
 Root `main.omg` and all nine place projects bind `ProgramEntry` for all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`), declare `Expected exit: 0`, and carry `expected_native_exit.txt` (`0`). Run any positive directly:
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/sret_aggregate_return_bound
+./target/release/xtask sample-gate --filter samples/cli/facts/sret_aggregate_return_bound
 ```
 
 Each place has an `invalid/` twin whose `c` field bound and value is `91u64` instead of `40u64` (violating `c <= 90u64`), causing exact subtraction `remaining = 90u64 - t.c` to fail proof checking with `may overflow `u64`` (`exact subtraction underflow`). Check each twin with:

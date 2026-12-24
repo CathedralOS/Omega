@@ -7,7 +7,7 @@ omega run samples/cli/systems/note_vault/build.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/systems/note_vault` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/systems/note_vault` from the repository root.
 
 The first Build admits `system` into the next Build's source scope with an empty service ceiling. The second Build can then import the clock service that `system_time_now` reaches. It grants that service, the six filesystem authorities and process exit to the application's `system` dependency, and binds the application's entry on each supported target.
 

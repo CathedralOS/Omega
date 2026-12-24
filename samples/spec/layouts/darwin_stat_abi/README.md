@@ -17,7 +17,7 @@ execution. The fixture preparation receipt records the SDK version and library
 digest.
 
 ```sh
-mbx xtask sample-gate --filter samples/spec/layouts/darwin_stat_abi --target macos_arm64 < /dev/null
+./target/release/xtask sample-gate --filter samples/spec/layouts/darwin_stat_abi --target macos_arm64 < /dev/null
 ```
 
 The C fixture fills and verifies all 23 scalar field components. Each guard

@@ -56,7 +56,7 @@ omega run samples/cli/basics/generic_counters/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/basics/generic_counters` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/basics/generic_counters` from the repository root.
 
 Windows x86-64 is verified at `b80e3d12bdd` with an optimized dev compiler:
 after local package review, EOF and finite Enter each produce empty stdout,

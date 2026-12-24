@@ -8,7 +8,7 @@ The compiler represents the handoff as an owned block arrival, then lends that
 arrival's referent to the store. Its home belongs to the destination block:
 lowering must not require the predecessor's operation identity to borrow it.
 
-Run `mbx xtask sample-gate --filter samples/cli/facts/reference_arrival_handoff`.
+Run `./target/release/xtask sample-gate --filter samples/cli/facts/reference_arrival_handoff`.
 
 The original `main.omg` remains the starting witness. Every place copies the
 sentence above and keeps the same operation; the binding that receives the

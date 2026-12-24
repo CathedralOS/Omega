@@ -11,7 +11,7 @@ mbx run -p omega -- run samples/cli/arithmetic/smallest_prime_factor/main.omg
 ```
 
 To compare the published native program with the interpreter, run
-`mbx xtask sample-gate --filter samples/cli/arithmetic/smallest_prime_factor` from the repository root.
+`./target/release/xtask sample-gate --filter samples/cli/arithmetic/smallest_prime_factor` from the repository root.
 
 Use Cargo if `mbx` is unavailable. Complete any requested local package review
 with `omega packages update --target macos_arm64 --project samples/cli/arithmetic/smallest_prime_factor`,

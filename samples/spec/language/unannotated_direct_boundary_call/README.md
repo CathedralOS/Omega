@@ -34,7 +34,7 @@ interpreter exit 0 and native exit 0. Windows, macOS, and QEMU execution were
 not run on this host.
 
 ```sh
-mbx xtask sample-gate --filter samples/cli/facts/unannotated_direct_boundary_call
+./target/release/xtask sample-gate --filter samples/cli/facts/unannotated_direct_boundary_call
 ```
 
 The oracle discriminates. A provider result other than 7 takes `bad()` and

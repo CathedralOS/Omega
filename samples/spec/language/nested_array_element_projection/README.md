@@ -11,5 +11,5 @@ A bound on `row.cells[idx]` justifies subtracting that element from `80u64`. The
 The positive programs trap if the computed result differs from 30. Both bind their entries for the six hosted targets. Run the native/Psi comparison and the rejection check on the current host with this command.
 
 ```sh
-mbx xtask sample-gate --filter samples/spec/language/nested_array_element_projection
+./target/release/xtask sample-gate --filter samples/spec/language/nested_array_element_projection
 ```

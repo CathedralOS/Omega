@@ -20,7 +20,7 @@ A successful run returns unit in Psi and exits with status 0 natively.
 From the repository root, run both programs on Linux x86-64.
 
 ```sh
-mbx xtask sample-gate --target linux_x86_64 --filter samples/spec/resources/nested_borrow_qualification
+./target/release/xtask sample-gate --target linux_x86_64 --filter samples/spec/resources/nested_borrow_qualification
 ```
 
 The original suite paired qualified and unqualified inputs in nine places,
