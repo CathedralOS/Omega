@@ -12,10 +12,10 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
-use resolve_syntax/table_primitives.omg as primitives;
-use resolve_syntax/declarations.omg as decl_index;
-use resolve_syntax/worklist_enqueue.omg as enqueue;
-use resolve_syntax/calls_and_demands.omg as calls;
+use resolve_syntax_table_primitives.omg as primitives;
+use resolve_syntax_declarations.omg as decl_index;
+use resolve_syntax_worklist_enqueue.omg as enqueue;
+use resolve_syntax_calls_and_demands.omg as calls;
 use declaration_lookup.omg as declarations;
 use installed_aliases.omg;
 use spelled_integers.omg;
@@ -690,69 +690,84 @@ machine resolve_name_expression(
                     SYMBOL_NONE
                 },
                 true -> {
-                    // An ordinary static machine owns its full name. Look it
-                    // up with the same spelling and visibility as a direct
-                    // call, before interpreting the prefix as a local value.
-                    let full: u32 = match {
-                        count < 2 -> SYMBOL_NONE,
-                        _ -> |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved)
-                    };
-                    let selected: u32 = |calls|::candidate(resolved, scope_symbol, name.source_span.source_id as u64, full).symbol;
-                    let exact: bool8 = match selected > 0 && (selected as u64) <= MAX_SYMBOLS {
-                        false -> false,
+                    match count == 1u64 {
                         true -> {
-                            let kind: u8 = resolved.symbol_kind[(selected - 1) as u64];
-                            kind == |rside|::KIND_MACHINE || (count == 2 && kind == KIND_CONSTANT)
-                        }
-                    };
-                    transition {
-                        exact && |rside|::overloaded(resolved, selected) -> {
-                            |primitives|::record_refusal(
-                                resolved,
-                                REFUSAL_AMBIGUOUS_NAME,
-                                name.source_span.span.start as u64,
-                                name.source_span.span.end as u64,
-                                selected,
-                                0
-                            );
-                            SYMBOL_NONE
-                        },
-                        exact -> selected,
-                        _ -> {
                             let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];
                             let head_name: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, head_ident, resolved);
-                            transition head_name == 0u32 || !|primitives|::is_ok(resolved) {
+                            match head_name == 0u32 || !|primitives|::is_ok(resolved) {
                                 true -> SYMBOL_NONE,
-                                false -> {
-                                    let start: u64 = name.source_span.span.start as u64;
-                                    let next: u64 = start_slot + 1;
-                                    let variant: u32 = match {
-                                        count != 2 || next >= tables.expressions.path_members.length || (start < source.length && source[start] == 124u8) ->
-                                            SYMBOL_NONE,
-                                        _ -> {
-                                            let member: |ids|::Identifier = tables.expressions.path_members[next];
-                                            let leaf: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, member, false, resolved);
-                                            local_case(resolved, scope_symbol, head_name, leaf)
-                                        }
-                                    };
-                                    transition {
-                                        |rside|::overloaded(resolved, variant) -> {
-                                            |primitives|::record_refusal(
-                                                resolved,
-                                                REFUSAL_AMBIGUOUS_NAME,
-                                                name.source_span.span.start as u64,
-                                                name.source_span.span.end as u64,
-                                                variant,
-                                                0
-                                            );
-                                            SYMBOL_NONE
-                                        },
-                                        variant != SYMBOL_NONE -> variant,
-                                        _ -> {
-                                            let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved);
-                                            transition base_sym == SYMBOL_NONE {
-                                                true -> SYMBOL_NONE,
-                                                false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, lexicographic, resolved)
+                                false -> lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved)
+                            }
+                        },
+                        false -> {
+                            // An ordinary static machine owns its full name. Look it
+                            // up with the same spelling and visibility as a direct
+                            // call, before interpreting the prefix as a local value.
+                            let full: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved);
+                            let selected: u32 = |calls|::candidate(resolved, scope_symbol, name.source_span.source_id as u64, full).symbol;
+                            let exact: bool8 = match selected > 0 && (selected as u64) <= MAX_SYMBOLS {
+                                false -> false,
+                                true -> {
+                                    let kind: u8 = resolved.symbol_kind[(selected - 1) as u64];
+                                    kind == |rside|::KIND_MACHINE || (count == 2 && kind == KIND_CONSTANT)
+                                }
+                            };
+                            transition {
+                                exact && |rside|::overloaded(resolved, selected) -> {
+                                    |primitives|::record_refusal(
+                                        resolved,
+                                        REFUSAL_AMBIGUOUS_NAME,
+                                        name.source_span.span.start as u64,
+                                        name.source_span.span.end as u64,
+                                        selected,
+                                        0
+                                    );
+                                    SYMBOL_NONE
+                                },
+                                exact -> selected,
+                                _ -> {
+                                    let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];
+                                    let head_name: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, head_ident, resolved);
+                                    transition head_name == 0u32 || !|primitives|::is_ok(resolved) {
+                                        true -> SYMBOL_NONE,
+                                        false -> {
+                                            let start: u64 = name.source_span.span.start as u64;
+                                            let next: u64 = start_slot + 1;
+                                            let variant: u32 = match {
+                                                count != 2 || next >= tables.expressions.path_members.length || (start < source.length && source[start] == 124u8) ->
+                                                    SYMBOL_NONE,
+                                                _ -> {
+                                                    let member: |ids|::Identifier = tables.expressions.path_members[next];
+                                                    let leaf: u32 = |declarations|::identifier_name(
+                                                        source,
+                                                        @tables.expressions.path_text,
+                                                        member,
+                                                        false,
+                                                        resolved
+                                                    );
+                                                    local_case(resolved, scope_symbol, head_name, leaf)
+                                                }
+                                            };
+                                            transition {
+                                                variant != SYMBOL_NONE && |rside|::overloaded(resolved, variant) -> {
+                                                    |primitives|::record_refusal(
+                                                        resolved,
+                                                        REFUSAL_AMBIGUOUS_NAME,
+                                                        name.source_span.span.start as u64,
+                                                        name.source_span.span.end as u64,
+                                                        variant,
+                                                        0
+                                                    );
+                                                    SYMBOL_NONE
+                                                },
+                                                variant != SYMBOL_NONE -> variant,
+                                                _ -> {
+                                                    let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span, lexicographic, resolved);
+                                                    transition base_sym == SYMBOL_NONE {
+                                                        true -> SYMBOL_NONE,
+                                                        false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, lexicographic, resolved)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1047,16 +1062,8 @@ machine drain_worklist(
                                 ),
                             false -> {}
                         };
-                        match |primitives|::decode_resolve_work_kind(item.kind) {
-                            |primitives|::ResolveWorkKind::TypeLike ->
-                                process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved),
-                            |primitives|::ResolveWorkKind::StaticArgument ->
-                                |calls|::resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            |primitives|::ResolveWorkKind::StaticType -> {
-                                _ = |calls|::resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
-                            },
-                            |primitives|::ResolveWorkKind::ExprLike -> {
-                                // Scalar lowering eligibility is independent of name resolution.
+                        match item.kind == |primitives|::WORK_EXPR {
+                            true -> {
                                 match stack.postcondition_owner != 0 && !stack.deferred_guarantee && !scalar_contract_node(
                                         source,
                                         tables,
@@ -1071,14 +1078,49 @@ machine drain_worklist(
                                 };
                                 process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved);
                             },
-                            |primitives|::ResolveWorkKind::StmtLike ->
-                                process_stmt_item(source, tables, item.handle, item.scope_symbol, item.kind == |primitives|::WORK_BLOCK_STMT, stack, resolved),
-                            |primitives|::ResolveWorkKind::BindLocal -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
-                            |primitives|::ResolveWorkKind::MatchArm ->
-                                |enqueue|::process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            |primitives|::ResolveWorkKind::DispatchArm ->
-                                |enqueue|::process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            |primitives|::ResolveWorkKind::Other -> {}
+                            false ->
+                                match |primitives|::decode_resolve_work_kind(item.kind) {
+                                    |primitives|::ResolveWorkKind::TypeLike ->
+                                        process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved),
+                                    |primitives|::ResolveWorkKind::StaticArgument ->
+                                        |calls|::resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                                    |primitives|::ResolveWorkKind::StaticType -> {
+                                        _ = |calls|::resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
+                                    },
+                                    |primitives|::ResolveWorkKind::ExprLike -> {
+                                        // Scalar lowering eligibility is independent of name resolution.
+                                        match stack.postcondition_owner != 0 && !stack.deferred_guarantee && !scalar_contract_node(
+                                                source,
+                                                tables,
+                                                item.handle,
+                                                item.scope_symbol,
+                                                resolved
+                                            ) {
+                                            true -> {
+                                                stack.deferred_guarantee = true;
+                                            },
+                                            false -> {}
+                                        };
+                                        process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind, stack, resolved);
+                                    },
+                                    |primitives|::ResolveWorkKind::StmtLike ->
+                                        process_stmt_item(
+                                            source,
+                                            tables,
+                                            item.handle,
+                                            item.scope_symbol,
+                                            item.kind == |primitives|::WORK_BLOCK_STMT,
+                                            stack,
+                                            resolved
+                                        ),
+                                    |primitives|::ResolveWorkKind::BindLocal ->
+                                        process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
+                                    |primitives|::ResolveWorkKind::MatchArm ->
+                                        |enqueue|::process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                                    |primitives|::ResolveWorkKind::DispatchArm ->
+                                        |enqueue|::process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                                    |primitives|::ResolveWorkKind::Other -> {}
+                                }
                         };
                         step(source, tables, signatures, parameters, stack, fuel - 1u64, resolved)
                     },
@@ -1433,6 +1475,35 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::String { .. } -> {},
                             |exprs|::ExpressionNode::Boolean { .. } -> {},
                             |exprs|::ExpressionNode::SavedSubject { .. } -> {},
+                            |exprs|::ExpressionNode::Name { members, extra } -> {
+                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                let start_slot: u64 = (members.start.arena_index -| 1u32) as u64;
+                                match members.count == 1u32 && !|exprs|::has_application(application) && application.member.arena_index == 0u32
+                                        && !stack.lexicographic && start_slot < tables.expressions.path_members.length && (scope_symbol == 0u32
+                                        || (scope_symbol as u64) > MAX_SYMBOLS || resolved.symbol_kind[(scope_symbol - 1u32) as u64] != |lookup|::KIND_DATA) {
+                                    false -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                    true -> {
+                                        let head_ident: |ids|::Identifier = tables.expressions.path_members[start_slot];
+                                        let head_name: u32 = |primitives|::intern_identifier(source, @tables.expressions.path_text, head_ident, resolved);
+                                        match head_name == 0u32 || !|primitives|::is_ok(resolved) {
+                                            true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                            false -> {
+                                                let target: u32 = |calls|::candidate(resolved, scope_symbol, head_ident.source_span.source_id as u64, head_name).symbol;
+                                                match target == SYMBOL_NONE || |rside|::overloaded(resolved, target) {
+                                                    true -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved),
+                                                    false -> {
+                                                        resolved.expr_syms[slot] = target;
+                                                        match |rside|::uses_body_demand(resolved) || ((target as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(target -1u32) as u64] == |rside|::KIND_STATE) {
+                                                            true -> |primitives|::request_body(resolved, target, false, |primitives|::BodyDemand::Reference),
+                                                            false -> {}
+                                                        };
+                                                    }
+                                                };
+                                            }
+                                        };
+                                    }
+                                }
+                            },
                             _ -> |primitives|::push_work(stack, |primitives|::WORK_EXPR, handle, scope_symbol, resolved)
                         }
                     }
@@ -1611,11 +1682,17 @@ machine drain_worklist(
                                     }
                                 };
                                 let target: u32 = resolved.expr_syms[slot];
-                                let demand: |primitives|::BodyDemand = match role == |primitives|::WORK_CALLEE {
-                                    true -> |primitives|::BodyDemand::Callee,
-                                    false -> |primitives|::BodyDemand::Reference
+                                match |rside|::uses_body_demand(resolved) || role == |primitives|::WORK_CALLEE || (target != SYMBOL_NONE && (target as u64) <= MAX_SYMBOLS
+                                        && resolved.symbol_kind[(target -1u32) as u64] == |rside|::KIND_STATE) {
+                                    true -> {
+                                        let demand: |primitives|::BodyDemand = match role == |primitives|::WORK_CALLEE {
+                                            true -> |primitives|::BodyDemand::Callee,
+                                            false -> |primitives|::BodyDemand::Reference
+                                        };
+                                        |primitives|::request_body(resolved, target, false, demand);
+                                    },
+                                    false -> {}
                                 };
-                                |primitives|::request_body(resolved, target, false, demand);
                                 match application.arguments.count > 0u32 && application.member.arena_index != 0u32 && target != SYMBOL_NONE && (target as u64) <= MAX_SYMBOLS
                                         && resolved.symbol_kind[(target -1u32) as u64] == KIND_VARIANT {
                                     true ->
@@ -1632,7 +1709,15 @@ machine drain_worklist(
                             },
                             |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                                 let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                                let description: bool8 = |calls|::resolve_description(source, tables, value, slot, handle.generation, scope_symbol, resolved);
+                                let description: bool8 = resolved.has_file_selection && value.target_is_static && |calls|::resolve_description(
+                                    source,
+                                    tables,
+                                    value,
+                                    slot,
+                                    handle.generation,
+                                    scope_symbol,
+                                    resolved
+                                );
                                 match description {
                                     true -> {},
                                     false ->
@@ -1649,8 +1734,8 @@ machine drain_worklist(
                                 match {
                                     description -> {},
                                     stack.in_contract && |calls|::resolve_callback_relation(source, tables, value, slot, handle.generation, scope_symbol, resolved) -> {},
-                                    |calls|::resolve_imported_proof_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
-                                    resolve_namespace_call(source, tables, value, slot, resolved) -> {
+                                    value.target_is_static && value.receiver.arena_index == 0u32 && |calls|::resolve_imported_proof_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
+                                    resolved.has_file_selection && value.target_is_static && value.receiver.arena_index != 0u32 && resolve_namespace_call(source, tables, value, slot, resolved) -> {
                                         let route: |rside|::CallRoute = resolved.call_routes[slot];
                                         // An unsafe atom must resolve in Build. A service
                                         // can also name a not-yet-supplied Product file.
@@ -1686,7 +1771,7 @@ machine drain_worklist(
                                                 )
                                         };
                                     },
-                                    |calls|::resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
+                                    value.target_is_static && value.receiver.arena_index != 0u32 && |calls|::resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     _ -> {
                                         let choice: |calls|::Candidate = |calls|::direct_call_group(source, tables, value, scope_symbol, resolved);
                                         match {
@@ -1705,7 +1790,10 @@ machine drain_worklist(
                                 };
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {
-                                |primitives|::request_operator(resolved, expression);
+                                match |rside|::uses_body_demand(resolved) {
+                                    true -> |primitives|::request_operator(resolved, expression),
+                                    false -> {}
+                                };
                                 push_expr_fast(source, tables, expression.right, scope_symbol, stack, resolved);
                                 push_expr_fast(source, tables, expression.left, scope_symbol, stack, resolved);
                             },

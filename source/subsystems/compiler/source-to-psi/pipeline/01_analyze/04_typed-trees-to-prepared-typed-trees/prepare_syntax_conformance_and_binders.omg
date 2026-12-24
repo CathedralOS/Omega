@@ -17,10 +17,10 @@ use {stage04_callable_binder}/callable_binder.omg;
 use {stage04_preparation_passes}/conformances/conformance_specialization.omg as conf_pass;
 use {stage04_requirement_applications}/requirement_applications.omg as req_app;
 use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
-use prepare_syntax/templates_and_layouts.omg as ps_tpl;
-use prepare_syntax/const_and_calls.omg as ps_cc;
-use prepare_syntax/contracts_and_call_sites.omg as ps_bc;
-use prepare_syntax/worklist_and_constants.omg as ps_wc;
+use prepare_syntax_templates_and_layouts.omg as ps_tpl;
+use prepare_syntax_const_and_calls.omg as ps_cc;
+use prepare_syntax_contracts_and_call_sites.omg as ps_bc;
+use prepare_syntax_worklist_and_constants.omg as ps_wc;
 use prepare_syntax.omg as ps_root;
 
 // A caller outside the source has no typed call expression. Validate its

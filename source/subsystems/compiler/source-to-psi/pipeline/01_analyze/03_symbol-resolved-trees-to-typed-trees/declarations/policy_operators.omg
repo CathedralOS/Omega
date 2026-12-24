@@ -220,129 +220,137 @@ public machine select(
     slot: u64,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
-    let right_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, right);
-    let lhs: bool8 = left_type.domain != 0;
-    let rhs: bool8 = right_type.domain != 0;
-    let op: u8 = |exprs|::binary_spelling(expression.operator);
-    let shift: bool8 = is_shift(op);
-    transition {
-        (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || op == 255 || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length ->
-            0,
-        shift -> {
-            let left_carrier: u32 = left_type.carrier;
-            let right_carrier: u32 = right_type.carrier;
-            let left_owner: u32 = left_type.domain;
-            let right_owner: u32 = right_type.domain;
-            let owner: u32 = match lhs {
-                true -> left_owner,
-                false -> right_owner
-            };
-            match owner != 0 && |side|::type_kind(@typed.pool, left_carrier) == |side|::TY_KIND_INT && |side|::type_data_b(@typed.pool, left_carrier) != 0
-                    && |side|::type_kind(@typed.pool, right_carrier) == |side|::TY_KIND_INT && |side|::type_data_b(@typed.pool, right_carrier) != 0 {
-                false -> 0,
-                true -> {
-                    let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
-                        owner: owner,
-                        right_owner: right_owner,
-                        spelling: op,
-                        left: lhs,
-                        right: rhs
+    transition expression.policy != |numeric|::ARITH_EXACT || (typed.symbol_dirty & |side|::COLD_POLICY_OPERATORS) == 0u32 || slot >= typed.call_targets.length
+            || slot >= typed.inferred_calls.length {
+        true -> 0,
+        false -> {
+            let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
+            let right_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, right);
+            let lhs: bool8 = left_type.domain != 0;
+            let rhs: bool8 = right_type.domain != 0;
+            let op: u8 = |exprs|::binary_spelling(expression.operator);
+            let shift: bool8 = is_shift(op);
+            transition {
+                (!lhs && !rhs) || op == 255 -> 0,
+                shift -> {
+                    let left_carrier: u32 = left_type.carrier;
+                    let right_carrier: u32 = right_type.carrier;
+                    let left_owner: u32 = left_type.domain;
+                    let right_owner: u32 = right_type.domain;
+                    let owner: u32 = match lhs {
+                        true -> left_owner,
+                        false -> right_owner
                     };
-                    let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
-                    match target != 0 {
+                    match owner != 0 && |side|::type_kind(@typed.pool, left_carrier) == |side|::TY_KIND_INT && |side|::type_data_b(@typed.pool, left_carrier) != 0
+                            && |side|::type_kind(@typed.pool, right_carrier) == |side|::TY_KIND_INT && |side|::type_data_b(@typed.pool, right_carrier) != 0 {
                         false -> 0,
                         true -> {
-                            // Specialize <T, U> on the left and right fixed-width carriers.
-                            let start: u32 = typed.pool.args_count;
-                            transition |side|::append_type_arg(@mutable typed.pool, left_carrier) && |side|::append_type_arg(@mutable typed.pool, right_carrier) {
-                                false -> {
-                                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, 0, 0, target, left_carrier);
-                                    0
-                                },
+                            let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
+                                owner: owner,
+                                right_owner: right_owner,
+                                spelling: op,
+                                left: lhs,
+                                right: rhs
+                            };
+                            let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
+                            match target != 0 {
+                                false -> 0,
                                 true -> {
-                                    let applied: u32 = |type_declarations|::finish_instance(target, start, 2, typed);
-                                    match applied != |side|::TYPE_NONE {
-                                        true -> {
-                                            typed.inferred_calls[slot] = applied;
-                                            typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
-                                            typed.call_targets[slot] = target;
-                                            left
+                                    // Specialize <T, U> on the left and right fixed-width carriers.
+                                    let start: u32 = typed.pool.args_count;
+                                    transition |side|::append_type_arg(@mutable typed.pool, left_carrier) && |side|::append_type_arg(
+                                            @mutable typed.pool,
+                                            right_carrier
+                                        ) {
+                                        false -> {
+                                            |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, 0, 0, target, left_carrier);
+                                            0
                                         },
-                                        false -> 0
+                                        true -> {
+                                            let applied: u32 = |type_declarations|::finish_instance(target, start, 2, typed);
+                                            match applied != |side|::TYPE_NONE {
+                                                true -> {
+                                                    typed.inferred_calls[slot] = applied;
+                                                    typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
+                                                    typed.call_targets[slot] = target;
+                                                    left
+                                                },
+                                                false -> 0
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        },
-        _ -> {
-            let qualified: u32 = match lhs {
-                true -> left,
-                false -> right
-            };
-            let carrier: u32 = match lhs {
-                true -> left_type.carrier,
-                false -> right_type.carrier
-            };
-            let owner: u32 = match lhs {
-                true -> left_type.domain,
-                false -> right_type.domain
-            };
-            let other: u32 = match lhs {
-                true -> right,
-                false -> left
-            };
-            let required: u32 = match lhs && rhs {
-                true -> qualified,
-                false -> carrier
-            };
-            match other == required && owner != 0 && |side|::type_data_b(@typed.pool, carrier) != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
-                false -> 0,
-                true -> {
-                    let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
-                        owner: owner,
-                        right_owner: 0,
-                        spelling: op,
-                        left: lhs,
-                        right: rhs
+                },
+                _ -> {
+                    let qualified: u32 = match lhs {
+                        true -> left,
+                        false -> right
                     };
-                    let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
-                    match target != 0 {
+                    let carrier: u32 = match lhs {
+                        true -> left_type.carrier,
+                        false -> right_type.carrier
+                    };
+                    let owner: u32 = match lhs {
+                        true -> left_type.domain,
+                        false -> right_type.domain
+                    };
+                    let other: u32 = match lhs {
+                        true -> right,
+                        false -> left
+                    };
+                    let required: u32 = match lhs && rhs {
+                        true -> qualified,
+                        false -> carrier
+                    };
+                    match other == required && owner != 0 && |side|::type_data_b(@typed.pool, carrier) != 0 && |side|::type_kind(@typed.pool, carrier) == |side|::TY_KIND_INT {
+                        false -> 0,
                         true -> {
-                            // Specialize the one shared operand binder on the carrier.
-                            let start: u32 = typed.pool.args_count;
-                            transition |side|::append_type_arg(@mutable typed.pool, carrier) {
-                                false -> {
-                                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, 0, 0, target, carrier);
-                                    0
-                                },
+                            let pattern: |side|::PolicyOperator = |side|::PolicyOperator {
+                                owner: owner,
+                                right_owner: 0,
+                                spelling: op,
+                                left: lhs,
+                                right: rhs
+                            };
+                            let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
+                            match target != 0 {
                                 true -> {
-                                    let applied: u32 = |type_declarations|::finish_instance(target, start, 1, typed);
-                                    match applied != |side|::TYPE_NONE {
+                                    // Specialize the one shared operand binder on the carrier.
+                                    let start: u32 = typed.pool.args_count;
+                                    transition |side|::append_type_arg(@mutable typed.pool, carrier) {
+                                        false -> {
+                                            |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, 0, 0, target, carrier);
+                                            0
+                                        },
                                         true -> {
-                                            typed.inferred_calls[slot] = applied;
-                                            typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
-                                            typed.call_targets[slot] = target;
-                                            match comparison(op) {
+                                            let applied: u32 = |type_declarations|::finish_instance(target, start, 1, typed);
+                                            match applied != |side|::TYPE_NONE {
                                                 true -> {
-                                                    let target_index: u64 = target as u64;
-                                                    transition target_index > 0 && target_index <= typed.sym_types.length {
-                                                        true -> |side|::type_data_c(@typed.pool, typed.sym_types[target_index - 1]),
-                                                        false -> 0
+                                                    typed.inferred_calls[slot] = applied;
+                                                    typed.expr_dirty = typed.expr_dirty | |side|::EXPR_DIRTY_INFERRED_CALLS;
+                                                    typed.call_targets[slot] = target;
+                                                    match comparison(op) {
+                                                        true -> {
+                                                            let target_index: u64 = target as u64;
+                                                            transition target_index > 0 && target_index <= typed.sym_types.length {
+                                                                true -> |side|::type_data_c(@typed.pool, typed.sym_types[target_index - 1]),
+                                                                false -> 0
+                                                            }
+                                                        },
+                                                        false -> qualified
                                                     }
                                                 },
-                                                false -> qualified
+                                                false -> 0
                                             }
-                                        },
-                                        false -> 0
+                                        }
                                     }
-                                }
+                                },
+                                false -> 0
                             }
-                        },
-                        false -> 0
+                        }
                     }
                 }
             }

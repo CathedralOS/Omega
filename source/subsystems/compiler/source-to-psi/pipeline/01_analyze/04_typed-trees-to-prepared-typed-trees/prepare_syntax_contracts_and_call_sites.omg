@@ -17,10 +17,10 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use static_arguments.omg as static_args;
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
-use prepare_syntax/templates_and_layouts.omg as ps_tpl;
-use prepare_syntax/const_and_calls.omg as ps_cc;
-use prepare_syntax/worklist_and_constants.omg as ps_wc;
-use prepare_syntax/body_and_closing.omg as ps_body;
+use prepare_syntax_templates_and_layouts.omg as ps_tpl;
+use prepare_syntax_const_and_calls.omg as ps_cc;
+use prepare_syntax_worklist_and_constants.omg as ps_wc;
+use prepare_syntax_body_and_closing.omg as ps_body;
 use prepare_syntax.omg as ps_root;
 
 // Register a non-executable contract only for a declaration whose

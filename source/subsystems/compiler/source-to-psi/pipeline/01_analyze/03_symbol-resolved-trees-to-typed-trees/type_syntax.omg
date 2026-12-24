@@ -560,7 +560,11 @@ public machine type_machine_body_reusing(
             let expected_ret: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
             scratch.stack.len = 0u64;
             scratch.locals.in_const_declaration = false;
-            |work|::init_local_type_context(@mutable scratch.locals);
+            match declaration.ranking_subjects.count != 0u32 || declaration.ranking_view_arguments.count != 0u32 || declaration.ranking_range.arena_index != 0u32
+                    || declaration.clauses.count != 0u32 {
+                true -> |work|::init_local_type_context(@mutable scratch.locals),
+                false -> {}
+            };
             check_body(
                 source,
                 tables,

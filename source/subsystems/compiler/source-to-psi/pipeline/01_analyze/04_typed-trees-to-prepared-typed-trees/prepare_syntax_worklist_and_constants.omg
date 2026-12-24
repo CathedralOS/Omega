@@ -13,10 +13,10 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
-use prepare_syntax/templates_and_layouts.omg as ps_tpl;
-use prepare_syntax/const_and_calls.omg as ps_cc;
-use prepare_syntax/contracts_and_call_sites.omg as ps_bc;
-use prepare_syntax/body_and_closing.omg as ps_body;
+use prepare_syntax_templates_and_layouts.omg as ps_tpl;
+use prepare_syntax_const_and_calls.omg as ps_cc;
+use prepare_syntax_contracts_and_call_sites.omg as ps_bc;
+use prepare_syntax_body_and_closing.omg as ps_body;
 use prepare_syntax.omg as ps_root;
 
 machine push_match_children(
