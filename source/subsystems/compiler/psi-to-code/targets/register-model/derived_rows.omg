@@ -95,7 +95,7 @@ machine operand_slices_eq(
 ) -> bool8 {
     transition left.length == right.length {
         true -> walk(left, right, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -109,10 +109,10 @@ machine operand_slices_eq(
             true -> {
                 transition register_operand_constraint_eq(left[operand_index], right[operand_index]) {
                     true -> walk(left, right, operand_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -125,7 +125,7 @@ machine unit_range_eq(
 ) -> bool8 {
     transition left_range.start <= left_range.end && left_range.end <= left_pool.length && right_range.start <= right_range.end && right_range.end <= right_pool.length {
         true -> |rv|::u16_slices_eq(left_pool[left_range.start..left_range.end], right_pool[right_range.start..right_range.end]),
-        _ -> false
+        false -> false
     }
 }
 
@@ -153,13 +153,13 @@ public machine register_instruction_constraint_eq(
                             let clobbers_match: bool8 = unit_range_eq(left_row.clobbers, left_units, right_row.clobbers, right_units);
                             uses_match && defs_match && clobbers_match
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -185,13 +185,13 @@ public machine find_view_by_name(
                     true -> {
                         transition |rv|::bytes_eq(target_name, model_name_pool[name_range.start..name_range.end]) {
                             true -> view_index,
-                            _ -> walk(model_views, model_name_pool, target_name, view_index + 1u64)
+                            false -> walk(model_views, model_name_pool, target_name, view_index + 1u64)
                         }
                     },
-                    _ -> walk(model_views, model_name_pool, target_name, view_index + 1u64)
+                    false -> walk(model_views, model_name_pool, target_name, view_index + 1u64)
                 }
             },
-            _ -> model_views.length
+            false -> model_views.length
         }
     }
 }
@@ -204,7 +204,7 @@ machine find_view_by_range(
 ) -> u64 {
     transition name_range.start <= name_range.end && name_range.end <= roster_name_pool.length {
         true -> find_view_by_name(model_views, model_name_pool, roster_name_pool[name_range.start..name_range.end]),
-        _ -> model_views.length
+        false -> model_views.length
     }
 }
 
@@ -213,7 +213,7 @@ machine keys_non_decreasing(
 ) -> bool8 {
     transition keys.length <= 1u64 {
         true -> true,
-        _ -> walk(keys, 0u64)
+        false -> walk(keys, 0u64)
     }
 
     machine walk(
@@ -226,10 +226,10 @@ machine keys_non_decreasing(
             true -> {
                 transition |cc|::constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) <= 0i8 {
                     true -> walk(keys, key_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -239,7 +239,7 @@ machine rows_non_decreasing(
 ) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
-        _ -> walk(rows, 0u64)
+        false -> walk(rows, 0u64)
     }
 
     machine walk(
@@ -252,10 +252,10 @@ machine rows_non_decreasing(
             true -> {
                 transition |cc|::constraint_key_cmp(rows[row_index].key, rows[row_index + 1u64].key) <= 0i8 {
                     true -> walk(rows, row_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -280,26 +280,26 @@ machine find_key_sorted(
                 let cmp: i8 = |cc|::constraint_key_cmp(keys[mid_index], target);
                 transition cmp == 0i8 {
                     true -> mid_index,
-                    _ -> {
+                    false -> {
                         transition cmp < 0i8 {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> bsearch(keys, target, next_low, high_index),
-                                    _ -> keys.length
+                                    false -> keys.length
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
                                     true -> bsearch(keys, target, low_index, mid_index),
-                                    _ -> keys.length
+                                    false -> keys.length
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> keys.length
+            false -> keys.length
         }
     }
 }
@@ -316,10 +316,10 @@ machine advance_row_cursor(
         true -> {
             transition |cc|::constraint_key_cmp(rows[cursor].key, target) < 0i8 {
                 true -> advance_row_cursor(rows, cursor + 1u64, target),
-                _ -> cursor
+                false -> cursor
             }
         },
-        _ -> cursor
+        false -> cursor
     }
 }
 
@@ -335,10 +335,10 @@ machine advance_key_cursor(
         true -> {
             transition |cc|::constraint_key_cmp(keys[cursor], target) < 0i8 {
                 true -> advance_key_cursor(keys, cursor + 1u64, target),
-                _ -> cursor
+                false -> cursor
             }
         },
-        _ -> cursor
+        false -> cursor
     }
 }
 
@@ -370,10 +370,10 @@ public machine canonical_row_mismatch(
             );
             transition req_check.has_mismatch {
                 true -> req_check,
-                _ -> merge_unexpected(actual_rows, canonical_required, 0u64, 0u64)
+                false -> merge_unexpected(actual_rows, canonical_required, 0u64, 0u64)
             }
         },
-        _ -> {
+        false -> {
             let req_check: CanonicalRowMismatch = search_required(
                 actual_rows,
                 actual_operands,
@@ -386,7 +386,7 @@ public machine canonical_row_mismatch(
             );
             transition req_check.has_mismatch {
                 true -> req_check,
-                _ -> search_unexpected(actual_rows, canonical_required, 0u64)
+                false -> search_unexpected(actual_rows, canonical_required, 0u64)
             }
         }
     }
@@ -422,17 +422,17 @@ public machine canonical_row_mismatch(
                 let next_actual: u64 = advance_row_cursor(actual_rows, actual_cursor, key);
                 transition next_actual >= actual_rows.length {
                     true -> mismatch(key),
-                    _ -> {
+                    false -> {
                         transition !|cc|::constraint_key_eq(actual_rows[next_actual].key, key) {
                             true -> mismatch(key),
-                            _ -> {
+                            false -> {
                                 let next_canonical: u64 = advance_row_cursor(canonical_rows, canonical_cursor, key);
                                 transition next_canonical >= canonical_rows.length {
                                     true -> mismatch(key),
-                                    _ -> {
+                                    false -> {
                                         transition !|cc|::constraint_key_eq(canonical_rows[next_canonical].key, key) {
                                             true -> mismatch(key),
-                                            _ -> {
+                                            false -> {
                                                 let rows_equal: bool8 = register_instruction_constraint_eq(
                                                     actual_rows[next_actual],
                                                     actual_operands,
@@ -443,7 +443,7 @@ public machine canonical_row_mismatch(
                                                 );
                                                 transition !rows_equal {
                                                     true -> mismatch(key),
-                                                    _ ->
+                                                    false ->
                                                         merge_required(
                                                             actual_rows,
                                                             actual_operands,
@@ -466,7 +466,7 @@ public machine canonical_row_mismatch(
                     }
                 }
             },
-            _ -> no_mismatch()
+            false -> no_mismatch()
         }
     }
 
@@ -484,15 +484,15 @@ public machine canonical_row_mismatch(
                 let next_req: u64 = advance_key_cursor(canonical_required, required_cursor, row_key);
                 transition next_req >= canonical_required.length {
                     true -> mismatch(row_key),
-                    _ -> {
+                    false -> {
                         transition !|cc|::constraint_key_eq(canonical_required[next_req], row_key) {
                             true -> mismatch(row_key),
-                            _ -> merge_unexpected(actual_rows, canonical_required, row_index + 1u64, next_req)
+                            false -> merge_unexpected(actual_rows, canonical_required, row_index + 1u64, next_req)
                         }
                     }
                 }
             },
-            _ -> no_mismatch()
+            false -> no_mismatch()
         }
     }
 
@@ -514,11 +514,11 @@ public machine canonical_row_mismatch(
                 let actual_position: u64 = |cc|::find_constraint_by_key_sorted(actual_rows, key);
                 transition actual_position >= actual_rows.length {
                     true -> mismatch(key),
-                    _ -> {
+                    false -> {
                         let expected_position: u64 = |cc|::find_constraint_by_key_sorted(canonical_rows, key);
                         transition expected_position >= canonical_rows.length {
                             true -> mismatch(key),
-                            _ -> {
+                            false -> {
                                 let rows_equal: bool8 = register_instruction_constraint_eq(
                                     actual_rows[actual_position],
                                     actual_operands,
@@ -529,7 +529,7 @@ public machine canonical_row_mismatch(
                                 );
                                 transition !rows_equal {
                                     true -> mismatch(key),
-                                    _ ->
+                                    false ->
                                         search_required(
                                             actual_rows,
                                             actual_operands,
@@ -546,7 +546,7 @@ public machine canonical_row_mismatch(
                     }
                 }
             },
-            _ -> no_mismatch()
+            false -> no_mismatch()
         }
     }
 
@@ -563,10 +563,10 @@ public machine canonical_row_mismatch(
                 let found_index: u64 = find_key_sorted(canonical_required, row_key);
                 transition found_index >= canonical_required.length {
                     true -> mismatch(row_key),
-                    _ -> search_unexpected(actual_rows, canonical_required, row_index + 1u64)
+                    false -> search_unexpected(actual_rows, canonical_required, row_index + 1u64)
                 }
             },
-            _ -> no_mismatch()
+            false -> no_mismatch()
         }
     }
 }
@@ -603,7 +603,7 @@ machine append_units_copy(
                 next_count: unit_count + source.length
             }
         },
-        _ -> CopyRangeResult {
+        false -> CopyRangeResult {
                 ok: false,
                 range: |rv|::SliceRange { start: unit_count, end: unit_count },
                 next_count: unit_count
@@ -623,7 +623,7 @@ machine append_units_copy(
                 out_units[base + element_index] = source[element_index];
                 copy_loop(out_units, base, source, element_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -645,7 +645,7 @@ public machine append_system_call_constraints(
     ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
     transition keys.length == 0u64 {
         true -> cursor,
-        _ -> {
+        false -> {
             let result_view_index: u64 = find_view_by_range(model_views, model_name_pool, roster.result_name, roster_name_pool);
             let ip_view_index: u64 = find_view_by_range(model_views, model_name_pool, roster.instruction_pointer_name, roster_name_pool);
             transition result_view_index < model_views.length && ip_view_index < model_views.length {
@@ -730,22 +730,22 @@ public machine append_system_call_constraints(
                                                                 keys,
                                                                 0u64
                                                             ),
-                                                        _ -> fail_cursor(cursor, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                        false -> fail_cursor(cursor, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                     }
                                                 },
-                                                _ -> fail_cursor(cursor, gathered.status)
+                                                false -> fail_cursor(cursor, gathered.status)
                                             }
                                         },
-                                        _ -> fail_cursor(cursor, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                        false -> fail_cursor(cursor, DERIVED_ERR_BUFFER_TOO_SMALL)
                                     }
                                 },
-                                _ -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
+                                false -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
                             }
                         },
-                        _ -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
+                        false -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
                     }
                 },
-                _ -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
+                false -> fail_cursor(cursor, DERIVED_ERR_UNKNOWN_VIEW)
             }
         }
     }
@@ -778,13 +778,13 @@ public machine append_system_call_constraints(
                 let view_index: u64 = find_view_by_range(model_views, model_name_pool, argument_names[arg_index], roster_name_pool);
                 transition view_index >= model_views.length {
                     true -> false,
-                    _ -> {
+                    false -> {
                         arg_view_indices[arg_index] = view_index;
                         resolve_arg_views(arg_view_indices, model_views, model_name_pool, argument_names, roster_name_pool, arg_index + 1u64)
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -827,16 +827,16 @@ public machine append_system_call_constraints(
                                             roster_name_pool,
                                             clobber_index + 1u64
                                         ),
-                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             },
-                            _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                            false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
                         }
                     },
-                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -866,13 +866,13 @@ public machine append_system_call_constraints(
                     let unit_id: u16 = out_units[read_pos];
                     transition |rv|::u16_slice_contains_linear(excluded, unit_id) {
                         true -> loop_filter(out_units, read_pos + 1u64, read_end, write_start, write_pos, excluded),
-                        _ -> {
+                        false -> {
                             transition write_pos < out_units.length {
                                 true -> {
                                     out_units[write_pos] = unit_id;
                                     loop_filter(out_units, read_pos + 1u64, read_end, write_start, write_pos + 1u64, excluded)
                                 },
-                                _ -> CopyRangeResult {
+                                false -> CopyRangeResult {
                                         ok: false,
                                         range: |rv|::SliceRange { start: write_start, end: write_start },
                                         next_count: write_pos
@@ -881,7 +881,7 @@ public machine append_system_call_constraints(
                         }
                     }
                 },
-                _ -> CopyRangeResult {
+                false -> CopyRangeResult {
                         ok: true,
                         range: |rv|::SliceRange { start: write_start, end: write_pos },
                         next_count: write_pos
@@ -966,16 +966,16 @@ public machine append_system_call_constraints(
                                                             position + 1u64
                                                         )
                                                     },
-                                                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                                                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
                                                 }
                                             },
-                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                         }
                                     },
-                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition cur.row_count < out_rows.length {
                                     true -> {
                                         transition argument_count <= out_operands.length - op_start {
@@ -1019,21 +1019,21 @@ public machine append_system_call_constraints(
                                                             position + 1u64
                                                         )
                                                     },
-                                                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                                                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
                                                 }
                                             },
-                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                         }
                                     },
-                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             }
                         }
                     },
-                    _ -> fail_cursor(cur, DERIVED_ERR_ARITY_OUT_OF_RANGE)
+                    false -> fail_cursor(cur, DERIVED_ERR_ARITY_OUT_OF_RANGE)
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -1056,13 +1056,13 @@ public machine append_system_call_constraints(
                 let view_index: u64 = arg_view_indices[arg_index];
                 transition view_index >= model_views.length {
                     true -> false,
-                    _ -> {
+                    false -> {
                         out_operands[op_start + arg_index] = operand_fixed(arg_index as u16, |cc|::OP_ACCESS_USE, model_views[view_index]);
                         write_arg_operands(out_operands, op_start, model_views, arg_view_indices, argument_count, arg_index + 1u64)
                     }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -1079,10 +1079,10 @@ machine find_row_by_key_linear(
         true -> {
             transition |cc|::constraint_key_eq(rows[row_index].key, target) {
                 true -> row_index,
-                _ -> find_row_by_key_linear(rows, target, row_index + 1u64)
+                false -> find_row_by_key_linear(rows, target, row_index + 1u64)
             }
         },
-        _ -> rows.length
+        false -> rows.length
     }
 }
 
@@ -1099,16 +1099,16 @@ machine find_base_row_index(
             let found_in_base: u64 = |cc|::find_constraint_by_key_sorted(rows[0u64..base_len], target);
             transition found_in_base < base_len {
                 true -> found_in_base,
-                _ -> {
+                false -> {
                     let tail_offset: u64 = find_row_by_key_linear(rows[base_len..rows.length], target, 0u64);
                     match tail_offset < rows.length - base_len {
                         true -> base_len + tail_offset,
-                        _ -> rows.length
+                        false -> rows.length
                     }
                 }
             }
         },
-        _ -> find_row_by_key_linear(rows, target, 0u64)
+        false -> find_row_by_key_linear(rows, target, 0u64)
     }
 }
 
@@ -1132,11 +1132,11 @@ public machine append_float_scalar_call_constraints(
     ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
     transition rosters.length == 0u64 {
         true -> cursor,
-        _ -> {
+        false -> {
             let float_view_index: u64 = find_view_by_name(model_views, model_name_pool, float_result_name);
             transition float_view_index >= model_views.length {
                 true -> cursor,
-                _ -> {
+                false -> {
                     let float_home: |rv|::RegisterView = model_views[float_view_index];
                     let int_view_index: u64 = find_view_by_name(model_views, model_name_pool, integer_result_name);
                     let base_len: u64 = cursor.row_count;
@@ -1192,7 +1192,7 @@ public machine append_float_scalar_call_constraints(
                 out_operands[dest_start + operand_index] = out_operands[src_start + operand_index];
                 copy_operands_in_pool(out_operands, src_start, src_len, dest_start, operand_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1212,13 +1212,13 @@ public machine append_float_scalar_call_constraints(
                 let unit_id: u16 = out_units[read_pos];
                 transition |rv|::u16_slice_contains_linear(excluded, unit_id) {
                     true -> filter_clobbers_in_pool(out_units, read_pos + 1u64, read_end, write_start, write_pos, excluded),
-                    _ -> {
+                    false -> {
                         transition write_pos < out_units.length {
                             true -> {
                                 out_units[write_pos] = unit_id;
                                 filter_clobbers_in_pool(out_units, read_pos + 1u64, read_end, write_start, write_pos + 1u64, excluded)
                             },
-                            _ -> CopyRangeResult {
+                            false -> CopyRangeResult {
                                     ok: false,
                                     range: |rv|::SliceRange { start: write_start, end: write_start },
                                     next_count: write_pos
@@ -1227,7 +1227,7 @@ public machine append_float_scalar_call_constraints(
                     }
                 }
             },
-            _ -> CopyRangeResult {
+            false -> CopyRangeResult {
                     ok: true,
                     range: |rv|::SliceRange { start: write_start, end: write_pos },
                     next_count: write_pos
@@ -1308,28 +1308,28 @@ public machine append_float_scalar_call_constraints(
                                                                             unit_count: filtered.next_count
                                                                         }
                                                                     },
-                                                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                                 }
                                                             },
-                                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                         }
                                                     },
-                                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                 }
                                             },
-                                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                         }
                                     },
-                                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             },
-                            _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                         }
                     },
-                    _ -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+                    false -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
                 }
             },
-            _ -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+            false -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
         }
     }
 
@@ -1383,10 +1383,10 @@ public machine append_float_scalar_call_constraints(
                             result_view,
                             pair_index + 1u64
                         ),
-                    _ -> next_cur
+                    false -> next_cur
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -1470,16 +1470,16 @@ public machine append_float_scalar_call_constraints(
                                             roster_key_pool,
                                             roster_index + 1u64
                                         ),
-                                    _ -> after_mixed
+                                    false -> after_mixed
                                 }
                             },
-                            _ -> after_inputs
+                            false -> after_inputs
                         }
                     },
-                    _ -> cur
+                    false -> cur
                 }
             },
-            _ -> cur
+            false -> cur
         }
     }
 
@@ -1522,13 +1522,13 @@ public machine append_float_scalar_call_constraints(
                         );
                         transition after_mixed.status == DERIVED_OK && base_len <= after_mixed.row_count {
                             true -> append_return_row(out_rows, out_operands, after_mixed, base_len, base_sorted, float_home, return_base, return_key),
-                            _ -> after_mixed
+                            false -> after_mixed
                         }
                     },
-                    _ -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
                 }
             },
-            _ -> append_return_row(out_rows, out_operands, cur, base_len, base_sorted, float_home, return_base, return_key)
+            false -> append_return_row(out_rows, out_operands, cur, base_len, base_sorted, float_home, return_base, return_key)
         }
     }
 
@@ -1566,10 +1566,10 @@ public machine append_float_scalar_call_constraints(
                             unit_count: cur.unit_count
                         }
                     },
-                    _ -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
                 }
             },
-            _ -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+            false -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
         }
     }
 }

@@ -131,14 +131,14 @@ public machine cpu_feature_from_source_case(
             let feature_tag: u8 = |xf|::x86_feature_from_source_case(case_name);
             match feature_tag != 0u8 {
                 true -> cpu_feature_x86(feature_tag),
-                _ -> cpu_feature_none()
+                false -> cpu_feature_none()
             }
         },
         2u8 -> {
             let feature_tag: u8 = |af|::aarch64_feature_from_source_case(case_name);
             match feature_tag != 0u8 {
                 true -> cpu_feature_aarch64(feature_tag),
-                _ -> cpu_feature_none()
+                false -> cpu_feature_none()
             }
         },
         _ -> cpu_feature_none()
@@ -163,7 +163,7 @@ public machine cpu_feature_wire_tags(
                     },
                 _ -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
             },
-        _ -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
+        false -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
     }
 }
 
@@ -175,12 +175,12 @@ public machine cpu_feature_from_wire_tags(
         0u8 ->
             match |xf|::x86_feature_bit(feature_tag) != 0u32 {
                 true -> cpu_feature_x86(feature_tag),
-                _ -> cpu_feature_none()
+                false -> cpu_feature_none()
             },
         1u8 ->
             match |af|::aarch64_feature_bit(feature_tag) != 0u32 {
                 true -> cpu_feature_aarch64(feature_tag),
-                _ -> cpu_feature_none()
+                false -> cpu_feature_none()
             },
         _ -> cpu_feature_none()
     }
@@ -242,7 +242,7 @@ public machine cpu_feature_implied(
                 2u8 -> cpu_feature_set_aarch64(|af|::aarch64_set_with_implied(|af|::aarch64_set_from_feature(feature.tag))),
                 _ -> cpu_feature_set_none()
             },
-        _ -> cpu_feature_set_none()
+        false -> cpu_feature_set_none()
     }
 }
 
@@ -263,7 +263,7 @@ public machine cpu_feature_set_supports(
                     },
                 _ -> OptBool { some: false, value: false }
             },
-        _ -> OptBool { some: false, value: false }
+        false -> OptBool { some: false, value: false }
     }
 }
 
@@ -291,10 +291,10 @@ public machine target_cpu_feature_policy(
                     let is_disabled: bool8 = (required_bits & policies.x86_disabled.bits) != 0u32;
                     match is_guaranteed {
                         true -> CPU_POLICY_GUARANTEED,
-                        _ ->
+                        false ->
                             match is_disabled {
                                 true -> CPU_POLICY_DISABLED,
-                                _ -> CPU_POLICY_RUNTIME
+                                false -> CPU_POLICY_RUNTIME
                             }
                     }
                 },
@@ -304,16 +304,16 @@ public machine target_cpu_feature_policy(
                     let is_disabled: bool8 = (required_bits & policies.aarch64_disabled.bits) != 0u32;
                     match is_guaranteed {
                         true -> CPU_POLICY_GUARANTEED,
-                        _ ->
+                        false ->
                             match is_disabled {
                                 true -> CPU_POLICY_DISABLED,
-                                _ -> CPU_POLICY_RUNTIME
+                                false -> CPU_POLICY_RUNTIME
                             }
                     }
                 },
                 _ -> CPU_POLICY_NONE
             },
-        _ -> CPU_POLICY_NONE
+        false -> CPU_POLICY_NONE
     }
 }
 
@@ -341,10 +341,10 @@ machine first_conflicting_x86_feature(
             let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
             transition (overlap_bits & |xf|::x86_feature_bit(feature_tag)) != 0u32 {
                 true -> feature_tag,
-                _ -> first_conflicting_x86_feature(overlap_bits, feature_index + 1u64)
+                false -> first_conflicting_x86_feature(overlap_bits, feature_index + 1u64)
             }
         },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -359,10 +359,10 @@ machine first_conflicting_aarch64_feature(
             let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
             transition (overlap_bits & |af|::aarch64_feature_bit(feature_tag)) != 0u32 {
                 true -> feature_tag,
-                _ -> first_conflicting_aarch64_feature(overlap_bits, feature_index + 1u64)
+                false -> first_conflicting_aarch64_feature(overlap_bits, feature_index + 1u64)
             }
         },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 
@@ -402,7 +402,7 @@ public machine target_cpu_feature_policies(
                 let overlap_bits: u32 = policies.x86_disabled.bits & closed_x86.bits;
                 transition overlap_bits != 0u32 {
                     true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_x86(first_conflicting_x86_feature(overlap_bits, 0u64))),
-                    _ ->
+                    false ->
                         TargetCpuFeaturePoliciesResult {
                             error: CPU_POLICY_ERR_NONE,
                             conflict_feature: cpu_feature_none(),
@@ -421,7 +421,7 @@ public machine target_cpu_feature_policies(
                 let overlap_bits: u32 = policies.aarch64_disabled.bits & closed_aarch64.bits;
                 transition overlap_bits != 0u32 {
                     true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_aarch64(first_conflicting_aarch64_feature(overlap_bits, 0u64))),
-                    _ ->
+                    false ->
                         TargetCpuFeaturePoliciesResult {
                             error: CPU_POLICY_ERR_NONE,
                             conflict_feature: cpu_feature_none(),
@@ -467,14 +467,14 @@ public machine target_cpu_feature_policies(
                         };
                         transition duplicate_found {
                             true -> policy_error(CPU_POLICY_ERR_DUPLICATE_OVERRIDE, feature),
-                            _ -> {
+                            false -> {
                                 let next_seen_x86: u32 = match feature.architecture == CPU_ARCH_X86_64 {
                                     true -> seen_x86_bits | |xf|::x86_feature_bit(feature.tag),
-                                    _ -> seen_x86_bits
+                                    false -> seen_x86_bits
                                 };
                                 let next_seen_aarch64: u32 = match feature.architecture == CPU_ARCH_AARCH64 {
                                     true -> seen_aarch64_bits | |af|::aarch64_feature_bit(feature.tag),
-                                    _ -> seen_aarch64_bits
+                                    false -> seen_aarch64_bits
                                 };
                                 transition policies.architecture == feature.architecture {
                                     true ->
@@ -549,15 +549,15 @@ public machine target_cpu_feature_policies(
                                                 },
                                             _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
                                         },
-                                    _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                                    false -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
                                 }
                             }
                         }
                     },
-                    _ -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
+                    false -> policy_error(CPU_POLICY_ERR_FOREIGN_ARCHITECTURE, feature)
                 }
             },
-            _ -> finalize_policies(policies, preset)
+            false -> finalize_policies(policies, preset)
         }
     }
 }

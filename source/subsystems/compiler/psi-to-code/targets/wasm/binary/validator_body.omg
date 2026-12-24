@@ -179,6 +179,8 @@ machine frame_types_len(
     }
 }
 
+const VALTYPE_NONE: u8 = 0u8;
+
 machine frame_type_at(
     ft: BodyFrameTypes,
     val_type_pool: @[u8],
@@ -189,9 +191,9 @@ machine frame_type_at(
         2u8 ->
             match ft.start <= val_type_pool.length && index < val_type_pool.length - ft.start {
                 true -> val_type_pool[ft.start + index],
-                false -> 0u8
+                false -> VALTYPE_NONE
             },
-        _ -> 0u8
+        _ -> VALTYPE_NONE
     }
 }
 
@@ -436,7 +438,7 @@ machine body_push_frame(
                         ctrl_depth: state.ctrl_depth,
                         status: BODY_ERR_STACK_OVERFLOW
                     },
-                _ -> {
+                true -> {
                     ctrl_stack[state.ctrl_depth] = BodyControlFrame {
                         start_types: start_types,
                         end_types: end_types,
@@ -1722,10 +1724,10 @@ machine classify_pure_numeric(
                 false ->
                     match lo <= 4u8 {
                         true -> u_i64_i64,
-                        false -> 0u8
+                        false -> VALTYPE_NONE
                     }
             },
-        _ -> 0u8
+        _ -> VALTYPE_NONE
     }
 }
 

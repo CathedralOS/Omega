@@ -93,16 +93,16 @@ public machine constraint_key_cmp(
 ) -> i8 {
     match a.family < b.family {
         true -> -1i8,
-        _ ->
+        false ->
             match a.family > b.family {
                 true -> 1i8,
-                _ ->
+                false ->
                     match a.variant < b.variant {
                         true -> -1i8,
-                        _ ->
+                        false ->
                             match a.variant > b.variant {
                                 true -> 1i8,
-                                _ -> 0i8
+                                false -> 0i8
                             }
                     }
             }
@@ -135,11 +135,11 @@ public machine encode_constraint_key(
 ) -> |cb|::WriteResult {
     transition key.family > CONSTRAINT_FAMILY_INSTRUCTION {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
+        false -> {
             let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, key.family);
             transition !w1.ok {
                 true -> w1,
-                _ -> |cb|::write_u32(out, w1.next_pos, key.variant)
+                false -> |cb|::write_u32(out, w1.next_pos, key.variant)
             }
         }
     }
@@ -165,26 +165,26 @@ public machine find_constraint_by_key_sorted(
                 let cmp: i8 = constraint_key_cmp(constraints[mid_index].key, key);
                 transition cmp == 0i8 {
                     true -> mid_index,
-                    _ -> {
+                    false -> {
                         transition cmp < 0i8 {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> bsearch(constraints, key, next_low, high_index),
-                                    _ -> constraints.length
+                                    false -> constraints.length
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
                                     true -> bsearch(constraints, key, low_index, mid_index),
-                                    _ -> constraints.length
+                                    false -> constraints.length
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> constraints.length
+            false -> constraints.length
         }
     }
 }
@@ -219,10 +219,10 @@ machine constraint_ids_sequential(
         true -> {
             transition (constraints[row_index].id as u64) == row_index {
                 true -> constraint_ids_sequential(constraints, row_index + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -231,13 +231,13 @@ machine keys_strictly_sorted(
 ) -> bool8 {
     transition keys.length == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition keys[0u64].family > CONSTRAINT_FAMILY_INSTRUCTION {
                 true -> false,
-                _ -> {
+                false -> {
                     transition keys.length == 1u64 {
                         true -> true,
-                        _ -> walk(keys, 0u64)
+                        false -> walk(keys, 0u64)
                     }
                 }
             }
@@ -254,10 +254,10 @@ machine keys_strictly_sorted(
             true -> {
                 transition keys[key_index + 1u64].family <= CONSTRAINT_FAMILY_INSTRUCTION && constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
                     true -> walk(keys, key_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -267,13 +267,13 @@ machine constraint_rows_keys_strictly_sorted(
 ) -> bool8 {
     transition rows.length == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             transition rows[0u64].key.family > CONSTRAINT_FAMILY_INSTRUCTION {
                 true -> false,
-                _ -> {
+                false -> {
                     transition rows.length == 1u64 {
                         true -> true,
-                        _ -> walk(rows, 0u64)
+                        false -> walk(rows, 0u64)
                     }
                 }
             }
@@ -293,10 +293,10 @@ machine constraint_rows_keys_strictly_sorted(
                         rows[row_index + 1u64].key
                     ) < 0i8 {
                     true -> walk(rows, row_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -316,21 +316,21 @@ machine check_inventory_merge(
             let cmp: i8 = constraint_key_cmp(ek, fk);
             transition cmp == 0i8 {
                 true -> check_inventory_merge(required, rows, required_index + 1u64, row_index + 1u64),
-                _ -> {
+                false -> {
                     transition cmp < 0i8 {
                         true -> fail_cc(CCAT_ERR_MISSING_REQUIRED_CONSTRAINT, 0u16, 0u16, ek),
-                        _ -> fail_cc(CCAT_ERR_UNEXPECTED_CONSTRAINT, 0u16, 0u16, fk)
+                        false -> fail_cc(CCAT_ERR_UNEXPECTED_CONSTRAINT, 0u16, 0u16, fk)
                     }
                 }
             }
         },
-        _ -> {
+        false -> {
             transition required_index < required.length {
                 true -> fail_cc(CCAT_ERR_MISSING_REQUIRED_CONSTRAINT, 0u16, 0u16, required[required_index]),
-                _ -> {
+                false -> {
                     transition row_index < rows.length {
                         true -> fail_cc(CCAT_ERR_UNEXPECTED_CONSTRAINT, 0u16, 0u16, rows[row_index].key),
-                        _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+                        false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                     }
                 }
             }
@@ -343,7 +343,7 @@ machine operands_strictly_sorted(
 ) -> bool8 {
     transition ops.length <= 1u64 {
         true -> true,
-        _ -> walk(ops, 0u64)
+        false -> walk(ops, 0u64)
     }
 
     machine walk(
@@ -356,10 +356,10 @@ machine operands_strictly_sorted(
             true -> {
                 transition ops[operand_index].operand < ops[operand_index + 1u64].operand {
                     true -> walk(ops, operand_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -373,10 +373,10 @@ public machine find_operand_sorted(
         true -> {
             transition ops[direct_index].operand == target {
                 true -> direct_index,
-                _ -> bsearch(ops, target, 0u64, ops.length)
+                false -> bsearch(ops, target, 0u64, ops.length)
             }
         },
-        _ -> bsearch(ops, target, 0u64, ops.length)
+        false -> bsearch(ops, target, 0u64, ops.length)
     }
 
     machine bsearch(
@@ -393,26 +393,26 @@ public machine find_operand_sorted(
                 let operand_value: u16 = ops[mid_index].operand;
                 transition operand_value == target {
                     true -> mid_index,
-                    _ -> {
+                    false -> {
                         transition operand_value < target {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> bsearch(ops, target, next_low, high_index),
-                                    _ -> ops.length
+                                    false -> ops.length
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
                                     true -> bsearch(ops, target, low_index, mid_index),
-                                    _ -> ops.length
+                                    false -> ops.length
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> ops.length
+            false -> ops.length
         }
     }
 }
@@ -426,7 +426,7 @@ public machine find_row_matching_sorted(
 ) -> u64 {
     transition views.length != accesses.length || keys.length == 0u64 {
         true -> constraints.length,
-        _ -> walk_keys(constraints, operand_pool, keys, views, accesses, 0u64, constraints.length)
+        false -> walk_keys(constraints, operand_pool, keys, views, accesses, 0u64, constraints.length)
     }
 
     machine operands_match(
@@ -443,10 +443,10 @@ public machine find_row_matching_sorted(
                 let matches_entry: bool8 = row_operand.has_fixed_view && row_operand.fixed_view == views[operand_index] && row_operand.access == accesses[operand_index];
                 transition matches_entry {
                     true -> operands_match(row_operands, views, accesses, operand_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -462,10 +462,10 @@ public machine find_row_matching_sorted(
                 let row_operands: @[RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
                 transition row_operands.length == views.length {
                     true -> operands_match(row_operands, views, accesses, 0u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -487,13 +487,13 @@ public machine find_row_matching_sorted(
                     true ->
                         match row_matches_operands(constraints[candidate_row_index], operand_pool, views, accesses) {
                             true -> candidate_row_index,
-                            _ -> best_row_index
+                            false -> best_row_index
                         },
-                    _ -> best_row_index
+                    false -> best_row_index
                 };
                 walk_keys(constraints, operand_pool, keys, views, accesses, key_index + 1u64, next_best_row_index)
             },
-            _ -> best_row_index
+            false -> best_row_index
         }
     }
 }
@@ -510,14 +510,14 @@ machine class_has_allocatable_view(
             let view_index: u64 = class_views[class_view_index] as u64;
             let ok: bool8 = match view_index < model_views.length {
                 true -> model_views[view_index].allocatable,
-                _ -> false
+                false -> false
             };
             transition ok {
                 true -> true,
-                _ -> class_has_allocatable_view(class_views, model_views, class_view_index + 1u64)
+                false -> class_has_allocatable_view(class_views, model_views, class_view_index + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -529,7 +529,7 @@ machine check_constraint_unit_set(
 ) -> ConstraintCatalogResult {
     transition !|rv|::u16_slice_is_strictly_sorted(set) {
         true -> fail_cc(non_canon_err, cid, 0u16, zero_key()),
-        _ -> walk(cid, set, unit_count, 0u64)
+        false -> walk(cid, set, unit_count, 0u64)
     }
 
     machine walk(
@@ -545,10 +545,10 @@ machine check_constraint_unit_set(
                 let unit_id: u16 = set[unit_offset];
                 transition (unit_id as u64) >= unit_count {
                     true -> fail_cc(CCAT_ERR_UNKNOWN_UNIT, cid, unit_id, zero_key()),
-                    _ -> walk(cid, set, unit_count, unit_offset + 1u64)
+                    false -> walk(cid, set, unit_count, unit_offset + 1u64)
                 }
             },
-            _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+            false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
         }
     }
 }
@@ -566,10 +566,10 @@ machine check_def_clobber_disjoint(
             let unit_id: u16 = defs[def_index];
             transition |rv|::u16_slice_contains_sorted(clobbers, unit_id) {
                 true -> fail_cc(CCAT_ERR_DEF_CLOBBER_OVERLAP, cid, unit_id, zero_key()),
-                _ -> check_def_clobber_disjoint(cid, defs, clobbers, def_index + 1u64)
+                false -> check_def_clobber_disjoint(cid, defs, clobbers, def_index + 1u64)
             }
         },
-        _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+        false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
     }
 }
 
@@ -585,25 +585,25 @@ public machine compute_register_constraint_catalog_identity(
 ) -> ConstraintCatalogResult {
     transition architecture > |tp|::ARCH_ALPHA {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
-        _ -> {
+        false -> {
             let w0: |cb|::WriteResult = |cb|::write_bytes(scratch, 0u64, @physical_identity[..]);
             transition !w0.ok {
                 true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
-                _ -> {
+                false -> {
                     let w1: |cb|::WriteResult = |cb|::write_byte(scratch, w0.next_pos, architecture);
                     transition !w1.ok {
                         true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
-                        _ -> {
+                        false -> {
                             let w2: |cb|::WriteResult = |cb|::write_u64(scratch, w1.next_pos, required.length);
                             let w3: |cb|::WriteResult = encode_keys(scratch, w2, required, 0u64);
                             transition !w3.ok {
                                 true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
-                                _ -> {
+                                false -> {
                                     let w4: |cb|::WriteResult = |cb|::write_u64(scratch, w3.next_pos, constraints.length);
                                     let w5: |cb|::WriteResult = encode_rows(scratch, w4, constraints, operand_pool, unit_pool, 0u64);
                                     transition !w5.ok || w5.next_pos > scratch.length {
                                         true -> fail_cc(CCAT_ERR_BUFFER_TOO_SMALL, 0u16, 0u16, zero_key()),
-                                        _ -> {
+                                        false -> {
                                             let domain: [u8; 46] = "omega.register-constraint-catalog-identity.v1\0";
                                             let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
                                             ConstraintCatalogResult {
@@ -634,7 +634,7 @@ public machine compute_register_constraint_catalog_identity(
         terminates by keys.length - key_index {
         transition !cur.ok || key_index >= keys.length {
             true -> cur,
-            _ -> {
+            false -> {
                 let w: |cb|::WriteResult = encode_constraint_key(out, cur.next_pos, keys[key_index]);
                 encode_keys(out, w, keys, key_index + 1u64)
             }
@@ -651,34 +651,34 @@ public machine compute_register_constraint_catalog_identity(
         terminates by ops.length - operand_index {
         transition !cur.ok || operand_index >= ops.length {
             true -> cur,
-            _ -> {
+            false -> {
                 let op: RegisterOperandConstraint = ops[operand_index];
                 transition op.access > OP_ACCESS_USE_DEF {
                     true -> |cb|::WriteResult { ok: false, next_pos: cur.next_pos },
-                    _ -> {
+                    false -> {
                         let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, op.operand);
                         transition !a.ok {
                             true -> a,
-                            _ -> {
+                            false -> {
                                 let b: |cb|::WriteResult = |cb|::write_byte(out, a.next_pos, op.access);
                                 transition !b.ok {
                                     true -> b,
-                                    _ -> {
+                                    false -> {
                                         let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, op.class_id);
                                         transition !c.ok {
                                             true -> c,
-                                            _ -> {
+                                            false -> {
                                                 let d: |cb|::WriteResult = |id|::encode_optional_u16(out, c.next_pos, op.has_fixed_view, op.fixed_view);
                                                 transition !d.ok {
                                                     true -> d,
-                                                    _ -> {
+                                                    false -> {
                                                         let e: |cb|::WriteResult = |id|::encode_optional_u16(out, d.next_pos, op.has_tied_to, op.tied_to);
                                                         transition !e.ok {
                                                             true -> e,
-                                                            _ -> {
+                                                            false -> {
                                                                 let ec_b: u8 = match op.early_clobber {
                                                                     true -> 1u8,
-                                                                    _ -> 0u8
+                                                                    false -> 0u8
                                                                 };
                                                                 let f: |cb|::WriteResult = |cb|::write_byte(out, e.next_pos, ec_b);
                                                                 encode_ops(out, f, ops, operand_index + 1u64)
@@ -710,7 +710,7 @@ public machine compute_register_constraint_catalog_identity(
                 let c0: |cb|::WriteResult = |cb|::write_u64(out, pos, ops.length);
                 encode_ops(out, c0, ops, 0u64)
             },
-            _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+            false -> |cb|::WriteResult { ok: false, next_pos: pos }
         }
     }
 
@@ -726,28 +726,28 @@ public machine compute_register_constraint_catalog_identity(
         terminates by rows.length - row_index {
         transition !cur.ok || row_index >= rows.length {
             true -> cur,
-            _ -> {
+            false -> {
                 let row: RegisterInstructionConstraint = rows[row_index];
                 let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, row.id);
                 transition !a.ok {
                     true -> a,
-                    _ -> {
+                    false -> {
                         let b: |cb|::WriteResult = encode_constraint_key(out, a.next_pos, row.key);
                         transition !b.ok {
                             true -> b,
-                            _ -> {
+                            false -> {
                                 let c: |cb|::WriteResult = encode_ops_range(out, b.next_pos, row.operands, op_pool);
                                 transition !c.ok {
                                     true -> c,
-                                    _ -> {
+                                    false -> {
                                         let d: |cb|::WriteResult = |id|::encode_u16_range(out, c.next_pos, row.implicit_uses, unit_pool);
                                         transition !d.ok {
                                             true -> d,
-                                            _ -> {
+                                            false -> {
                                                 let e: |cb|::WriteResult = |id|::encode_u16_range(out, d.next_pos, row.implicit_defs, unit_pool);
                                                 transition !e.ok {
                                                     true -> e,
-                                                    _ -> {
+                                                    false -> {
                                                         let f: |cb|::WriteResult = |id|::encode_u16_range(out, e.next_pos, row.clobbers, unit_pool);
                                                         encode_rows(out, f, rows, op_pool, unit_pool, row_index + 1u64)
                                                     }
@@ -782,20 +782,20 @@ public machine validate_register_constraint_catalog(
 ) -> ConstraintCatalogResult {
     transition catalog_arch > |tp|::ARCH_ALPHA || catalog_arch != model_arch {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
-        _ -> {
+        false -> {
             transition !constraint_ids_sequential(constraints, 0u64) {
                 true -> fail_cc(CCAT_ERR_NON_CANONICAL_CONSTRAINT_IDS, 0u16, 0u16, zero_key()),
-                _ -> {
+                false -> {
                     transition !keys_strictly_sorted(required) {
                         true -> fail_cc(CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS, 0u16, 0u16, zero_key()),
-                        _ -> {
+                        false -> {
                             transition !constraint_rows_keys_strictly_sorted(constraints) {
                                 true -> fail_cc(CCAT_ERR_NON_CANONICAL_CONSTRAINT_KEYS, 0u16, 0u16, zero_key()),
-                                _ -> {
+                                false -> {
                                     let inv: ConstraintCatalogResult = check_inventory_merge(required, constraints, 0u64, 0u64);
                                     transition inv.error != CCAT_OK {
                                         true -> inv,
-                                        _ -> {
+                                        false -> {
                                             let rr: ConstraintCatalogResult = check_all_rows(
                                                 model_unit_count,
                                                 model_views,
@@ -808,7 +808,7 @@ public machine validate_register_constraint_catalog(
                                             );
                                             transition rr.error != CCAT_OK {
                                                 true -> rr,
-                                                _ ->
+                                                false ->
                                                     compute_register_constraint_catalog_identity(
                                                         enc,
                                                         scratch,
@@ -853,15 +853,15 @@ public machine validate_register_constraint_catalog(
                         let ops: @[RegisterOperandConstraint] = op_pool[row.operands.start..row.operands.end];
                         transition !operands_strictly_sorted(ops) {
                             true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, row.id, 0u16, zero_key()),
-                            _ -> {
+                            false -> {
                                 let ro: ConstraintCatalogResult = check_operands(row.id, ops, model_views, model_classes, model_view_pool, 0u64);
                                 transition ro.error != CCAT_OK {
                                     true -> ro,
-                                    _ -> {
+                                    false -> {
                                         let rt: ConstraintCatalogResult = check_ties(row.id, ops, 0u64);
                                         transition rt.error != CCAT_OK {
                                             true -> rt,
-                                            _ -> {
+                                            false -> {
                                                 let iu: @[u16] = unit_pool[row.implicit_uses.start..row.implicit_uses.end];
                                                 let idef: @[u16] = unit_pool[row.implicit_defs.start..row.implicit_defs.end];
                                                 let clob: @[u16] = unit_pool[row.clobbers.start..row.clobbers.end];
@@ -873,7 +873,7 @@ public machine validate_register_constraint_catalog(
                                                 );
                                                 transition r1.error != CCAT_OK {
                                                     true -> r1,
-                                                    _ -> {
+                                                    false -> {
                                                         let r2: ConstraintCatalogResult = check_constraint_unit_set(
                                                             row.id,
                                                             idef,
@@ -882,7 +882,7 @@ public machine validate_register_constraint_catalog(
                                                         );
                                                         transition r2.error != CCAT_OK {
                                                             true -> r2,
-                                                            _ -> {
+                                                            false -> {
                                                                 let r3: ConstraintCatalogResult = check_constraint_unit_set(
                                                                     row.id,
                                                                     clob,
@@ -891,11 +891,11 @@ public machine validate_register_constraint_catalog(
                                                                 );
                                                                 transition r3.error != CCAT_OK {
                                                                     true -> r3,
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let rd: ConstraintCatalogResult = check_def_clobber_disjoint(row.id, idef, clob, 0u64);
                                                                         transition rd.error != CCAT_OK {
                                                                             true -> rd,
-                                                                            _ ->
+                                                                            false ->
                                                                                 check_all_rows(
                                                                                     unit_count,
                                                                                     model_views,
@@ -920,10 +920,10 @@ public machine validate_register_constraint_catalog(
                             }
                         }
                     },
-                    _ -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, row.id, 0u16, zero_key())
+                    false -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, row.id, 0u16, zero_key())
                 }
             },
-            _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+            false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
         }
     }
 
@@ -942,18 +942,18 @@ public machine validate_register_constraint_catalog(
                 let op: RegisterOperandConstraint = ops[operand_index];
                 transition op.access > OP_ACCESS_USE_DEF {
                     true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, cid, op.operand, zero_key()),
-                    _ -> {
+                    false -> {
                         let class_index: u64 = op.class_id as u64;
                         transition class_index >= model_classes.length {
                             true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, op.class_id, zero_key()),
-                            _ -> {
+                            false -> {
                                 let fv_res: ConstraintCatalogResult = check_op_domain(cid, op, model_views, model_classes[class_index], model_view_pool);
                                 transition fv_res.error != CCAT_OK {
                                     true -> fv_res,
-                                    _ -> {
+                                    false -> {
                                         transition op.early_clobber && !operand_access_writes(op.access) {
                                             true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, op.operand, zero_key()),
-                                            _ -> check_operands(cid, ops, model_views, model_classes, model_view_pool, operand_index + 1u64)
+                                            false -> check_operands(cid, ops, model_views, model_classes, model_view_pool, operand_index + 1u64)
                                         }
                                     }
                                 }
@@ -962,7 +962,7 @@ public machine validate_register_constraint_catalog(
                     }
                 }
             },
-            _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+            false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
         }
     }
 
@@ -978,24 +978,24 @@ public machine validate_register_constraint_catalog(
                 let view_index: u64 = op.fixed_view as u64;
                 transition view_index >= model_views.length {
                     true -> fail_cc(CCAT_ERR_UNKNOWN_FIXED_VIEW, cid, op.fixed_view, zero_key()),
-                    _ -> {
+                    false -> {
                         transition model_views[view_index].class_id != op.class_id {
                             true -> fail_cc(CCAT_ERR_FIXED_VIEW_CLASS_MISMATCH, cid, op.operand, zero_key()),
-                            _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+                            false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition cl.views.start <= cl.views.end && cl.views.end <= model_view_pool.length {
                     true -> {
                         let cvs: @[u16] = model_view_pool[cl.views.start..cl.views.end];
                         transition !class_has_allocatable_view(cvs, model_views, 0u64) {
                             true -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, op.operand, zero_key()),
-                            _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+                            false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                         }
                     },
-                    _ -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, op.operand, zero_key())
+                    false -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, op.operand, zero_key())
                 }
             }
         }
@@ -1013,24 +1013,24 @@ public machine validate_register_constraint_catalog(
                 let op: RegisterOperandConstraint = ops[operand_index];
                 transition !op.has_tied_to {
                     true -> check_ties(cid, ops, operand_index + 1u64),
-                    _ -> {
+                    false -> {
                         transition op.tied_to >= op.operand {
                             true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
-                            _ -> {
+                            false -> {
                                 let tied_index: u64 = find_operand_sorted(ops, op.tied_to);
                                 transition tied_index >= ops.length {
                                     true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
-                                    _ -> {
+                                    false -> {
                                         let tied: RegisterOperandConstraint = ops[tied_index];
                                         transition tied.has_tied_to {
                                             true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
-                                            _ -> {
+                                            false -> {
                                                 let fv_ok: bool8 = !(op.has_fixed_view && tied.has_fixed_view) || op.fixed_view == tied.fixed_view;
                                                 let reads: bool8 = operand_access_reads(op.access) || operand_access_reads(tied.access);
                                                 let writes: bool8 = operand_access_writes(op.access) || operand_access_writes(tied.access);
                                                 transition op.class_id != tied.class_id || !fv_ok || !reads || !writes {
                                                     true -> fail_cc(CCAT_ERR_INCOMPATIBLE_OPERAND_TIE, cid, op.operand, zero_key()),
-                                                    _ -> check_ties(cid, ops, operand_index + 1u64)
+                                                    false -> check_ties(cid, ops, operand_index + 1u64)
                                                 }
                                             }
                                         }
@@ -1041,7 +1041,7 @@ public machine validate_register_constraint_catalog(
                     }
                 }
             },
-            _ -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
+            false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
         }
     }
 }

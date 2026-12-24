@@ -100,10 +100,10 @@ public machine unwind_is_frameless(
             true -> {
                 transition steps[step_index].effect.kind == FRAME_EFF_UNCHANGED {
                     true -> walk(steps, step_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -113,7 +113,7 @@ public machine unwind_sequence_byte_count(
 ) -> u32 {
     transition steps.length == 0u64 {
         true -> 0u32,
-        _ -> steps[steps.length - 1u64].end_offset
+        false -> steps[steps.length - 1u64].end_offset
     }
 }
 
@@ -129,6 +129,6 @@ public machine push_frame_protocol_step(
             steps[cur_len] = FrameProtocolStep { end_offset: encoded_byte_len as u32, effect: effect };
             PushStepResult { ok: true, next_len: cur_len + 1u64 }
         },
-        _ -> PushStepResult { ok: false, next_len: cur_len }
+        false -> PushStepResult { ok: false, next_len: cur_len }
     }
 }

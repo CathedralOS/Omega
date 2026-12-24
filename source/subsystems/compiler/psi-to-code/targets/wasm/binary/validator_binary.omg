@@ -76,6 +76,8 @@ public data PopFrameResult [copy] {
     next_state: StackCheckerState;
 }
 
+const SECTION_ORDER_INVALID: u8 = 0u8;
+
 public machine canonical_section_order_rank(
     section_id: u8
 ) -> u8 {
@@ -94,7 +96,7 @@ public machine canonical_section_order_rank(
         12u8 -> 10u8,
         10u8 -> 11u8,
         11u8 -> 12u8,
-        _ -> 0u8
+        _ -> SECTION_ORDER_INVALID
     }
 }
 
@@ -562,7 +564,7 @@ public machine stack_push_frame(
                                 val_depth: state.val_depth,
                                 ctrl_depth: state.ctrl_depth
                             },
-                        _ -> {
+                        true -> {
                             ctrl_stack[state.ctrl_depth] = ControlFrame {
                                 kind: kind,
                                 has_start_val: has_start_val,

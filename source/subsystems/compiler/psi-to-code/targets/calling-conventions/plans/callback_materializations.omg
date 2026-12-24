@@ -162,7 +162,7 @@ machine u64_slices_eq(
 ) -> bool8 {
     transition a.length != b.length {
         true -> false,
-        _ -> walk(a, b, 0u64)
+        false -> walk(a, b, 0u64)
     }
 
     machine walk(
@@ -176,10 +176,10 @@ machine u64_slices_eq(
             true -> {
                 transition a[element_index] != b[element_index] {
                     true -> false,
-                    _ -> walk(a, b, element_index + 1u64)
+                    false -> walk(a, b, element_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -190,7 +190,7 @@ machine u64_slice_starts_with(
 ) -> bool8 {
     transition prefix.length > haystack.length {
         true -> false,
-        _ -> walk(haystack, prefix, 0u64)
+        false -> walk(haystack, prefix, 0u64)
     }
 
     machine walk(
@@ -204,10 +204,10 @@ machine u64_slice_starts_with(
             true -> {
                 transition haystack[element_index] != prefix[element_index] {
                     true -> false,
-                    _ -> walk(haystack, prefix, element_index + 1u64)
+                    false -> walk(haystack, prefix, element_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -221,10 +221,10 @@ public machine validate_native_place(
         1u8 -> {
             transition place.field_path.start > place.field_path.end || place.field_path.end > slot_pool_len {
                 true -> CB_ERR_INVALID_SLOT_RANGE,
-                _ -> {
+                false -> {
                     transition place.field_path.start == place.field_path.end {
                         true -> CB_ERR_EMPTY_FIELD_PATH,
-                        _ -> CB_OK
+                        false -> CB_OK
                     }
                 }
             }
@@ -240,13 +240,13 @@ public machine native_place_eq(
 ) -> bool8 {
     transition left.place_kind != right.place_kind || left.parameter != right.parameter {
         true -> false,
-        _ -> {
+        false -> {
             transition left.place_kind == |pi|::NATIVE_PLACE_PARAM {
                 true -> true,
-                _ -> {
+                false -> {
                     transition left.layout != right.layout {
                         true -> false,
-                        _ -> compare_paths(left.field_path, right.field_path, slot_pool)
+                        false -> compare_paths(left.field_path, right.field_path, slot_pool)
                     }
                 }
             }
@@ -264,7 +264,7 @@ public machine native_place_eq(
         let right_end: u64 = rr.end;
         transition left_start <= left_end && left_end <= slot_pool.length && right_start <= right_end && right_end <= slot_pool.length {
             true -> u64_slices_eq(slot_pool[left_start..left_end], slot_pool[right_start..right_end]),
-            _ -> false
+            false -> false
         }
     }
 }
@@ -276,13 +276,13 @@ public machine native_places_overlap(
 ) -> bool8 {
     transition left.parameter != right.parameter {
         true -> false,
-        _ -> {
+        false -> {
             transition left.place_kind == |pi|::NATIVE_PLACE_PARAM || right.place_kind == |pi|::NATIVE_PLACE_PARAM {
                 true -> true,
-                _ -> {
+                false -> {
                     transition left.layout != right.layout {
                         true -> true,
-                        _ -> check_prefix_overlap(left.field_path, right.field_path, slot_pool)
+                        false -> check_prefix_overlap(left.field_path, right.field_path, slot_pool)
                     }
                 }
             }
@@ -304,7 +304,7 @@ public machine native_places_overlap(
                 let rp: @[u64] = slot_pool[right_start..right_end];
                 u64_slice_starts_with(lp, rp) || u64_slice_starts_with(rp, lp)
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -318,21 +318,21 @@ public machine validate_callback_materializations(
     let b_err: u8 = check_ctx_binders(binders, 0u64);
     transition b_err != CB_OK {
         true -> b_err,
-        _ -> {
+        false -> {
             let d_err: u8 = check_ctx_demands(demands, slot_pool, 0u64);
             transition d_err != CB_OK {
                 true -> d_err,
-                _ -> {
+                false -> {
                     let r_err: u8 = check_rows(rows, binders, demands, slot_pool, 0u64);
                     transition r_err != CB_OK {
                         true -> r_err,
-                        _ -> {
+                        false -> {
                             transition !all_binders_covered(binders, rows, 0u64) {
                                 true -> CB_ERR_OMITTED_BINDER,
-                                _ -> {
+                                false -> {
                                     transition !all_demands_satisfied(demands, rows, slot_pool, 0u64) {
                                         true -> CB_ERR_UNSATISFIED_DEMAND,
-                                        _ -> CB_OK
+                                        false -> CB_OK
                                     }
                                 }
                             }
@@ -355,10 +355,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition binders[prior_index].binder == target {
                     true -> true,
-                    _ -> has_prior_binder(binders, limit, target, prior_index + 1u64)
+                    false -> has_prior_binder(binders, limit, target, prior_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -372,10 +372,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition has_prior_binder(binders, binder_index, binders[binder_index].binder, 0u64) {
                     true -> CB_ERR_CTX_DUPLICATE_BINDER,
-                    _ -> check_ctx_binders(binders, binder_index + 1u64)
+                    false -> check_ctx_binders(binders, binder_index + 1u64)
                 }
             },
-            _ -> CB_OK
+            false -> CB_OK
         }
     }
 
@@ -392,10 +392,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition native_places_overlap(demands[prior_index].destination, place, slot_pool) {
                     true -> true,
-                    _ -> has_prior_overlapping_demand(demands, slot_pool, limit, place, prior_index + 1u64)
+                    false -> has_prior_overlapping_demand(demands, slot_pool, limit, place, prior_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -412,15 +412,15 @@ public machine validate_callback_materializations(
                 let p_err: u8 = validate_native_place(d.destination, slot_pool.length);
                 transition p_err != CB_OK {
                     true -> p_err,
-                    _ -> {
+                    false -> {
                         transition has_prior_overlapping_demand(demands, slot_pool, demand_index, d.destination, 0u64) {
                             true -> CB_ERR_CTX_OVERLAPPING_DEMANDS,
-                            _ -> check_ctx_demands(demands, slot_pool, demand_index + 1u64)
+                            false -> check_ctx_demands(demands, slot_pool, demand_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> CB_OK
+            false -> CB_OK
         }
     }
 
@@ -436,10 +436,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition binders[binder_index].binder == target {
                     true -> binder_index,
-                    _ -> find_binder_index(binders, target, binder_index + 1u64)
+                    false -> find_binder_index(binders, target, binder_index + 1u64)
                 }
             },
-            _ -> binders.length
+            false -> binders.length
         }
     }
 
@@ -456,10 +456,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition native_place_eq(demands[demand_index].destination, place, slot_pool) {
                     true -> demand_index,
-                    _ -> find_demand_index(demands, place, slot_pool, demand_index + 1u64)
+                    false -> find_demand_index(demands, place, slot_pool, demand_index + 1u64)
                 }
             },
-            _ -> demands.length
+            false -> demands.length
         }
     }
 
@@ -475,10 +475,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition rows[prior_index].binder == target {
                     true -> true,
-                    _ -> has_prior_row_binder(rows, limit, target, prior_index + 1u64)
+                    false -> has_prior_row_binder(rows, limit, target, prior_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -495,10 +495,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition native_places_overlap(callback_row_place(rows[prior_index]), place, slot_pool) {
                     true -> true,
-                    _ -> has_prior_row_overlap(rows, slot_pool, limit, place, prior_index + 1u64)
+                    false -> has_prior_row_overlap(rows, slot_pool, limit, place, prior_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -518,24 +518,24 @@ public machine validate_callback_materializations(
                 let p_err: u8 = validate_native_place(dest, slot_pool.length);
                 transition p_err != CB_OK {
                     true -> p_err,
-                    _ -> {
+                    false -> {
                         let bi: u64 = find_binder_index(binders, row.binder, 0u64);
                         transition bi >= binders.length {
                             true -> CB_ERR_UNKNOWN_BINDER,
-                            _ -> {
+                            false -> {
                                 transition has_prior_row_binder(rows, row_index, row.binder, 0u64) {
                                     true -> CB_ERR_DUPLICATE_BINDER_ROW,
-                                    _ -> {
+                                    false -> {
                                         transition has_prior_row_overlap(rows, slot_pool, row_index, dest, 0u64) {
                                             true -> CB_ERR_OVERLAPPING_ROW_DEST,
-                                            _ -> {
+                                            false -> {
                                                 let di: u64 = find_demand_index(demands, dest, slot_pool, 0u64);
                                                 transition di >= demands.length {
                                                     true -> CB_ERR_UNDECLARED_DEMAND,
-                                                    _ -> {
+                                                    false -> {
                                                         transition binders[bi].requirement != demands[di].requirement {
                                                             true -> CB_ERR_REQUIREMENT_MISMATCH,
-                                                            _ -> check_rows(rows, binders, demands, slot_pool, row_index + 1u64)
+                                                            false -> check_rows(rows, binders, demands, slot_pool, row_index + 1u64)
                                                         }
                                                     }
                                                 }
@@ -548,7 +548,7 @@ public machine validate_callback_materializations(
                     }
                 }
             },
-            _ -> CB_OK
+            false -> CB_OK
         }
     }
 
@@ -563,10 +563,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition rows[row_index].binder == target {
                     true -> true,
-                    _ -> rows_has_binder(rows, target, row_index + 1u64)
+                    false -> rows_has_binder(rows, target, row_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -581,10 +581,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition !rows_has_binder(rows, binders[binder_index].binder, 0u64) {
                     true -> false,
-                    _ -> all_binders_covered(binders, rows, binder_index + 1u64)
+                    false -> all_binders_covered(binders, rows, binder_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -600,10 +600,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition native_place_eq(callback_row_place(rows[row_index]), place, slot_pool) {
                     true -> true,
-                    _ -> rows_has_dest(rows, place, slot_pool, row_index + 1u64)
+                    false -> rows_has_dest(rows, place, slot_pool, row_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -619,10 +619,10 @@ public machine validate_callback_materializations(
             true -> {
                 transition !rows_has_dest(rows, demands[demand_index].destination, slot_pool, 0u64) {
                     true -> false,
-                    _ -> all_demands_satisfied(demands, rows, slot_pool, demand_index + 1u64)
+                    false -> all_demands_satisfied(demands, rows, slot_pool, demand_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

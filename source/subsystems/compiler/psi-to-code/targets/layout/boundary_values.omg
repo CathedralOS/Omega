@@ -279,13 +279,13 @@ public machine closed_scalar_recipe(
         scalar_kind == |voc|::SCALAR_FIXED_INTEGER -> {
             transition bit_width > 0u16 && (bit_width % 8u16) == 0u16 {
                 true -> ScalarRecipeResult { error: BV_OK, recipe: recipe_integer(bit_width / 8u16) },
-                _ -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
+                false -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
             }
         },
         scalar_kind == |voc|::SCALAR_IEEE_FLOAT -> {
             transition bit_width == 32u16 || bit_width == 64u16 {
                 true -> ScalarRecipeResult { error: BV_OK, recipe: recipe_float(bit_width / 8u16) },
-                _ -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
+                false -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
             }
         },
         _ -> ScalarRecipeResult { error: BV_ERR_INVALID_SCALAR, recipe: recipe_absent() }
@@ -298,7 +298,7 @@ public machine align_up(
 ) -> u64 {
     transition alignment <= 1u64 {
         true -> value,
-        _ -> {
+        false -> {
             let addend: u64 = alignment - 1u64;
             transition value <= 18446744073709551615u64 - addend {
                 true -> {
@@ -308,10 +308,10 @@ public machine align_up(
                         true -> {
                             sum - rem
                         },
-                        _ -> sum
+                        false -> sum
                     }
                 },
-                _ -> 18446744073709551615u64
+                false -> 18446744073709551615u64
             }
         }
     }
@@ -354,7 +354,7 @@ public machine append_boundary_value_shape_slice(
                 next_len: shape_len + 1u64
             }
         },
-        _ -> AppendShapeResult {
+        false -> AppendShapeResult {
                 error: BV_ERR_SHAPE_CAPACITY,
                 index: 0u16,
                 next_len: shape_len
@@ -371,7 +371,7 @@ public machine append_boundary_value_shape(
     ensures result.next_len <= shapes.length {
     transition shape_len < BOUNDARY_VALUE_SHAPE_CAPACITY {
         true -> append_boundary_value_shape_slice(shapes, shape_len, shape),
-        _ -> AppendShapeResult {
+        false -> AppendShapeResult {
                 error: BV_ERR_SHAPE_CAPACITY,
                 index: 0u16,
                 next_len: shape_len
@@ -394,10 +394,10 @@ machine clamp_int_align(
 ) -> u16 {
     transition byte_size < 1u16 {
         true -> 1u16,
-        _ -> {
+        false -> {
             transition byte_size > 8u16 {
                 true -> 8u16,
-                _ -> byte_size
+                false -> byte_size
             }
         }
     }
@@ -430,7 +430,7 @@ machine push_shape_abi_slice(
                             header.shape_len = ar.next_len;
                             ValueTypeResult { error: BV_OK, shape: abi, root: ar.index }
                         },
-                        _ -> fail_value_type(ar.error)
+                        false -> fail_value_type(ar.error)
                     }
                 }
             }
@@ -451,10 +451,10 @@ machine opaque_contains(
         true -> {
             transition occ[i].selection_ordinal == ordinal && occ[i].shape_root == root {
                 true -> true,
-                _ -> opaque_contains(occ, len, ordinal, root, i + 1u64)
+                false -> opaque_contains(occ, len, ordinal, root, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -472,10 +472,10 @@ machine hfa_offsets_contiguous(
         true -> {
             transition (scratch[base + i].byte_offset as u64) == expected_off && expected_off <= 16777216u64 - member_size {
                 true -> hfa_offsets_contiguous(scratch, base, count, member_size, i + 1u64, expected_off + member_size),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -494,7 +494,7 @@ machine copy_fields(
             dst[dst_base + i] = src[src_base + i];
             copy_fields(dst, dst_base, src, src_base, count, i + 1u64)
         },
-        _ -> {
+        false -> {
             dst_base + count
         }
     }
@@ -513,7 +513,7 @@ public machine is_zero_sized_record(
             let rec: BoundaryValueRecipe = recipes[index];
             rec.kind == RECIPE_RECORD && !rec.has_storage && rec.fields_len == 0u16
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -530,10 +530,10 @@ machine find_next_live_record_field(
             let field_recipe: BoundaryFieldRecipe = record_fields[cursor];
             transition !field_recipe.has_byte_offset && is_zero_sized_record(recipes, field_recipe.value) {
                 true -> find_next_live_record_field(recipes, record_fields, cursor + 1u64),
-                _ -> cursor
+                false -> cursor
             }
         },
-        _ -> cursor
+        false -> cursor
     }
 }
 
@@ -546,19 +546,19 @@ machine finalize_record_frame_slice(
 ) -> ValueTypeResult {
     let final_size: u64 = match frame.has_storage {
         true -> frame.storage_byte_size,
-        _ -> align_up(frame.size, frame.alignment)
+        false -> align_up(frame.size, frame.alignment)
     };
     let final_align: u64 = match frame.has_storage {
         true -> frame.storage_byte_alignment,
-        _ -> frame.alignment
+        false -> frame.alignment
     };
     let live_fields: u64 = frame.emitted_fields;
     transition final_size == 0u64 {
         true -> fail_value_type(BV_ERR_ZERO_SIZED),
-        _ -> {
+        false -> {
             transition final_align == 0u64 || (final_align & (final_align - 1u64)) != 0u64 {
                 true -> fail_value_type(BV_ERR_INVALID_ALIGNMENT),
-                _ -> {
+                false -> {
                     transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && live_fields <= scratch.length - frame.scratch_base {
                         true -> {
                             let is_hfa: bool8 = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
@@ -566,12 +566,12 @@ machine finalize_record_frame_slice(
                                 && hfa_offsets_contiguous(scratch, frame.scratch_base, live_fields, frame.float_member_size as u64, 0u64, 0u64);
                             let abi: |voc|::ValueShape = match is_hfa {
                                 true -> |voc|::shape_hfa(frame.float_member_size as u16, frame.float_members as u8),
-                                _ -> |voc|::shape_integer(final_size as u32, final_align as u16)
+                                false -> |voc|::shape_integer(final_size as u32, final_align as u16)
                             };
                             let cur_fl: u64 = header.field_len;
                             transition header.shape_len >= shapes.length || header.shape_len >= 65536u64 {
                                 true -> fail_value_type(BV_ERR_SHAPE_CAPACITY),
-                                _ -> {
+                                false -> {
                                     transition cur_fl <= fields.length && cur_fl <= 65535u64 && live_fields <= 65535u64 && live_fields <= fields.length - cur_fl {
                                         true -> {
                                             match live_fields > 0u64 {
@@ -579,16 +579,16 @@ machine finalize_record_frame_slice(
                                                     let _n: u64 = copy_fields(fields, cur_fl, scratch, frame.scratch_base, live_fields, 0u64);
                                                     header.field_len = cur_fl + live_fields;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             push_shape_abi_slice(header, shapes, BV_CLASS_RECORD, cur_fl as u16, live_fields as u16, abi)
                                         },
-                                        _ -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                        false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                     }
                                 }
                             }
                         },
-                        _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                        false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                     }
                 }
             }
@@ -634,7 +634,7 @@ public machine layout_value_type_slice(
     );
     transition res.error == BV_OK {
         true -> res,
-        _ -> {
+        false -> {
             header.shape_len = orig_shape_len;
             header.field_len = orig_field_len;
             header.opaque_len = orig_opaque_len;
@@ -661,12 +661,12 @@ public machine layout_value_type_slice(
         terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> fail_value_type(BV_ERR_DEPTH_LIMIT),
-            _ -> {
+            false -> {
                 let next_steps: u64 = remaining_steps - 1u64;
                 let recipe_slot: u64 = recipe_index as u64;
                 transition recipe_slot >= recipes.length {
                     true -> fail_value_type(BV_ERR_INVALID_INDEX),
-                    _ -> {
+                    false -> {
                         let rec: BoundaryValueRecipe = recipes[recipe_slot];
                         transition {
                             rec.kind == RECIPE_ABSENT -> fail_value_type(BV_ERR_ABSENT),
@@ -711,7 +711,7 @@ public machine layout_value_type_slice(
                             rec.kind == RECIPE_REFERENCE -> {
                                 let tl: |lay|::TypeLayout = match rec.descriptor {
                                     true -> |lay|::fat_descriptor_layout(header.target),
-                                    _ -> |lay|::pointer_layout(header.target)
+                                    false -> |lay|::pointer_layout(header.target)
                                 };
                                 transition tl.size <= 65535u64 && tl.alignment <= 65535u64 {
                                     true -> {
@@ -733,7 +733,7 @@ public machine layout_value_type_slice(
                                             next_steps
                                         )
                                     },
-                                    _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                    false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                 }
                             },
                             rec.kind == RECIPE_FIXED_ARRAY -> {
@@ -773,7 +773,7 @@ public machine layout_value_type_slice(
                                             next_steps
                                         )
                                     },
-                                    _ -> fail_value_type(BV_ERR_DEPTH_LIMIT)
+                                    false -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                 }
                             },
                             rec.kind == RECIPE_OPAQUE -> {
@@ -813,7 +813,7 @@ public machine layout_value_type_slice(
                                             next_steps
                                         )
                                     },
-                                    _ -> fail_value_type(BV_ERR_DEPTH_LIMIT)
+                                    false -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                 }
                             },
                             rec.kind == RECIPE_RECORD -> {
@@ -860,7 +860,7 @@ public machine layout_value_type_slice(
                                                     next_steps
                                                 )
                                             },
-                                            _ -> {
+                                            false -> {
                                                 transition sp < limit && first_live < rf.length {
                                                     true -> {
                                                         frames[sp] = frame;
@@ -881,12 +881,12 @@ public machine layout_value_type_slice(
                                                             next_steps
                                                         )
                                                     },
-                                                    _ -> fail_value_type(BV_ERR_DEPTH_LIMIT)
+                                                    false -> fail_value_type(BV_ERR_DEPTH_LIMIT)
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                    false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                 }
                             },
                             _ -> fail_value_type(BV_ERR_ABSENT)
@@ -916,10 +916,10 @@ public machine layout_value_type_slice(
         terminates by remaining_steps {
         transition child_res.error != BV_OK || sp == 0u64 {
             true -> child_res,
-            _ -> {
+            false -> {
                 transition remaining_steps == 0u64 {
                     true -> fail_value_type(BV_ERR_DEPTH_LIMIT),
-                    _ -> {
+                    false -> {
                         let next_steps: u64 = remaining_steps - 1u64;
                         let top: u64 = sp - 1u64;
                         let frame_kind: u8 = frames[top].kind;
@@ -956,10 +956,10 @@ public machine layout_value_type_slice(
                                                     next_steps
                                                 )
                                             },
-                                            _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                            false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                         }
                                     },
-                                    _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                    false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                 }
                             },
                             frame_kind == RECIPE_OPAQUE -> {
@@ -985,7 +985,7 @@ public machine layout_value_type_slice(
                                                     child_res,
                                                     next_steps
                                                 ),
-                                            _ -> {
+                                            false -> {
                                                 transition cur_len < opaque_occurrences.length {
                                                     true -> {
                                                         opaque_occurrences[cur_len] = BoundaryOpaqueOccurrence {
@@ -1009,12 +1009,12 @@ public machine layout_value_type_slice(
                                                             next_steps
                                                         )
                                                     },
-                                                    _ -> fail_value_type(BV_ERR_OPAQUE_CAPACITY)
+                                                    false -> fail_value_type(BV_ERR_OPAQUE_CAPACITY)
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> fail_value_type(BV_ERR_OPAQUE_CAPACITY)
+                                    false -> fail_value_type(BV_ERR_OPAQUE_CAPACITY)
                                 }
                             },
                             frame_kind == RECIPE_RECORD -> {
@@ -1034,7 +1034,7 @@ public machine layout_value_type_slice(
                                                 let cur_size: u64 = frames[top].size;
                                                 let f_off: u64 = match f.has_byte_offset {
                                                     true -> f.byte_offset,
-                                                    _ -> align_up(cur_size, f_align)
+                                                    false -> align_up(cur_size, f_align)
                                                 };
                                                 transition f_off <= 65535u64 && f_off <= 18446744073709551615u64 - f_size {
                                                     true -> {
@@ -1043,13 +1043,13 @@ public machine layout_value_type_slice(
                                                             true -> {
                                                                 frames[top].size = f_end;
                                                             },
-                                                            _ -> {}
+                                                            false -> {}
                                                         };
                                                         match f_align > frames[top].alignment {
                                                             true -> {
                                                                 frames[top].alignment = f_align;
                                                             },
-                                                            _ -> {}
+                                                            false -> {}
                                                         };
                                                         scratch[sb + emitted] = BoundaryValueField { shape: child_res.root, byte_offset: f_off as u16 };
                                                         frames[top].emitted_fields = emitted + 1u64;
@@ -1063,10 +1063,10 @@ public machine layout_value_type_slice(
                                                                     true -> {
                                                                         frames[top].float_members = frames[top].float_members + 1u64;
                                                                     },
-                                                                    _ -> {}
+                                                                    false -> {}
                                                                 };
                                                             },
-                                                            _ -> {
+                                                            false -> {
                                                                 frames[top].float_broken = true;
                                                             }
                                                         };
@@ -1091,7 +1091,7 @@ public machine layout_value_type_slice(
                                                                     next_steps
                                                                 )
                                                             },
-                                                            _ -> {
+                                                            false -> {
                                                                 let r: ValueTypeResult = finalize_record_frame_slice(
                                                                     header,
                                                                     shapes,
@@ -1117,13 +1117,13 @@ public machine layout_value_type_slice(
                                                             }
                                                         }
                                                     },
-                                                    _ -> fail_value_type(BV_ERR_EXCEEDS_U16)
+                                                    false -> fail_value_type(BV_ERR_EXCEEDS_U16)
                                                 }
                                             },
-                                            _ -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                            false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                         }
                                     },
-                                    _ -> fail_value_type(BV_ERR_FIELD_CAPACITY)
+                                    false -> fail_value_type(BV_ERR_FIELD_CAPACITY)
                                 }
                             },
                             _ -> fail_value_type(BV_ERR_ABSENT)
@@ -1223,7 +1223,7 @@ public machine matches_value_with_opaque_occurrences_slice(
     );
     transition r.matched {
         true -> r,
-        _ -> MatchResult { matched: false, next_opaque_len: initial_len }
+        false -> MatchResult { matched: false, next_opaque_len: initial_len }
     }
 }
 
@@ -1351,13 +1351,13 @@ machine match_worklist_slice(
                                 work[sp] = MatchPair { expected_root: efld.shape, actual_root: pfld.shape };
                                 push_record_pairs_rev(expected_fields, actual_fields, ef, pf, field_offset, work, sp + 1u64)
                             },
-                            _ -> work.length + 1u64
+                            false -> work.length + 1u64
                         }
                     },
-                    _ -> work.length + 1u64
+                    false -> work.length + 1u64
                 }
             },
-            _ -> sp
+            false -> sp
         }
     }
 
@@ -1380,7 +1380,7 @@ machine match_worklist_slice(
                         let exists: bool8 = opaque_contains(@matched_out[..], cur_len, occ.selection_ordinal, actual_root, 0u64);
                         transition exists {
                             true -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64),
-                            _ -> {
+                            false -> {
                                 transition cur_len < matched_out.length {
                                     true -> {
                                         matched_out[cur_len] = BoundaryOpaqueOccurrence {
@@ -1389,15 +1389,15 @@ machine match_worklist_slice(
                                         };
                                         append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len + 1u64, opaque_index + 1u64)
                                     },
-                                    _ -> MatchResult { matched: false, next_opaque_len: cur_len }
+                                    false -> MatchResult { matched: false, next_opaque_len: cur_len }
                                 }
                             }
                         }
                     },
-                    _ -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64)
+                    false -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64)
                 }
             },
-            _ -> MatchResult { matched: true, next_opaque_len: cur_len }
+            false -> MatchResult { matched: true, next_opaque_len: cur_len }
         }
     }
 
@@ -1419,10 +1419,10 @@ machine match_worklist_slice(
         terminates by remaining_steps {
         transition sp == 0u64 {
             true -> MatchResult { matched: true, next_opaque_len: cur_opaque_len },
-            _ -> {
+            false -> {
                 transition remaining_steps == 0u64 {
                     true -> MatchResult { matched: false, next_opaque_len: cur_opaque_len },
-                    _ -> {
+                    false -> {
                         let next_steps: u64 = remaining_steps - 1u64;
                         let top: u64 = sp - 1u64;
                         let pair: MatchPair = work[top];
@@ -1444,7 +1444,7 @@ machine match_worklist_slice(
                                                     cur_opaque_len,
                                                     0u64
                                                 ),
-                                            _ -> MatchResult { matched: true, next_opaque_len: cur_opaque_len }
+                                            false -> MatchResult { matched: true, next_opaque_len: cur_opaque_len }
                                         };
                                         transition op_res.matched {
                                             true -> {
@@ -1467,7 +1467,7 @@ machine match_worklist_slice(
                                                                     next_steps
                                                                 )
                                                             },
-                                                            _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                                         }
                                                     },
                                                     es.class_kind == BV_CLASS_RECORD -> {
@@ -1480,7 +1480,7 @@ machine match_worklist_slice(
                                                             true -> {
                                                                 let nsp: u64 = match fc > 0u64 {
                                                                     true -> push_record_pairs_rev(expected_fields, actual_fields, ef, pf, fc, work, top),
-                                                                    _ -> top
+                                                                    false -> top
                                                                 };
                                                                 transition nsp <= work.length {
                                                                     true ->
@@ -1497,10 +1497,10 @@ machine match_worklist_slice(
                                                                             op_res.next_opaque_len,
                                                                             next_steps
                                                                         ),
-                                                                    _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                                    false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                                                 }
                                                             },
-                                                            _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                                         }
                                                     },
                                                     es.class_kind == BV_CLASS_INTEGER || es.class_kind == BV_CLASS_FLOAT || es.class_kind == BV_CLASS_REFERENCE ->
@@ -1520,13 +1520,13 @@ machine match_worklist_slice(
                                                     _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                                 }
                                             },
-                                            _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                         }
                                     },
-                                    _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                                    false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                                 }
                             },
-                            _ -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
+                            false -> MatchResult { matched: false, next_opaque_len: cur_opaque_len }
                         }
                     }
                 }

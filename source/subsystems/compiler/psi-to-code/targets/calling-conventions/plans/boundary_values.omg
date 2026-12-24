@@ -186,26 +186,26 @@ public machine leaf_classifier_push(
                             acc.hfa_member_size = byte_size;
                             acc.hfa_count = 1u8;
                         },
-                        _ -> {
+                        false -> {
                             acc.hfa_possible = false;
                         }
                     };
                 },
-                _ -> {
+                false -> {
                     let count: u8 = acc.hfa_count;
                     let msize: u32 = acc.hfa_member_size;
                     match count < 4u8 && is_float && byte_size == msize && (msize == 4u32 || msize == 8u32) && offset == (count as u32) * msize {
                         true -> {
                             acc.hfa_count = count + 1u8;
                         },
-                        _ -> {
+                        false -> {
                             acc.hfa_possible = false;
                         }
                     };
                 }
             };
         },
-        _ -> {}
+        false -> {}
     };
 
     // 2. Update System V AMD64 two-eightbyte state (only needed for <= 16-byte aggregates).
@@ -222,19 +222,19 @@ public machine leaf_classifier_push(
                         true -> {
                             acc.sysv_error = BV_ERR_CROSS_EIGHTBYTE_LEAF;
                         },
-                        _ -> {
+                        false -> {
                             match eightbyte == 0u32 {
                                 true -> {
                                     acc.eb0_sse = match acc.eb0_seen {
                                         true -> acc.eb0_sse && is_float,
-                                        _ -> is_float
+                                        false -> is_float
                                     };
                                     acc.eb0_seen = true;
                                 },
-                                _ -> {
+                                false -> {
                                     acc.eb1_sse = match acc.eb1_seen {
                                         true -> acc.eb1_sse && is_float,
-                                        _ -> is_float
+                                        false -> is_float
                                     };
                                     acc.eb1_seen = true;
                                 }
@@ -244,7 +244,7 @@ public machine leaf_classifier_push(
                 }
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -285,7 +285,7 @@ public machine leaf_classifier_finish(
                     let first: bool8 = acc.eb0_sse;
                     let second: bool8 = match ref_s.byte_size > 8u32 {
                         true -> acc.eb1_sse,
-                        _ -> false
+                        false -> false
                     };
                     transition {
                         !first && !second -> BoundaryClassifyResult {
@@ -299,11 +299,11 @@ public machine leaf_classifier_finish(
                         _ -> {
                             let c0: u8 = match first {
                                 true -> |voc|::SYSV_EIGHTBYTE_SSE,
-                                _ -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
                             };
                             let c1: u8 = match second {
                                 true -> |voc|::SYSV_EIGHTBYTE_SSE,
-                                _ -> |voc|::SYSV_EIGHTBYTE_INTEGER
+                                false -> |voc|::SYSV_EIGHTBYTE_INTEGER
                             };
                             BoundaryClassifyResult {
                                 error: BV_OK,
@@ -364,10 +364,10 @@ public machine classify_boundary_value_with_scratch(
                                 error: BV_OK,
                                 shape: |voc|::shape_integer(byte_size, alignment)
                             },
-                        _ -> {
+                        false -> {
                             transition stack_scratch.length == 0u64 {
                                 true -> BoundaryClassifyResult { error: BV_ERR_NESTING_LIMIT, shape: dummy },
-                                _ -> {
+                                false -> {
                                     mutable classifier: LeafClassifier = leaf_classifier_new(|voc|::shape_integer(byte_size, alignment), policy);
                                     stack_scratch[0u64] = BoundaryWalkFrame {
                                         mode: FRAME_ENTER,
@@ -380,7 +380,7 @@ public machine classify_boundary_value_with_scratch(
                                     let walk_error: u8 = walk_graph(shapes, fields, stack_scratch, 1u64, @mutable classifier, TRAVERSAL_STEP_LIMIT);
                                     transition walk_error == BV_OK {
                                         true -> leaf_classifier_finish(@classifier),
-                                        _ -> BoundaryClassifyResult { error: walk_error, shape: dummy }
+                                        false -> BoundaryClassifyResult { error: walk_error, shape: dummy }
                                     }
                                 }
                             }
@@ -390,7 +390,7 @@ public machine classify_boundary_value_with_scratch(
                 _ -> BoundaryClassifyResult { error: BV_ERR_ROOT_OUT_OF_RANGE, shape: dummy }
             }
         },
-        _ -> BoundaryClassifyResult { error: BV_ERR_ROOT_OUT_OF_RANGE, shape: dummy }
+        false -> BoundaryClassifyResult { error: BV_ERR_ROOT_OUT_OF_RANGE, shape: dummy }
     }
 
     machine walk_graph(
@@ -441,7 +441,7 @@ public machine classify_boundary_value_with_scratch(
                                                 };
                                                 walk_graph(shapes, fields, stack_frames, stack_depth, classifier, remaining_steps - 1u64)
                                             },
-                                            _ -> BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE
+                                            false -> BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE
                                         }
                                     },
                                     current_shape.class_kind == BOUNDARY_CLASS_RECORD -> {
@@ -466,7 +466,7 @@ public machine classify_boundary_value_with_scratch(
                                     _ -> BV_ERR_ROOT_OUT_OF_RANGE
                                 }
                             },
-                            _ -> BV_ERR_ROOT_OUT_OF_RANGE
+                            false -> BV_ERR_ROOT_OUT_OF_RANGE
                         }
                     },
                     frame.mode == FRAME_ARRAY -> {
@@ -492,7 +492,7 @@ public machine classify_boundary_value_with_scratch(
                                     }
                                 }
                             },
-                            _ -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
+                            false -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
                         }
                     },
                     _ -> {
@@ -520,10 +520,10 @@ public machine classify_boundary_value_with_scratch(
                                             }
                                         }
                                     },
-                                    _ -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE
+                                    false -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE
                                 }
                             },
-                            _ -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
+                            false -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
                         }
                     }
                 }
@@ -565,10 +565,10 @@ public machine validate_abi_shape_with_scratch(
                         _ -> BV_ERR_CLASS_MISMATCH
                     }
                 },
-                _ -> BV_ERR_SIZE_ALIGNMENT_MISMATCH
+                false -> BV_ERR_SIZE_ALIGNMENT_MISMATCH
             }
         },
-        _ -> BV_ERR_ROOT_OUT_OF_RANGE
+        false -> BV_ERR_ROOT_OUT_OF_RANGE
     }
 }
 
