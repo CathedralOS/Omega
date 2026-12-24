@@ -2805,26 +2805,18 @@ machine seed_positive_starts(
             let s: u64 = pos_starts[pos];
             let next_len: u64 = match s < node_count {
                 true ->
-                    match s < has_best.length {
-                        true ->
-                            match s < best_dist.length {
-                                true ->
-                                    match has_best[s] {
-                                        false ->
-                                            match frontier_len < frontier.length {
-                                                true -> {
-                                                    has_best[s] = true;
-                                                    best_dist[s] = 0i64;
-                                                    frontier[frontier_len] = FrontierEntry { subject: s, distance: 0i64, parent: INVALID_INDEX };
-                                                    frontier_len + 1u64
-                                                },
-                                                false -> frontier_len
-                                            },
-                                        true -> frontier_len
-                                    },
+                    match has_best[s] {
+                        false ->
+                            match frontier_len < frontier.length {
+                                true -> {
+                                    has_best[s] = true;
+                                    best_dist[s] = 0i64;
+                                    frontier[frontier_len] = FrontierEntry { subject: s, distance: 0i64, parent: INVALID_INDEX };
+                                    frontier_len + 1u64
+                                },
                                 false -> frontier_len
                             },
-                        false -> frontier_len
+                        true -> frontier_len
                     },
                 false -> frontier_len
             };

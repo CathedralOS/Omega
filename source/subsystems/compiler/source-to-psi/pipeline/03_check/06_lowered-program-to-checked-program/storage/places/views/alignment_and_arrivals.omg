@@ -260,49 +260,48 @@ machine push_incoming_edges(
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires work_len <= worklist.length
-    ensures result.len <= worklist.length
-    terminates by remaining {
+    ensures result.len <= worklist.length {
     let refused: IncomingPushResult = IncomingPushResult { ok: false, len: work_len };
     transition {
         start > incoming_edges.length || remaining > incoming_edges.length - start -> refused,
-        remaining == 0u64 -> IncomingPushResult { ok: true, len: work_len },
-        start >= incoming_edges.length -> refused,
-        _ -> {
-            let next: u64 = incoming_edges[start];
-            transition next < node_count && next < nodes.length && next < seen.length {
-                false -> refused,
-                true -> {
-                    let incoming: ArrivalPlaceNode = nodes[next];
-                    transition {
-                        !matching_views(selected, incoming.view, allow_rename) -> refused,
-                        seen[next] ->
-                            push_incoming_edges(
-                                nodes,
-                                node_count,
-                                selected,
-                                start + 1u64,
-                                remaining - 1u64,
-                                allow_rename,
-                                incoming_edges,
-                                seen,
-                                worklist,
-                                work_len
-                            ),
-                        work_len >= worklist.length -> refused,
-                        _ -> {
-                            worklist[work_len] = next;
-                            push_incoming_edges(
-                                nodes,
-                                node_count,
-                                selected,
-                                start + 1u64,
-                                remaining - 1u64,
-                                allow_rename,
-                                incoming_edges,
-                                seen,
-                                worklist,
-                                work_len + 1u64
-                            )
+        _ -> step(nodes, node_count, selected, start, start + remaining, allow_rename, incoming_edges, seen, worklist, work_len)
+    }
+
+    machine step(
+        nodes: @[ArrivalPlaceNode],
+        node_count: u64,
+        selected: ArrivalView,
+        index: u64,
+        end: u64,
+        allow_rename: bool8,
+        incoming_edges: @[u64],
+        seen: @[bool8],
+        worklist: @mutable [u64],
+        work_len: u64
+    ) -> IncomingPushResult
+        requires node_count <= nodes.length
+        requires node_count <= seen.length
+        requires index <= end && end <= incoming_edges.length
+        requires work_len <= worklist.length
+        ensures result.len <= worklist.length
+        terminates by end - index {
+        let refused: IncomingPushResult = IncomingPushResult { ok: false, len: work_len };
+        transition index == end {
+            true -> IncomingPushResult { ok: true, len: work_len },
+            false -> {
+                let next: u64 = incoming_edges[index];
+                transition next < node_count && next < nodes.length && next < seen.length {
+                    false -> refused,
+                    true -> {
+                        let incoming: ArrivalPlaceNode = nodes[next];
+                        transition {
+                            !matching_views(selected, incoming.view, allow_rename) -> refused,
+                            seen[next] -> step(nodes, node_count, selected, index + 1u64, end, allow_rename, incoming_edges, seen, worklist, work_len),
+                            work_len >= worklist.length -> refused,
+                            _ -> {
+                                worklist[work_len] = next;
+                                step(nodes, node_count, selected, index + 1u64, end, allow_rename, incoming_edges, seen, worklist, work_len + 1u64)
+                            }
                         }
                     }
                 }

@@ -468,7 +468,6 @@ machine walk_joins(
                         false -> false
                     }
                 },
-                id > program.insts.length -> false,
                 effect_preserves_field(program, facts, program.insts[id - 1u64], local, field) -> {
                     pending[top] = previous_at(history, id);
                     walk_joins(program, facts, history, prior, local, field, pending, count, seen, seen_count, fuel - 1u64)
@@ -501,7 +500,6 @@ public machine unchanged_with_types(
             };
             unchanged_across_joins(program, facts, history, effect, prior, local, field, fuel)
         },
-        id > program.insts.length -> false,
         effect_preserves_field(program, facts, program.insts[id - 1], local, field) ->
             unchanged_with_types(program, facts, history, previous_at(history, id), prior, local, field, remaining - 1),
         _ -> false

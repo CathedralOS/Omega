@@ -3979,13 +3979,6 @@ machine order_implication_failed_into(
     linear_form_zero_into(@mutable out_result.diff_right);
 }
 
-machine order_implication_failed(
-) -> OrderImplicationResult {
-    mutable out_result: OrderImplicationResult;
-    order_implication_failed_into(@mutable out_result);
-    out_result
-}
-
 machine order_implication_proved_into(
     out_result: @mutable OrderImplicationResult,
     used_basis: bool8,

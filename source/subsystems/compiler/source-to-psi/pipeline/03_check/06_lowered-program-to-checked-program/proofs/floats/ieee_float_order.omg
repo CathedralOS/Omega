@@ -417,24 +417,20 @@ machine expand_order_edges(
                                 },
                                 false -> q_tail
                             };
-                            match next_tail <= reached.length {
-                                true ->
-                                    expand_order_edges(
-                                        e_idx + 1u64,
-                                        edge_count,
-                                        pos,
-                                        cur_term,
-                                        cur_strict,
-                                        target_term,
-                                        want_strict,
-                                        term_count,
-                                        next_tail,
-                                        edges,
-                                        seen,
-                                        reached
-                                    ),
-                                false -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail }
-                            }
+                            expand_order_edges(
+                                e_idx + 1u64,
+                                edge_count,
+                                pos,
+                                cur_term,
+                                cur_strict,
+                                target_term,
+                                want_strict,
+                                term_count,
+                                next_tail,
+                                edges,
+                                seen,
+                                reached
+                            )
                         }
                     }
                 }
@@ -999,23 +995,19 @@ machine expand_csr_order_edges(
                                 },
                                 false -> q_tail
                             };
-                            match next_tail <= reached.length {
-                                true ->
-                                    expand_csr_order_edges(
-                                        edge_index + 1u64,
-                                        edge_end,
-                                        pos,
-                                        cur_strict,
-                                        target_term,
-                                        want_strict,
-                                        term_count,
-                                        next_tail,
-                                        csr_edges,
-                                        seen,
-                                        reached
-                                    ),
-                                false -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail }
-                            }
+                            expand_csr_order_edges(
+                                edge_index + 1u64,
+                                edge_end,
+                                pos,
+                                cur_strict,
+                                target_term,
+                                want_strict,
+                                term_count,
+                                next_tail,
+                                csr_edges,
+                                seen,
+                                reached
+                            )
                         }
                     }
                 }
