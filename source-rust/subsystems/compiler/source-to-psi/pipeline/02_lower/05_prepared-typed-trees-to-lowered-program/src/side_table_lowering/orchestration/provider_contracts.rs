@@ -963,7 +963,7 @@ pub(in crate::side_table_lowering) fn attach_provider_policies(
                                 .schema_application
                                 .unwrap_or(selection.schema_name)
                         },
-                        |entry| entry.owner.as_str(),
+                        |entry| entry.owner.as_ref(),
                     );
                 native_services::ensure_default_calling_abi(
                     &mut elaboration.module,

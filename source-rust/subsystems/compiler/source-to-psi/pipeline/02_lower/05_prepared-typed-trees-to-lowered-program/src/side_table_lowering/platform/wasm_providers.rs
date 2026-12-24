@@ -95,7 +95,7 @@ pub(super) fn lower_members(
                     let ConformanceMember::Machine(machine) = member else {
                         return None;
                     };
-                    (machine.boundary && machine.name.as_str(syntax) == method.method_name)
+                    (machine.boundary && machine.name.as_str(syntax) == method.method_name.as_ref())
                         .then_some((ordinal, machine))
                 })
                 .ok_or_else(invalid)?;
@@ -200,7 +200,7 @@ pub(super) fn attach(
             .ok_or("missing WebAssembly service")?
             .identity;
         let choice = terminal_psi::TerminalProviderSelection {
-            target: selection.target_name.clone(),
+            target: selection.target_name.as_ref().to_owned(),
             composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             schema_declaration: schema,
             schema_application: service,
@@ -331,7 +331,7 @@ pub(super) fn attach(
         let mut surface = service_surface::ServiceSurface::default();
         for row in rows {
             let selection = &selections[row.selection];
-            if selection.target_name != choice.target
+            if selection.target_name.as_ref() != choice.target
                 || identities.text(choice.schema_declaration)
                     != Some(format!("toolchain::{}", selection.schema_name).as_str())
             {
@@ -361,8 +361,8 @@ pub(super) fn attach(
                 .collect::<Result<Vec<_>, _>>()?;
             reach.sort_unstable();
             surface.methods.push(service_surface::ServiceMethod {
-                name: method.method_name.clone(),
-                requirement_owner: selection.schema_name.clone(),
+                name: method.method_name.as_ref().to_owned(),
+                requirement_owner: selection.schema_name.as_ref().to_owned(),
                 requirement_identity: surface.identities.intern(callable),
                 parameter_count: method.parameter_types.len(),
                 parameter_type_identities: method
@@ -375,7 +375,7 @@ pub(super) fn attach(
                     .identities
                     .intern(method.result_type.as_deref().unwrap_or("unit")),
                 declared_type_signature: service_surface::declared_type_signature(
-                    method.parameter_types.iter().map(String::as_str),
+                    method.parameter_types.iter().map(std::sync::Arc::as_ref),
                     method.result_type.as_deref().unwrap_or("unit"),
                 )?,
                 service_reach: reach,

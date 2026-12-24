@@ -378,7 +378,7 @@ fn register_boundary_trait_method_with_owner_and_signatures(
     let base_qualified = if companion == Some(BuildCompanionFile::BuildFilesystem) {
         format!("build::{trait_name}::{method_name}")
     } else if let Some(disambiguated) = overloaded_identity {
-        disambiguated
+        disambiguated.as_ref().to_owned()
     } else {
         format!("{trait_name}::{method_name}")
     };

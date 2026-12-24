@@ -1295,11 +1295,11 @@ fn collect_constant_provider_plan(
         }
         prepared_provider_selections.push(PreparedProviderSelection {
             composition_mode: chosen.composition_mode,
-            target_name: anchor_target.to_owned(),
-            schema_name: lookup.trait_name.clone(),
+            target_name: std::sync::Arc::from(anchor_target),
+            schema_name: std::sync::Arc::from(lookup.trait_name.as_str()),
             schema_application: None,
             trait_symbol_id: lookup.trait_symbol,
-            provider_name,
+            provider_name: std::sync::Arc::from(provider_name),
             provider_application: None,
             conformance_symbol_id: conf_symbol,
             subject_type_args: Vec::new(),

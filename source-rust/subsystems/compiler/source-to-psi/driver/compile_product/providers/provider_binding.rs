@@ -103,11 +103,11 @@ pub(in crate::driver) fn collect_user_providers(
         provider_conformance_symbols.push((conf_sym.raw(), true));
         prepared_provider_selections.push(PreparedProviderSelection {
             composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-            target_name: String::new(),
-            schema_name,
+            target_name: std::sync::Arc::from(""),
+            schema_name: std::sync::Arc::from(schema_name),
             schema_application: None,
             trait_symbol_id: trait_sym.raw(),
-            provider_name,
+            provider_name: std::sync::Arc::from(provider_name),
             provider_application: None,
             conformance_symbol_id: conf_sym.raw(),
             subject_type_args: Vec::new(),

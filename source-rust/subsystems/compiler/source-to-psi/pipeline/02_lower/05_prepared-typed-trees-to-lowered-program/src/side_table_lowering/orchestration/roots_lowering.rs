@@ -723,11 +723,11 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                     && context.plan_type_arg_refs(Some(*plan)).is_empty()
                     && context.plan_const_overrides(plan).is_empty() =>
                 {
-                    Some(format!(
+                    Some(std::sync::Arc::from(format!(
                         "side_table::{}#{}",
                         owner.identity(Some(state)),
                         machine.name.source_span().span.start
-                    ))
+                    )))
                 }
                 (Some(owner), context::MachineSource::Item(_))
                     if !machine.type_parameters.is_empty()
@@ -741,7 +741,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                                 owner.identity(Some(state)),
                                 machine.name.source_span().span.start
                             );
-                            access::applied_path(&path, &arguments)
+                            std::sync::Arc::from(access::applied_path(&path, &arguments))
                         },
                     )
                 }
@@ -3191,7 +3191,10 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                 &context.typed.type_pool,
                 &method.type_args,
                 &method.const_overrides,
-            )?;
+            )?
+            .into_iter()
+            .map(|(kind, text)| (kind, std::sync::Arc::from(text)))
+            .collect();
             Some((method.boundary_id, operands))
         })
         .collect();

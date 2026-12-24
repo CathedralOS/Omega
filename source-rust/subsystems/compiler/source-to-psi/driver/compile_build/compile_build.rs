@@ -578,17 +578,17 @@ impl SideTableBuildInterval {
                 }
                 if !prepared_provider_selections.iter().any(|row| {
                     row.selected
-                        && row.target_name == interpreter_target
+                        && row.target_name.as_ref() == interpreter_target
                         && row.trait_symbol_id == selection.subject.symbol.raw()
                         && row.conformance_symbol_id == conf_sym
                 }) {
                     prepared_provider_selections.push(PreparedProviderSelection {
                         composition_mode: selection.composition_mode,
-                        target_name: interpreter_target.to_owned(),
-                        schema_name,
+                        target_name: std::sync::Arc::from(interpreter_target),
+                        schema_name: std::sync::Arc::from(schema_name),
                         schema_application: None,
                         trait_symbol_id: selection.subject.symbol.raw(),
-                        provider_name,
+                        provider_name: std::sync::Arc::from(provider_name),
                         provider_application: None,
                         conformance_symbol_id: conf_sym,
                         subject_type_args: Vec::new(),

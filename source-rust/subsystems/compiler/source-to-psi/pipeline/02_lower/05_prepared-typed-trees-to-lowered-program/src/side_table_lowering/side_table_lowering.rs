@@ -164,9 +164,9 @@ impl SideTableEntryContractInput<'_> {
 /// Nominal declarations for Core records and layout-backed storage.
 pub(crate) struct RecordDeclarationIdentity {
     pub record_id: semantic_vocabulary::StructuralTypeId, // Lowered structural type ID in `TerminalModule`.
-    pub declaration: String,
-    pub field_names: Vec<String>, // Authored record field names in declaration order.
-    pub case_names: Vec<String>,  // Authored sum-case names in declaration order.
+    pub declaration: std::sync::Arc<str>,
+    pub field_names: Vec<std::sync::Arc<str>>, // Authored record field names in declaration order.
+    pub case_names: Vec<std::sync::Arc<str>>,  // Authored sum-case names in declaration order.
     pub case_field_names: context::CaseFieldNames, // Per-case payload field names aligned with `case_names`.
 }
 
@@ -182,19 +182,19 @@ pub struct SideTableLoweredConformanceMember {
 #[derive(Clone)]
 pub struct PhysicalEntry {
     pub method: BoundaryRequirement,
-    pub owner: String,
-    pub requirement: String,
+    pub owner: std::sync::Arc<str>,
+    pub requirement: std::sync::Arc<str>,
 }
 
 pub struct PreparedProviderSelection {
     pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
-    pub target_name: String, // Target profile name when `selected` is true.
-    pub schema_name: String, // Boundary service schema identity.
-    pub schema_application: Option<String>, // Canonical applied service identity when parameterized.
-    pub trait_symbol_id: u32,               // Stage 02 symbol ID of the boundary trait.
-    pub provider_name: String,              // Display identity of the provider conformance.
-    pub provider_application: Option<String>, // Canonical applied provider identity when parameterized.
-    pub conformance_symbol_id: u32,           // Stage 02 symbol ID of the provider conformance.
+    pub target_name: std::sync::Arc<str>, // Target profile name when `selected` is true.
+    pub schema_name: std::sync::Arc<str>, // Boundary service schema identity.
+    pub schema_application: Option<std::sync::Arc<str>>, // Canonical applied service identity when parameterized.
+    pub trait_symbol_id: u32, // Stage 02 symbol ID of the boundary trait.
+    pub provider_name: std::sync::Arc<str>, // Display identity of the provider conformance.
+    pub provider_application: Option<std::sync::Arc<str>>, // Canonical applied provider identity when parameterized.
+    pub conformance_symbol_id: u32, // Stage 02 symbol ID of the provider conformance.
     pub subject_type_args: Vec<u32>, // Resolved Stage 03 TypeIds for applied generic boundary trait arguments.
     pub subject_type_arg_domains: Vec<Vec<u32>>, // Sorted domain SymbolIds constraining each subject type argument.
     pub provider_type_args: Vec<u32>, // Resolved Stage 03 TypeIds for applied generic conformance arguments.
@@ -205,7 +205,7 @@ pub struct PreparedProviderSelection {
     pub physical_entry: Option<PhysicalEntry>,
     pub exported: bool, // True when the supplier publishes this closed provider record.
     pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
-    pub member_overrides: Vec<(String, u32)>, // Computed provider-constant `(method_name, target_machine_symbol)` bindings.
+    pub member_overrides: Vec<(std::sync::Arc<str>, u32)>, // Computed provider-constant `(method_name, target_machine_symbol)` bindings.
 }
 
 /// One boundary trait method realized by a side-table provider conformance.
@@ -275,7 +275,7 @@ pub struct SideTableLoweredRoots {
     )>, // Source file of each lowered boundary requirement signature.
     specialized_boundary_operands: Vec<(
         semantic_vocabulary::BoundaryMachineId,
-        Vec<(semantic_vocabulary::CallingOperandKind, String)>,
+        Vec<(semantic_vocabulary::CallingOperandKind, std::sync::Arc<str>)>,
     )>, // Concrete calling-ABI operands for specialized boundary methods.
     native_callbacks: Vec<context::LoweredNativeCallback>, // Direct native callbacks bound at specialized registrar boundary methods.
     specialized_boundary_methods: Vec<context::SpecializedBoundaryMethod>, // Lowered specialized generic boundary method instances.
@@ -458,7 +458,7 @@ impl SideTableLoweredRoots {
     pub(super) fn specialized_boundary_operands(
         &self,
         boundary: semantic_vocabulary::BoundaryMachineId,
-    ) -> Option<&[(semantic_vocabulary::CallingOperandKind, String)]> {
+    ) -> Option<&[(semantic_vocabulary::CallingOperandKind, std::sync::Arc<str>)]> {
         self.specialized_boundary_operands
             .iter()
             .find_map(|(id, operands)| (*id == boundary).then_some(operands.as_slice()))
@@ -860,7 +860,7 @@ fn lower_with_scoped_mathematics(
 /// The storage proof needs the original declaration of each machine before
 /// it can authorize decomposition of a record with a selected cleanup.
 pub(crate) struct PlannedDeclaration<'source> {
-    member_path: Option<String>,
+    member_path: Option<std::sync::Arc<str>>,
     machine: MachineId, // Lowered `MachineId` that this declaration row describes.
     pub(crate) origin: Option<crate::SourceOrigin>, // Authored span of the machine name; `None` for synthetic initializer wrappers.
     pub(crate) name: &'source str, // Machine (or constant) name from `SyntaxTrees`.
@@ -872,7 +872,8 @@ pub(crate) struct PlannedDeclaration<'source> {
 impl PlannedDeclaration<'_> {
     fn declaration_path(&self) -> String {
         self.member_path
-            .clone()
+            .as_deref()
+            .map(str::to_owned)
             .unwrap_or_else(|| format!("side_table::{}#{}", self.name, self.machine.get()))
     }
 
