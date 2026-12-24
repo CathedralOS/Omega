@@ -7,8 +7,6 @@
 //     prefix-overlap rejection, `Contract::check_source` inline-hop chain replay,
 //     and visit-to-output contract traversal/ordinal/payload reconciliation).
 
-public const REPLAY_MAX_ITEMS: u64 = 64u64;
-
 public const SCALAR_ORIGIN_MATCHING: u8 = 0u8;
 public const SCALAR_ORIGIN_DIFFERENT: u8 = 1u8;
 public const SCALAR_ORIGIN_TRANSPORT: u8 = 2u8;
@@ -119,16 +117,6 @@ public data OriginAuditResult [copy] {
     nested_count: u64;
     hop_count: u64;
     published_count: u64;
-}
-
-public data ReplayAuditWorkspace {
-    stage_order: [u64; 64];
-    output_order: [u64; 64];
-    visit_order: [u64; 64];
-    input_contract_order: [u64; 64];
-    visit_contract_order: [u64; 64];
-    output_contract_order: [u64; 64];
-    pass_order: [u64; 64];
 }
 
 machine index_in_bounds(
@@ -963,27 +951,6 @@ public machine reconcile_final_outputs_slice(
             }
         }
     }
-}
-
-// 1:1 port of `outputs.rs::Audit::finish`.
-public machine reconcile_final_outputs(
-    plans: @[StagePlanRecord],
-    visits: @[FunctionObservationRecord],
-    visit_values: @[ScalarObservation],
-    outputs: @[FunctionObservationRecord],
-    output_values: @[ScalarObservation],
-    ws: @mutable ReplayAuditWorkspace
-) -> FinalAuditResult {
-    reconcile_final_outputs_slice(
-        plans,
-        visits,
-        visit_values,
-        outputs,
-        output_values,
-        @mutable ws.stage_order[..],
-        @mutable ws.output_order[..],
-        @mutable ws.visit_order[..]
-    )
 }
 
 // ---------- Call-origin & inline-path reconciliation (`origins.rs`) ----------
@@ -2340,33 +2307,4 @@ public machine reconcile_visit_and_output_contracts_slice(
                 }
             }
     }
-}
-
-// 1:1 port of `origins.rs::Audit::finish`.
-// `plans` must contain alternating `[input_stage, output_stage]` pairs.
-public machine reconcile_visit_and_output_contracts(
-    plans: @[StagePlanRecord],
-    passes: @[VisitPassRecord],
-    inputs: @[ContractRecord],
-    input_hops: @[InlineHop],
-    visits: @[ContractRecord],
-    visit_hops: @[InlineHop],
-    outputs: @[ContractRecord],
-    output_hops: @[InlineHop],
-    ws: @mutable ReplayAuditWorkspace
-) -> OriginAuditResult {
-    reconcile_visit_and_output_contracts_slice(
-        plans,
-        passes,
-        inputs,
-        input_hops,
-        visits,
-        visit_hops,
-        outputs,
-        output_hops,
-        @mutable ws.input_contract_order[..],
-        @mutable ws.visit_contract_order[..],
-        @mutable ws.output_contract_order[..],
-        @mutable ws.pass_order[..]
-    )
 }

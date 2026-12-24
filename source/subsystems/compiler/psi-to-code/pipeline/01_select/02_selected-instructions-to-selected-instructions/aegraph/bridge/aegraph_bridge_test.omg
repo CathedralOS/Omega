@@ -308,16 +308,203 @@ machine run_profile_block_regions(
     )
 }
 
+data ReplayAuditFixture {
+    stage_order: [u64; 64];
+    output_order: [u64; 64];
+    visit_order: [u64; 64];
+    input_contract_order: [u64; 64];
+    visit_contract_order: [u64; 64];
+    output_contract_order: [u64; 64];
+    pass_order: [u64; 64];
+}
+
+data BindingsFixture {
+    written_destinations: [u32; 64];
+    expected_ops: [u64; 64];
+    actual_ops: [u64; 64];
+    scratch: [|ba|::ScratchAllocation; 64];
+    scratch_count: u64;
+    carrier_frames: [|ba|::CarrierFrame; 64];
+}
+
+data VisitsFixture {
+    integers: [|va|::ArmSlotEntry; 64];
+    vectors: [|va|::ArmSlotEntry; 64];
+    scalars: [|va|::VisitScalarInput; 64];
+    scalar_count: u64;
+    roster_ids: [u32; 64];
+    seen_blocks: [u32; 64];
+}
+
+machine run_reconcile_final_outputs(
+    plans: @[|ra|::StagePlanRecord],
+    visits: @[|ra|::FunctionObservationRecord],
+    visit_values: @[|ra|::ScalarObservation],
+    outputs: @[|ra|::FunctionObservationRecord],
+    output_values: @[|ra|::ScalarObservation],
+    ws: @mutable ReplayAuditFixture
+) -> |ra|::FinalAuditResult {
+    |ra|::reconcile_final_outputs_slice(
+        plans,
+        visits,
+        visit_values,
+        outputs,
+        output_values,
+        @mutable ws.stage_order[..],
+        @mutable ws.output_order[..],
+        @mutable ws.visit_order[..]
+    )
+}
+
+machine run_reconcile_visit_and_output_contracts(
+    plans: @[|ra|::StagePlanRecord],
+    passes: @[|ra|::VisitPassRecord],
+    inputs: @[|ra|::ContractRecord],
+    input_hops: @[|ra|::InlineHop],
+    visits: @[|ra|::ContractRecord],
+    visit_hops: @[|ra|::InlineHop],
+    outputs: @[|ra|::ContractRecord],
+    output_hops: @[|ra|::InlineHop],
+    ws: @mutable ReplayAuditFixture
+) -> |ra|::OriginAuditResult {
+    |ra|::reconcile_visit_and_output_contracts_slice(
+        plans,
+        passes,
+        inputs,
+        input_hops,
+        visits,
+        visit_hops,
+        outputs,
+        output_hops,
+        @mutable ws.input_contract_order[..],
+        @mutable ws.visit_contract_order[..],
+        @mutable ws.output_contract_order[..],
+        @mutable ws.pass_order[..]
+    )
+}
+
+machine run_reset_bindings_scratch(
+    ws: @mutable BindingsFixture
+) {
+    ws.scratch_count = 0u64;
+}
+
+machine run_check_placement(
+    region: @[|ba|::BindingSite],
+    region_ops: @[u64],
+    retained: @[|ba|::RetainedPlacementRow],
+    retained_ops: @[u64],
+    register_count: u32,
+    largest_input_id: u32,
+    ws: @mutable BindingsFixture
+) -> u8 {
+    mutable sc: u64 = ws.scratch_count;
+    let status: u8 = |ba|::check_placement_slice(
+        region,
+        region_ops,
+        retained,
+        retained_ops,
+        register_count,
+        largest_input_id,
+        @mutable ws.written_destinations[..],
+        @mutable ws.expected_ops[..],
+        @mutable ws.actual_ops[..],
+        @mutable ws.scratch[..],
+        @mutable sc
+    );
+    ws.scratch_count = sc;
+    status
+}
+
+machine run_carrier_bounds(
+    source_reg: u32,
+    depth: u64,
+    use_parameters: bool8,
+    registers: @[|ba|::BindingRegister],
+    rows: @[|ba|::BindingSite],
+    ws: @mutable BindingsFixture
+) -> |ba|::CarrierBoundsResult {
+    |ba|::carrier_bounds_slice(source_reg, depth, use_parameters, registers, rows, @mutable ws.carrier_frames[..])
+}
+
+machine run_check_arm64_direct_inputs(
+    final_snapshot: bool8,
+    call_inputs: @[|va|::VisitInputView],
+    inputs_start: u64,
+    inputs_len: u64,
+    locs: @[|va|::ArmArgumentLocation],
+    locs_start: u64,
+    locs_len: u64,
+    registers: @[|va|::VisitRegisterMeta],
+    call_position: u32,
+    ws: @mutable VisitsFixture
+) -> |va|::ArmInputsSummary {
+    mutable sc: u64 = ws.scalar_count;
+    let res: |va|::ArmInputsSummary = |va|::check_arm64_direct_inputs_slice(
+        final_snapshot,
+        call_inputs,
+        inputs_start,
+        inputs_len,
+        locs,
+        locs_start,
+        locs_len,
+        registers,
+        call_position,
+        @mutable ws.integers[..],
+        @mutable ws.vectors[..],
+        @mutable ws.scalars[..],
+        @mutable sc
+    );
+    ws.scalar_count = sc;
+    res
+}
+
+machine run_bind_visit(
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
+    sites: @[|va|::VisitSiteRow],
+    calls: @[|va|::VisitCall],
+    contracts: @[|va|::VisitContract],
+    call_inputs: @[|va|::VisitInputView],
+    arm_locs: @[|va|::ArmArgumentLocation],
+    operand_rows: @[|va|::VisitOperandRow],
+    registers: @[|va|::VisitRegisterMeta],
+    ws: @mutable VisitsFixture
+) -> |va|::VisitBindResult {
+    mutable sc: u64 = 0u64;
+    let res: |va|::VisitBindResult = |va|::bind_visit_slice(
+        is_aarch64,
+        final_snapshot,
+        is_bypass,
+        sites,
+        calls,
+        contracts,
+        call_inputs,
+        arm_locs,
+        operand_rows,
+        registers,
+        @mutable ws.integers[..],
+        @mutable ws.vectors[..],
+        @mutable ws.scalars[..],
+        @mutable sc,
+        @mutable ws.roster_ids[..],
+        @mutable ws.seen_blocks[..]
+    );
+    ws.scalar_count = sc;
+    res
+}
+
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
-    replay_ws: |ra|::ReplayAuditWorkspace;
+    replay_ws: ReplayAuditFixture;
     group_ws: GroupFixture;
     xfer_ws: TransferFixture;
     alg_ws: |av|::AlgebraWorkspace;
     mix_ws: MixedFixture;
     preg_ws: RegionFixture;
-    bind_ws: |ba|::BindingsWorkspace;
-    visit_ws: |va|::VisitsWorkspace;
+    bind_ws: BindingsFixture;
+    visit_ws: VisitsFixture;
     sealed_ws: |sa|::SealedAuditWorkspace;
     matrix_ws: |bmr|::ByteMatrixAndReportWorkspace;
     capture_ws: CaptureFixture;
@@ -2269,7 +2456,7 @@ public machine test_replay_outputs_and_origins_audit(
             crossed_block: true
         }
     ];
-    let res_rev: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs(
+    let res_rev: |ra|::FinalAuditResult = run_reconcile_final_outputs(
         @plans_rev[..],
         @visits_rev[..],
         @visit_vals_rev[..],
@@ -2303,7 +2490,7 @@ public machine test_replay_outputs_and_origins_audit(
     let visit_val_3: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_MATCHING, has_literal: true, literal_word: 3u64, crossed_block: false }];
     let outputs_one: [|ra|::FunctionObservationRecord; 1] = [|ra|::FunctionObservationRecord { serial: 2u64, machine_id: 7u64, target_index: 1u64, values_start: 0u64, values_len: 1u64 }];
     let out_missing: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_SCRATCH, has_literal: false, literal_word: 0u64, crossed_block: false }];
-    let r_miss: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs(
+    let r_miss: |ra|::FinalAuditResult = run_reconcile_final_outputs(
         @plans_one[..],
         @visits_one[..],
         @visit_val_3[..],
@@ -2314,7 +2501,7 @@ public machine test_replay_outputs_and_origins_audit(
     require_true(r_miss.status == |ra|::AUDIT_STATUS_OK && r_miss.totals.missing == 1u64 && r_miss.totals.changed == 1u64 && r_miss.totals.scratch == 1u64);
 
     let out_bad_word: [|ra|::ScalarObservation; 1] = [|ra|::ScalarObservation { origin_kind: |ra|::SCALAR_ORIGIN_MATCHING, has_literal: true, literal_word: 4u64, crossed_block: false }];
-    let r_bad_word: |ra|::FinalAuditResult = |ra|::reconcile_final_outputs(
+    let r_bad_word: |ra|::FinalAuditResult = run_reconcile_final_outputs(
         @plans_one[..],
         @visits_one[..],
         @visit_val_3[..],
@@ -2352,7 +2539,7 @@ public machine test_replay_outputs_and_origins_audit(
         mk_contract_row(2u64, 1u64, 37u32, 1u64, 1u64, 7u64, 2u64, 2u64, 4u64, 303u64)
     ];
     let passes_orig: [|ra|::VisitPassRecord; 1] = [|ra|::VisitPassRecord { target_index: 1u64, serial: 1u64, machine_id: 1u64 }];
-    let o_ok: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+    let o_ok: |ra|::OriginAuditResult = run_reconcile_visit_and_output_contracts(
         @plans_one[..],
         @passes_orig[..],
         @inputs_orig[..],
@@ -2369,7 +2556,7 @@ public machine test_replay_outputs_and_origins_audit(
     mutable visits_swap_order: [|ra|::ContractRecord; 2] = visits_orig;
     visits_swap_order[0u64].traversal_position = 1u64;
     visits_swap_order[1u64].traversal_position = 0u64;
-    let o_order: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+    let o_order: |ra|::OriginAuditResult = run_reconcile_visit_and_output_contracts(
         @plans_one[..],
         @passes_orig[..],
         @inputs_orig[..],
@@ -2386,7 +2573,7 @@ public machine test_replay_outputs_and_origins_audit(
     mutable visits_swap_ord: [|ra|::ContractRecord; 2] = visits_orig;
     visits_swap_ord[0u64].contract_ordinal = 1u64;
     visits_swap_ord[1u64].contract_ordinal = 0u64;
-    let o_ord: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+    let o_ord: |ra|::OriginAuditResult = run_reconcile_visit_and_output_contracts(
         @plans_one[..],
         @passes_orig[..],
         @inputs_orig[..],
@@ -2402,7 +2589,7 @@ public machine test_replay_outputs_and_origins_audit(
     // 6. `origins.rs`: prefix-overlapping path (`[(M2, op8)]` alongside `[(M2, op8), (M3, op9)]`) rejects!
     mutable visits_prefix: [|ra|::ContractRecord; 2] = visits_orig;
     visits_prefix[1u64].path_len = 1u64;
-    let o_prefix: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+    let o_prefix: |ra|::OriginAuditResult = run_reconcile_visit_and_output_contracts(
         @plans_one[..],
         @passes_orig[..],
         @inputs_orig[..],
@@ -2418,7 +2605,7 @@ public machine test_replay_outputs_and_origins_audit(
     // 7. `origins.rs`: altered payload on inlined leaf rejects with `AUDIT_STATUS_PAYLOAD_MISMATCH`.
     mutable visits_bad_payload: [|ra|::ContractRecord; 2] = visits_orig;
     visits_bad_payload[0u64].payload_hash_lo = 999u64;
-    let o_payload: |ra|::OriginAuditResult = |ra|::reconcile_visit_and_output_contracts(
+    let o_payload: |ra|::OriginAuditResult = run_reconcile_visit_and_output_contracts(
         @plans_one[..],
         @passes_orig[..],
         @inputs_orig[..],
@@ -6117,44 +6304,44 @@ public machine test_bindings_and_arguments_audit(
             operation_len: 1u32
         }
     ];
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_OK);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_OK);
 
     // Scratch ID 5 <= largest_input_id (5) rejects (`SCRATCH_OVERWRITES_INPUT`).
     mutable ret_bad_scratch_id: [|ba|::RetainedPlacementRow; 4] = ret_valid;
     ret_bad_scratch_id[0u64].instruction_id = 5u32;
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_bad_scratch_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_SCRATCH_OVERWRITES_INPUT);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_bad_scratch_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_SCRATCH_OVERWRITES_INPUT);
 
     // Wrong output instruction ID (9 instead of 2) rejects (`WRONG_OUTPUT_ID`).
     mutable ret_wrong_id: [|ba|::RetainedPlacementRow; 4] = ret_valid;
     ret_wrong_id[2u64].instruction_id = 9u32;
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_wrong_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_WRONG_OUTPUT_ID);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_wrong_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_WRONG_OUTPUT_ID);
 
     // Swapped own references on non-carrier rows reject (`CHANGED_OUTPUT_REFS`).
     let ret_ops_swapped: [u64; 5] = [101u64, 102u64, 103u64, 103u64, 102u64];
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_swapped[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_OUTPUT_REFS);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_swapped[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_OUTPUT_REFS);
 
     // Missing op on carrier (`[101, 102]`) rejects (`CHANGED_PROVENANCE`).
     mutable ret_missing_op: [|ba|::RetainedPlacementRow; 4] = ret_valid;
     ret_missing_op[1u64].operation_len = 2u32;
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_missing_op[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_PROVENANCE);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_missing_op[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_PROVENANCE);
 
     // Scratch copy carrying an op rejects (`CHANGED_OUTPUT_REFS`).
     mutable ret_copy_with_op: [|ba|::RetainedPlacementRow; 4] = ret_valid;
     ret_copy_with_op[0u64].operation_len = 1u32;
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_copy_with_op[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_OUTPUT_REFS);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_copy_with_op[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_CHANGED_OUTPUT_REFS);
 
     // Reusing scratch instruction ID 6 across a second region (even with new reg 5) rejects (`REUSED_SCRATCH_ID`).
-    |ba|::reset_bindings_scratch(@mutable bufs.bind_ws);
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_OK);
+    run_reset_bindings_scratch(@mutable bufs.bind_ws);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_valid[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_OK);
     mutable ret_reused_id: [|ba|::RetainedPlacementRow; 4] = ret_valid;
     ret_reused_id[0u64].destination_register = 5u32;
-    require_true(|ba|::check_placement(@region[..], @reg_ops[..], @ret_reused_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_REUSED_SCRATCH_ID);
+    require_true(run_check_placement(@region[..], @reg_ops[..], @ret_reused_id[..], @ret_ops_valid[..], 4u32, 5u32, @mutable bufs.bind_ws) == |ba|::BIND_STATUS_REUSED_SCRATCH_ID);
 
     // 2. `check_scalar_inputs`, `copied_zero`, and `carrier_bounds`.
     let z128: |av|::Signed128 = |av|::s128_zero();
@@ -6188,15 +6375,15 @@ public machine test_bindings_and_arguments_audit(
     // `copied_zero`: r1 copies r0 (literal 0) before pos 2 -> true!
     require_true(|ba|::copied_zero(1u32, 0u16, 2u32, 8u64, @cb_regs[..], @cb_rows[..]));
     // `carrier_bounds(r3)` = `BitwiseAndI64(r2, r1)` where r1 is copied zero -> `[0, 0]`.
-    let b3: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(3u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    let b3: |ba|::CarrierBoundsResult = run_carrier_bounds(3u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
     require_true(b3.found && |av|::s128_cmp(b3.low, z128) == 0i8 && |av|::s128_cmp(b3.high, z128) == 0i8);
     // `carrier_bounds(r6)` = `ShrU(Zext8(r4), 2)`: without parameters `[0, 63]`, with parameters `[2, 10]`!
-    let b6_no_param: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(6u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    let b6_no_param: |ba|::CarrierBoundsResult = run_carrier_bounds(6u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
     require_true(b6_no_param.found && |av|::s128_cmp(b6_no_param.low, z128) == 0i8 && |av|::s128_cmp(b6_no_param.high, |av|::s128_from_u64(63u64)) == 0i8);
-    let b6_param: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(6u32, 64u64, true, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    let b6_param: |ba|::CarrierBoundsResult = run_carrier_bounds(6u32, 64u64, true, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
     require_true(b6_param.found && |av|::s128_cmp(b6_param.low, |av|::s128_from_u64(2u64)) == 0i8 && |av|::s128_cmp(b6_param.high, |av|::s128_from_u64(10u64)) == 0i8);
     // `carrier_bounds(r8)` = `ShrI(Sext8(r2), 1)` -> `[-64, 63]`.
-    let b8: |ba|::CarrierBoundsResult = |ba|::carrier_bounds(8u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
+    let b8: |ba|::CarrierBoundsResult = run_carrier_bounds(8u32, 64u64, false, @cb_regs[..], @cb_rows[..], @mutable bufs.bind_ws);
     require_true(b8.found && |av|::s128_cmp(b8.low, |av|::s128_from_i64_bits(0xFFFFFFFFFFFFFFC0u64)) == 0i8 && |av|::s128_cmp(
         b8.high,
         |av|::s128_from_u64(63u64)
@@ -6575,7 +6762,7 @@ public machine test_visits_and_arm_inputs_audit(
             declarations_hash: 0u64
         }
     ];
-    let res_ok: |va|::VisitBindResult = |va|::bind_visit(
+    let res_ok: |va|::VisitBindResult = run_bind_visit(
         true,
         false,
         false,
@@ -6595,15 +6782,15 @@ public machine test_visits_and_arm_inputs_audit(
     let x15_input: [|va|::VisitInputView; 1] = [|va|::VisitInputView { register_id: 0u32, has_fixed: true, fixed_class: 0u32, fixed_view: 30u32 }];
     mutable x15_locs: [|va|::ArmArgumentLocation; 2] = x0_locs;
     x15_locs[0u64].register_number = 15u32;
-    require_true(|va|::check_arm64_direct_inputs(false, @x15_input[..], 0u64, 1u64, @x15_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_OK);
+    require_true(run_check_arm64_direct_inputs(false, @x15_input[..], 0u64, 1u64, @x15_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_OK);
     x15_locs[0u64].register_number = 8u32;
-    require_true(|va|::check_arm64_direct_inputs(false, @x15_input[..], 0u64, 1u64, @x15_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
+    require_true(run_check_arm64_direct_inputs(false, @x15_input[..], 0u64, 1u64, @x15_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
     // Mismatched scalar value ID rejected before final_snapshot, allowed as SCALAR_ORIGIN_DIFFERENT in final_snapshot.
     mutable diff_locs: [|va|::ArmArgumentLocation; 2] = x0_locs;
     diff_locs[0u64].source_value = 7u64;
-    require_true(|va|::check_arm64_direct_inputs(false, @x0_input[..], 0u64, 1u64, @diff_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_WRONG_ARM_SCALAR_IDENTITY);
+    require_true(run_check_arm64_direct_inputs(false, @x0_input[..], 0u64, 1u64, @diff_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_WRONG_ARM_SCALAR_IDENTITY);
     bufs.visit_ws.scalar_count = 0u64;
-    require_true(|va|::check_arm64_direct_inputs(true, @x0_input[..], 0u64, 1u64, @diff_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_OK);
+    require_true(run_check_arm64_direct_inputs(true, @x0_input[..], 0u64, 1u64, @diff_locs[..], 0u64, 1u64, @v_regs[..], 1u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_OK);
     require_true(bufs.visit_ws.scalars[0u64].origin_kind == |va|::SCALAR_ORIGIN_DIFFERENT);
 
     // 2. `mixed_arguments_use_distinct_lanes_in_register_order` (`visits.rs:837`):
@@ -6652,7 +6839,7 @@ public machine test_visits_and_arm_inputs_audit(
             fixed_view: 38u32
         }
     ];
-    let mix_res: |va|::ArmInputsSummary = |va|::check_arm64_direct_inputs(
+    let mix_res: |va|::ArmInputsSummary = run_check_arm64_direct_inputs(
         false,
         @mix_inputs[..],
         0u64,
@@ -6672,12 +6859,12 @@ public machine test_visits_and_arm_inputs_audit(
         mix_inputs[3u64],
         mix_inputs[2u64]
     ];
-    require_true(|va|::check_arm64_direct_inputs(false, @mix_bad_priv[..], 0u64, 4u64, @mix_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNEXPECTED_ARM_INPUT);
+    require_true(run_check_arm64_direct_inputs(false, @mix_bad_priv[..], 0u64, 4u64, @mix_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNEXPECTED_ARM_INPUT);
     // Duplicate integer slot X1, X1 rejected (`DUPLICATE_OR_REVERSED_INT`).
     let dup_int_locs: [|va|::ArmArgumentLocation; 2] = [mix_locs[1u64], mix_locs[1u64]];
-    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @dup_int_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_DUPLICATE_OR_REVERSED_INT);
+    require_true(run_check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @dup_int_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_DUPLICATE_OR_REVERSED_INT);
     // Wrapping locs/inputs spans fail closed (`VISIT_STATUS_CAPACITY`), and unknown location_kind fails closed (`VISIT_STATUS_UNKNOWN_ARM_REG`).
-    require_true(|va|::check_arm64_direct_inputs(
+    require_true(run_check_arm64_direct_inputs(
         false,
         @mix_inputs[..],
         0u64,
@@ -6689,7 +6876,7 @@ public machine test_visits_and_arm_inputs_audit(
         0u32,
         @mutable bufs.visit_ws
     ).status == |va|::VISIT_STATUS_CAPACITY);
-    require_true(|va|::check_arm64_direct_inputs(
+    require_true(run_check_arm64_direct_inputs(
         false,
         @mix_inputs[..],
         18446744073709551615u64,
@@ -6703,7 +6890,7 @@ public machine test_visits_and_arm_inputs_audit(
     ).status == |va|::VISIT_STATUS_CAPACITY);
     mutable bad_kind_locs: [|va|::ArmArgumentLocation; 1] = [mix_locs[1u64]];
     bad_kind_locs[0u64].location_kind = 99u8;
-    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 1u64, @bad_kind_locs[..], 0u64, 1u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
+    require_true(run_check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 1u64, @bad_kind_locs[..], 0u64, 1u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
 
     // 3. `a_bypass_has_no_operand_credit_and_still_needs_site_operations` (`visits.rs:984`):
     let bypass_sites: [|va|::VisitSiteRow; 2] = [
@@ -6721,7 +6908,7 @@ public machine test_visits_and_arm_inputs_audit(
         }
     ];
     let no_ops: [|va|::VisitOperandRow; 0] = [];
-    let bypass_ok: |va|::VisitBindResult = |va|::bind_visit(
+    let bypass_ok: |va|::VisitBindResult = run_bind_visit(
         false,
         false,
         true,
@@ -6756,7 +6943,7 @@ public machine test_visits_and_arm_inputs_audit(
             op0: 0u64
         }
     ];
-    require_true(|va|::bind_visit(
+    require_true(run_bind_visit(
         false,
         false,
         true,
@@ -6772,7 +6959,7 @@ public machine test_visits_and_arm_inputs_audit(
     // Wrong call operation on bypass site (`op 6` vs `op 7`) rejected (`WRONG_CALL_OPERATIONS`).
     mutable bad_op_bypass: [|va|::VisitSiteRow; 2] = bypass_sites;
     bad_op_bypass[0u64].op0 = 6u64;
-    require_true(|va|::bind_visit(
+    require_true(run_bind_visit(
         false,
         false,
         true,
