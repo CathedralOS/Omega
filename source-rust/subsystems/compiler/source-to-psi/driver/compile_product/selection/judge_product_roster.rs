@@ -1,17 +1,17 @@
 // Support assembly step that gathers layout scopes, external roots, entry shapes, and provider choices for one Product judgment.
-use super::bindings::native_bindings::SideTableNativeBuildSupply;
-use super::entries::entry_roots::SideTableRootBinding;
-use super::entries::entry_shapes::{
+use super::super::bindings::native_bindings::SideTableNativeBuildSupply;
+use super::super::entries::entry_roots::SideTableRootBinding;
+use super::super::entries::entry_shapes::{
     SideTableBoundCallableShape, bound_program_entry_shapes_from_side_tables,
 };
-use super::layout_scopes::{
+use super::super::layout_scopes::{
     LayoutRoots, LayoutTargetScope, SideTableClaimedNativeRoot,
     layout_target_scopes_from_side_tables,
 };
-use super::providers::provider_choices::{
+use super::super::providers::provider_choices::{
     SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
 };
-use super::providers::provider_declarations::SideTableProviderSelection;
+use super::super::providers::provider_declarations::SideTableProviderSelection;
 use diagnostics::Diagnostic;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -62,7 +62,7 @@ pub fn prepare_roster_from_side_tables(
     )],
     callback_roots: &[SymbolId],
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-    targets: &[super::entries::source_targets::SourceTarget],
+    targets: &[super::super::entries::source_targets::SourceTarget],
     calling_targets: &[&str],
     primary_target: Option<&str>,
 ) -> Result<SideTablePreparedProductRoster, Vec<Diagnostic>> {
@@ -113,14 +113,14 @@ pub fn prepare_roster_from_side_tables(
     })
 }
 
-pub(super) struct LoweringTargets {
+pub(in super::super) struct LoweringTargets {
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>, // Shared address carrier; width must agree across all targets.
     pub cpu_feature_policies: Vec<Option<language_core::cpu_features::TargetCpuFeaturePolicies>>, // Deduplicated policies across calling and realization targets.
 }
 
 /// One lowering pass shares a single address carrier across all bound entries and outputs.
-pub(super) fn lowering_targets(
-    build: &super::ProductSourceInputs<'_>,
+pub(in super::super) fn lowering_targets(
+    build: &super::super::ProductSourceInputs<'_>,
 ) -> Result<LoweringTargets, Vec<Diagnostic>> {
     let mut cpu_feature_policies = Vec::new();
     let mut address_model: Option<semantic_vocabulary::ScalarAddressModel> = None;
@@ -129,7 +129,7 @@ pub(super) fn lowering_targets(
         .iter()
         .chain(build.realization_targets.iter())
     {
-        let profile = crate::compile_product::source_targets::target_named(build.targets, name)
+        let profile = super::super::source_targets::target_named(build.targets, name)
             .map_err(|error| vec![error])?;
         if !cpu_feature_policies.contains(&profile.cpu_feature_policies) {
             cpu_feature_policies.push(profile.cpu_feature_policies);

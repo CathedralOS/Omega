@@ -1,4 +1,4 @@
-use super::{declaration_lookup, member_identities};
+use super::super::{declaration_lookup, member_identities};
 
 /// Package review needs the exact declaration bindings used during lowering,
 /// including declarations with no executable body. Keep them only for review.
@@ -96,7 +96,10 @@ impl PackageDeclarations {
     }
 }
 
-pub(super) fn in_contract(ast: &syntax_trees::SyntaxTrees, span: source_text::SourceSpan) -> bool {
+pub(in super::super) fn in_contract(
+    ast: &syntax_trees::SyntaxTrees,
+    span: source_text::SourceSpan,
+) -> bool {
     use syntax_trees::item::{Item, ProofFact};
     ast.root_items().any(|item| {
         let Item::Machine(machine) = item else {

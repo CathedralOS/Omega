@@ -1,4 +1,4 @@
-use super::{
+use super::super::{
     Diagnostic, ProductNames, ProductSourceInputs, SideTableAdmittedProductPolicy,
     SideTableNativeBuildSupply, SideTablePreparedProductRoster,
     SideTablePrivateCallbackSlotBinding, SideTableProviderSelection, SideTableRootBinding,

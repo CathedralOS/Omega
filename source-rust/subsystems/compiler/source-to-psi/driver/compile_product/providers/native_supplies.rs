@@ -1,11 +1,11 @@
-use super::{
+use super::super::{
     Arc, CompletedNativeSupply, Diagnostic, DriverRefusalKind, LoweredExport, LoweredRequirement,
     SideTableNativeBindingSelection, SideTableNativeBuildSupply, native_binding_declarations,
 };
 
 // Both a named function export and a callback address in exported data
 // enter Omega without a caller that can receive an unwinding crash.
-pub(super) fn validate_foreign_crash_routes(
+pub(in super::super) fn validate_foreign_crash_routes(
     module: &terminal_psi::Psi,
     exports: &[LoweredExport],
     data: &[checked_program_to_psi::ExportedDataObject],
@@ -42,7 +42,7 @@ pub(super) fn validate_foreign_crash_routes(
 
 /// Close each function-field application against its typed signature. All
 /// methods on a receiver must commit to the same complete service surface.
-pub(super) fn seal_function_field_services(
+pub(in super::super) fn seal_function_field_services(
     program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
     supplies: &mut [SideTableNativeBuildSupply],
@@ -89,7 +89,7 @@ pub(super) fn seal_function_field_services(
                 .state_parameters(signature.parameters)
                 .get(position)
                 .ok_or_else(|| invalid("function field table parameter is absent"))?;
-            let identities = super::member_identities::parameter_identities(
+            let identities = super::super::member_identities::parameter_identities(
                 program,
                 files,
                 definition,
@@ -149,7 +149,7 @@ pub(super) fn seal_function_field_services(
     Ok(())
 }
 
-pub(super) fn complete_native_supplies(
+pub(in super::super) fn complete_native_supplies(
     supplies: &[SideTableNativeBuildSupply],
     default_body_native_bindings: &[(
         prepared_typed_trees_to_lowered_program::side_table_lowering::BoundaryRequirement,
@@ -278,7 +278,7 @@ pub(super) fn complete_native_supplies(
         .collect()
 }
 
-pub(super) fn materialize_target_native_bindings(
+pub(in super::super) fn materialize_target_native_bindings(
     module: &terminal_psi::TerminalModule,
     native_supplies: &[CompletedNativeSupply],
     target: &str,
@@ -319,7 +319,7 @@ pub(super) fn materialize_target_native_bindings(
     Ok(bindings)
 }
 
-pub(super) fn native_supply_selection(
+pub(in super::super) fn native_supply_selection(
     selection: &SideTableNativeBindingSelection,
     formations: &[crate::declaration_selection::NativeBindingFormation],
     checked_commitment: Option<[u8; 32]>,

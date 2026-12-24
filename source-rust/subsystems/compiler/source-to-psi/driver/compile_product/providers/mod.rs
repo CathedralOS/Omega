@@ -11,6 +11,8 @@
 // machine bodies satisfy its boundary trait — those belong to the lowered-form
 // checker and native backend.
 
+pub(super) mod native_supplies;
+pub(super) mod provider_binding;
 #[path = "provider_choices/provider_choices.rs"]
 pub mod provider_choices;
 #[path = "provider_declarations/provider_declarations.rs"]

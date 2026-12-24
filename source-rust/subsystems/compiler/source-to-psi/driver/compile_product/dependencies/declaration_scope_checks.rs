@@ -1,6 +1,6 @@
-use super::Diagnostic;
+use super::super::Diagnostic;
 
-pub(super) fn validate_side_table_typed_member_scope(
+pub(in super::super) fn validate_side_table_typed_member_scope(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
     product_scope: Option<&declaration_scope::ProductDeclarationScope>,
@@ -91,7 +91,7 @@ pub(super) fn validate_side_table_typed_member_scope(
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]
-pub(super) fn validate_side_table_declaration_scope(
+pub(in super::super) fn validate_side_table_declaration_scope(
     resolved: &symbol_resolved_trees::side_table::ResolvedSyntaxProgram,
     files: &crate::source_inputs::SourceMap,
     product_scope: Option<&declaration_scope::ProductDeclarationScope>,

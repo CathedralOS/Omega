@@ -1,5 +1,5 @@
 // Support capture step that rejoins a dependency's Build selections (services, providers, native bindings) to its own declaration index for package handoff.
-use super::{
+use super::super::{
     SideTableProviderSelectionIdentity, native_binding_declarations, provider_declarations,
     retained_application,
 };
@@ -197,7 +197,7 @@ impl PackageHandoffDeclarations {
             }
             let owner = rejoin_author_id(operand.source_span.source_id)
                 .ok_or_else(|| invalid(format!("missing selection author for {}", operand.path)))?;
-            super::ProductNames { sources: files, resolved }
+            super::super::ProductNames { sources: files, resolved }
                 .resolve(owner, &operand.path).map(|(source, path)| (source, path.to_owned())).map_err(invalid)
         };
         let author = |span: SourceSpan, occurrence: SourceSpan| {
@@ -239,7 +239,7 @@ impl PackageHandoffDeclarations {
             let owner = rejoin_author_id(operand.source_span.source_id)
                 .ok_or_else(|| invalid(format!("missing service author for {}", operand.path)))?;
             let occurrence = SourceSpan::new(owner, operand.source_span.span);
-            let (_, definition) = super::declarations::find_unique_boundary_trait_in_syntax(
+            let (_, definition) = super::super::declarations::find_unique_boundary_trait_in_syntax(
                 syntax, dense, resolved, files, occurrence, &operand.path,
             ).ok_or_else(|| invalid(format!(
                 "service description operand `{}` must name one visible boundary trait declaration", operand.path
@@ -256,7 +256,7 @@ impl PackageHandoffDeclarations {
             let file = files
                 .file_at(span)
                 .ok_or_else(|| invalid("missing service source"))?;
-            let key = super::declarations::boundary_key(file, span).map_err(invalid)?;
+            let key = super::super::declarations::boundary_key(file, span).map_err(invalid)?;
             if let Some((_, previous)) = result
                 .deferred_services
                 .iter()
@@ -530,7 +530,7 @@ fn resolve_product_type_declaration(
     expected_lifetimes: usize,
 ) -> Result<(SourceSpan, String), Vec<Diagnostic>> {
     let (target, name) = if authored_path.starts_with('|') {
-        super::ProductNames {
+        super::super::ProductNames {
             sources: files,
             resolved,
         }
@@ -1067,7 +1067,7 @@ pub(crate) fn format_conformance_satisfied_application(
     } else {
         let authored_trait = conformance.trait_name.as_str(syntax);
         let (target_source, leaf_name) = if authored_trait.starts_with('|') {
-            super::ProductNames {
+            super::super::ProductNames {
                 sources: files,
                 resolved,
             }
@@ -2159,7 +2159,7 @@ impl crate::InterpretedProviderSelections {
             if !operand.path.starts_with('|') {
                 return Ok((None, operand.path.clone()));
             }
-            super::ProductNames {
+            super::super::ProductNames {
                 sources: files,
                 resolved,
             }

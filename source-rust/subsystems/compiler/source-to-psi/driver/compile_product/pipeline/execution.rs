@@ -1,19 +1,19 @@
-use super::declaration_scope_checks::validate_side_table_typed_member_scope;
-use super::dependency_calls::build_side_table_dependency_calls;
-use super::dependency_reach::{ceiling_applications, resolve_deferred_services};
-use super::layout_demand::{
+use super::super::declaration_scope_checks::validate_side_table_typed_member_scope;
+use super::super::dependency_calls::build_side_table_dependency_calls;
+use super::super::dependency_reach::{ceiling_applications, resolve_deferred_services};
+use super::super::layout_demand::{
     LayoutDemandShared, LayoutRoots, collect_demanded_layout_storage_types_with_shared,
 };
-use super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
-use super::package_review::in_contract;
-use super::provider_binding::resolve_provider_application_type_args;
-use super::publication::{
+use super::super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
+use super::super::package_review::in_contract;
+use super::super::provider_binding::resolve_provider_application_type_args;
+use super::super::publication::{
     DependencyAdmissionInputs, authored_root_grant_from_side_table,
     publish_side_table_behavior_exclusion,
 };
-use super::resolution::resolve_product;
-use super::root_selection::{is_subject_root_file, unselected_test_only_helper_symbols};
-use super::{
+use super::super::resolution::resolve_product;
+use super::super::root_selection::{is_subject_root_file, unselected_test_only_helper_symbols};
+use super::super::{
     Arc, DependencyAdmission, Diagnostic, DriverRefusalKind, LoweredExport, PackageDeclarations,
     SideTableCompiledProduct, collect_user_providers, declarations, judge_product_roster,
     materialize_exported_data_objects_from_side_tables, member_identities,
@@ -66,7 +66,7 @@ impl Drop for ProductStep<'_> {
     }
 }
 
-pub(super) fn compile_product_for_extent_target(
+pub(in super::super) fn compile_product_for_extent_target(
     source: &crate::StageSource<'_>,
     explicit_entry_machine: Option<&str>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
@@ -447,7 +447,7 @@ pub(super) fn compile_product_for_extent_target(
             .grants
             .iter()
             .filter_map(|grant| match grant.subject {
-                crate::compile_product::policy::declaration_lookup::SideTableRootGrantSubject::AcceptedMachine {
+                super::super::policy::declaration_lookup::SideTableRootGrantSubject::AcceptedMachine {
                     symbol,
                     ..
                 } => Some(symbol.raw()),
@@ -1271,7 +1271,7 @@ pub(super) fn compile_product_for_extent_target(
             .native_supplies
             .retain(|supply| fallback_targets.contains(&supply.selection.target.canonical_name()));
     }
-    super::native_supplies::seal_function_field_services(
+    super::super::native_supplies::seal_function_field_services(
         &typed,
         &source.parsed.files,
         &mut prepared_product.native_supplies,
@@ -1427,7 +1427,7 @@ pub(super) fn compile_product_for_extent_target(
             Some(LayoutDemandShared::new(&typed, &prepared_side_table))
         };
         let demand_for_scope =
-            |scope: &super::LayoutTargetScope,
+            |scope: &super::super::LayoutTargetScope,
              prepared: &prepared_source::side_table::PreparedSideTable,
              shared: Option<&LayoutDemandShared<'_>>| {
                 let mut scope_roots: Vec<u32> = scope
@@ -2038,10 +2038,10 @@ pub(super) fn compile_product_for_extent_target(
             root_purpose,
         );
     drop(lowering);
-    let prior_proof_path = super::prior_proof_store::active_prior_proof_path();
+    let prior_proof_path = super::super::prior_proof_store::active_prior_proof_path();
     let loaded_prior_proof = prior_proof_path
         .as_deref()
-        .and_then(super::prior_proof_store::load_prior_proof_artifact);
+        .and_then(super::super::prior_proof_store::load_prior_proof_artifact);
     let mut fresh_prior_proof = None;
     let mut prior_proof_stats = lowered_program_to_checked_program::PriorProofReuseStats::default();
     let mut prior_pass2_stats = lowered_program_to_checked_program::PriorProofReuseStats::default();
@@ -2085,7 +2085,7 @@ pub(super) fn compile_product_for_extent_target(
     if judgment.is_ok()
         && let (Some(path), Some(fresh)) = (prior_proof_path.as_deref(), fresh_prior_proof.as_ref())
     {
-        saved_prior = super::prior_proof_store::store_prior_proof_artifact(path, fresh);
+        saved_prior = super::super::prior_proof_store::store_prior_proof_artifact(path, fresh);
     }
     if prior_proof_path.is_some() && timings.is_enabled() {
         eprintln!(
@@ -2281,7 +2281,7 @@ pub(super) fn compile_product_for_extent_target(
     );
     let Ok(unsafe_services) = unsafe_services;
     let started_admission = Instant::now();
-    let mut settled_reaches: Vec<super::SettledTargetReach> = Vec::new();
+    let mut settled_reaches: Vec<super::super::SettledTargetReach> = Vec::new();
     let settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
         Ok(unsafe_services) => {
             let inputs = DependencyAdmissionInputs {
@@ -2359,9 +2359,9 @@ fn validate_synchronization_progress_profile_admission(
     root_purpose: terminal_check_tables::RootPurpose,
     module: &terminal_psi::TerminalModule,
     providers: &[prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection],
-    grants: &[crate::compile_product::policy::declaration_lookup::SideTableAuthoredRootGrant],
+    grants: &[super::super::policy::declaration_lookup::SideTableAuthoredRootGrant],
 ) -> Result<(), Vec<Diagnostic>> {
-    use crate::compile_product::policy::declaration_lookup::SideTableRootGrantSubject;
+    use super::super::policy::declaration_lookup::SideTableRootGrantSubject;
     use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
     if root_purpose != terminal_check_tables::RootPurpose::Execution {
         return Ok(());

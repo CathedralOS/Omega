@@ -1,9 +1,9 @@
-use super::declaration_scope_checks::validate_side_table_declaration_scope;
-use super::root_selection::test_groups;
-use super::{Arc, Diagnostic, stages};
+use super::super::declaration_scope_checks::validate_side_table_declaration_scope;
+use super::super::root_selection::test_groups;
+use super::super::{Arc, Diagnostic, stages};
 use artifacts::compile_timings::StageMeta;
 
-pub(super) fn resolve_product(
+pub(in super::super) fn resolve_product(
     resolution: syntax_trees_to_symbol_resolved_trees::ResolutionRequest,
     source: &crate::StageSource<'_>,
     test_bindings: &[crate::registered_tests::TestBinding],
