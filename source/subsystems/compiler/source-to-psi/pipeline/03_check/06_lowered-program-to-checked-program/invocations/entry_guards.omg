@@ -1105,7 +1105,7 @@ public machine admits(
                     actual(program, call, lower),
                     lower.field,
                     upper.field
-                ))) || cross_record_field_order_holds(program, caller_machine_idx, call, lower, upper))),
+                ))) || cross_record_field_order_holds(program, facts, history, caller_machine_idx, call, lower, upper, branches, positive, negative))),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
                     program,
@@ -4825,9 +4825,11 @@ machine branch_atom_record_peer_order(
     rhs: u32,
     yes: bool8,
     no: bool8,
-    rec_arg: u32,
-    rec_local: u32,
+    lo_arg: u32,
+    lo_local: u32,
     lo_zero: u64,
+    hi_arg: u32,
+    hi_local: u32,
     hi_zero: u64
 ) -> bool8 {
     transition yes == no {
@@ -4835,21 +4837,21 @@ machine branch_atom_record_peer_order(
         false -> {
             let lhs_le_rhs: bool8 = (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_GT || op == |ir|::OP_GE));
             let rhs_le_lhs: bool8 = (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT || op == |ir|::OP_EQ)) || (no && (op == |ir|::OP_LT || op == |ir|::OP_LE));
-            (lhs_le_rhs && field_read_matches_record_slot(program, facts, history, lhs, rec_arg, rec_local, lo_zero) && field_read_matches_record_slot(
+            (lhs_le_rhs && field_read_matches_record_slot(program, facts, history, lhs, lo_arg, lo_local, lo_zero) && field_read_matches_record_slot(
                 program,
                 facts,
                 history,
                 rhs,
-                rec_arg,
-                rec_local,
+                hi_arg,
+                hi_local,
                 hi_zero
-            )) || (rhs_le_lhs && field_read_matches_record_slot(program, facts, history, rhs, rec_arg, rec_local, lo_zero) && field_read_matches_record_slot(
+            )) || (rhs_le_lhs && field_read_matches_record_slot(program, facts, history, rhs, lo_arg, lo_local, lo_zero) && field_read_matches_record_slot(
                 program,
                 facts,
                 history,
                 lhs,
-                rec_arg,
-                rec_local,
+                hi_arg,
+                hi_local,
                 hi_zero
             ))
         }
@@ -4860,9 +4862,11 @@ machine branch_peer_order_worklist(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projections|::History,
-    rec_arg: u32,
-    rec_local: u32,
+    lo_arg: u32,
+    lo_local: u32,
     lo_zero: u64,
+    hi_arg: u32,
+    hi_local: u32,
     hi_zero: u64,
     ids: @mutable [u32; 16],
     yes: bool8,
@@ -4878,18 +4882,48 @@ machine branch_peer_order_worklist(
             let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
             let rid: u64 = raw as u64;
             transition rid == 0u64 || rid > program.insts.length {
-                true -> branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, ids, yes, next_count, fuel - 1u64),
+                true ->
+                    branch_peer_order_worklist(program, facts, history, lo_arg, lo_local, lo_zero, hi_arg, hi_local, hi_zero, ids, yes, next_count, fuel - 1u64),
                 false -> {
                     let row: |ir|::LoweredInst = program.insts[rid - 1u64];
                     transition {
-                        branch_atom_record_peer_order(program, facts, history, row.op, row.arg_a, row.arg_b, yes, !yes, rec_arg, rec_local, lo_zero, hi_zero) ->
+                        branch_atom_record_peer_order(program, facts, history, row.op, row.arg_a, row.arg_b, yes, !yes, lo_arg, lo_local, lo_zero, hi_arg, hi_local, hi_zero) ->
                             true,
                         ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
                             ids[next_count] = row.arg_a;
                             ids[next_count + 1u64] = row.arg_b;
-                            branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, ids, yes, next_count + 2u64, fuel - 1u64)
+                            branch_peer_order_worklist(
+                                program,
+                                facts,
+                                history,
+                                lo_arg,
+                                lo_local,
+                                lo_zero,
+                                hi_arg,
+                                hi_local,
+                                hi_zero,
+                                ids,
+                                yes,
+                                next_count + 2u64,
+                                fuel - 1u64
+                            )
                         },
-                        _ -> branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, ids, yes, next_count, fuel - 1u64)
+                        _ ->
+                            branch_peer_order_worklist(
+                                program,
+                                facts,
+                                history,
+                                lo_arg,
+                                lo_local,
+                                lo_zero,
+                                hi_arg,
+                                hi_local,
+                                hi_zero,
+                                ids,
+                                yes,
+                                next_count,
+                                fuel - 1u64
+                            )
                     }
                 }
             }
@@ -4901,9 +4935,11 @@ machine scan_branch_record_peer_order(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     history: @|projections|::History,
-    rec_arg: u32,
-    rec_local: u32,
+    lo_arg: u32,
+    lo_local: u32,
     lo_zero: u64,
+    hi_arg: u32,
+    hi_local: u32,
     hi_zero: u64,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
@@ -4927,9 +4963,11 @@ machine scan_branch_record_peer_order(
                 b.right_value,
                 yes,
                 no,
-                rec_arg,
-                rec_local,
+                lo_arg,
+                lo_local,
                 lo_zero,
+                hi_arg,
+                hi_local,
                 hi_zero
             );
             let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |ir|::OP_LOG_AND) || (no && b.op == |ir|::OP_LOG_OR)) {
@@ -4937,13 +4975,28 @@ machine scan_branch_record_peer_order(
                     mutable ids: [u32; 16];
                     ids[0] = b.left_value;
                     ids[1] = b.right_value;
-                    branch_peer_order_worklist(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, @mutable ids, yes, 2u64, 32u64)
+                    branch_peer_order_worklist(program, facts, history, lo_arg, lo_local, lo_zero, hi_arg, hi_local, hi_zero, @mutable ids, yes, 2u64, 32u64)
                 },
                 false -> false
             };
             transition direct || unpacked {
                 true -> true,
-                false -> scan_branch_record_peer_order(program, facts, history, rec_arg, rec_local, lo_zero, hi_zero, branches, positive, negative, slot + 1u64)
+                false ->
+                    scan_branch_record_peer_order(
+                        program,
+                        facts,
+                        history,
+                        lo_arg,
+                        lo_local,
+                        lo_zero,
+                        hi_arg,
+                        hi_local,
+                        hi_zero,
+                        branches,
+                        positive,
+                        negative,
+                        slot + 1u64
+                    )
             }
         }
     }
@@ -5113,6 +5166,8 @@ machine struct_init_field_order_holds(
                                 lr.arg_a,
                                 r_loc,
                                 lr.arg_b as u64,
+                                hr.arg_a,
+                                h_loc,
                                 hr.arg_b as u64,
                                 branches,
                                 positive,
@@ -5193,6 +5248,8 @@ machine record_peer_order_holds(
                 rec_arg,
                 rec_local,
                 (lower.field - 1u32) as u64,
+                rec_arg,
+                rec_local,
                 (upper.field - 1u32) as u64,
                 branches,
                 positive,
@@ -5205,20 +5262,45 @@ machine record_peer_order_holds(
 
 machine cross_record_field_order_holds(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
     caller_machine_idx: u32,
     call: |ir|::LoweredInst,
     lower: |ir|::GuardSubject,
-    upper: |ir|::GuardSubject
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool8 {
     let lo_arg: u32 = actual(program, call, lower);
     let hi_arg: u32 = actual(program, call, upper);
-    let lo_loc: u32 = |bounds|::stable_local(program, peel_borrow_or_init(program, lo_arg));
-    let hi_loc: u32 = |bounds|::stable_local(program, peel_borrow_or_init(program, hi_arg));
-    let glim: u64 = match program.guard_count <= program.guards.length {
-        true -> program.guard_count,
-        false -> program.guards.length
-    };
-    lo_loc != 0u32 && hi_loc != 0u32 && scan_cross(program, caller_machine_idx, lo_loc, lower.field, hi_loc, upper.field, 0u64, glim)
+    transition lo_arg == 0u32 || hi_arg == 0u32 || lower.field == 0u32 || upper.field == 0u32 {
+        true -> false,
+        false -> {
+            let lo_loc: u32 = |bounds|::stable_local(program, peel_borrow_or_init(program, lo_arg));
+            let hi_loc: u32 = |bounds|::stable_local(program, peel_borrow_or_init(program, hi_arg));
+            let glim: u64 = match program.guard_count <= program.guards.length {
+                true -> program.guard_count,
+                false -> program.guards.length
+            };
+            (lo_loc != 0u32 && hi_loc != 0u32 && scan_cross(program, caller_machine_idx, lo_loc, lower.field, hi_loc, upper.field, 0u64, glim))
+                || scan_branch_record_peer_order(
+                program,
+                facts,
+                history,
+                lo_arg,
+                lo_loc,
+                (lower.field - 1u32) as u64,
+                hi_arg,
+                hi_loc,
+                (upper.field - 1u32) as u64,
+                branches,
+                positive,
+                negative,
+                0u64
+            )
+        }
+    }
 
     machine scan_cross(
         program: @|ir|::LoweredProgram,

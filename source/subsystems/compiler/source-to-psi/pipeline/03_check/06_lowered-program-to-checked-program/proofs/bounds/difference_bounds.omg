@@ -88,6 +88,8 @@ public machine branch_difference_bound(
                         entry_guard_strict_difference_bound(
                             program,
                             facts,
+                            verdict,
+                            history,
                             carrier_ty,
                             caller,
                             branches,
@@ -166,6 +168,8 @@ public machine branch_difference_bound(
                                     entry_guard_strict_difference_bound(
                                         program,
                                         facts,
+                                        verdict,
+                                        history,
                                         carrier_ty,
                                         caller,
                                         branches,
@@ -2056,9 +2060,12 @@ machine join_result_difference_bound(
 
 // W5-7: Compose an entry guard `y <= u - x` (`DifferenceBound(value=y, lower=x, upper=u)`)
 // with a dominating strict branch `z < y` to prove `x + z < u <= u64::MAX` (`strict: true`).
+// Supports both bare scalar locals and immutable record fields for `x`, `y`, and `z`.
 machine entry_guard_strict_difference_bound(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
     carrier_ty: u32,
     caller: u32,
     branches: @[|bounds|::Branch],
@@ -2076,7 +2083,24 @@ machine entry_guard_strict_difference_bound(
     };
     transition caller == 0u32 || carrier_ty != |types|::TYPE_U64 || lim == 0u64 {
         true -> DifferenceBound { .. },
-        false -> scan_eg_strict(program, caller, branches, positive, negative, a_op, b_op, want_strict, want_upper_local, want_upper_length, 0u64, lim)
+        false ->
+            scan_eg_strict(
+                program,
+                facts,
+                verdict,
+                history,
+                caller,
+                branches,
+                positive,
+                negative,
+                a_op,
+                b_op,
+                want_strict,
+                want_upper_local,
+                want_upper_length,
+                0u64,
+                lim
+            )
     }
 }
 
@@ -2092,7 +2116,141 @@ machine strict_below_guard_val(
     op.local != 0u32 && ord.less && !ord.equal && !ord.greater
 }
 
+machine addend_matches_guard_subject(
+    program: @|ir|::LoweredProgram,
+    op: Addend,
+    subj: |ir|::GuardSubject
+) -> bool8 {
+    match {
+        subj.is_length || subj.local == 0u32 -> false,
+        subj.field == 0u32 -> op.value.local == subj.local && op.value.delta == 0i128,
+        _ -> op.field != 0u32 && |limits|::reads_field(program, op.field, subj.local, subj.field)
+    }
+}
+
+machine strict_below_guard_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    op: Addend,
+    subj: |ir|::GuardSubject,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot >= branches.length || (slot >= positive.limit && slot >= negative.limit) {
+        true -> false,
+        false -> {
+            let b: |bounds|::Branch = branches[slot];
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let direct: bool8 = yes != no && strict_atom_below_field(program, facts, verdict, history, b.op, b.left_value, b.right_value, yes, op, subj);
+            let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |ir|::OP_LOG_AND) || (no && b.op == |ir|::OP_LOG_OR)) {
+                true -> {
+                    mutable ids: [u32; 16];
+                    ids[0] = b.left_value;
+                    ids[1] = b.right_value;
+                    strict_worklist(program, facts, verdict, history, @mutable ids, yes, 2u64, 32u64, op, subj)
+                },
+                false -> false
+            };
+            transition direct || unpacked {
+                true -> true,
+                false -> strict_below_guard_field(program, facts, verdict, history, branches, positive, negative, op, subj, slot + 1u64)
+            }
+        }
+    }
+
+    machine strict_atom_below_field(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        op_code: u8,
+        lhs: u32,
+        rhs: u32,
+        yes: bool8,
+        target_op: Addend,
+        subj: |ir|::GuardSubject
+    ) -> bool8 {
+        let lhs_lt: bool8 = (yes && op_code == |ir|::OP_LT) || (!yes && op_code == |ir|::OP_GE);
+        let rhs_lt: bool8 = (yes && op_code == |ir|::OP_GT) || (!yes && op_code == |ir|::OP_LE);
+        (lhs_lt && same_addend(program, history, addend(program, facts, verdict, lhs), target_op) && |limits|::reads_field(program, rhs, subj.local, subj.field))
+            || (rhs_lt && same_addend(program, history, addend(program, facts, verdict, rhs), target_op) && |limits|::reads_field(
+            program,
+            lhs,
+            subj.local,
+            subj.field
+        ))
+    }
+
+    machine strict_worklist(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        history: @|projection|::History,
+        ids: @mutable [u32; 16],
+        yes: bool8,
+        count: u64,
+        fuel: u64,
+        target_op: Addend,
+        subj: |ir|::GuardSubject
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
+                let rid: u64 = raw as u64;
+                transition rid == 0u64 || rid > program.insts.length {
+                    true -> strict_worklist(program, facts, verdict, history, ids, yes, next_count, fuel - 1u64, target_op, subj),
+                    false -> {
+                        let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                        transition {
+                            strict_atom_below_field(program, facts, verdict, history, row.op, row.arg_a, row.arg_b, yes, target_op, subj) -> true,
+                            ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                ids[next_count] = row.arg_a;
+                                ids[next_count + 1u64] = row.arg_b;
+                                strict_worklist(program, facts, verdict, history, ids, yes, next_count + 2u64, fuel - 1u64, target_op, subj)
+                            },
+                            _ -> strict_worklist(program, facts, verdict, history, ids, yes, next_count, fuel - 1u64, target_op, subj)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine strict_below_guard_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    op: Addend,
+    subj: |ir|::GuardSubject
+) -> bool8 {
+    match {
+        subj.is_length || subj.local == 0u32 -> false,
+        subj.field == 0u32 -> strict_below_guard_val(branches, positive, negative, op.value, subj.local),
+        _ -> strict_below_guard_field(program, facts, verdict, history, branches, positive, negative, op, subj, 0u64)
+    }
+}
+
 machine check_eg_strict_row(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
     g: |ir|::EntryGuard,
     caller: u32,
     branches: @[|bounds|::Branch],
@@ -2108,22 +2266,29 @@ machine check_eg_strict_row(
         false ->
             match g.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
-                    let ok_shape: bool8 = value.field == 0u32 && !value.is_length && value.local != 0u32 && lower.field == 0u32 && !lower.is_length
-                        && lower.local != 0u32 && upper.field == 0u32 && upper.local != 0u32 && (want_upper_local == 0u32 || (upper.local == want_upper_local
-                        && (!want_upper_length || upper.is_length)));
-                    let strict_ab: bool8 = ok_shape && a_op.value.local == lower.local && a_op.value.delta == 0i128 && strict_below_guard_val(
+                    let ok_shape: bool8 = !value.is_length && value.local != 0u32 && !lower.is_length && lower.local != 0u32 && upper.field == 0u32
+                        && upper.local != 0u32 && (want_upper_local == 0u32 || (upper.local == want_upper_local && (!want_upper_length || upper.is_length)));
+                    let strict_ab: bool8 = ok_shape && addend_matches_guard_subject(program, a_op, lower) && strict_below_guard_subject(
+                        program,
+                        facts,
+                        verdict,
+                        history,
                         branches,
                         positive,
                         negative,
-                        b_op.value,
-                        value.local
+                        b_op,
+                        value
                     );
-                    let strict_ba: bool8 = ok_shape && !strict_ab && b_op.value.local == lower.local && b_op.value.delta == 0i128 && strict_below_guard_val(
+                    let strict_ba: bool8 = ok_shape && !strict_ab && addend_matches_guard_subject(program, b_op, lower) && strict_below_guard_subject(
+                        program,
+                        facts,
+                        verdict,
+                        history,
                         branches,
                         positive,
                         negative,
-                        a_op.value,
-                        value.local
+                        a_op,
+                        value
                     );
                     match strict_ab || strict_ba {
                         true ->
@@ -2145,6 +2310,9 @@ machine check_eg_strict_row(
 
 machine scan_eg_strict(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    history: @|projection|::History,
     caller: u32,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
@@ -2163,6 +2331,10 @@ machine scan_eg_strict(
         true -> DifferenceBound { .. },
         false -> {
             let hit: DifferenceBound = check_eg_strict_row(
+                program,
+                facts,
+                verdict,
+                history,
                 program.guards[slot],
                 caller,
                 branches,
@@ -2178,6 +2350,9 @@ machine scan_eg_strict(
                 false ->
                     scan_eg_strict(
                         program,
+                        facts,
+                        verdict,
+                        history,
                         caller,
                         branches,
                         positive,
