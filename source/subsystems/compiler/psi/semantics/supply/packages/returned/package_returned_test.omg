@@ -138,13 +138,53 @@ public machine test_witness_reachability_opening_and_hidden_ref()
     let witness_pool: [u64; 1] = [1u64];
     let schemas: [|pr|::PackageSchemaSpec; 1] = [|pr|::PackageSchemaSpec { record_type: 4u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
 
+    mutable stack: [|pr|::WorkItem; 32] = zero_value::<[|pr|::WorkItem; 32]>();
+    mutable seen_types: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable seen_calls: [u64; 32] = zero_value::<[u64; 32]>();
+
     // Single-pass witness reachability through Wrapper -> &W and Callable -> param W
-    require_true(|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 3u64, @witness_pool[..]));
-    require_true(|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_CALLABLE, 1u64, @witness_pool[..]));
-    require_true(!|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 5u64, @witness_pool[..]));
+    let w_struct: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_STRUCTURAL,
+        3u64,
+        @witness_pool[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(w_struct.ok && w_struct.uses_witness);
+    let w_call: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_CALLABLE,
+        1u64,
+        @witness_pool[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(w_call.ok && w_call.uses_witness);
+    let w_none: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_STRUCTURAL,
+        5u64,
+        @witness_pool[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(w_none.ok && !w_none.uses_witness);
 
     // Field opening decisions on Package P (type 4)
-    require_true(|pr|::field_needs_opening(
+    let open1: |pr|::FieldOpeningOut = |pr|::field_needs_opening_into(
         @types[..],
         @fields_pool[..],
         @callables[..],
@@ -152,9 +192,13 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @schemas[..],
         @witness_pool[..],
         4u64,
-        fields_pool[1u64]
-    ));
-    require_true(!|pr|::field_needs_opening(
+        fields_pool[1u64],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(open1.ok && open1.needs_opening);
+    let open2: |pr|::FieldOpeningOut = |pr|::field_needs_opening_into(
         @types[..],
         @fields_pool[..],
         @callables[..],
@@ -162,9 +206,13 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @schemas[..],
         @witness_pool[..],
         4u64,
-        fields_pool[2u64]
-    ));
-    require_true(|pr|::field_needs_opening(
+        fields_pool[2u64],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(open2.ok && !open2.needs_opening);
+    let open3: |pr|::FieldOpeningOut = |pr|::field_needs_opening_into(
         @types[..],
         @fields_pool[..],
         @callables[..],
@@ -172,12 +220,16 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @schemas[..],
         @witness_pool[..],
         4u64,
-        fields_pool[3u64]
-    ));
+        fields_pool[3u64],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(open3.ok && open3.needs_opening);
 
     // Hidden reference field along [200, 100] -> Package 4, field 20, suffix starts at 1, referent 1
     let path_ok: [u64; 2] = [200u64, 100u64];
-    let h_ok: |pr|::HiddenRefOut = |pr|::find_hidden_reference_field(
+    let h_ok_res: |pr|::HiddenRefIntoOut = |pr|::find_hidden_reference_field_into(
         @types[..],
         @fields_pool[..],
         @callables[..],
@@ -185,13 +237,18 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @schemas[..],
         @witness_pool[..],
         4u64,
-        @path_ok[..]
+        @path_ok[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
     );
-    require_true(h_ok.found && h_ok.record_type == 4u64 && h_ok.field_id == 20u64 && h_ok.suffix_start == 1u64 && h_ok.access == 1u8 && h_ok.referent == 1u64);
+    let h_ok: |pr|::HiddenRefOut = h_ok_res.hidden;
+    require_true(h_ok_res.ok && h_ok.found && h_ok.record_type == 4u64 && h_ok.field_id == 20u64 && h_ok.suffix_start == 1u64 && h_ok.access == 1u8
+        && h_ok.referent == 1u64);
 
     // Reference to non-witness type 5 along [203] -> NOT a hidden reference field
     let path_non_w: [u64; 1] = [203u64];
-    let h_no: |pr|::HiddenRefOut = |pr|::find_hidden_reference_field(
+    let h_no_res: |pr|::HiddenRefIntoOut = |pr|::find_hidden_reference_field_into(
         @types[..],
         @fields_pool[..],
         @callables[..],
@@ -199,15 +256,30 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @schemas[..],
         @witness_pool[..],
         4u64,
-        @path_non_w[..]
+        @path_non_w[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
     );
-    require_true(!h_no.found);
+    require_true(h_no_res.ok && !h_no_res.hidden.found);
 
     // Negative twins (fail closed = true): out-of-bounds fields range or witness pool range must require opening.
     let bad_types: [|pr|::TypeSpec; 1] = [|pr|::TypeSpec { id: 7u64, shape: |pr|::SHAPE_RECORD, is_copyable: true, child_type: 0u64, access: 0u8, fields_start: 10u64, fields_len: 1u64, nominal_uses_witness: 0u64 }];
-    require_true(|pr|::uses_any_witness(@bad_types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 7u64, @witness_pool[..]));
+    let bad_w: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @bad_types[..],
+        @fields_pool[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_STRUCTURAL,
+        7u64,
+        @witness_pool[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(!bad_w.ok && bad_w.uses_witness);
 
-    // Record with 33 non-witness structural fields (> MAX_WORK = 32) fails closed instead of dropping field 33.
+    // Record with 33 non-witness structural fields (> stack cap 32) fails closed instead of dropping field 33.
     mutable many_fields: [|pr|::FieldSpec; 33];
     fill_many_fields(@mutable many_fields[..], 0u64);
     let big_types: [|pr|::TypeSpec; 2] = [
@@ -223,10 +295,22 @@ public machine test_witness_reachability_opening_and_hidden_ref()
             nominal_uses_witness: 0u64
         }
     ];
-    require_true(|pr|::uses_any_witness(@big_types[..], @many_fields[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 8u64, @witness_pool[..]));
+    let big_ovf: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
+        @big_types[..],
+        @many_fields[..],
+        @callables[..],
+        @callable_params[..],
+        |pr|::FIELD_STRUCTURAL,
+        8u64,
+        @witness_pool[..],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(!big_ovf.ok && big_ovf.uses_witness);
 
     let bad_schemas: [|pr|::PackageSchemaSpec; 1] = [|pr|::PackageSchemaSpec { record_type: 4u64, witnesses_start: 5u64, witnesses_len: 1u64 }];
-    require_true(|pr|::field_needs_opening(
+    let bad_open: |pr|::FieldOpeningOut = |pr|::field_needs_opening_into(
         @types[..],
         @fields_pool[..],
         @callables[..],
@@ -234,8 +318,12 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         @bad_schemas[..],
         @witness_pool[..],
         4u64,
-        fields_pool[2u64]
-    ));
+        fields_pool[2u64],
+        @mutable stack[..],
+        @mutable seen_types[..],
+        @mutable seen_calls[..]
+    );
+    require_true(!bad_open.ok && bad_open.needs_opening);
 
     machine fill_many_fields(
         dst: @mutable [|pr|::FieldSpec],
@@ -284,8 +372,10 @@ public machine test_lender_resolution_and_sorted_referent_lookup()
         }
     ];
     let deps_ok: [u64; 3] = [1u64, 2u64, 0u64];
-    let r_ok: |pr|::LenderResolveOut = |pr|::resolve_lender_referent(@nodes_ok[..], @deps_ok[..], 0u64);
-    require_true(r_ok.resolved && r_ok.referent_ty == 42u64);
+    mutable visited: [bool8; 3] = zero_value::<[bool8; 3]>();
+    mutable queue: [u64; 3] = zero_value::<[u64; 3]>();
+    let r_ok: |pr|::LenderResolveIntoOut = |pr|::resolve_lender_referent_into(@nodes_ok[..], @deps_ok[..], 0u64, @mutable visited[..], @mutable queue[..]);
+    require_true(r_ok.ok && r_ok.resolved && r_ok.referent_ty == 42u64);
 
     // Lender graph 2: conflicting concrete types (42 vs 43) -> unresolved
     let nodes_conflict: [|pr|::LenderNode; 3] = [
@@ -308,8 +398,14 @@ public machine test_lender_resolution_and_sorted_referent_lookup()
             deps_len: 0u64
         }
     ];
-    let r_conflict: |pr|::LenderResolveOut = |pr|::resolve_lender_referent(@nodes_conflict[..], @deps_ok[..], 0u64);
-    require_true(!r_conflict.resolved);
+    let r_conflict: |pr|::LenderResolveIntoOut = |pr|::resolve_lender_referent_into(
+        @nodes_conflict[..],
+        @deps_ok[..],
+        0u64,
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    require_true(r_conflict.ok && !r_conflict.resolved);
 
     // Sorted zero-alloc referent lookup
     let rows: [|pr|::ReturnedReferentRow; 3] = [
@@ -339,7 +435,10 @@ public machine test_lender_resolution_and_sorted_referent_lookup()
 }
 
 machine fill_returned_refs_loop(
-    table: @mutable |pr|::ReturnedReferencesTable,
+    hashes: @mutable [u64],
+    entries: @mutable [|pr|::ReturnedReferentRow],
+    slots: @mutable [u32],
+    state: @mutable |pr|::ReturnedReferencesState,
     step: u64,
     limit: u64
 )
@@ -349,8 +448,8 @@ machine fill_returned_refs_loop(
     transition step == limit {
         true -> {},
         false -> {
-            require_true(|pr|::returned_references_table_insert(table, step / 4u64, step % 4u64, step * 3u64, step + 100u64));
-            fill_returned_refs_loop(table, step + 1u64, limit)
+            require_true(|pr|::returned_references_slice_insert(hashes, entries, slots, state, step / 4u64, step % 4u64, step * 3u64, step + 100u64));
+            fill_returned_refs_loop(hashes, entries, slots, state, step + 1u64, limit)
         }
     }
 }
@@ -358,18 +457,30 @@ machine fill_returned_refs_loop(
 public machine test_returned_references_table_promotes_past_inline_threshold()
     satisfies PackageReturnedTests::run
     crashes? Trap {
-    mutable table: |pr|::ReturnedReferencesTable = |pr|::returned_references_table_new();
-    fill_returned_refs_loop(@mutable table, 0u64, 16u64);
-    require_true(!table.promoted && table.entry_count == 16u64);
-    fill_returned_refs_loop(@mutable table, 16u64, 36u64);
-    require_true(table.promoted && table.entry_count == 36u64);
-    let hit: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 2u64, 1u64, 27u64);
+    mutable hashes: [u64; 64] = zero_value::<[u64; 64]>();
+    mutable entries: [|pr|::ReturnedReferentRow; 64] = zero_value::<[|pr|::ReturnedReferentRow; 64]>();
+    mutable slots: [u32; 128] = zero_value::<[u32; 128]>();
+    mutable state: |pr|::ReturnedReferencesState = |pr|::returned_references_state_new();
+    fill_returned_refs_loop(@mutable hashes[..], @mutable entries[..], @mutable slots[..], @mutable state, 0u64, 16u64);
+    require_true(!state.promoted && state.entry_count == 16u64);
+    fill_returned_refs_loop(@mutable hashes[..], @mutable entries[..], @mutable slots[..], @mutable state, 16u64, 36u64);
+    require_true(state.promoted && state.entry_count == 36u64);
+    let hit: |pr|::ReferentLookupOut = |pr|::returned_references_slice_get(@hashes[..], @entries[..], @slots[..], @state, 2u64, 1u64, 27u64);
     require_true(hit.found && hit.referent_ty == 109u64);
-    require_true(|pr|::returned_references_table_insert(@mutable table, 2u64, 1u64, 27u64, 999u64));
-    require_true(table.entry_count == 36u64);
-    let updated: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 2u64, 1u64, 27u64);
+    require_true(|pr|::returned_references_slice_insert(
+        @mutable hashes[..],
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable state,
+        2u64,
+        1u64,
+        27u64,
+        999u64
+    ));
+    require_true(state.entry_count == 36u64);
+    let updated: |pr|::ReferentLookupOut = |pr|::returned_references_slice_get(@hashes[..], @entries[..], @slots[..], @state, 2u64, 1u64, 27u64);
     require_true(updated.found && updated.referent_ty == 999u64);
-    let miss: |pr|::ReferentLookupOut = |pr|::returned_references_table_get(@table, 99u64, 0u64, 0u64);
+    let miss: |pr|::ReferentLookupOut = |pr|::returned_references_slice_get(@hashes[..], @entries[..], @slots[..], @state, 99u64, 0u64, 0u64);
     require_true(!miss.found);
 }
 
@@ -396,10 +507,8 @@ public machine test_package_returned_unbounded_slices()
     mutable seen_types: [u64; 96] = zero_value::<[u64; 96]>();
     mutable seen_calls: [u64; 16] = zero_value::<[u64; 16]>();
 
-    // First make field 39 also target non-witness 40 -> 40 non-witness fields:
-    // Legacy uses_any_witness fails closed (true, > 32 MAX_WORK), unbounded _into proves false!
+    // First make field 39 also target non-witness 40 -> 40 non-witness fields; unbounded _into proves false.
     fields_pool[76u64].target_id = 40u64;
-    require_true(|pr|::uses_any_witness(@types[..], @fields_pool[..], @callables[..], @callable_params[..], |pr|::FIELD_STRUCTURAL, 41u64, @witness_pool[..]));
     let clean_w: |pr|::WitnessReachOut = |pr|::uses_any_witness_into(
         @types[..],
         @fields_pool[..],
@@ -471,9 +580,7 @@ public machine test_package_returned_unbounded_slices()
     mutable ldeps: [u64; 40] = zero_value::<[u64; 40]>();
     init_40_lenders(@mutable lnodes[..], @mutable ldeps[..], 0u64);
 
-    // Legacy wrapper rejects > 16 nodes; unbounded _into resolves cleanly to 777.
-    let legacy_l: |pr|::LenderResolveOut = |pr|::resolve_lender_referent(@lnodes[..], @ldeps[..], 0u64);
-    require_true(!legacy_l.resolved);
+    // Unbounded _into resolves 40 lenders cleanly to 777.
 
     mutable visited: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable queue: [u64; 40] = zero_value::<[u64; 40]>();
