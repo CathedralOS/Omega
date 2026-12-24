@@ -106,7 +106,7 @@ impl ValueOrigin {
 /// (`semantic_vocabulary::Proposition`) still reaches text identities through
 /// its content-conservation variant and names storage by root plus path; see
 /// the crate README, "Open".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct KnowledgeRow {
     pub proposition: super::FactId, // Indexes `MachineTables::propositions`.
     pub available_from: ProgramPoint,
@@ -116,7 +116,7 @@ pub struct KnowledgeRow {
 
 /// Why a knowledge row holds. Every row has exactly one justification; there
 /// is no unjustified or "assumed true" row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Justification {
     /// The exact semantics of one operation, available only after it.
     /// fact_validity.md: "That equation cannot prove the operation that

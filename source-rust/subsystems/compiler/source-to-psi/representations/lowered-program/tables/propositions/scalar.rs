@@ -26,7 +26,7 @@ struct Node {
     children: Span,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Hash)]
 pub(super) struct Terms {
     rows: Rows<Node>,
     children: Slices<TermId>, // Child `TermId`s in operand order (for `StructuralRead`, only the dynamic `Index` operands).

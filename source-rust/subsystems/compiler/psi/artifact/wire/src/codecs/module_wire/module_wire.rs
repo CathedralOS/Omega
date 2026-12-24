@@ -105,6 +105,18 @@ macro_rules! module_wire_record {
                 Ok($model $layout)
             }
         }
+
+        impl Module {
+            fn write_declarations(writer: &mut Writer, module: &$model) -> Result<(), CodecError> {
+                let $model $layout = module;
+                $(
+                    if stringify!($field) != "machines" {
+                        <$codec as Field<_>>::write(writer, $field)?;
+                    }
+                )*
+                Ok(())
+            }
+        }
     };
 }
 
@@ -567,4 +579,18 @@ pub(crate) fn encode_raw_closed(
 
 pub(crate) fn decode_module_body(reader: &mut Reader<'_>) -> Result<TerminalModule, CodecError> {
     Module::read(reader)
+}
+
+/// Encodes all non-machine declarations of `module` into `out` in canonical
+/// binary wire form for Tier 6A `declarations_digest` hashing (replaces slow
+/// `fmt::Debug` formatting of `TerminalModule`).
+pub fn encode_module_declarations_for_digest(
+    module: &TerminalModule,
+    out: &mut Vec<u8>,
+) -> Result<(), CodecError> {
+    out.clear();
+    let mut writer = Writer::checking_identity_with_bytes(std::mem::take(out));
+    let result = Module::write_declarations(&mut writer, module);
+    *out = writer.finish();
+    result
 }

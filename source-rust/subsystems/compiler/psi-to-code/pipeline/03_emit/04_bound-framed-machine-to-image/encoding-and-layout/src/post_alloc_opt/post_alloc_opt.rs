@@ -1178,7 +1178,9 @@ fn optimize_region(
             }
         }
         let folded = aarch64::arithmetic::fold_register_operations(aarch64_words);
-        if optimize_aarch64_region(aarch64_words) || folded {
+        let paired = optimize_aarch64_region(aarch64_words);
+        let post_s2l = paired && aarch64::arithmetic::fold_store_to_load(aarch64_words);
+        if folded || paired || post_s2l {
             changed = true;
             let mut cursor = 0usize;
             for (row, &count) in region.iter_mut().zip(aarch64_row_counts.iter()) {

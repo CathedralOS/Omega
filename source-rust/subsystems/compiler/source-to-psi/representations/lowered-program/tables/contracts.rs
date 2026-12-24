@@ -571,7 +571,7 @@ pub struct StaticProviderCandidate<Declaration = terminal_psi::NominalDeclaratio
 /// `ByteSequenceSubslice`, `ElementViewSubslice`, or a `RuntimeIndex` path
 /// segment), `terminal_obligation` names that exact obligation so publication
 /// seals the derived bound proof evidence without repeating proof search.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CollectionOperationContract {
     pub site: crate::obligations::ExecutionSite,
     pub primitive: language_core::sealed_intrinsics::CollectionPrimitive,

@@ -264,7 +264,8 @@ impl ImplicationConclusions {
 /// answers that could cross a branch's premise context.
 pub(in crate::proofs::prove) struct ExactFacts<S = CandidateHash> {
     pub(in crate::proofs::prove) hash_builder: S,
-    pub(in crate::proofs::prove) positions: Vec<(ExactKey, usize)>, // Sorted by `(ExactKey, fact_ordinal)` so collisions preserve earliest ordinal.
+    pub(in crate::proofs::prove) positions: std::sync::Arc<[(ExactKey, usize)]>, // Sorted by `(ExactKey, fact_ordinal)` so collisions preserve earliest ordinal.
+    tail: Vec<(ExactKey, usize)>, // Small unsorted branch-local suffix in increasing fact ordinal order (avoids cloning/merging `positions` on child splits).
     first_falsehood: Option<usize>, // Earliest `Proposition::Falsehood` fact ordinal, if any.
 }
 
@@ -273,24 +274,18 @@ impl ExactFacts {
         Self::with_hasher(facts, CandidateHash::default())
     }
 
-    /// Builds a child branch's `ExactFacts` by merging only `facts[parent_len..]`
-    /// into `parent.positions` in O(parent + tail) without re-hashing or
-    /// re-sorting parent facts.
+    /// Builds a child branch's `ExactFacts` by `Arc`-sharing `parent.positions`
+    /// and appending only `facts[parent_len..]` to the small branch-local `tail`,
+    /// eliminating O(parent) allocation and merge work on every case split.
     pub(in crate::proofs::prove) fn extend_from_parent(
         parent: &Self,
         facts: &[Fact],
         parent_len: usize,
     ) -> Self {
         let mut first_falsehood = parent.first_falsehood;
-        let tail_len = facts.len().saturating_sub(parent_len);
-        if tail_len == 0 {
-            return Self {
-                hash_builder: CandidateHash::default(),
-                positions: parent.positions.clone(),
-                first_falsehood,
-            };
-        }
-        let mut tail: Vec<(ExactKey, usize)> = Vec::with_capacity(tail_len);
+        let tail_added = facts.len().saturating_sub(parent_len);
+        let mut tail = Vec::with_capacity(parent.tail.len() + tail_added);
+        tail.extend_from_slice(&parent.tail);
         for (offset, fact) in facts[parent_len..].iter().enumerate() {
             let ordinal = parent_len + offset;
             if matches!(fact.proposition(), Proposition::Falsehood) && first_falsehood.is_none() {
@@ -298,30 +293,10 @@ impl ExactFacts {
             }
             tail.push((parent.key(fact.proposition()), ordinal));
         }
-        if tail.len() > 1 && !tail.is_sorted() {
-            tail.sort_unstable();
-        }
-        let mut merged = Vec::with_capacity(parent.positions.len() + tail.len());
-        let mut p_idx = 0usize;
-        let mut t_idx = 0usize;
-        while p_idx < parent.positions.len() && t_idx < tail.len() {
-            if parent.positions[p_idx] <= tail[t_idx] {
-                merged.push(parent.positions[p_idx]);
-                p_idx += 1;
-            } else {
-                merged.push(tail[t_idx]);
-                t_idx += 1;
-            }
-        }
-        if p_idx < parent.positions.len() {
-            merged.extend_from_slice(&parent.positions[p_idx..]);
-        }
-        if t_idx < tail.len() {
-            merged.extend_from_slice(&tail[t_idx..]);
-        }
         Self {
             hash_builder: CandidateHash::default(),
-            positions: merged,
+            positions: std::sync::Arc::clone(&parent.positions),
+            tail,
             first_falsehood,
         }
     }
@@ -329,25 +304,31 @@ impl ExactFacts {
 
 impl<S: BuildHasher> ExactFacts<S> {
     pub(in crate::proofs::prove) fn with_hasher(facts: &[Fact], hash_builder: S) -> Self {
-        let mut result = Self {
+        let mut positions = Vec::with_capacity(facts.len());
+        let mut first_falsehood = None;
+        let result = Self {
             hash_builder,
-            positions: Vec::with_capacity(facts.len()),
+            positions: std::sync::Arc::from([]),
+            tail: Vec::new(),
             first_falsehood: None,
         };
         for (ordinal, fact) in facts.iter().enumerate() {
-            if matches!(fact.proposition(), Proposition::Falsehood)
-                && result.first_falsehood.is_none()
-            {
-                result.first_falsehood = Some(ordinal);
+            if matches!(fact.proposition(), Proposition::Falsehood) && first_falsehood.is_none() {
+                first_falsehood = Some(ordinal);
             }
             let key = result.key(fact.proposition());
-            result.positions.push((key, ordinal));
+            positions.push((key, ordinal));
         }
         // Both keys are primitive integers; never order a recursive proposition.
-        if result.positions.len() > 1 && !result.positions.is_sorted() {
-            result.positions.sort_unstable();
+        if positions.len() > 1 && !positions.is_sorted() {
+            positions.sort_unstable();
         }
-        result
+        Self {
+            hash_builder: result.hash_builder,
+            positions: std::sync::Arc::from(positions),
+            tail: Vec::new(),
+            first_falsehood,
+        }
     }
 
     pub(in crate::proofs::prove) const fn falsehood_fact(&self) -> Option<usize> {
@@ -360,6 +341,7 @@ impl<S: BuildHasher> ExactFacts<S> {
         self.positions
             .get(start)
             .is_some_and(|&(stored, _)| stored == key)
+            || self.tail.iter().any(|&(stored, _)| stored == key)
     }
 
     pub(in crate::proofs::prove) fn key(&self, proposition: &Proposition) -> ExactKey {
@@ -425,6 +407,18 @@ impl<S: BuildHasher> ExactFacts<S> {
                     comparisons = comparisons.saturating_add(1);
                 }
                 matches_goal(facts[ordinal].proposition()).then_some(ordinal)
+            })
+            .or_else(|| {
+                self.tail.iter().find_map(|&(stored, ordinal)| {
+                    if stored != key {
+                        return None;
+                    }
+                    #[cfg(test)]
+                    {
+                        comparisons = comparisons.saturating_add(1);
+                    }
+                    matches_goal(facts[ordinal].proposition()).then_some(ordinal)
+                })
             });
         #[cfg(test)]
         {

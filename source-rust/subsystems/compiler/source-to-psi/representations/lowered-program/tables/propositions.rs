@@ -74,7 +74,7 @@ type Conversion = (
     FloatSemanticContractIdentity,
 );
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Hash)]
 pub struct MachinePropositions {
     rows: Rows<Node>,
     // Dense per-node value dependencies computed bottom-up once when a node is

@@ -367,6 +367,11 @@ impl Blake3Write {
         let _ = write!(self, "{value:?}");
     }
 
+    fn update_hash<T: std::hash::Hash>(&mut self, value: &T) {
+        let mut hasher = Blake3StdHasher(self);
+        value.hash(&mut hasher);
+    }
+
     fn update_u64(&mut self, value: u64) {
         self.update_bytes(&value.to_le_bytes());
     }
@@ -397,6 +402,31 @@ impl io::Write for Blake3Write {
     }
 }
 
+/// Deterministic `std::hash::Hasher` feeding raw LE bytes directly into
+/// `Blake3Write`, avoiding `fmt::Debug` formatting overhead on `MachineTables`.
+struct Blake3StdHasher<'a>(&'a mut Blake3Write);
+
+impl std::hash::Hasher for Blake3StdHasher<'_> {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update_bytes(bytes);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.0.update_bytes(&(value as u64).to_le_bytes());
+    }
+
+    #[inline]
+    fn write_isize(&mut self, value: isize) {
+        self.0.update_bytes(&(value as i64).to_le_bytes());
+    }
+
+    fn finish(&self) -> u64 {
+        0
+    }
+}
+
 fn is_zero_digest(digest: &[u8; 32]) -> bool {
     digest.iter().all(|&byte| byte == 0)
 }
@@ -411,31 +441,39 @@ fn compute_declarations_digest(
     policy: crate::ProofWorkPolicy,
     laws: &[crate::laws::LawJudgment],
 ) -> [u8; 32] {
-    let TerminalModule {
-        vocabulary_marker,
-        identities,
-        entry,
-        machines,
-        types,
-        scalars,
-        interfaces,
-        access,
-        execution,
-        proofs,
-        layouts,
-    } = module;
-    let mut writer = Blake3Write::new(b"omega-tier6a-declarations-v1\0");
-    writer.update_u64(vocabulary_marker.get() as u64);
-    writer.update_usize(machines.len());
-    writer.update_debug(entry);
-    writer.update_debug(identities);
-    writer.update_debug(types);
-    writer.update_debug(scalars);
-    writer.update_debug(interfaces);
-    writer.update_debug(access);
-    writer.update_debug(execution);
-    writer.update_debug(proofs);
-    writer.update_debug(layouts);
+    let mut writer = Blake3Write::new(b"omega-tier6a-declarations-v2\0");
+    writer.update_u64(module.vocabulary_marker.get() as u64);
+    writer.update_usize(module.machines.len());
+    let mut wire_buf = Vec::with_capacity(64 * 1024);
+    if terminal_codec::encode_module_declarations_for_digest(module, &mut wire_buf).is_ok() {
+        writer.update_bytes(&[1]);
+        writer.update_usize(wire_buf.len());
+        writer.update_bytes(&wire_buf);
+    } else {
+        let TerminalModule {
+            vocabulary_marker: _,
+            identities,
+            entry,
+            machines: _,
+            types,
+            scalars,
+            interfaces,
+            access,
+            execution,
+            proofs,
+            layouts,
+        } = module;
+        writer.update_bytes(&[0]);
+        writer.update_debug(entry);
+        writer.update_debug(identities);
+        writer.update_debug(types);
+        writer.update_debug(scalars);
+        writer.update_debug(interfaces);
+        writer.update_debug(access);
+        writer.update_debug(execution);
+        writer.update_debug(proofs);
+        writer.update_debug(layouts);
+    }
     writer.update_debug(&root_purpose);
     writer.update_debug(&synchronization_providers);
     writer.update_debug(&policy);
@@ -469,7 +507,7 @@ fn compute_machine_content_sha256(
     tables: &MachineTables,
     wire_buf: &mut Vec<u8>,
 ) -> [u8; 32] {
-    let mut writer = Blake3Write::new(b"omega-tier6a-machine-content-v2\0");
+    let mut writer = Blake3Write::new(b"omega-tier6a-machine-content-v3\0");
     if terminal_codec::encode_machine_for_digest(machine, wire_buf).is_ok() {
         writer.update_bytes(&[1]);
         writer.update_usize(wire_buf.len());
@@ -478,7 +516,7 @@ fn compute_machine_content_sha256(
         writer.update_bytes(&[0]);
         writer.update_debug(machine);
     }
-    writer.update_debug(tables);
+    writer.update_hash(tables);
     writer.finish()
 }
 

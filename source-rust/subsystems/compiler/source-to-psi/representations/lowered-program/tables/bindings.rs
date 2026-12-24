@@ -247,7 +247,7 @@ pub fn entry_snapshot_segment(
 }
 
 /// What a place holds after a write.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Content {
     /// Exactly this scalar value.
     Value(ValueId),

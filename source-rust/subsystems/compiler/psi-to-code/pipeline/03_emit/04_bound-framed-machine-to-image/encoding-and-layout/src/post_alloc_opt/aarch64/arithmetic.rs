@@ -699,7 +699,7 @@ fn fold_address_anchors(words: &mut [Option<u32>]) -> bool {
 /// - 32-bit (`str wA, [m]; ldr wB, [m]`): rewrites load to `mov wB, wA`
 ///   (preserves exact hardware zero-extension into bits 32..63 while eliminating
 ///   store-to-load forwarding latency).
-fn fold_store_to_load(words: &mut [Option<u32>]) -> bool {
+pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -> bool {
     #[derive(Clone, Copy)]
     struct ForwardSlot {
         class: SingleRegClass,

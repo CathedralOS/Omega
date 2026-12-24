@@ -95,6 +95,16 @@ impl<T: Eq + Hash> SharedRowSet<T> {
 #[derive(Debug, Clone)]
 pub struct CheckingRows<Id, T>(Arc<IdTable<Id, T>>);
 
+impl<Id: arena::NumericId + Copy + Eq + Hash, T: Hash> Hash for CheckingRows<Id, T> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.len().hash(state);
+        for (id, row) in self.0.iter() {
+            id.hash(state);
+            row.hash(state);
+        }
+    }
+}
+
 impl<Id, T> Default for CheckingRows<Id, T> {
     fn default() -> Self {
         Self(Arc::default())
