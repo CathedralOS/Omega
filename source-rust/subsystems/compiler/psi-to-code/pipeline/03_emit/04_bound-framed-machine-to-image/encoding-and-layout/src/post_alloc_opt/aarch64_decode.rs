@@ -1032,6 +1032,18 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         );
     }
 
+    // AdvSIMD modified-immediate MOVI (`movi.8b`/`16b`/`d`/`2d` with cmode=1110,
+    // and unshifted `movi.2s`/`4s` with op=0, cmode=0000): pure write, zero reads.
+    if (word & 0x9ff8_fc00) == 0x0f00_e400 || (word & 0xbff8_fc00) == 0x0f00_0400 {
+        let rd = word & 0x1f;
+        return DecodedInsn::pure_classed(
+            0,
+            simd_reg(rd),
+            InstructionSchedulingClass::VecIntAlu,
+            model,
+        );
+    }
+
     // DUP (general) broadcasts a W or X register into a vector.
     if word & 0xbfe0_fc00 == 0x0e00_0c00
         && matches!((word >> 16) & 31, 1 | 2 | 4 | 8)

@@ -26,7 +26,7 @@ const REGISTER: u32 = 31;
 const WIDTH: u32 = 1 << 31;
 const ADD: u32 = 0x0b00_0000;
 const SUB: u32 = 0x4b00_0000;
-const DEAD_SCAN_WINDOW: usize = 16;
+const DEAD_SCAN_WINDOW: usize = 32;
 const S2L_WINDOW: usize = 8;
 
 pub(super) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
@@ -60,8 +60,14 @@ pub(super) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
         previous = Some((index, word));
     }
     changed |= fold_zero_stores(words);
-    changed |= fold_add_memory_offsets(words);
+    for _ in 0..4 {
+        if !fold_add_memory_offsets(words) {
+            break;
+        }
+        changed = true;
+    }
     changed |= fold_address_anchors(words);
+    changed |= fold_redundant_zero_stores(words);
     changed |= fold_store_to_load(words);
     changed
 }
@@ -208,7 +214,7 @@ fn is_gpr_dead_after(words: &[Option<u32>], start: usize, reg: u32) -> bool {
     false
 }
 
-/// Rewrite `MOVZ Rd, #0; STR{,B,H} Rd, [base, #off]...` into `STR{,B,H} ZR`
+/// Rewrite `MOVZ Rd, #0; STR{,B,H}/STP Rd, ...` into `STR{,B,H}/STP ZR, ...`
 /// and delete the dead `MOVZ` when `Rd` is unconditionally overwritten without
 /// being read afterward.
 fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
@@ -255,6 +261,21 @@ fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
                     continue;
                 }
             }
+            // Signed-offset integer STP W/X (`0x2900_0000` / `0xa900_0000`).
+            if matches!(word & 0xffc0_0000, 0x2900_0000 | 0xa900_0000) {
+                let rt1 = word & REGISTER;
+                let base = (word >> 5) & REGISTER;
+                let rt2 = (word >> 10) & REGISTER;
+                if rt1 == reg || rt2 == reg {
+                    if base == reg {
+                        break;
+                    }
+                    store_count += 1;
+                    last_store_pos = cursor;
+                    cursor += 1;
+                    continue;
+                }
+            }
             let decoded = decode_aarch64(word);
             if decoded.is_barrier || (decoded.reads & mask) != 0 {
                 break;
@@ -268,11 +289,21 @@ fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
         if store_count > 0 && dead_after {
             let mut rewrite = index + 1;
             while rewrite <= last_store_pos {
-                if let Some(word) = words[rewrite]
-                    && word & 0x3fc0_0000 == 0x3900_0000
-                    && (word & REGISTER) == reg
-                {
-                    words[rewrite] = Some((word & !REGISTER) | REGISTER);
+                if let Some(word) = words[rewrite] {
+                    if word & 0x3fc0_0000 == 0x3900_0000 && (word & REGISTER) == reg {
+                        words[rewrite] = Some(word | REGISTER);
+                    } else if matches!(word & 0xffc0_0000, 0x2900_0000 | 0xa900_0000) {
+                        let mut updated = word;
+                        if (updated & REGISTER) == reg {
+                            updated |= REGISTER;
+                        }
+                        if ((updated >> 10) & REGISTER) == reg {
+                            updated |= REGISTER << 10;
+                        }
+                        if updated != word {
+                            words[rewrite] = Some(updated);
+                        }
+                    }
                 }
                 rewrite += 1;
             }
@@ -286,53 +317,165 @@ fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
     changed
 }
 
-/// Fold `ADD Xd, Xbase, #imm[, lsl #12]` into an immediately following
-/// unsigned-offset `LDR{,B,H}` (when it overwrites `Xd`) or `STR{,B,H}`
-/// (when `Rt != Xd` and `Xd` is unconditionally overwritten afterward).
+/// Fold `ADD Xd, Xbase, #imm[, lsl #12]` into a consecutive run of
+/// unsigned-offset `LDR{,B,H}` / `STR{,B,H}` accesses using `Xd` as base
+/// (when either the final access overwrites `Xd`, or `Xd` is dead afterward).
+/// Running to a bounded fixed point collapses 3-word `add lsl #12; add lo; mem`
+/// chains into a single instruction.
 fn fold_add_memory_offsets(words: &mut [Option<u32>]) -> bool {
+    const MAX_RUN: usize = 8;
     let mut changed = false;
-    let mut previous: Option<(usize, u32)> = None;
-    for index in 0..words.len() {
-        let Some(mem) = words[index] else { continue };
-        if let Some((prior, add)) = previous
-            && add & 0xff80_0000 == 0x9100_0000
-            && matches!(mem & 0x3fc0_0000, 0x3900_0000 | 0x3940_0000)
+    let mut index = 0;
+    while index < words.len() {
+        let Some(add) = words[index] else {
+            index += 1;
+            continue;
+        };
+        if add & 0xff80_0000 != 0x9100_0000 {
+            index += 1;
+            continue;
+        }
+        let add_dst = add & REGISTER;
+        let add_base = (add >> 5) & REGISTER;
+        if add_dst == REGISTER {
+            index += 1;
+            continue;
+        }
+        let raw_add = (add >> 10) & 0xfff;
+        let add_off = if add & (1 << 22) != 0 {
+            raw_add << 12
+        } else {
+            raw_add
+        };
+        let mut cursor = index + 1;
+        let mut positions = [0usize; MAX_RUN];
+        let mut rewritten = [0u32; MAX_RUN];
+        let mut count = 0usize;
+        let mut killed_by_last = false;
+        let mut ok = true;
+        while count < MAX_RUN
+            && let Some((pos, mem)) = next_active(words, cursor)
         {
-            let add_dst = add & REGISTER;
-            let add_base = (add >> 5) & REGISTER;
+            if !matches!(mem & 0x3fc0_0000, 0x3900_0000 | 0x3940_0000) {
+                break;
+            }
             let mem_rt = mem & REGISTER;
             let mem_base = (mem >> 5) & REGISTER;
+            if mem_base != add_dst {
+                break;
+            }
             let is_load = mem & 0x0040_0000 != 0;
-            let can_fold = add_dst != REGISTER
-                && mem_base == add_dst
-                && if is_load {
-                    mem_rt == add_dst
-                } else {
-                    mem_rt != add_dst && is_gpr_dead_after(words, index + 1, add_dst)
-                };
-            if can_fold {
-                let raw_add = (add >> 10) & 0xfff;
-                let add_off = if add & (1 << 22) != 0 {
-                    raw_add << 12
-                } else {
-                    raw_add
-                };
-                let scale = 1u32 << (mem >> 30);
-                let mem_off = ((mem >> 10) & 0xfff) * scale;
-                if let Some(total) = add_off.checked_add(mem_off)
-                    && total.is_multiple_of(scale)
-                    && total / scale <= 0xfff
-                {
-                    let fused = (mem & 0xffc0_001f) | ((total / scale) << 10) | (add_base << 5);
-                    words[prior] = None;
-                    words[index] = Some(fused);
-                    changed = true;
-                    previous = None;
-                    continue;
-                }
+            if !is_load && mem_rt == add_dst {
+                ok = false;
+                break;
+            }
+            let scale = 1u32 << (mem >> 30);
+            let mem_off = ((mem >> 10) & 0xfff) * scale;
+            let Some(total) = add_off.checked_add(mem_off) else {
+                ok = false;
+                break;
+            };
+            if !total.is_multiple_of(scale) || total / scale > 0xfff {
+                ok = false;
+                break;
+            }
+            positions[count] = pos;
+            rewritten[count] = (mem & 0xffc0_001f) | ((total / scale) << 10) | (add_base << 5);
+            count += 1;
+            cursor = pos + 1;
+            if is_load && mem_rt == add_dst {
+                killed_by_last = true;
+                break;
+            }
+            // If an earlier load overwrites `add_base`, later ops in the run
+            // would read a modified base if rewritten.
+            if is_load && add_base != REGISTER && mem_rt == add_base {
+                break;
             }
         }
-        previous = Some((index, mem));
+        if ok && count > 0 && (killed_by_last || is_gpr_dead_after(words, cursor, add_dst)) {
+            words[index] = None;
+            for slot in 0..count {
+                words[positions[slot]] = Some(rewritten[slot]);
+            }
+            changed = true;
+            index = cursor;
+        } else {
+            index += 1;
+        }
+    }
+    changed
+}
+
+fn zero_store_range(word: u32) -> Option<(u32, i64, i64)> {
+    // Unsigned-offset integer STR / STRB / STRH with Rt == ZR (31).
+    if word & 0x3fc0_001f == 0x3900_001f {
+        let base = (word >> 5) & REGISTER;
+        let scale = 1_i64 << (word >> 30);
+        let imm12 = ((word >> 10) & 0xfff) as i64;
+        return Some((base, imm12 * scale, scale));
+    }
+    // Signed-offset integer STP W/X with both Rt1 == ZR and Rt2 == ZR.
+    if matches!(word & 0xffc0_7c1f, 0x2900_7c1f | 0xa900_7c1f) {
+        let base = (word >> 5) & REGISTER;
+        let scale = if (word >> 31) != 0 { 8_i64 } else { 4_i64 };
+        let raw = ((word >> 15) & 0x7f) as i64;
+        let simm7 = if raw >= 64 { raw - 128 } else { raw };
+        return Some((base, simm7 * scale, scale * 2));
+    }
+    None
+}
+
+/// Delete zero stores (`str{,w,h,b} zr` / `stp zr, zr`) whose entire byte range
+/// is already covered by an earlier zero store off the same unmodified base.
+fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
+    const WINDOW: usize = 8;
+    let mut changed = false;
+    let len = words.len();
+    for i in 0..len {
+        let Some(first) = words[i] else { continue };
+        let Some((base, off1, size1)) = zero_store_range(first) else {
+            continue;
+        };
+        let Some(end1) = off1.checked_add(size1) else {
+            continue;
+        };
+        let base_mask = gpr_or_sp(base);
+        let loc1 = MemLoc::BaseOffset {
+            base: base as u8,
+            offset: off1,
+            size: size1 as u8,
+        };
+        let mut seen = 0usize;
+        let mut j = i + 1;
+        while j < len && seen < WINDOW {
+            let Some(word) = words[j] else {
+                j += 1;
+                continue;
+            };
+            seen += 1;
+            if let Some((base2, off2, size2)) = zero_store_range(word)
+                && base2 == base
+                && let Some(end2) = off2.checked_add(size2)
+                && off2 >= off1
+                && end2 <= end1
+            {
+                words[j] = None;
+                changed = true;
+                j += 1;
+                continue;
+            }
+            let decoded = decode_aarch64(word);
+            if decoded.is_barrier || (decoded.writes & base_mask) != 0 {
+                break;
+            }
+            if let MemAccess::Store(other_loc) = decoded.mem
+                && may_alias_loc(other_loc, loc1)
+            {
+                break;
+            }
+            j += 1;
+        }
     }
     changed
 }
@@ -776,24 +919,25 @@ mod tests {
             Some(0xd280_0041),
         ];
         assert!(fold_register_operations(&mut st));
-        assert_eq!(
-            st,
-            [
-                Some(0x9140_07e1),
-                None,
-                Some(0xf901_e830),
-                Some(0xd280_0041)
-            ]
-        );
+        assert_eq!(st, [None, None, Some(0xf909_ebf0), Some(0xd280_0041)]);
 
-        // Store with intervening unrelated store before x1 is killed.
+        // Multi-store run off x1 folds both stores onto sp and deletes add.
         let mut st_win = [
             Some(0x9101_23e1), // add x1, sp, #0x48
             Some(0xf900_0030), // str x16, [x1]
-            Some(0xf900_0430), // WAIT: x1 is read by str [x1, #8] -> MUST NOT fold!
-            Some(0xd280_0041),
+            Some(0xf900_0430), // str x16, [x1, #8]
+            Some(0xd280_0041), // mov x1, #2
         ];
-        assert!(!fold_register_operations(&mut st_win));
+        assert!(fold_register_operations(&mut st_win));
+        assert_eq!(
+            st_win,
+            [
+                None,
+                Some(0xf900_27f0),
+                Some(0xf900_2bf0),
+                Some(0xd280_0041)
+            ]
+        );
 
         let mut st_win_ok = [
             Some(0x9101_23e1), // add x1, sp, #0x48
@@ -924,5 +1068,65 @@ mod tests {
             s2l_newer,
             [Some(0xf900_0e60), Some(0xf900_0e63), Some(0xaa03_03f9)]
         );
+    }
+
+    #[test]
+    fn collapses_3word_add_chains_stp_zero_runs_movi_anchors_and_redundant_zero_stores() {
+        // 3-word chain: add x0, sp, #0x1, lsl #12; add x0, x0, #0x6c8; str x21, [x0]; mov x0, #0
+        // -> str x21, [sp, #0x16c8] (`0x16c8 / 8 = 0x2d9`)
+        let mut chain3 = [
+            Some(0x9140_07e0),
+            Some(0x911b_2000),
+            Some(0xf900_0015),
+            Some(0xd280_0000),
+        ];
+        assert!(fold_register_operations(&mut chain3));
+        assert_eq!(chain3, [None, None, Some(0xf90b_67f5), Some(0xd280_0000)]);
+
+        // mov x0, #0; stp x0, x0, [sp, #0x10]; mov x0, #1 -> stp xzr, xzr, [sp, #0x10]
+        let mut stp_z = [Some(0xd280_0000), Some(0xa901_03e0), Some(0xd280_0020)];
+        assert!(fold_register_operations(&mut stp_z));
+        assert_eq!(stp_z, [None, Some(0xa901_7fff), Some(0xd280_0020)]);
+
+        // movi.2d v0, #0 must preserve x0 anchor so `add x1, sp, #0x48` folds onto x0:
+        // add x0, sp, #0x48; movi.2d v0, #0; add x1, sp, #0x48; stp q0, q0, [x1]; mov x1, #0
+        let mut movi_anchor = [
+            Some(0x9101_23e0),
+            Some(0x6f00_e400),
+            Some(0x9101_23e1),
+            Some(0xad00_0020),
+            Some(0xd280_0001),
+        ];
+        assert!(fold_register_operations(&mut movi_anchor));
+        assert_eq!(
+            movi_anchor,
+            [
+                Some(0x9101_23e0),
+                Some(0x6f00_e400),
+                None,
+                Some(0xad00_0000),
+                Some(0xd280_0001),
+            ]
+        );
+
+        // Multi-store add run + redundant subsumed zero store:
+        // add x0, sp, #0x40; str xzr, [x0]; str wzr, [x0]; mov x0, #0
+        // -> str xzr, [sp, #0x40]; mov x0, #0
+        let mut multi_z = [
+            Some(0x9101_03e0),
+            Some(0xf900_001f),
+            Some(0xb900_001f),
+            Some(0xd280_0000),
+        ];
+        assert!(fold_register_operations(&mut multi_z));
+        assert_eq!(multi_z, [None, Some(0xf900_23ff), None, Some(0xd280_0000)]);
+
+        // Negative: intervening non-zero store prevents deleting the second zero store.
+        let mut clobbered_z = [
+            Some(0xf900_23ff), // str xzr, [sp, #0x40]
+            Some(0xb900_43e1), // str w1, [sp, #0x40]
+            Some(0xb900_43ff), // str wzr, [sp, #0x40]
+        ];
+        assert!(!fold_register_operations(&mut clobbered_z));
     }
 }
