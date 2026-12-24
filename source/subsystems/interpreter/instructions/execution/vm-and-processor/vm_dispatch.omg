@@ -538,6 +538,68 @@ machine wrap_sub_u64(
     a -% b
 }
 
+data FastBinopOutcome [copy] {
+    flow: u64;
+    value: u64;
+}
+
+machine eval_fast_u64_total_binop(
+    operation_kind: u64,
+    left_value: u64,
+    right_value: u64
+) -> FastBinopOutcome {
+    match operation_kind == BINOP_WRAP_ADD {
+        true -> FastBinopOutcome {
+                flow: FLOW_ADVANCE,
+                value: wrap_add_u64(left_value, right_value)
+            },
+        false ->
+            match operation_kind == BINOP_WRAP_SUB {
+                true -> FastBinopOutcome {
+                        flow: FLOW_ADVANCE,
+                        value: wrap_sub_u64(left_value, right_value)
+                    },
+                false ->
+                    match operation_kind == BINOP_BIT_AND {
+                        true -> FastBinopOutcome { flow: FLOW_ADVANCE, value: left_value & right_value },
+                        false ->
+                            match operation_kind == BINOP_BIT_OR {
+                                true -> FastBinopOutcome { flow: FLOW_ADVANCE, value: left_value | right_value },
+                                false ->
+                                    match operation_kind == BINOP_BIT_XOR {
+                                        true -> FastBinopOutcome { flow: FLOW_ADVANCE, value: left_value ^ right_value },
+                                        false -> FastBinopOutcome { flow: FLOW_FALLBACK, value: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine eval_fast_u64_binop(
+    operation_kind: u64,
+    left_value: u64,
+    right_value: u64,
+    has_obligation: bool8
+) -> FastBinopOutcome {
+    match operation_kind == BINOP_EXACT_ADD {
+        true ->
+            match left_value <= MISSING_INDEX - right_value {
+                true -> FastBinopOutcome { flow: FLOW_ADVANCE, value: left_value + right_value },
+                false -> FastBinopOutcome { flow: obligation_flow(has_obligation), value: 0u64 }
+            },
+        false ->
+            match operation_kind == BINOP_EXACT_SUB {
+                true ->
+                    match left_value >= right_value {
+                        true -> FastBinopOutcome { flow: FLOW_ADVANCE, value: left_value - right_value },
+                        false -> FastBinopOutcome { flow: obligation_flow(has_obligation), value: 0u64 }
+                    },
+                false -> eval_fast_u64_total_binop(operation_kind, left_value, right_value)
+            }
+    }
+}
+
 public machine execute_fast_u64_binop_slice(
     present: @mutable [bool8],
     values: @mutable [u64],
@@ -554,71 +616,14 @@ public machine execute_fast_u64_binop_slice(
             match !present[left_slot] || !present[right_slot] {
                 true -> FLOW_FALLBACK,
                 false -> {
-                    let left_value: u64 = values[left_slot];
-                    let right_value: u64 = values[right_slot];
-                    match operation_kind == BINOP_EXACT_ADD {
-                        true ->
-                            match left_value <= MISSING_INDEX - right_value {
-                                true -> {
-                                    present[destination_slot] = true;
-                                    values[destination_slot] = left_value + right_value;
-                                    FLOW_ADVANCE
-                                },
-                                false -> obligation_flow(has_obligation)
-                            },
-                        false ->
-                            match operation_kind == BINOP_WRAP_ADD {
-                                true -> {
-                                    present[destination_slot] = true;
-                                    values[destination_slot] = wrap_add_u64(left_value, right_value);
-                                    FLOW_ADVANCE
-                                },
-                                false ->
-                                    match operation_kind == BINOP_EXACT_SUB {
-                                        true ->
-                                            match left_value >= right_value {
-                                                true -> {
-                                                    present[destination_slot] = true;
-                                                    values[destination_slot] = left_value - right_value;
-                                                    FLOW_ADVANCE
-                                                },
-                                                false -> obligation_flow(has_obligation)
-                                            },
-                                        false ->
-                                            match operation_kind == BINOP_WRAP_SUB {
-                                                true -> {
-                                                    present[destination_slot] = true;
-                                                    values[destination_slot] = wrap_sub_u64(left_value, right_value);
-                                                    FLOW_ADVANCE
-                                                },
-                                                false ->
-                                                    match operation_kind == BINOP_BIT_AND {
-                                                        true -> {
-                                                            present[destination_slot] = true;
-                                                            values[destination_slot] = left_value & right_value;
-                                                            FLOW_ADVANCE
-                                                        },
-                                                        false ->
-                                                            match operation_kind == BINOP_BIT_OR {
-                                                                true -> {
-                                                                    present[destination_slot] = true;
-                                                                    values[destination_slot] = left_value | right_value;
-                                                                    FLOW_ADVANCE
-                                                                },
-                                                                false ->
-                                                                    match operation_kind == BINOP_BIT_XOR {
-                                                                        true -> {
-                                                                            present[destination_slot] = true;
-                                                                            values[destination_slot] = left_value ^ right_value;
-                                                                            FLOW_ADVANCE
-                                                                        },
-                                                                        false -> FLOW_FALLBACK
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
+                    let outcome: FastBinopOutcome = eval_fast_u64_binop(operation_kind, values[left_slot], values[right_slot], has_obligation);
+                    match outcome.flow == FLOW_ADVANCE {
+                        true -> {
+                            present[destination_slot] = true;
+                            values[destination_slot] = outcome.value;
+                            FLOW_ADVANCE
+                        },
+                        false -> outcome.flow
                     }
                 }
             }
@@ -1374,6 +1379,69 @@ machine callee_is_simple(
     }
 }
 
+machine fast_simple_op_matches(
+    fast_kind: u8,
+    op_kind: u8
+) -> bool8 {
+    (fast_kind == FAST_OP_INTEGER_CONSTANT && op_kind == PSI_OP_INTEGER_CONSTANT) || (fast_kind == FAST_OP_BOOLEAN_CONSTANT && op_kind == PSI_OP_BOOLEAN_CONSTANT)
+        || (fast_kind == FAST_OP_BOOL_EQ && op_kind == PSI_OP_BOOLEAN_EQUAL) || (fast_kind == FAST_OP_BOOL_NOT && op_kind == PSI_OP_BOOLEAN_NOT)
+        || (fast_kind == FAST_OP_INT_BIT_NOT && op_kind == PSI_OP_INTEGER_BITWISE_NOT) || (fast_kind == FAST_OP_INT_CAST && op_kind == PSI_OP_INTEGER_WIDEN_OR_EXACT_CAST)
+        || (fast_kind == FAST_OP_INT_CMP && op_kind == PSI_OP_INTEGER_CMP) || (fast_kind == FAST_OP_INT_BINOP && op_kind == PSI_OP_INTEGER_BINOP)
+        || ((fast_kind == FAST_OP_RECORD_FIELD_READ || fast_kind == FAST_OP_RECORD_FIXED_ARRAY_READ) && op_kind == PSI_OP_PRIMITIVE_SCALAR_READ)
+        || (fast_kind == FAST_OP_RECORD_FIELD_STORE && op_kind == PSI_OP_STRUCTURAL_SCALAR_FIELD_STORE) || (fast_kind == FAST_OP_RECORD_FIXED_ARRAY_STORE
+        && op_kind == PSI_OP_WRITE_ONLY_PRIMITIVE_STORE)
+}
+
+machine validate_pure_scalar_call_op(
+    op: VmControlSourceOp,
+    fast: VmControlFastOp,
+    callees: @[VmControlCalleeSummary],
+    value_ids: @[u64],
+    arg_slots: @[u64],
+    dense_slot_limit: u64
+) -> bool8 {
+    let result_ok: bool8 = match op.result_is_scalar {
+        false -> !fast.has_dst,
+        true -> fast.has_dst && op.result_value_id == fast.dst_value_id && dense_value_matches_slot(fast.dst_value_id, fast.dst_slot, dense_slot_limit)
+    };
+    op.kind == PSI_OP_CALL && callee_is_simple(callees, fast.callee_idx, op.callee_id, op.has_loan_completion) && op.crash_continuations_empty
+        && control_args_match(value_ids, op.args_start, op.args_len, arg_slots, fast.arg_slots_start, fast.arg_slots_len, dense_slot_limit) && result_ok
+}
+
+machine validate_borrowed_unit_call_op(
+    op: VmControlSourceOp,
+    fast: VmControlFastOp,
+    callees: @[VmControlCalleeSummary],
+    struct_params: @[VmControlStructParam],
+    value_ids: @[u64],
+    arg_slots: @[u64],
+    struct_args: @[VmControlStructArg],
+    fast_struct_pairs: @[VmControlFastStructPair],
+    dense_slot_limit: u64
+) -> bool8 {
+    match op.kind == PSI_OP_CALL_UNIT && !op.result_is_scalar && op.crash_continuations_empty && op.claim_transfers_empty && callee_is_simple(
+            callees,
+            fast.callee_idx,
+            op.callee_id,
+            op.has_loan_completion
+        ) && fast.callee_idx < callees.length {
+        false -> false,
+        true -> {
+            let target: VmControlCalleeSummary = callees[fast.callee_idx];
+            control_args_match(value_ids, op.args_start, op.args_len, arg_slots, fast.arg_slots_start, fast.arg_slots_len, dense_slot_limit) && fast.struct_pairs_len == op.struct_args_len
+                && fast.struct_pairs_len == target.struct_params_len && control_struct_args_match(
+                struct_args,
+                op.struct_args_start,
+                struct_params,
+                target.struct_params_start,
+                fast_struct_pairs,
+                fast.struct_pairs_start,
+                fast.struct_pairs_len
+            )
+        }
+    }
+}
+
 // Mirrors `vm/control.rs::operation`.
 public machine validate_vm_control_operation(
     op: VmControlSourceOp,
@@ -1393,103 +1461,22 @@ public machine validate_vm_control_operation(
                 true -> false,
                 false ->
                     match fast.kind == FAST_OP_PURE_SCALAR_CALL {
-                        true -> {
-                            let result_ok: bool8 = match op.result_is_scalar {
-                                false -> !fast.has_dst,
-                                true ->
-                                    fast.has_dst && op.result_value_id == fast.dst_value_id && dense_value_matches_slot(
-                                        fast.dst_value_id,
-                                        fast.dst_slot,
-                                        dense_slot_limit
-                                    )
-                            };
-                            op.kind == PSI_OP_CALL && callee_is_simple(callees, fast.callee_idx, op.callee_id, op.has_loan_completion) && op.crash_continuations_empty
-                                && control_args_match(
-                                value_ids,
-                                op.args_start,
-                                op.args_len,
-                                arg_slots,
-                                fast.arg_slots_start,
-                                fast.arg_slots_len,
-                                dense_slot_limit
-                            ) && result_ok
-                        },
+                        true -> validate_pure_scalar_call_op(op, fast, callees, value_ids, arg_slots, dense_slot_limit),
                         false ->
                             match fast.kind == FAST_OP_BORROWED_UNIT_CALL {
                                 true ->
-                                    match op.kind == PSI_OP_CALL_UNIT && !op.result_is_scalar && op.crash_continuations_empty && op.claim_transfers_empty
-                                            && callee_is_simple(callees, fast.callee_idx, op.callee_id, op.has_loan_completion) && fast.callee_idx < callees.length {
-                                        false -> false,
-                                        true -> {
-                                            let target: VmControlCalleeSummary = callees[fast.callee_idx];
-                                            control_args_match(
-                                                value_ids,
-                                                op.args_start,
-                                                op.args_len,
-                                                arg_slots,
-                                                fast.arg_slots_start,
-                                                fast.arg_slots_len,
-                                                dense_slot_limit
-                                            ) && fast.struct_pairs_len == op.struct_args_len && fast.struct_pairs_len == target.struct_params_len
-                                                && control_struct_args_match(
-                                                struct_args,
-                                                op.struct_args_start,
-                                                struct_params,
-                                                target.struct_params_start,
-                                                fast_struct_pairs,
-                                                fast.struct_pairs_start,
-                                                fast.struct_pairs_len
-                                            )
-                                        }
-                                    },
-                                false ->
-                                    match fast.kind == FAST_OP_INTEGER_CONSTANT {
-                                        true -> op.kind == PSI_OP_INTEGER_CONSTANT,
-                                        false ->
-                                            match fast.kind == FAST_OP_BOOLEAN_CONSTANT {
-                                                true -> op.kind == PSI_OP_BOOLEAN_CONSTANT,
-                                                false ->
-                                                    match fast.kind == FAST_OP_BOOL_EQ {
-                                                        true -> op.kind == PSI_OP_BOOLEAN_EQUAL,
-                                                        false ->
-                                                            match fast.kind == FAST_OP_BOOL_NOT {
-                                                                true -> op.kind == PSI_OP_BOOLEAN_NOT,
-                                                                false ->
-                                                                    match fast.kind == FAST_OP_INT_BIT_NOT {
-                                                                        true -> op.kind == PSI_OP_INTEGER_BITWISE_NOT,
-                                                                        false ->
-                                                                            match fast.kind == FAST_OP_INT_CAST {
-                                                                                true -> op.kind == PSI_OP_INTEGER_WIDEN_OR_EXACT_CAST,
-                                                                                false ->
-                                                                                    match fast.kind == FAST_OP_INT_CMP {
-                                                                                        true -> op.kind == PSI_OP_INTEGER_CMP,
-                                                                                        false ->
-                                                                                            match fast.kind == FAST_OP_INT_BINOP {
-                                                                                                true -> op.kind == PSI_OP_INTEGER_BINOP,
-                                                                                                false ->
-                                                                                                    match fast.kind == FAST_OP_RECORD_FIELD_READ
-                                                                                                            || fast.kind == FAST_OP_RECORD_FIXED_ARRAY_READ {
-                                                                                                        true -> op.kind == PSI_OP_PRIMITIVE_SCALAR_READ,
-                                                                                                        false ->
-                                                                                                            match fast.kind == FAST_OP_RECORD_FIELD_STORE {
-                                                                                                                true ->
-                                                                                                                    op.kind == PSI_OP_STRUCTURAL_SCALAR_FIELD_STORE,
-                                                                                                                false ->
-                                                                                                                    match fast.kind == FAST_OP_RECORD_FIXED_ARRAY_STORE {
-                                                                                                                        true ->
-                                                                                                                            op.kind == PSI_OP_WRITE_ONLY_PRIMITIVE_STORE,
-                                                                                                                        false -> false
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                    validate_borrowed_unit_call_op(
+                                        op,
+                                        fast,
+                                        callees,
+                                        struct_params,
+                                        value_ids,
+                                        arg_slots,
+                                        struct_args,
+                                        fast_struct_pairs,
+                                        dense_slot_limit
+                                    ),
+                                false -> fast_simple_op_matches(fast.kind, op.kind)
                             }
                     }
             }
