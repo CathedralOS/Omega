@@ -590,34 +590,32 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
             | PunctuationKind::Question => Ok(None),
         },
         tokens::TokenKind::Identifier | tokens::TokenKind::Keyword(_) => {
-            match input.spelling(token) {
-                keyword @ ("suspend" | "block") => {
-                    if input.take_contextual(keyword).is_ok_and(|rest| {
-                        match rest.current_word_spelling() {
-                            Some(second @ ("block" | "suspend")) => rest
-                                .take_contextual(second)
-                                .is_ok_and(starts_non_clause_call_target),
-                            _ => starts_non_clause_call_target(rest),
-                        }
-                    }) {
-                        return Err(input.error_here_with_kind(
-                            diagnostics::ParseRefusalKind::RetiredSyntax,
-                            "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
-                        ));
+            let spelling = input.spelling(token);
+            if matches!(spelling, "suspend" | "block") {
+                if input.take_contextual(spelling).is_ok_and(|rest| {
+                    match rest.current_word_spelling() {
+                        Some(second @ ("block" | "suspend")) => rest
+                            .take_contextual(second)
+                            .is_ok_and(starts_non_clause_call_target),
+                        _ => starts_non_clause_call_target(rest),
                     }
-                    Ok(None)
+                }) {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::RetiredSyntax,
+                        "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
+                    ));
                 }
-                keyword @ ("suspends" | "blocks") => take_acknowledgement(input, keyword),
-                "move" => {
-                    let after_move = input.take_contextual("move")?;
-                    if after_move.at_name_like()
-                        || after_move.at_punctuation(PunctuationKind::Dollar)
-                    {
-                        return Ok(Some((UnaryPrefix::Move, after_move)));
-                    }
-                    Ok(None)
+                Ok(None)
+            } else if matches!(spelling, "suspends" | "blocks") {
+                take_acknowledgement(input, spelling)
+            } else if spelling == "move" {
+                let after_move = input.take_contextual("move")?;
+                if after_move.at_name_like() || after_move.at_punctuation(PunctuationKind::Dollar) {
+                    return Ok(Some((UnaryPrefix::Move, after_move)));
                 }
-                _ => Ok(None),
+                Ok(None)
+            } else {
+                Ok(None)
             }
         }
         tokens::TokenKind::NumericLiteral(_)

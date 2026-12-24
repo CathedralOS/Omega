@@ -712,10 +712,10 @@ fn checked_build_requests(
         if requirement.role != BoundaryDeclarationRole::Callable
             || requirement.kind != BoundaryRequirementKind::Trait
             || requirement.completion != BoundaryCompletion::NormalReturn
-            || requirement
+            || !requirement
                 .declaration
                 .as_ref()
-                .is_none_or(|callable| callable.execution != CheckedBoundaryExecution::Provider)
+                .is_some_and(|callable| callable.execution == CheckedBoundaryExecution::Provider)
         {
             return Err(refused(
                 "Build request lost its callable protocol requirement",
