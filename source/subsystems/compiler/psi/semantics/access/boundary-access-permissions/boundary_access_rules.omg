@@ -137,14 +137,6 @@ public machine inline_data_with_scratch(
     }
 }
 
-public machine inline_data_is_pure(
-    decls: @[InlineTypeDecl],
-    root: u64
-) -> bool8 {
-    mutable scheduled: [u64; 32];
-    inline_data_with_scratch(decls, root, @mutable scheduled[..])
-}
-
 // AccessOperation: 0 = Read, 1 = Write, 2 = CompoundMutation
 // FormalAccess: 0 = Owned, 1 = MutableBorrow, 2 = SharedBorrow, 3 = WriteOnlyBorrow
 public data ClassifiedBoundaryAccess [copy] {
@@ -394,36 +386,6 @@ public machine inline_view_elements_admitted_with_scratch(
             }
         }
     }
-}
-
-public machine inline_view_elements_admitted(
-    declarations: @[InlineTypeDecl],
-    is_element_view: bool8,
-    view_has_declared_access: bool8,
-    descriptor_value_access_known: bool8,
-    descriptor_value_access: u64,
-    formal_access: u64,
-    formal_multiplicity: u64,
-    element_type_id: u64,
-    element_shared_mutation_is_none: bool8,
-    has_query: bool8,
-    target_access: u64
-) -> bool8 {
-    mutable scheduled: [u64; 32];
-    inline_view_elements_admitted_with_scratch(
-        declarations,
-        is_element_view,
-        view_has_declared_access,
-        descriptor_value_access_known,
-        descriptor_value_access,
-        formal_access,
-        formal_multiplicity,
-        element_type_id,
-        element_shared_mutation_is_none,
-        has_query,
-        target_access,
-        @mutable scheduled[..]
-    )
 }
 
 // Mirrors `boundary_accesses.rs` (`9c5499220b`, `33530268d7`, `3921e43d68`):
