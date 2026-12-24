@@ -65,6 +65,7 @@ data TranslatedBuild {
     accepted_sources: [u64; 16];
     accepted_sels: [u64; 16];
     accepted_calls: [u64; 48];
+    staged_rows: [|projection|::ProjectedRow; 16];
     projected_rows: [|projection|::ProjectedRow; 16];
     projected_count: u64;
     receiver_span: |projection|::TextSpan;
@@ -694,7 +695,7 @@ machine translate_roots_loop(
     }
 }
 
-// Parse `source`, translate into `target`, and run `project_editable_build_dependencies`.
+// Parse `source`, translate into `target`, and run `project_editable_build_dependencies_with_scratch`.
 // Returns `projection::PROJ_OK` on success, `255u8` on lex/parse failure, or
 // `projection::ERR_*` on projection error.
 machine parse_and_project(
@@ -730,7 +731,7 @@ machine parse_and_project(
                                         item_count
                                     );
                                     target.receiver_span = entry.receiver_name;
-                                    let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies(
+                                    let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
                                         @target.pool[..],
                                         @target.items[..],
                                         item_count,
@@ -739,11 +740,12 @@ machine parse_and_project(
                                         @target.fields[..],
                                         @target.args[..],
                                         @target.stmts[..],
-                                        @mutable target.raw_rows,
-                                        @mutable target.accepted_sources,
-                                        @mutable target.accepted_sels,
-                                        @mutable target.accepted_calls,
-                                        @mutable target.projected_rows
+                                        @mutable target.raw_rows[..],
+                                        @mutable target.accepted_sources[..],
+                                        @mutable target.accepted_sels[..],
+                                        @mutable target.accepted_calls[..],
+                                        @mutable target.staged_rows[..],
+                                        @mutable target.projected_rows[..]
                                     );
                                     target.projected_count = summary.row_count;
                                     summary.err

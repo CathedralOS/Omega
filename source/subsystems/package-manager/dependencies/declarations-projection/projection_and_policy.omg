@@ -77,14 +77,6 @@ public const ERR_ALIAS_NOT_UTF8: u8 = 25;
 public const ERR_INVALID_ALIAS: u8 = 26;
 public const ERR_CAPACITY_EXCEEDED: u8 = 27;
 
-public const MAX_ITEMS: u64 = 16;
-public const MAX_EXPRS: u64 = 64;
-public const MAX_FIELDS: u64 = 32;
-public const MAX_ARGS: u64 = 64;
-public const MAX_STMTS: u64 = 32;
-public const MAX_ROWS: u64 = 16;
-public const MAX_ACCEPTED_CALLS: u64 = 48;
-
 public data TextSpan [copy] {
     start: u64;
     len: u64;
@@ -1305,21 +1297,6 @@ public machine project_dependency_rows_into(
     }
 }
 
-public machine project_dependency_rows(
-    pool: @[u8],
-    items: @[RootItem],
-    item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    args: @[u64],
-    stmts: @[StmtNode],
-    entry: BuildEntryProjection,
-    rows_out: @mutable [DependencyRow; 16]
-) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length {
-    project_dependency_rows_into(pool, items, item_count, exprs, expr_count, args, stmts, entry, @mutable rows_out[..])
-}
-
 // =========================================================================
 // Source & PackageSelection & Alias literal projection (`source_literal.rs`)
 // =========================================================================
@@ -2144,35 +2121,6 @@ public machine reject_unprojected_dependency_syntax_with_scratch(
     }
 }
 
-public machine reject_unprojected_dependency_syntax(
-    pool: @[u8],
-    items: @[RootItem],
-    item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    fields: @[StructFieldNode],
-    accepted_sources: @[u64],
-    source_count: u64,
-    accepted_calls: @[u64],
-    call_count: u64,
-    accepted_sels_scratch: @mutable [u64; 16]
-) -> u8
-    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, call_count <= accepted_calls.length {
-    reject_unprojected_dependency_syntax_with_scratch(
-        pool,
-        items,
-        item_count,
-        exprs,
-        expr_count,
-        fields,
-        accepted_sources,
-        source_count,
-        accepted_calls,
-        call_count,
-        @mutable accepted_sels_scratch[..]
-    )
-}
-
 // =========================================================================
 // End-to-end projection (`projection/{projection,calls}.rs`)
 // =========================================================================
@@ -2232,10 +2180,6 @@ machine append_row_calls(
                     }
             }
     }
-}
-
-data StagedProjected {
-    rows: [ProjectedRow; 16];
 }
 
 machine copy_projected_rows_loop(
@@ -2472,39 +2416,4 @@ public machine project_editable_build_dependencies_with_scratch(
             }
         }
     }
-}
-
-public machine project_editable_build_dependencies(
-    pool: @[u8],
-    items: @[RootItem],
-    item_count: u64,
-    exprs: @[ExprNode],
-    expr_count: u64,
-    fields: @[StructFieldNode],
-    args: @[u64],
-    stmts: @[StmtNode],
-    raw_rows_scratch: @mutable [DependencyRow; 16],
-    accepted_sources_scratch: @mutable [u64; 16],
-    accepted_sels_scratch: @mutable [u64; 16],
-    accepted_calls_scratch: @mutable [u64; 48],
-    projected_out: @mutable [ProjectedRow; 16]
-) -> ProjectionSummary
-    requires item_count <= items.length, expr_count <= exprs.length {
-    mutable staged: StagedProjected = StagedProjected { .. };
-    project_editable_build_dependencies_with_scratch(
-        pool,
-        items,
-        item_count,
-        exprs,
-        expr_count,
-        fields,
-        args,
-        stmts,
-        @mutable raw_rows_scratch[..],
-        @mutable accepted_sources_scratch[..],
-        @mutable accepted_sels_scratch[..],
-        @mutable accepted_calls_scratch[..],
-        @mutable staged.rows[..],
-        @mutable projected_out[..]
-    )
 }
