@@ -1,6 +1,6 @@
 use application_regions.omg as ar;
 use opaque.omg as op;
-use source_records_entrypoints.omg as entry;
+use source_records.omg as entry;
 
 public data Trap {}
 

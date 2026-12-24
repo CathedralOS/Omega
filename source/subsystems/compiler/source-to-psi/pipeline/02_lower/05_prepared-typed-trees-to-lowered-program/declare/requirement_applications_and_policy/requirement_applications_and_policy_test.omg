@@ -1,6 +1,6 @@
 use requirement_applications.omg as req;
 use policy.omg as pol;
-use requirement_applications_and_policy_entrypoints.omg as entry;
+use requirement_applications_and_policy.omg as entry;
 
 public trait Stage05RequirementApplicationsAndPolicyTests {
     machine run()

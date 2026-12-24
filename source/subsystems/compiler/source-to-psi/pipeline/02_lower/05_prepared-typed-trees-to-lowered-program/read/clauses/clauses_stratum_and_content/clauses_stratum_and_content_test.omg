@@ -1,6 +1,6 @@
 use proof_stratum.omg as ps;
 use content_contracts.omg as cc;
-use clauses_stratum_and_content_entrypoints.omg as entry;
+use clauses_stratum_and_content.omg as entry;
 
 public data Trap {}
 

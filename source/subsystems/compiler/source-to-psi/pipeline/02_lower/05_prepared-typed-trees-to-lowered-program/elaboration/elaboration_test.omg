@@ -1,7 +1,7 @@
 use storage.omg as sto;
 use program.omg as prg;
 use witnesses.omg as wit;
-use elaboration_entrypoints.omg as elab_ep;
+use elaboration.omg as elab_ep;
 
 public data Trap {}
 

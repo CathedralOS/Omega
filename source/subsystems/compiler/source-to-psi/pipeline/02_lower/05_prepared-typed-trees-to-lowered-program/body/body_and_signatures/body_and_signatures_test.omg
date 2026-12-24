@@ -1,6 +1,6 @@
 use body.omg as b;
 use signatures.omg as s;
-use body_and_signatures_entrypoints.omg as entry;
+use body_and_signatures.omg as entry;
 
 public trait Stage05BodyAndSignaturesTests {
     machine run()

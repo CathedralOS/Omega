@@ -1,6 +1,6 @@
 use routes.omg as r;
 use catalog.omg as c;
-use qualifications_entrypoints.omg as entry;
+use qualifications.omg as entry;
 
 public data Trap {}
 

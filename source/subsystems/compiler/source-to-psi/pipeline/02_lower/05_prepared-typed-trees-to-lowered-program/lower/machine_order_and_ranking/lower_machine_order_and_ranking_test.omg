@@ -1,6 +1,6 @@
 use machine_order.omg as order;
 use ranking.omg as rank;
-use machine_order_and_ranking_entrypoints.omg as entry;
+use machine_order_and_ranking.omg as entry;
 
 public trait Stage05LowerMachineOrderAndRankingTests {
     machine run()

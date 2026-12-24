@@ -1,5 +1,5 @@
 use packages.omg as pkg;
-use packages_and_providers_entrypoints.omg as entrypoints;
+use packages_and_providers.omg as entrypoints;
 use provider_methods.omg as pm;
 use providers.omg as prov;
 

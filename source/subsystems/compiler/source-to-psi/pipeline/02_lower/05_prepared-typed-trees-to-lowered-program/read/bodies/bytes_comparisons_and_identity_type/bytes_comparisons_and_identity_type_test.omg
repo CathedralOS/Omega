@@ -1,6 +1,6 @@
 use bytes_and_comparisons.omg as bc;
 use identity_type.omg as it;
-use bytes_comparisons_and_identity_type_entrypoints.omg as entry;
+use bytes_comparisons_and_identity_type.omg as entry;
 
 public trait Stage05BytesComparisonsAndIdentityTypeTests {
     machine run()

@@ -1,6 +1,6 @@
 use callable_namespace.omg as ns;
 use formations_and_static.omg as fs;
-use callables_entrypoints.omg as cep;
+use callables.omg as cep;
 use {stage05_callables_and_abis}/callables.omg as cabi;
 use {stage05_signature_data_definitions}/data_types.omg as sdd;
 use {stage05_signature_expressions_and_place_records}/expressions.omg as sep;

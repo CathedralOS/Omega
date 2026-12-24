@@ -1,5 +1,5 @@
 use canonical_forms.omg as canon;
-use lowering_core_entrypoints.omg as entrypoints;
+use core.omg as entrypoints;
 use policy.omg as pol;
 use unserved.omg as uns;
 

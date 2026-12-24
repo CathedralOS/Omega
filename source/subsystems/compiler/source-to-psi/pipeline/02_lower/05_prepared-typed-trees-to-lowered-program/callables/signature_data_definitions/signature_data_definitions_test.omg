@@ -1,6 +1,6 @@
 use data_types.omg as dt;
 use named_data.omg as nd;
-use signature_data_definitions_entrypoints.omg as entrypoints;
+use signature_data_definitions.omg as entrypoints;
 use value_types.omg as vt;
 
 public trait Stage05SignatureDataDefsTests {

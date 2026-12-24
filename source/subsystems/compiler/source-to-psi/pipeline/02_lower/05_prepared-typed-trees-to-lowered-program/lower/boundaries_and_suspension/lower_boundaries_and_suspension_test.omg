@@ -1,5 +1,5 @@
 use boundaries.omg as bnd;
-use boundaries_and_suspension_entrypoints.omg as entrypoints;
+use boundaries_and_suspension.omg as entrypoints;
 use external_providers.omg as ext;
 use suspension.omg as susp;
 

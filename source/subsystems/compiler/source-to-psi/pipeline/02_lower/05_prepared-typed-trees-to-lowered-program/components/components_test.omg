@@ -1,6 +1,6 @@
 use graph.omg as gr;
 use constant_inputs.omg as ci;
-use components_entrypoints.omg as comp_ep;
+use components.omg as comp_ep;
 
 public trait Stage05LoweringComponentsTests {
     machine run()

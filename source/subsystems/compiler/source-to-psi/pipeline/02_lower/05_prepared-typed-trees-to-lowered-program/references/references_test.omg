@@ -1,6 +1,6 @@
 use ends.omg as re;
 use default_obligations.omg as defo;
-use references_entrypoints.omg as entry;
+use references.omg as entry;
 
 public data Trap {}
 

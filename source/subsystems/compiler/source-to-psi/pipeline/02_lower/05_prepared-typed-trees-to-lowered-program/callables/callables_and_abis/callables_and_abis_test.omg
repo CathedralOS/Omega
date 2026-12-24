@@ -1,6 +1,6 @@
 use callables.omg as cb;
 use calling_abis.omg as abi;
-use callables_and_abis_entrypoints.omg as entry;
+use callables_and_abis.omg as entry;
 
 public trait Stage05CallablesAndAbisTests {
     machine run()
