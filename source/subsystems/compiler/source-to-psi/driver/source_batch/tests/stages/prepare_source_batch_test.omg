@@ -1195,6 +1195,8 @@ public machine test_prepared_range_crosses_block_boundary()
     blocks[0].expr_const[last] = |prep|::const_uint(47);
     blocks[1].expr_const[0] = |prep|::const_uint(53);
     blocks[1].calls[0].first_value = 17;
+    page.generation = 1;
+    page.expr_count = 3;
     page.expr_const[2] = |prep|::const_uint(59);
     check(!|prepare|::unpack(@blocks[..1], 1, last, 2, @mutable page));
     check(!|prepare|::unpack(@blocks[..], 1, last, 1, @mutable page));

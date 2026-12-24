@@ -53,6 +53,8 @@ public machine test_typed_page_reuse_across_blocks()
     blocks[0].ranges[0].len = 2;
     blocks[0].ranges[0].generation = 1;
     blocks[0].expr_types[last] = |types|::TYPE_U32;
+    page.generation = 1;
+    page.expr_count = last + 1;
     page.expr_types[last] = 11;
     blocks[1].expr_types[0] = 3;
     blocks[1].member_fields[0] = 4;
@@ -120,6 +122,7 @@ public machine test_typed_table_reuse_clears_declaration_policies()
         typed.result_lifetime_deps[slot].has_binder = true;
         typed.result_lifetime_deps[slot].param_mask = 4;
         typed.numeric_policy_modules[slot] = true;
+        |types|::mark_symbol_dirty(typed, |types|::COLD_POLICY_OPERATORS | |types|::COLD_RESULT_LIFETIME_DEPS | |types|::COLD_NUMERIC_POLICY_MODULES, slot);
     }
 
     machine check_empty(
@@ -752,8 +755,13 @@ public machine test_record_additions_keep_each_selected_domain_until_preparation
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
     check(end >= 3 && end <= workspace.typed.membership_domains.length);
     check(workspace.typed.membership_domains[end - 3] == vacant && workspace.typed.membership_domains[end - 2] == owned);
-    let restricted: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
-    let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted, @mutable workspace);
+    // Runtime predicate-bearing data domain additions defer proof to Stage 06 (`#23450`),
+    // while `const`-context additions still refuse with PREP_REFUSAL_DOMAIN_APPLICATION.
+    let restricted_runtime: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; data Boxed { block: Block in Owned & Vacant; } machine produce() -> Boxed { Boxed { block: Block { size: 1u64 } as +Vacant +Owned } }";
+    let runtime_prepared: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted_runtime, @mutable workspace);
+    check(runtime_prepared in |envelope|::ParseThroughPrepareResult::Complete);
+    let restricted_const: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; data Boxed { block: Block in Owned & Vacant; } const BOX: Boxed = Boxed { block: Block { size: 1u64 } as +Vacant +Owned }; machine produce() -> Boxed { BOX }";
+    let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted_const, @mutable workspace);
     check(refused in |envelope|::ParseThroughPrepareResult::PrepareRefused);
     check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
     check(workspace.prepared.refusal.related_symbol == workspace.resolved.domains[1].symbol && workspace.prepared.refusal.related_symbol != 0);
@@ -851,8 +859,13 @@ public machine test_record_result_casts_retain_their_domains_until_preparation()
     let end: u64 = workspace.parsed.roots.tables.expressions.count;
     check(end >= 2 && end <= workspace.typed.membership_domains.length);
     check(workspace.typed.membership_domains[end - 2] == vacant && workspace.typed.membership_domains[end - 1] == owned);
-    let restricted: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
-    let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted, @mutable workspace);
+    // Runtime predicate-bearing data domain additions defer proof to Stage 06 (`#23450`),
+    // while `const`-context additions still refuse with PREP_REFUSAL_DOMAIN_APPLICATION.
+    let restricted_runtime: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; machine produce() -> Block in Owned & Vacant { Block { size: 1u64 } as +Vacant +Owned }";
+    let runtime_prepared: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted_runtime, @mutable workspace);
+    check(runtime_prepared in |envelope|::ParseThroughPrepareResult::Complete);
+    let restricted_const: @[u8] = "data Block { size: u64; } domain Block::Owned; domain Block::Vacant requires self.size == 0; const PRODUCED: Block in Owned & Vacant = Block { size: 1u64 } as +Vacant +Owned; machine produce() -> Block in Owned & Vacant { PRODUCED }";
+    let refused: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(restricted_const, @mutable workspace);
     check(refused in |envelope|::ParseThroughPrepareResult::PrepareRefused);
     check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_DOMAIN_APPLICATION);
     check(workspace.prepared.refusal.related_symbol == workspace.resolved.domains[1].symbol && workspace.prepared.refusal.related_symbol != 0);
@@ -1309,11 +1322,11 @@ public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()
     check(|envelope|::parse_resolve_and_type_text(generic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let mismatch: @[u8] = "machine compare(a: bool8, b: bool1) -> bool24 { a == b }";
     check(|envelope|::parse_resolve_and_type_text(mismatch, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let stored: @[u8] = "machine compare(a: bool8, b: bool8) -> bool24 { b != a }";
+    let stored: @[u8] = "machine compare(a: bool8, b: bool16) -> bool24 { b != a }";
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let call: @[u8] = "machine read() -> bool8 { true } machine compare(a: bool8) -> bool24 { a == read() }";
+    let call: @[u8] = "machine read() -> bool16 { true } machine compare(a: bool8) -> bool24 { a == read() }";
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let authored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool8 { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }";
+    let authored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool16 { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }";
     check(|envelope|::parse_resolve_and_type_text(authored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
@@ -1392,7 +1405,7 @@ public machine test_declared_comparison_is_not_a_fresh_truth_value()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
-    let stored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool8 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
+    let stored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool16 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
