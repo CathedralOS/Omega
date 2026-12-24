@@ -352,20 +352,18 @@ public data TruthOnReturn [copy] {
 }
 
 public data LoweredLocal [copy] {
+    sym_id: u32;
+    type_id: u32;
     truth_on_return: TruthOnReturn;
     numeric_policy: u8;
     // The closed interval alone cannot distinguish x < 8 from x <= 7.
     // Zero denotes a carrier or inferred bound without a written comparison.
     minimum_op: u8;
     maximum_op: u8;
-    // Nonzero divisors require an unsigned parameter with zero remainder.
-    entry_multiple: u64;
     // Bitmask of `byte_predicates::BP_*` observations required at machine entry.
     entry_byte_mask: u8;
     // Only a successful store synthesized for an omitted initializer sets this.
     defaulted: bool8;
-    sym_id: u32;
-    type_id: u32;
     is_param: bool8;
     is_mutable: bool8;
 }
@@ -395,10 +393,9 @@ public data LoweredBlock [copy] {
 // (zero for standalone text). A synthetic instruction has an empty span.
 // initializer is the enclosing local ID, or LOCAL_NONE outside an initializer.
 public data OperationOrigin [copy] {
-    source_id: u32;
     start: u32;
-    end: u32;
-    initializer: u32;
+    source_id: u16;
+    span_len: u16;
 }
 
 public data LoweredInst [copy] {
@@ -851,6 +848,10 @@ public const MAX_SPARSE_RECORDS: u64 = 32768u64;
 public const SPARSE_RECORD_BUCKETS: u64 = 65536u64;
 public const MAX_SPARSE_ORIGIN_SUSPENSIONS: u64 = 4096u64;
 public const ORIGIN_SUSPENSION_BUCKETS: u64 = 8192u64;
+public const MAX_SPARSE_ORIGIN_INITIALIZERS: u64 = 16384u64;
+public const ORIGIN_INITIALIZER_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_ENTRY_MULTIPLES: u64 = 8192u64;
+public const ENTRY_MULTIPLE_BUCKETS: u64 = 16384u64;
 public const MAX_FIELD_PREFIXES: u64 = 65536u64;
 
 public data SparseCallableBoundTable {
@@ -874,6 +875,24 @@ public data SparseLocalEntryRangeTable {
     keys: [u32; MAX_SPARSE_LOCAL_ENTRY_RANGES];
     entry_buckets: [u16; MAX_SPARSE_LOCAL_ENTRY_RANGES];
     values: [EntryRange; MAX_SPARSE_LOCAL_ENTRY_RANGES];
+}
+
+public data SparseOriginInitializerTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; ORIGIN_INITIALIZER_BUCKETS];
+    keys: [u32; MAX_SPARSE_ORIGIN_INITIALIZERS];
+    entry_buckets: [u16; MAX_SPARSE_ORIGIN_INITIALIZERS];
+    values: [u32; MAX_SPARSE_ORIGIN_INITIALIZERS];
+}
+
+public data SparseEntryMultipleTable {
+    count: u64;
+    overflowed: bool8;
+    buckets: [u16; ENTRY_MULTIPLE_BUCKETS];
+    keys: [u32; MAX_SPARSE_ENTRY_MULTIPLES];
+    entry_buckets: [u16; MAX_SPARSE_ENTRY_MULTIPLES];
+    values: [u64; MAX_SPARSE_ENTRY_MULTIPLES];
 }
 
 public data SparseOriginSuspensionTable {
@@ -1117,6 +1136,7 @@ public data LoweredProgram {
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
     local_entry_ranges: SparseLocalEntryRangeTable;
     local_restorations: SparseLocalRestorationTable;
+    local_entry_multiples: SparseEntryMultipleTable;
     local_count: u32;
     blocks: [LoweredBlock; MAX_LOWERED_BLOCKS];
     block_count: u32;
@@ -1124,6 +1144,7 @@ public data LoweredProgram {
     atomic_domains: SparseAtomicDomainTable;
     origins: [OperationOrigin; MAX_LOWERED_INSTS];
     origin_suspension: SparseOriginSuspensionTable;
+    origin_initializers: SparseOriginInitializerTable;
     inst_count: u32;
     args: [u32; MAX_LOWERED_ARGS];
     arg_count: u32;
@@ -3795,7 +3816,6 @@ public machine append_local(
                 defaulted: false,
                 minimum_op: 0,
                 maximum_op: 0,
-                entry_multiple: 0,
                 entry_byte_mask: 0u8,
                 sym_id: sym_id,
                 type_id: type_id,
@@ -4488,6 +4508,42 @@ machine clear_program_sparse_tables(
     program: @mutable LoweredProgram
 ) {
     clear_records(program);
+    match program.local_entry_multiples.count == 0u64 && !program.local_entry_multiples.overflowed {
+        true -> {},
+        false -> {
+            let em_limit: u64 = match program.local_entry_multiples.count <= MAX_SPARSE_ENTRY_MULTIPLES {
+                true -> program.local_entry_multiples.count,
+                false -> MAX_SPARSE_ENTRY_MULTIPLES
+            };
+            ir_clear_sparse_index(
+                @mutable program.local_entry_multiples.buckets[..],
+                @mutable program.local_entry_multiples.keys[..],
+                @mutable program.local_entry_multiples.entry_buckets[..],
+                0u64,
+                em_limit
+            );
+            program.local_entry_multiples.count = 0u64;
+            program.local_entry_multiples.overflowed = false;
+        }
+    };
+    match program.origin_initializers.count == 0u64 && !program.origin_initializers.overflowed {
+        true -> {},
+        false -> {
+            let oi_limit: u64 = match program.origin_initializers.count <= MAX_SPARSE_ORIGIN_INITIALIZERS {
+                true -> program.origin_initializers.count,
+                false -> MAX_SPARSE_ORIGIN_INITIALIZERS
+            };
+            ir_clear_sparse_index(
+                @mutable program.origin_initializers.buckets[..],
+                @mutable program.origin_initializers.keys[..],
+                @mutable program.origin_initializers.entry_buckets[..],
+                0u64,
+                oi_limit
+            );
+            program.origin_initializers.count = 0u64;
+            program.origin_initializers.overflowed = false;
+        }
+    };
     match program.origin_suspension.count == 0u64 && !program.origin_suspension.overflowed {
         true -> {},
         false -> {
@@ -5326,6 +5382,138 @@ public machine set_origin_suspension(
                 },
                 false -> {
                     program.origin_suspension.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine local_entry_multiple_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> u64 {
+    let raw: u64 = ir_sparse_find(
+        @program.local_entry_multiples.buckets[..],
+        @program.local_entry_multiples.keys[..],
+        program.local_entry_multiples.count,
+        slot,
+        MAX_LOWERED_LOCALS
+    );
+    match raw > 0u64 && raw - 1u64 < program.local_entry_multiples.values.length {
+        true -> program.local_entry_multiples.values[raw - 1u64],
+        false -> 0u64
+    }
+}
+
+public machine set_local_entry_multiple(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: u64
+) {
+    transition value == 0u64 {
+        true -> {
+            let raw: u64 = ir_sparse_find(
+                @program.local_entry_multiples.buckets[..],
+                @program.local_entry_multiples.keys[..],
+                program.local_entry_multiples.count,
+                slot,
+                MAX_LOWERED_LOCALS
+            );
+            match raw > 0u64 && raw - 1u64 < program.local_entry_multiples.values.length {
+                true -> {
+                    program.local_entry_multiples.values[raw - 1u64] = 0u64;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.local_entry_multiples.buckets[..],
+                @mutable program.local_entry_multiples.keys[..],
+                @mutable program.local_entry_multiples.entry_buckets[..],
+                program.local_entry_multiples.count,
+                slot,
+                MAX_LOWERED_LOCALS
+            );
+            match res.ok && res.entry_index < program.local_entry_multiples.values.length {
+                true -> {
+                    program.local_entry_multiples.values[res.entry_index] = value;
+                    match res.inserted && program.local_entry_multiples.count < MAX_SPARSE_ENTRY_MULTIPLES {
+                        true -> {
+                            program.local_entry_multiples.count = program.local_entry_multiples.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.local_entry_multiples.overflowed = true;
+                    record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+                }
+            }
+        }
+    }
+}
+
+public machine origin_initializer_at(
+    program: @LoweredProgram,
+    slot: u64
+) -> u32 {
+    let raw: u64 = ir_sparse_find(
+        @program.origin_initializers.buckets[..],
+        @program.origin_initializers.keys[..],
+        program.origin_initializers.count,
+        slot,
+        MAX_LOWERED_INSTS
+    );
+    match raw > 0u64 && raw - 1u64 < program.origin_initializers.values.length {
+        true -> program.origin_initializers.values[raw - 1u64],
+        false -> LOCAL_NONE
+    }
+}
+
+public machine set_origin_initializer(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    value: u32
+) {
+    transition value == LOCAL_NONE {
+        true -> {
+            let raw: u64 = ir_sparse_find(
+                @program.origin_initializers.buckets[..],
+                @program.origin_initializers.keys[..],
+                program.origin_initializers.count,
+                slot,
+                MAX_LOWERED_INSTS
+            );
+            match raw > 0u64 && raw - 1u64 < program.origin_initializers.values.length {
+                true -> {
+                    program.origin_initializers.values[raw - 1u64] = LOCAL_NONE;
+                },
+                false -> {}
+            }
+        },
+        false -> {
+            let res: IrSparseInsert = ir_sparse_insert(
+                @mutable program.origin_initializers.buckets[..],
+                @mutable program.origin_initializers.keys[..],
+                @mutable program.origin_initializers.entry_buckets[..],
+                program.origin_initializers.count,
+                slot,
+                MAX_LOWERED_INSTS
+            );
+            match res.ok && res.entry_index < program.origin_initializers.values.length {
+                true -> {
+                    program.origin_initializers.values[res.entry_index] = value;
+                    match res.inserted && program.origin_initializers.count < MAX_SPARSE_ORIGIN_INITIALIZERS {
+                        true -> {
+                            program.origin_initializers.count = program.origin_initializers.count + 1u64;
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {
+                    program.origin_initializers.overflowed = true;
                     record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
                 }
             }

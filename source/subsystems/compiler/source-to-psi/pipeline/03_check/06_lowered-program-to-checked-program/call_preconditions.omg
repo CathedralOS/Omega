@@ -292,70 +292,71 @@ machine check_preconditions(
     )
         requires owner < program.machines.length {
         match (bound.owner >= (program.machine_count as u64)) {
-    true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
-    false -> match (bound.owner == owner) {
-    true -> {
-                let target: |lpir|::LoweredMachine = program.machines[owner];
-                let p_start: u64 = target.param_start as u64;
-                let p_count: u64 = target.param_count as u64;
-                let p_id: u64 = bound.param_local as u64;
-                let p_slot: u64 = p_id -| 1u64;
-                let valid_param: bool8 = p_id > 0u64 && p_slot >= p_start && p_slot -| p_start < p_count;
-                let arg_idx: u64 = (base as u64) +| (p_slot -| p_start);
-                let holds: bool8 = match valid_param && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
-                    false -> false,
-                    true ->
-                        match bound.has_index {
-                            false ->
-                                |field_bounds|::param_field_bound_holds(
-                                    program,
-                                    facts,
-                                    block_idx,
-                                    machine_idx,
-                                    inst_id,
-                                    workspace,
-                                    verdict,
-                                    program.args[arg_idx],
-                                    bound
-                                ),
-                            true -> {
-                                let idx_id: u64 = bound.index_param as u64;
-                                let idx_slot: u64 = idx_id -| 1u64;
-                                let idx_arg_idx: u64 = (base as u64) +| (idx_slot -| p_start);
-                                let idx_val: u32 = match bound.index_param == 0u32 {
-                                    true -> 0u32,
+            true -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
+            false ->
+                match (bound.owner == owner) {
+                    true -> {
+                        let target: |lpir|::LoweredMachine = program.machines[owner];
+                        let p_start: u64 = target.param_start as u64;
+                        let p_count: u64 = target.param_count as u64;
+                        let p_id: u64 = bound.param_local as u64;
+                        let p_slot: u64 = p_id -| 1u64;
+                        let valid_param: bool8 = p_id > 0u64 && p_slot >= p_start && p_slot -| p_start < p_count;
+                        let arg_idx: u64 = (base as u64) +| (p_slot -| p_start);
+                        let holds: bool8 = match valid_param && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                            false -> false,
+                            true ->
+                                match bound.has_index {
                                     false ->
-                                        match idx_id > 0u64 && idx_slot >= p_start && idx_slot -| p_start < p_count && idx_arg_idx < (program.arg_count as u64)
-                                                && idx_arg_idx < program.args.length {
-                                            true -> program.args[idx_arg_idx],
-                                            false -> 0u32
-                                        }
-                                };
-                                match bound.index_param != 0u32 && idx_val == 0u32 {
-                                    true -> false,
-                                    false ->
-                                        |parameter_indices|::param_index_bound_holds(
+                                        |field_bounds|::param_field_bound_holds(
                                             program,
+                                            facts,
                                             block_idx,
                                             machine_idx,
+                                            inst_id,
                                             workspace,
                                             verdict,
                                             program.args[arg_idx],
-                                            idx_val,
                                             bound
-                                        )
+                                        ),
+                                    true -> {
+                                        let idx_id: u64 = bound.index_param as u64;
+                                        let idx_slot: u64 = idx_id -| 1u64;
+                                        let idx_arg_idx: u64 = (base as u64) +| (idx_slot -| p_start);
+                                        let idx_val: u32 = match bound.index_param == 0u32 {
+                                            true -> 0u32,
+                                            false ->
+                                                match idx_id > 0u64 && idx_slot >= p_start && idx_slot -| p_start < p_count && idx_arg_idx < (program.arg_count as u64)
+                                                        && idx_arg_idx < program.args.length {
+                                                    true -> program.args[idx_arg_idx],
+                                                    false -> 0u32
+                                                }
+                                        };
+                                        match bound.index_param != 0u32 && idx_val == 0u32 {
+                                            true -> false,
+                                            false ->
+                                                |parameter_indices|::param_index_bound_holds(
+                                                    program,
+                                                    block_idx,
+                                                    machine_idx,
+                                                    workspace,
+                                                    verdict,
+                                                    program.args[arg_idx],
+                                                    idx_val,
+                                                    bound
+                                                )
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                };
-                match holds {
-                    true -> {},
-                    false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bound.param_local, 0)
-                };
-            },
-    false -> {}
-}
-}
+                        };
+                        match holds {
+                            true -> {},
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bound.param_local, 0)
+                        };
+                    },
+                    false -> {}
+                }
+        }
     }
 
     machine prove_param_field_bounds_indexed(
@@ -445,14 +446,15 @@ machine check_preconditions(
             _ -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
                 match (pair.owner >= (program.machine_count as u64)) {
-    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
-    false -> match (pair.owner == owner) {
-    true -> {
-                        prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
-                    },
-    false -> {}
-}
-};
+                    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+                    false ->
+                        match (pair.owner == owner) {
+                            true -> {
+                                prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
+                            },
+                            false -> {}
+                        }
+                };
                 prove_comparisons(program, facts, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
             }
         }
@@ -566,7 +568,7 @@ machine check_preconditions(
                     },
                     false -> {}
                 };
-                let multiple: u64 = program.locals[parameter].entry_multiple;
+                let multiple: u64 = |lpir|::local_entry_multiple_at(program, parameter);
                 match multiple != 0 {
                     true -> {
                         match slot < program.insts.length && program.insts[slot].type_id == program.locals[parameter].type_id && |field_restoration|::proves_multiple(

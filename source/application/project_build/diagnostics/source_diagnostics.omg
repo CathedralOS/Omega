@@ -664,7 +664,7 @@ public machine report_operation(
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[id - 1];
             let owner: @[u8] = machine_name(workspace, refusal.machine_index);
-            let local: u64 = program.origins[id - 1].initializer as u64;
+            let local: u64 = |ir|::origin_initializer_at(program, id - 1) as u64;
             let body: |ir|::LoweredBlock = program.blocks[block - 1];
             let arithmetic: bool8 = refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
             let prefix: @[u8] = match arithmetic {

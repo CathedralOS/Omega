@@ -249,9 +249,9 @@ public machine test_lower_add_machine_to_ssa()
     // 2 OP_PARAM + 2 OP_LOAD_LOCAL + 1 OP_ADD = 5 instructions!
     require_ok(program.inst_count == 5u32);
     require_ok(program.insts[4].op == |lpir|::OP_ADD);
-    require_ok(program.origins[4].source_id == 12 && program.origins[4].start == 10 && program.origins[4].end == 11);
-    require_ok(program.origins[4].initializer == |lpir|::LOCAL_NONE);
-    require_ok(program.origins[0].end == 0);
+    require_ok(program.origins[4].source_id == 12u16 && program.origins[4].start == 10u32 && program.origins[4].span_len == 1u16);
+    require_ok(|lpir|::origin_initializer_at(@program, 4u64) == |lpir|::LOCAL_NONE);
+    require_ok(program.origins[0].span_len == 0u16);
     require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_RETURN);
     require_ok(program.blocks[0].term_val_a == 5u32);
     require_ok(fn_ty != 0u32);
@@ -308,7 +308,7 @@ public machine test_lower_add_machine_to_ssa()
     |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
-    require_ok(program.inst_count > 0 && program.origins[0].end == 0);
+    require_ok(program.inst_count > 0 && program.origins[0].span_len == 0u16);
     // An unsigned runtime operand still supplies the carrier when folding
     // only the other side of the operator.
     typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;

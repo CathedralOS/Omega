@@ -4889,10 +4889,10 @@ machine bind_multiple(
                     let local: u64 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, symbol) as u64;
                     transition {
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
-                        !program.locals[local - 1].is_param || program.locals[local - 1].type_id != carrier || program.locals[local - 1].entry_multiple != 0 ->
+                        !program.locals[local - 1].is_param || program.locals[local - 1].type_id != carrier || |ir|::local_entry_multiple_at(program, local - 1) != 0 ->
                             false,
                         _ -> {
-                            program.locals[local - 1].entry_multiple = modulus;
+                            |ir|::set_local_entry_multiple(program, local - 1, modulus);
                             true
                         }
                     }

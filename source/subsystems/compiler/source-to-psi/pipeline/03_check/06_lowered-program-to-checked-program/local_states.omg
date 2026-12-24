@@ -129,7 +129,7 @@ machine init_local_states(
                 },
                 false -> {}
             };
-            let multiple: u64 = program.locals[slot].entry_multiple;
+            let multiple: u64 = |lpir|::local_entry_multiple_at(program, slot);
             match multiple != 0 && (!program.locals[slot].is_param || !|field_restoration|::unsigned_carrier(@facts.pool, program.locals[slot].type_id)
                     || multiple < 2 || (multiple & (multiple -| 1)) != 0 || multiple > |s6_kb|::all_bits_u64(width)) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id),

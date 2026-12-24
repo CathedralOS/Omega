@@ -4478,7 +4478,7 @@ public machine test_multiple_parameter_is_checked_on_both_sides_of_call()
     program.field_bounds[0] = |lpir|::FieldBound { owner: 1, depth: 1, multiple: 2, .. };
     program.field_bound_count = 1;
     let parameter: u32 = |lpir|::append_local(@mutable program, 3, |lowered_types|::TYPE_U16, true, false);
-    program.locals[0].entry_multiple = 2;
+    |lpir|::set_local_entry_multiple(@mutable program, 0u64, 2u64);
     let callee: u32 = |lpir|::append_block(@mutable program);
     let value: u32 = |lpir|::append_inst(@mutable program, callee, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U16, parameter, 0, 0);
     require_ok(|lpir|::append_arg(@mutable program, value));
@@ -4518,7 +4518,7 @@ public machine test_multiple_parameter_is_checked_on_both_sides_of_call()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION && verdict.refusal.inst_index == call);
     program.insts[2].imm_u64 = 14;
-    program.locals[0].entry_multiple = 0;
+    |lpir|::set_local_entry_multiple(@mutable program, 0u64, 0u64);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == constructed);
 }
