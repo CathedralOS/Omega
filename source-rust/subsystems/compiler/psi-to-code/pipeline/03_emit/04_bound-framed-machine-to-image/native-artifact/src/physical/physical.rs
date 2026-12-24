@@ -198,7 +198,7 @@ impl ValidatedOptimizedNativePhysicalEvidenceScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryTraitSettlement {
     occurrence: OptimizedBoundaryOccurrence,
-    requirement_identity: String,
+    requirement_identity: std::sync::Arc<str>,
     selected_supply: NativeSelectedSupply,
     target: NativeTarget,
     role: BoundaryTraitSettlementRole,
@@ -249,9 +249,9 @@ pub(crate) enum BoundaryTraitSettlementRole {
     },
     InstalledProviderInternalCall {
         boundary: BoundaryMachineId,
-        provider_declaration: String,
-        provider_identity: String,
-        candidate_identity: String,
+        provider_declaration: std::sync::Arc<str>,
+        provider_identity: std::sync::Arc<str>,
+        candidate_identity: std::sync::Arc<str>,
         call: BoundaryInternalCallCustody,
     },
 }

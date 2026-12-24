@@ -131,7 +131,7 @@ fn package_publication_is_deterministic_and_binds_the_signed_identifier() {
             "reordered members must fail the receipt replay"
         );
         let mut changed = first.clone();
-        changed.package_root = directory.0.join("different.app");
+        changed.package_root = directory.0.join("different.app").into();
         assert!(
             !changed.has_consistent_package_evidence(),
             "a changed package root must fail the receipt replay"
@@ -290,12 +290,12 @@ fn receipt_evidence_rejects_invalid_application_names() {
     let receipt_for = |name: &str| {
         let components = vec![
             PackagePublicationComponent {
-                relative_path: Path::new("Contents").join("Info.plist"),
+                relative_path: Path::new("Contents").join("Info.plist").into(),
                 byte_count: 8,
                 digest: plist_digest,
             },
             PackagePublicationComponent {
-                relative_path: Path::new("Contents").join("MacOS").join(name),
+                relative_path: Path::new("Contents").join("MacOS").join(name).into(),
                 byte_count: executable.len(),
                 digest: executable_digest,
             },

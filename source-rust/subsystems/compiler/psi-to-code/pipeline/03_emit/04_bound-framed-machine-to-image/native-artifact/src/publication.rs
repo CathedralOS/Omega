@@ -3,6 +3,7 @@
 use crate::digest_encoder::DomainDigestEncoder;
 use crate::{RetainedDynamicElfArtifact, RetainedNativeArtifact};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 macro_rules! publication_digest {
     ($name:ident) => {
@@ -117,7 +118,7 @@ pub fn executable_container_digest(bytes: &[u8]) -> ExecutableContainerDigest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutablePublicationReceipt {
-    pub(crate) output_path: PathBuf, // Installed filesystem path bound into `installation_evidence_digest`.
+    pub(crate) output_path: Arc<Path>, // Installed filesystem path bound into `installation_evidence_digest`.
     pub(crate) native_artifact_identity: [u8; 32], // Identity of the retained native artifact being published.
     pub(crate) publication_inputs_digest: NativePublicationInputsDigest, // Digest over artifact identity, semantic bytes, target, symbols, and inventory.
     pub(crate) callback_placement_identity_report_fingerprint: u64, // Fingerprint of the callback placement report.
@@ -132,7 +133,7 @@ pub struct ExecutablePublicationReceipt {
 
 impl ExecutablePublicationReceipt {
     pub fn new(
-        output_path: PathBuf,
+        output_path: impl Into<Arc<Path>>,
         native_artifact_identity: [u8; 32],
         publication_inputs_digest: NativePublicationInputsDigest,
         callback_placement_identity_report_fingerprint: u64,
@@ -145,7 +146,7 @@ impl ExecutablePublicationReceipt {
         installation_evidence_digest: ExecutableInstallationEvidenceDigest,
     ) -> Self {
         Self {
-            output_path,
+            output_path: output_path.into(),
             native_artifact_identity,
             publication_inputs_digest,
             callback_placement_identity_report_fingerprint,
@@ -320,11 +321,11 @@ impl<'artifact> PreparedDynamicElfPublication<'artifact> {
         self.container_digest
     }
 
-    pub fn into_receipt(self, output_path: PathBuf) -> DynamicElfPublicationReceipt {
+    pub fn into_receipt(self, output_path: impl Into<Arc<Path>>) -> DynamicElfPublicationReceipt {
         let container_byte_count = self.artifact.image().output().bytes.len();
         let dynamic_elf_artifact_identity = *self.artifact.identity().as_bytes();
         DynamicElfPublicationReceipt {
-            output_path,
+            output_path: output_path.into(),
             dynamic_elf_artifact_identity,
             container_byte_count,
             container_digest: self.container_digest,
@@ -334,7 +335,7 @@ impl<'artifact> PreparedDynamicElfPublication<'artifact> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DynamicElfPublicationReceipt {
-    output_path: PathBuf, // Installed filesystem path for the dynamic ELF image.
+    output_path: Arc<Path>, // Installed filesystem path for the dynamic ELF image.
     dynamic_elf_artifact_identity: [u8; 32], // Identity of the retained dynamic ELF artifact.
     container_byte_count: usize, // Exact byte length of the emitted ELF container.
     container_digest: ExecutableContainerDigest, // Domain-separated digest of the ELF container bytes.
@@ -379,7 +380,8 @@ impl<'artifact> PreparedWasmPublication<'artifact> {
         self.container_digest
     }
 
-    pub fn into_receipt(self, output_path: PathBuf) -> WasmPublicationReceipt {
+    pub fn into_receipt(self, output_path: impl Into<Arc<Path>>) -> WasmPublicationReceipt {
+        let output_path = output_path.into();
         let container_byte_count = self.artifact.wasm_bytes().len();
         let wasm_artifact_identity = *self.artifact.identity().as_bytes();
         let installation_evidence_digest = wasm_installation_evidence_digest(
@@ -422,7 +424,7 @@ fn wasm_installation_evidence_digest(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WasmPublicationReceipt {
-    output_path: PathBuf, // Installed filesystem path bound into `installation_evidence_digest`.
+    output_path: Arc<Path>, // Installed filesystem path bound into `installation_evidence_digest`.
     wasm_artifact_identity: [u8; 32], // Identity of the retained Wasm artifact.
     container_byte_count: usize, // Exact byte length of the emitted Wasm module.
     container_digest: ExecutableContainerDigest, // Domain-separated digest of the Wasm bytes.

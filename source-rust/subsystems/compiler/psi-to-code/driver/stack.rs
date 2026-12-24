@@ -80,10 +80,14 @@ pub(super) fn produce(
             psi: std::sync::Arc::clone(artifact),
             target_profile,
             target: native_target,
-            file_name,
+            file_name: file_name.into(),
             wasm_bytes: emitted.wasm_bytes,
-            wit_text: emitted.wit_text,
-            exported_symbols: emitted.exported_symbols,
+            wit_text: emitted.wit_text.map(Into::into),
+            exported_symbols: emitted
+                .exported_symbols
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             is_memory64: emitted.is_memory64,
             providers: image_providers,
         })

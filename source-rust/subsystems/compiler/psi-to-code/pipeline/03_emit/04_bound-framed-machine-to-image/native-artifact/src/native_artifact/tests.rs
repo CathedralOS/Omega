@@ -415,7 +415,7 @@ fn fixture_identity(fixture: IdentityFixture<'_>) -> NativeArtifactIdentity {
         vec![fixture.requirement.to_owned()],
     )];
     let executions = vec![NativeProviderExecution {
-        requirement_identity: fixture.requirement.to_owned(),
+        requirement_identity: fixture.requirement.into(),
         provider_plan_report_identity: 7,
         provider_execution_report_identity: 11,
         provider_execution_report_fingerprint: fixture.execution_report_fingerprint,
@@ -479,7 +479,7 @@ fn compact_equal_execution_cannot_substitute_an_exact_requirement() {
     )];
     let required = [("core::Expected".to_owned(), 7, 11, 13, 17, 19)];
     let substituted = vec![NativeProviderExecution {
-        requirement_identity: "core::Substitute".to_owned(),
+        requirement_identity: "core::Substitute".into(),
         provider_plan_report_identity: 7,
         provider_execution_report_identity: 11,
         provider_execution_report_fingerprint: 13,

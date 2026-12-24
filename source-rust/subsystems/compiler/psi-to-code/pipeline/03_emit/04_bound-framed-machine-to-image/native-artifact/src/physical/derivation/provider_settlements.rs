@@ -215,7 +215,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
     let parent =
         PhysicalChildParent::BoundaryTraitSettlement(crate::physical::BoundaryTraitSettlement {
             occurrence: *occurrence,
-            requirement_identity: requirement_identity.to_owned(),
+            requirement_identity: requirement_identity.into(),
             selected_supply: selected_plan.plan_digest().into(),
             target,
             role,

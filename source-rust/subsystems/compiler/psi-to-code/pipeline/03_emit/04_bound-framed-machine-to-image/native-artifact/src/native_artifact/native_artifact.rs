@@ -999,7 +999,7 @@ impl<Image: Send> NativeArtifactParts<Image> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeProviderExecution {
-    requirement_identity: String,
+    requirement_identity: std::sync::Arc<str>,
     provider_plan_report_identity: u64,
     provider_execution_report_identity: u64,
     provider_execution_report_fingerprint: u64,
@@ -1010,7 +1010,7 @@ pub struct NativeProviderExecution {
 impl NativeProviderExecution {
     pub fn from_evidence(evidence: &(impl ProviderExecutionEvidence + ?Sized)) -> Self {
         Self {
-            requirement_identity: evidence.requirement_identity().to_owned(),
+            requirement_identity: std::sync::Arc::from(evidence.requirement_identity()),
             provider_plan_report_identity: evidence.provider_plan_report_identity(),
             provider_execution_report_identity: evidence.provider_execution_report_identity(),
             provider_execution_report_fingerprint: evidence.provider_execution_report_fingerprint(),
