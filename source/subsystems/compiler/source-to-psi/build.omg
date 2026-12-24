@@ -240,6 +240,7 @@ machine build(
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::PublicationTests::run, |lower_source_batch_test|::with_publication>();
     _ = builder.tests.group::<|lower_source_batch_test|::LocalEstablishmentTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::CrossPageConstStringTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::InductiveSourceTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ImportedApplicationTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();

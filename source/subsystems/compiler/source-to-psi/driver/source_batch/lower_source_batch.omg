@@ -2,6 +2,7 @@
 // are shared. Only the syntax-indexed facts change at a page boundary.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
@@ -317,7 +318,42 @@ machine emit(
                         },
                         |parser|::Root::Measure { .. } -> {},
                         |parser|::Root::Mathematical { .. } -> {},
-                        |parser|::Root::Constant { .. } -> {},
+                        |parser|::Root::Constant { .. } -> {
+                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+                            let val: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
+                                true -> |pside|::get_sym_const(prepared, symbol),
+                                false -> |pside|::const_none()
+                            };
+                            let expr_idx: u64 = val.source_expression as u64;
+                            match val.kind == |pside|::CONST_AGGREGATE && val.source_module == resolved.active_module && val.u64_val == 0 && expr_idx > 0
+                                    && expr_idx <= roots.tables.expressions.count && expr_idx <= roots.tables.expressions.nodes.length {
+                                false -> {},
+                                true ->
+                                    match roots.tables.expressions.nodes[expr_idx - 1u64] {
+                                        |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
+                                            let b_start: u64 = byte_start as u64;
+                                            let b_end: u64 = byte_end as u64;
+                                            match {
+                                                b_start == b_end -> {
+                                                    let empty_bytes: [u8; 0] = [];
+                                                    _ = |lpir|::record_const_string_bytes(program, val.source_module, val.source_expression, @empty_bytes[..]);
+                                                },
+                                                decoded.length == 0 -> {},
+                                                b_start <= b_end && b_end <= decoded.length -> {
+                                                    _ = |lpir|::record_const_string_bytes(
+                                                        program,
+                                                        val.source_module,
+                                                        val.source_expression,
+                                                        @decoded[b_start..b_end]
+                                                    );
+                                                },
+                                                _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
+                                            }
+                                        },
+                                        _ -> {}
+                                    }
+                            }
+                        },
                         |parser|::Root::Conformance { .. } -> {},
                         |parser|::Root::Capability { .. } -> {},
                         |parser|::Root::Package { .. } -> {},

@@ -24,6 +24,15 @@ public const MAX_LOWERED_INSTS: u64 = 1572864u64;
 public const MAX_LOWERED_ARGS: u64 = 1048576u64;
 public const MAX_LITERAL_BYTES: u64 = 4194304u64;
 
+public const MAX_CONST_STRING_LITERALS: u64 = 4096u64;
+
+public data ConstStringLiteral [copy] {
+    source_module: u32;
+    source_expression: u32;
+    byte_start: u32;
+    byte_len: u32;
+}
+
 public const VALUE_NONE: u32 = 0u32;
 public const BLOCK_NONE: u32 = 0u32;
 public const LOCAL_NONE: u32 = 0u32;
@@ -1001,6 +1010,8 @@ public data LoweredProgram {
     boundary_requires_indexed_count: u64;
     literal_bytes: [u8; MAX_LITERAL_BYTES];
     literal_count: u64;
+    const_string_literals: [ConstStringLiteral; MAX_CONST_STRING_LITERALS];
+    const_string_literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_conditions: [CrashCondition; MAX_CRASH_ROUTES];
     boundary_crashes: [BoundaryCrash; MAX_CRASH_ROUTES];
@@ -2194,6 +2205,7 @@ machine init_lowered_program_with_extents(
     program.requirement_count = 0;
     program.service_closure_count = 0;
     program.literal_count = 0;
+    program.const_string_literal_count = 0;
     program.machine_count = 0u32;
     program.machine_spec_indexed_count = 0u32;
     program.guard_count = 0;
@@ -3999,6 +4011,107 @@ public machine append_bytes(
                 destination[index] = source[index];
                 copy_bytes(destination, source, index + 1)
             }
+        }
+    }
+}
+
+public machine find_const_string_bytes(
+    program: @LoweredProgram,
+    source_module: u32,
+    source_expression: u32
+) -> ConstStringLiteral {
+    let limit: u64 = match program.const_string_literal_count <= MAX_CONST_STRING_LITERALS {
+        true -> program.const_string_literal_count,
+        false -> MAX_CONST_STRING_LITERALS
+    };
+    transition source_expression == 0u32 {
+        true -> ConstStringLiteral { .. },
+        false -> scan(program, source_module, source_expression, 0u64, limit)
+    }
+
+    machine scan(
+        program: @LoweredProgram,
+        source_module: u32,
+        source_expression: u32,
+        index: u64,
+        limit: u64
+    ) -> ConstStringLiteral
+        requires index <= limit && limit <= MAX_CONST_STRING_LITERALS
+        terminates by limit - index {
+        transition index == limit {
+            true -> ConstStringLiteral { .. },
+            false -> {
+                let row: ConstStringLiteral = program.const_string_literals[index];
+                transition row.source_module == source_module && row.source_expression == source_expression {
+                    true -> row,
+                    false -> scan(program, source_module, source_expression, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine record_const_string_bytes(
+    program: @mutable LoweredProgram,
+    source_module: u32,
+    source_expression: u32,
+    bytes: @[u8]
+) -> bool8 {
+    let existing: ConstStringLiteral = find_const_string_bytes(program, source_module, source_expression);
+    let start: u64 = program.literal_count;
+    let slot: u64 = program.const_string_literal_count;
+    transition {
+        source_expression == 0u32 -> false,
+        existing.source_expression != 0u32 -> true,
+        slot >= MAX_CONST_STRING_LITERALS || start > program.literal_bytes.length || bytes.length > program.literal_bytes.length - start -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+            false
+        },
+        _ -> {
+            copy_recorded_bytes(@mutable program.literal_bytes[start..], bytes, 0);
+            program.literal_count = start + bytes.length;
+            program.const_string_literals[slot] = ConstStringLiteral {
+                source_module: source_module,
+                source_expression: source_expression,
+                byte_start: start as u32,
+                byte_len: bytes.length as u32
+            };
+            program.const_string_literal_count = slot + 1u64;
+            true
+        }
+    }
+
+    machine copy_recorded_bytes(
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[index] = source[index];
+                copy_recorded_bytes(destination, source, index + 1)
+            }
+        }
+    }
+}
+
+public machine append_recorded_bytes(
+    program: @mutable LoweredProgram,
+    block: u32,
+    type_id: u32,
+    byte_start: u32,
+    byte_len: u32
+) -> u32 {
+    let start: u64 = byte_start as u64;
+    let len: u64 = byte_len as u64;
+    transition start <= program.literal_count && len <= program.literal_count - start && program.literal_count <= program.literal_bytes.length {
+        true -> append_inst(program, block, OP_CONST_BYTES, type_id, byte_start, byte_len, 0),
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            VALUE_NONE
         }
     }
 }
