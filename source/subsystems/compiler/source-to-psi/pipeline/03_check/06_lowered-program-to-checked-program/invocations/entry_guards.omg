@@ -1279,8 +1279,8 @@ public machine admits(
             |ir|::ScalarGuard::Window { start, buffer, count } -> {
                 let index: u32 = actual(program, call, |ir|::GuardSubject { local: start,.. });
                 let receiver: u32 = actual(program, call, |ir|::GuardSubject { local: buffer,.. });
-                let collection: u32 = |bounds|::stable_collection_local(program, facts, receiver);
-                let offset: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, index);
+                let collection: u32 = stable_window_collection_local(program, facts, receiver);
+                let offset: |bounds|::Operand = peel_call_offset_operand(program, facts, verdict, index);
                 let end: |bounds|::Operand = |bounds|::Operand { local: collection, delta: 0i128 - (count as i128), .. };
                 let edge: |bounds|::Order = |bounds|::relative(branches, positive, negative, offset, end);
                 let len_iv: |checks|::Interval = match receiver != 0u32 {
@@ -1296,7 +1296,20 @@ public machine admits(
                     offset,
                     collection,
                     count
-                ) || field_window_guard_holds(program, facts, history, verdict, caller_machine_idx, index, collection, count, branches, positive, negative))
+                ) || field_window_guard_holds(program, facts, history, verdict, caller_machine_idx, index, collection, count, branches, positive, negative)
+                    || window_branch_or_guard_proves(
+                    program,
+                    facts,
+                    history,
+                    verdict,
+                    caller_machine_idx,
+                    offset,
+                    collection,
+                    count,
+                    branches,
+                    positive,
+                    negative
+                ))
             },
             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if value.field != 0 -> {
                 let upper_id: u32 = actual(program, call, upper);
@@ -1440,7 +1453,7 @@ public machine admits(
                 )
             },
             |ir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
-                sub_const_upper_call_holds(program, facts, verdict, caller_machine_idx, call, value, upper, delta, branches, positive, negative),
+                sub_const_upper_call_holds(program, facts, verdict, workspace, caller_machine_idx, call, value, upper, delta, branches, positive, negative),
             |ir|::ScalarGuard::NotEqual { subject, value } -> {
                 let passed: u32 = actual(program, call, subject);
                 let id: u64 = passed as u64;
@@ -2395,8 +2408,10 @@ machine inherited_difference_bound(
             let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
             let matched: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                    value.field == 0 && lower.field == 0 && upper.field == 0 && value.local == val_subj.local && value.is_length == val_subj.is_length
-                        && lower.local == lower_subj.local && lower.is_length == lower_subj.is_length && upper.local == upper_subj.local && upper.is_length == upper_subj.is_length,
+                    value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local == upper_subj.local && upper.is_length == upper_subj.is_length
+                        && ((value.local == val_subj.local && value.is_length == val_subj.is_length && lower.local == lower_subj.local && lower.is_length == lower_subj.is_length)
+                        || (carrier == |types|::TYPE_U64 && value.local == lower_subj.local && value.is_length == lower_subj.is_length && lower.local == val_subj.local
+                        && lower.is_length == val_subj.is_length)),
                 _ -> false
             };
             transition matched {
@@ -2743,7 +2758,39 @@ machine difference_bound_proved(
         positive,
         negative,
         limit
-    ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count) || (carrier == |types|::TYPE_U64
+    ) || (carrier == |types|::TYPE_U64 && branch_proves_difference(
+        program,
+        facts,
+        verdict,
+        len_known,
+        len_min,
+        len_max,
+        inst_base,
+        carrier,
+        eff_l,
+        eff_l_len,
+        eff_v,
+        eff_v_len,
+        eff_u,
+        eff_u_len,
+        branches,
+        positive,
+        negative,
+        limit
+    )) || (carrier == |types|::TYPE_U64 && const_upper_difference_proved(
+        program,
+        facts,
+        verdict,
+        eff_v,
+        eff_v_len,
+        eff_l,
+        eff_l_len,
+        eff_u,
+        eff_u_len,
+        branches,
+        positive,
+        negative
+    )) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count) || (carrier == |types|::TYPE_U64
         && !eff_v_len && !eff_l_len && shifted_difference_bound(program, facts, verdict, caller_machine_idx, eff_v, eff_l, u_subj, branches, positive, negative))
 }
 
@@ -3703,7 +3750,7 @@ machine decompose_linear_arg(
                 true -> |checks|::value_range_at(verdict, id - 1u64),
                 false -> |bounds|::operand(program, facts, verdict, value).range
             };
-            step(program, verdict, value, 0i128, 0u32, 0i128, iv, 4u64)
+            step(program, verdict, value, 0i128, 0u32, 0i128, iv, 16u64)
         }
     }
 
@@ -3784,6 +3831,23 @@ machine decompose_linear_arg(
                             row.op == |ir|::OP_ADD && lhs_row.op == |ir|::OP_CONST_UINT ->
                                 step(program, verdict, row.arg_b, acc_offset +% (lhs_row.imm_u64 as i128), fb_local, fb_offset, top_range, depth - 1u64),
                             _ -> fallback
+                        }
+                    },
+                    row.op == |ir|::OP_CALL -> {
+                        let call_step: CallOffsetStep = find_call_result_offset(program, row, true);
+                        transition call_step.found && call_step.offset <= LIN_OFFSET_LIMIT {
+                            true ->
+                                step(
+                                    program,
+                                    verdict,
+                                    call_step.arg_value,
+                                    acc_offset +% (call_step.offset as i128),
+                                    fb_local,
+                                    fb_offset,
+                                    top_range,
+                                    depth - 1u64
+                                ),
+                            false -> fallback
                         }
                     },
                     _ -> fallback
@@ -4224,6 +4288,34 @@ machine branch_sum_at_most_const(
         }
     }
 
+    machine matches_add_le(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projections|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        sum_val: u32,
+        bound_val: u32,
+        a_val: u32,
+        a_is_length: bool8,
+        b_val: u32,
+        b_is_length: bool8,
+        right_const: u64
+    ) -> bool8 {
+        let add_inst: |ir|::LoweredInst = exact(program, verdict, sum_val, |ir|::OP_ADD);
+        let bound_id: u64 = bound_val as u64;
+        let bound_ok: bool8 = bound_id > 0u64 && bound_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, bound_id - 1u64)
+            && |checks|::value_range_at(verdict, bound_id - 1u64).minimum >= 0i128 && |checks|::value_range_at(verdict, bound_id - 1u64).maximum <= (right_const as i128);
+        add_inst.op == |ir|::OP_ADD && add_inst.type_id == |types|::TYPE_U64 && bound_ok && ((same_term(
+            program,
+            facts,
+            history,
+            add_inst.arg_a,
+            a_val,
+            a_is_length
+        ) && same_term(program, facts, history, add_inst.arg_b, b_val, b_is_length)) || (same_term(program, facts, history, add_inst.arg_a, b_val, b_is_length)
+            && same_term(program, facts, history, add_inst.arg_b, a_val, a_is_length)))
+    }
+
     machine cmp_hits(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -4240,7 +4332,7 @@ machine branch_sum_at_most_const(
         right_const: u64
     ) -> bool8 {
         let ord: |bounds|::Order = |bounds|::order(op, yes, true);
-        let fwd: bool8 = !ord.greater && (ord.less || ord.equal) && matches_sub_le(
+        let fwd_sub: bool8 = !ord.greater && (ord.less || ord.equal) && matches_sub_le(
             program,
             facts,
             history,
@@ -4253,7 +4345,7 @@ machine branch_sum_at_most_const(
             b_is_length,
             right_const
         );
-        let rev: bool8 = !fwd && !ord.less && (ord.greater || ord.equal) && matches_sub_le(
+        let rev_sub: bool8 = !fwd_sub && !ord.less && (ord.greater || ord.equal) && matches_sub_le(
             program,
             facts,
             history,
@@ -4266,7 +4358,33 @@ machine branch_sum_at_most_const(
             b_is_length,
             right_const
         );
-        fwd || rev
+        let fwd_add: bool8 = !fwd_sub && !rev_sub && !ord.greater && (ord.less || ord.equal) && matches_add_le(
+            program,
+            facts,
+            history,
+            verdict,
+            lhs,
+            rhs,
+            a_val,
+            a_is_length,
+            b_val,
+            b_is_length,
+            right_const
+        );
+        let rev_add: bool8 = !fwd_sub && !rev_sub && !fwd_add && !ord.less && (ord.greater || ord.equal) && matches_add_le(
+            program,
+            facts,
+            history,
+            verdict,
+            rhs,
+            lhs,
+            a_val,
+            a_is_length,
+            b_val,
+            b_is_length,
+            right_const
+        );
+        fwd_sub || rev_sub || fwd_add || rev_add
     }
 
     machine worklist(
@@ -5671,6 +5789,11 @@ machine subject_le_direct(
                         carrier == |types|::TYPE_U64 && right.local != 0u32 && ((right_const == 0u64 && subject_eq(right, hi) && (subject_eq(left_a, lo)
                             || subject_eq(left_b, lo))) || (equal && left_b.local == 0u32 && !left_b.is_length && left_a.local != 0u32 && subject_eq(right, lo)
                             && subject_eq(left_a, hi))),
+                    |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                        carrier == |types|::TYPE_U64 && subject_eq(upper, hi) && (subject_eq(value, lo) || subject_eq(lower, lo)),
+                    |ir|::ScalarGuard::Window { start, buffer,.. } ->
+                        carrier == |types|::TYPE_U64 && !lo.is_length && lo.field == 0u32 && lo.local == start && hi.is_length && hi.field == 0u32
+                            && hi.local == buffer,
                     _ -> false
                 };
                 transition hit {
@@ -5727,6 +5850,22 @@ machine subject_le_in_guards(
                         carrier == |types|::TYPE_U64 && right.local != 0u32 && ((right_const == 0u64 && (subject_eq(left_a, lo) || subject_eq(left_b, lo))
                             && subject_le_direct(program, machine_idx, carrier, right, hi)) || (equal && left_b.local == 0u32 && !left_b.is_length
                             && left_a.local != 0u32 && subject_eq(right, lo) && subject_le_direct(program, machine_idx, carrier, left_a, hi))),
+                    |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                        carrier == |types|::TYPE_U64 && (subject_eq(value, lo) || subject_eq(lower, lo)) && subject_le_direct(
+                            program,
+                            machine_idx,
+                            carrier,
+                            upper,
+                            hi
+                        ),
+                    |ir|::ScalarGuard::Window { start, buffer,.. } ->
+                        carrier == |types|::TYPE_U64 && !lo.is_length && lo.field == 0u32 && lo.local == start && subject_le_direct(
+                            program,
+                            machine_idx,
+                            carrier,
+                            |ir|::GuardSubject { local: buffer, field: 0u32, is_length: true },
+                            hi
+                        ),
                     _ -> false
                 };
                 transition step {
@@ -6397,6 +6536,7 @@ machine sub_const_upper_call_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
     caller_machine_idx: u32,
     call: |ir|::LoweredInst,
     value: |ir|::GuardSubject,
@@ -6410,51 +6550,80 @@ machine sub_const_upper_call_holds(
     let u_arg: u32 = actual(program, call, upper);
     let v_peel: u32 = |bounds|::unique_immutable_init(program, v_arg);
     let vid: u64 = v_peel as u64;
-    let u_local: u32 = |bounds|::stable_local(program, u_arg);
+    let u_is_len: bool8 = upper.is_length;
+    let u_local: u32 = match u_is_len {
+        true -> stable_window_collection_local(program, facts, u_arg),
+        false -> |bounds|::stable_local(program, u_arg)
+    };
+    let v_op: |bounds|::Operand = peel_call_offset_operand(program, facts, verdict, v_arg);
     let v_local: u32 = |bounds|::stable_local(program, v_arg);
-    transition value.field != 0u32 || upper.field != 0u32 || value.is_length || upper.is_length || v_arg == 0u32 || u_arg == 0u32 || delta == 0u64 {
+    transition value.field != 0u32 || upper.field != 0u32 || value.is_length || v_arg == 0u32 || u_arg == 0u32 || delta == 0u64 {
         true -> false,
         false -> {
             // Case 1: v_arg is exact `u_arg - k` with `k >= delta` (exact sub already proved `k <= u_arg`).
-            let by_sub_of_u: bool8 = vid > 0u64 && vid <= program.insts.length && program.insts[vid - 1u64].op == |ir|::OP_SUB && program.insts[vid - 1u64].imm_u64 == 0u64
-                && (vid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[vid - 1u64] && (program.insts[vid - 1u64].arg_a == u_arg
-                || (u_local != 0u32 && |bounds|::stable_local(program, program.insts[vid - 1u64].arg_a) == u_local)) && const_at_least(
-                verdict,
-                program.insts[vid - 1u64].arg_b,
-                delta
-            );
-            // Case 2: v_arg is exact `prev - k` (k >= 1) and caller has SubConstUpper(prev, u_arg, d2) with d2 + k >= delta (or d2 >= delta).
+            let sub_matches_u: bool8 = vid > 0u64 && vid <= program.insts.length && program.insts[vid - 1u64].op == |ir|::OP_SUB && program.insts[vid - 1u64].imm_u64 == 0u64
+                && (vid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[vid - 1u64] && match u_is_len {
+                false ->
+                    program.insts[vid - 1u64].arg_a == u_arg || (u_local != 0u32 && |bounds|::stable_local(program, program.insts[vid - 1u64].arg_a) == u_local),
+                true -> u_local != 0u32 && is_len_of_collection_local(program, facts, program.insts[vid - 1u64].arg_a, u_local)
+            };
+            let by_sub_of_u: bool8 = sub_matches_u && const_at_least(verdict, program.insts[vid - 1u64].arg_b, delta);
+            // Case 2: v_arg is exact `prev - k` (k >= 1) and caller has SubConstUpper(prev, u_arg, d2 >= delta).
             let by_sub_step: bool8 = match !by_sub_of_u && vid > 0u64 && vid <= program.insts.length && program.insts[vid - 1u64].op == |ir|::OP_SUB
                     && program.insts[vid - 1u64].imm_u64 == 0u64 && (vid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[vid - 1u64]
                     && u_local != 0u32 && caller_machine_idx != 0u32 {
                 false -> false,
                 true -> {
                     let prev_local: u32 = |bounds|::stable_local(program, program.insts[vid - 1u64].arg_a);
-                    prev_local != 0u32 && inherited_sub_const_upper(program, caller_machine_idx, prev_local, u_local, delta, program.guard_count)
+                    prev_local != 0u32 && inherited_sub_const_upper(program, caller_machine_idx, prev_local, u_local, u_is_len, delta, program.guard_count)
                 }
             };
-            // Case 3: direct inherited SubConstUpper(v_local, u_local, d2 >= delta).
-            let by_inherited: bool8 = !by_sub_of_u && !by_sub_step && v_local != 0u32 && u_local != 0u32 && caller_machine_idx != 0u32 && inherited_sub_const_upper(
+            // Case 3: direct or shifted (`base + K` via OP_ADD / ResultUpperBound) inherited SubConstUpper/Window.
+            let v_delta: i128 = v_op.delta;
+            let shifted_need_ok: bool8 = v_op.local != 0u32 && v_delta >= 0i128 && v_delta <= 1152921504606846976i128 && delta <= 1152921504606846976u64;
+            let shifted_need: u64 = match v_delta >= 0i128 && v_delta <= 1152921504606846976i128 && delta <= 1152921504606846976u64 {
+                true -> (v_delta as u64) + delta,
+                false -> 0u64
+            };
+            let by_inherited: bool8 = !by_sub_of_u && !by_sub_step && u_local != 0u32 && caller_machine_idx != 0u32 && ((v_local != 0u32 && inherited_sub_const_upper(
                 program,
                 caller_machine_idx,
                 v_local,
                 u_local,
+                u_is_len,
                 delta,
                 program.guard_count
-            );
-            // Case 4: dominating branch `v_arg <= u_arg - delta` (exact affine relation `v_op <= u_op - delta`).
-            let v_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, v_arg);
-            let u_op: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, u_arg);
+            )) || (shifted_need_ok && inherited_sub_const_upper(program, caller_machine_idx, v_op.local, u_local, u_is_len, shifted_need, program.guard_count)));
+            // Case 4: dominating branch `v_arg <= u_arg - delta` (exact affine relation or &&-branch window).
+            let u_op: |bounds|::Operand = match u_is_len {
+                true -> |bounds|::Operand { local: u_local, .. },
+                false -> |bounds|::affine_operand(program, facts, verdict, u_arg)
+            };
             let u_minus_d: |bounds|::Operand = |bounds|::Operand { local: u_op.local, delta: u_op.delta -% (delta as i128), .. };
-            let ord: |bounds|::Order = match u_op.local != 0u32 && v_op.local != 0u32 {
+            let ord: |bounds|::Order = match !by_sub_of_u && !by_sub_step && !by_inherited && u_op.local != 0u32 && v_op.local != 0u32 {
                 true -> |bounds|::relative_in_program(program, facts, verdict, branches, positive, negative, v_op, u_minus_d),
                 false -> |bounds|::Order { less: true, equal: true, greater: true }
             };
-            let by_branch: bool8 = !by_sub_of_u && !by_sub_step && !by_inherited && u_op.local != 0u32 && v_op.local != 0u32 && !ord.greater && (ord.less
-                || ord.equal);
+            let by_branch: bool8 = !by_sub_of_u && !by_sub_step && !by_inherited && u_op.local != 0u32 && v_op.local != 0u32 && ((!ord.greater
+                && (ord.less || ord.equal)) || (u_is_len && window_branch_or_guard_proves(
+                program,
+                facts,
+                @workspace.history,
+                verdict,
+                caller_machine_idx,
+                v_op,
+                u_local,
+                delta,
+                branches,
+                positive,
+                negative
+            )));
             // Case 5: known intervals `v.max + delta <= u.min`.
             let v_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, v_arg).range;
-            let u_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, u_arg).range;
+            let u_iv: |checks|::Interval = match u_is_len {
+                true -> |flow|::collection_length_at(workspace, (u_arg as u64) - 1u64),
+                false -> |bounds|::operand(program, facts, verdict, u_arg).range
+            };
             let by_iv: bool8 = v_iv.known && u_iv.known && v_iv.minimum >= 0i128 && u_iv.minimum >= (delta as i128) && v_iv.maximum <= u_iv.minimum -% (delta as i128);
             by_sub_of_u || by_sub_step || by_inherited || by_branch || by_iv
         }
@@ -6474,6 +6643,7 @@ machine sub_const_upper_call_holds(
         machine_idx: u32,
         v_local: u32,
         u_local: u32,
+        u_is_len: bool8,
         need_delta: u64,
         remaining: u64
     ) -> bool8
@@ -6484,13 +6654,14 @@ machine sub_const_upper_call_holds(
                 let g: |ir|::EntryGuard = program.guards[remaining - 1u64];
                 let hit: bool8 = g.machine_id == machine_idx && g.carrier == |types|::TYPE_U64 && match g.predicate {
                     |ir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
-                        !value.is_length && !upper.is_length && value.field == 0u32 && upper.field == 0u32 && value.local == v_local && upper.local == u_local
-                            && delta >= need_delta,
+                        !value.is_length && value.field == 0u32 && upper.field == 0u32 && upper.is_length == u_is_len && value.local == v_local
+                            && upper.local == u_local && delta >= need_delta,
+                    |ir|::ScalarGuard::Window { start, buffer, count } -> u_is_len && start == v_local && buffer == u_local && count >= need_delta,
                     _ -> false
                 };
                 transition hit {
                     true -> true,
-                    false -> inherited_sub_const_upper(program, machine_idx, v_local, u_local, need_delta, remaining - 1u64)
+                    false -> inherited_sub_const_upper(program, machine_idx, v_local, u_local, u_is_len, need_delta, remaining - 1u64)
                 }
             }
         }
@@ -6998,5 +7169,592 @@ public machine fixed_field_branch_nonzero(
             |ir|::OP_EQ -> rhs.minimum > 0i128 || (is_signed && rhs.maximum < 0i128),
             _ -> false
         }
+    }
+}
+
+data CallOffsetStep [copy] {
+    found: bool8;
+    arg_value: u32;
+    offset: u64;
+}
+
+machine find_call_result_offset(
+    program: @|ir|::LoweredProgram,
+    call_inst: |ir|::LoweredInst,
+    require_exact_equal: bool8
+) -> CallOffsetStep {
+    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+    let limit: u64 = match program.result_upper_bound_count <= |ir|::MAX_RESULT_UPPER_BOUNDS {
+        true -> program.result_upper_bound_count,
+        false -> |ir|::MAX_RESULT_UPPER_BOUNDS
+    };
+    transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64]
+            || limit == 0u64 {
+        true -> CallOffsetStep { .. },
+        false -> {
+            let callee: |ir|::LoweredMachine = program.machines[cid - 1u64];
+            transition callee.return_type != |types|::TYPE_U64 || call_inst.type_id != |types|::TYPE_U64 {
+                true -> CallOffsetStep { .. },
+                false -> scan(program, callee, cid - 1u64, call_inst, require_exact_equal, 0u64, limit)
+            }
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        callee: |ir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |ir|::LoweredInst,
+        require_exact_equal: bool8,
+        index: u64,
+        limit: u64
+    ) -> CallOffsetStep
+        requires index <= limit && limit <= |ir|::MAX_RESULT_UPPER_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> CallOffsetStep { .. },
+            false -> {
+                let row: |ir|::ResultUpperBound = program.result_upper_bounds[index];
+                let up_local: u64 = row.param_local as u64;
+                let pstart: u64 = callee.param_start as u64;
+                let param_off: u64 = (up_local -| pstart) -| 1u64;
+                let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
+                let row_ok: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && !row.is_length && !row.strict && (!require_exact_equal || row.equal)
+                    && up_local > pstart && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length
+                    && program.args[arg_pos] != 0u32;
+                transition row_ok {
+                    true -> CallOffsetStep {
+                            found: true,
+                            arg_value: program.args[arg_pos],
+                            offset: row.offset
+                        },
+                    false -> scan(program, callee, callee_slot, call_inst, require_exact_equal, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine peel_call_offset_operand(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32
+) -> |bounds|::Operand {
+    let direct: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, value);
+    let direct_init: u32 = |bounds|::unique_immutable_init(program, value);
+    let direct_id: u64 = direct_init as u64;
+    let is_call: bool8 = direct_id > 0u64 && direct_id <= program.insts.length && program.insts[direct_id - 1u64].op == |ir|::OP_CALL;
+    match direct.local != 0u32 && !is_call {
+        true -> direct,
+        false -> walk(program, facts, verdict, value, 0i128, direct.range, 16u64)
+    }
+
+    machine walk(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        current: u32,
+        acc_delta: i128,
+        top_range: |checks|::Interval,
+        depth: u64
+    ) -> |bounds|::Operand
+        terminates by depth {
+        transition depth == 0u64 || current == 0u32 || acc_delta < -LIN_OFFSET_LIMIT || acc_delta > LIN_OFFSET_LIMIT {
+            true -> |bounds|::Operand { range: top_range, .. },
+            false -> {
+                let init: u32 = |bounds|::unique_immutable_init(program, current);
+                let init_id: u64 = init as u64;
+                let row: |ir|::LoweredInst = instruction(program, init);
+                transition {
+                    row.op == |ir|::OP_CALL -> {
+                        let step: CallOffsetStep = find_call_result_offset(program, row, false);
+                        transition step.found && step.offset <= 1152921504606846976u64 {
+                            true -> walk(program, facts, verdict, step.arg_value, acc_delta +% (step.offset as i128), top_range, depth - 1u64),
+                            false -> |bounds|::Operand { range: top_range, .. }
+                        }
+                    },
+                    row.op == |ir|::OP_ADD && row.imm_u64 == 0u64 && init_id > 0u64 && init_id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[init_id - 1u64] -> {
+                        let rhs_row: |ir|::LoweredInst = instruction(program, row.arg_b);
+                        let lhs_row: |ir|::LoweredInst = instruction(program, row.arg_a);
+                        transition {
+                            rhs_row.op == |ir|::OP_CONST_UINT && rhs_row.imm_u64 <= 1152921504606846976u64 ->
+                                walk(program, facts, verdict, row.arg_a, acc_delta +% (rhs_row.imm_u64 as i128), top_range, depth - 1u64),
+                            lhs_row.op == |ir|::OP_CONST_UINT && lhs_row.imm_u64 <= 1152921504606846976u64 ->
+                                walk(program, facts, verdict, row.arg_b, acc_delta +% (lhs_row.imm_u64 as i128), top_range, depth - 1u64),
+                            _ -> |bounds|::Operand { range: top_range, .. }
+                        }
+                    },
+                    _ -> {
+                        let leaf: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, current);
+                        match leaf.local != 0u32 && leaf.delta >= -LIN_OFFSET_LIMIT && leaf.delta <= LIN_OFFSET_LIMIT {
+                            true -> |bounds|::Operand {
+                                    local: leaf.local,
+                                    delta: leaf.delta +% acc_delta,
+                                    range: top_range,
+                                    ..
+                                },
+                            false -> |bounds|::Operand { range: top_range, .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine stable_window_collection_local(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    receiver: u32
+) -> u32 {
+    let direct: u32 = |bounds|::stable_collection_local(program, facts, receiver);
+    match direct != 0u32 {
+        true -> direct,
+        false -> {
+            let init: u32 = |bounds|::unique_immutable_init(program, receiver);
+            let row: |ir|::LoweredInst = instruction(program, init);
+            match row.op == |ir|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 {
+                true -> |bounds|::stable_collection_local(program, facts, row.arg_a),
+                false -> 0u32
+            }
+        }
+    }
+}
+
+machine is_len_of_collection_local(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32,
+    collection: u32
+) -> bool8 {
+    let init: u32 = |bounds|::unique_immutable_init(program, value);
+    let row: |ir|::LoweredInst = instruction(program, init);
+    row.op == |ir|::OP_COLLECTION_LENGTH && stable_window_collection_local(program, facts, row.arg_a) == collection
+}
+
+machine const_upper_difference_proved(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    eff_v: u32,
+    eff_v_len: bool8,
+    eff_l: u32,
+    eff_l_len: bool8,
+    eff_u: u32,
+    eff_u_len: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let u_id: u64 = eff_u as u64;
+    let u_iv: |checks|::Interval = match !eff_u_len && u_id > 0u64 && u_id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, u_id - 1u64) {
+        true -> |checks|::value_range_at(verdict, u_id - 1u64),
+        false -> |checks|::Interval { .. }
+    };
+    let empty_hist: |projections|::History = |projections|::History { .. };
+    match u_iv.known && u_iv.minimum >= 0i128 && u_iv.minimum == u_iv.maximum && u_iv.maximum <= 18446744073709551615i128 {
+        true ->
+            branch_sum_at_most_const(
+                program,
+                facts,
+                @empty_hist,
+                verdict,
+                eff_v,
+                eff_v_len,
+                eff_l,
+                eff_l_len,
+                u_iv.maximum as u64,
+                branches,
+                positive,
+                negative
+            ),
+        false -> false
+    }
+}
+
+machine window_branch_or_guard_proves(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    offset: |bounds|::Operand,
+    collection: u32,
+    count: u64,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let off_delta: i128 = offset.delta;
+    transition offset.local == 0u32 || collection == 0u32 || off_delta < 0i128 || off_delta > 1152921504606846976i128 || count > 1152921504606846976u64 {
+        true -> false,
+        false -> {
+            let need: u64 = (off_delta as u64) + count;
+            let raw_limit: u64 = match positive.limit > negative.limit {
+                true -> positive.limit,
+                false -> negative.limit
+            };
+            let capped: u64 = match raw_limit <= branches.length {
+                true -> raw_limit,
+                false -> branches.length
+            };
+            scan_win_branches(program, facts, verdict, offset.local, collection, need, branches, positive, negative, 0u64, capped) || (caller_machine_idx != 0u32
+                && caller_guard_proves_window(program, facts, verdict, caller_machine_idx, offset.local, collection, need, branches, positive, negative, 0u64))
+        }
+    }
+
+    machine local_ge_in_branches(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        target_local: u32,
+        need: u64,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= branches.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let edge: |bounds|::Branch = branches[slot];
+                let hit: bool8 = yes != no && check_ge_edge(program, verdict, edge, yes, target_local, need);
+                transition hit {
+                    true -> true,
+                    false -> local_ge_in_branches(program, verdict, target_local, need, branches, positive, negative, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine check_ge_edge(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        edge: |bounds|::Branch,
+        want_true: bool8,
+        target_local: u32,
+        need: u64
+    ) -> bool8 {
+        mutable ids: [u32; 16];
+        mutable dirs: [bool8; 16];
+        transition {
+            (want_true && edge.op == |ir|::OP_LOG_AND) || (!want_true && edge.op == |ir|::OP_LOG_OR) -> {
+                ids[0] = edge.left_value;
+                dirs[0] = want_true;
+                ids[1] = edge.right_value;
+                dirs[1] = want_true;
+                walk_ge(program, verdict, @mutable ids[..], @mutable dirs[..], 2u64, target_local, need, 32u64)
+            },
+            edge.op == |ir|::OP_LOG_NOT -> {
+                ids[0] = edge.left_value;
+                dirs[0] = !want_true;
+                walk_ge(program, verdict, @mutable ids[..], @mutable dirs[..], 1u64, target_local, need, 32u64)
+            },
+            _ -> atom_local_ge(program, verdict, edge.op, edge.left_value, edge.right_value, want_true, target_local, need)
+        }
+    }
+
+    machine walk_ge(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        work_count: u64,
+        target_local: u32,
+        need: u64,
+        fuel: u64
+    ) -> bool8
+        requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
+        terminates by fuel {
+        transition work_count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = work_count - 1u64;
+                let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+                let want: bool8 = dirs[top];
+                let row: |ir|::LoweredInst = instruction(program, init);
+                transition {
+                    row.op == |ir|::OP_LOG_NOT -> {
+                        ids[top] = row.arg_a;
+                        dirs[top] = !want;
+                        walk_ge(program, verdict, ids, dirs, work_count, target_local, need, fuel - 1u64)
+                    },
+                    (want && row.op == |ir|::OP_LOG_AND) || (!want && row.op == |ir|::OP_LOG_OR) -> {
+                        ids[top] = row.arg_a;
+                        dirs[top] = want;
+                        let next_count: u64 = match work_count < 16u64 {
+                            true -> {
+                                ids[work_count] = row.arg_b;
+                                dirs[work_count] = want;
+                                work_count + 1u64
+                            },
+                            false -> work_count
+                        };
+                        walk_ge(program, verdict, ids, dirs, next_count, target_local, need, fuel - 1u64)
+                    },
+                    atom_local_ge(program, verdict, row.op, row.arg_a, row.arg_b, want, target_local, need) -> true,
+                    _ -> walk_ge(program, verdict, ids, dirs, top, target_local, need, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine atom_local_ge(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        want: bool8,
+        target_local: u32,
+        need: u64
+    ) -> bool8 {
+        let ord: |bounds|::Order = |bounds|::order(op, want, true);
+        let lhs_ge: bool8 = !ord.less && (ord.greater || ord.equal) && |bounds|::stable_local(program, lhs) == target_local && const_val_ge(
+            verdict,
+            rhs,
+            need,
+            !ord.equal
+        );
+        let rhs_ge: bool8 = !ord.greater && (ord.less || ord.equal) && |bounds|::stable_local(program, rhs) == target_local && const_val_ge(
+            verdict,
+            lhs,
+            need,
+            !ord.equal
+        );
+        lhs_ge || rhs_ge
+    }
+
+    machine const_val_ge(
+        verdict: @|checks|::CheckedProgramVerdict,
+        val: u32,
+        need: u64,
+        strict: bool8
+    ) -> bool8 {
+        let idx: u64 = val as u64;
+        idx > 0u64 && idx <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, idx - 1u64) && match strict {
+            true -> |checks|::value_range_at(verdict, idx - 1u64).minimum >= (need as i128) -% 1i128,
+            false -> |checks|::value_range_at(verdict, idx - 1u64).minimum >= (need as i128)
+        }
+    }
+
+    machine caller_guard_proves_window(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        caller_machine_idx: u32,
+        base_local: u32,
+        collection: u32,
+        need: u64,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64
+    ) -> bool8
+        terminates by program.guard_count -| slot {
+        transition slot >= program.guard_count || slot >= program.guards.length {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[slot];
+                let matched: bool8 = g.machine_id == caller_machine_idx && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                    |ir|::ScalarGuard::SubConstUpper { value, upper, delta } ->
+                        !value.is_length && value.field == 0u32 && upper.is_length && upper.field == 0u32 && value.local == base_local && upper.local == collection
+                            && delta >= need,
+                    |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                        let rem_local: u32 = match {
+                            !value.is_length && value.field == 0u32 && !lower.is_length && lower.field == 0u32 && upper.is_length && upper.field == 0u32 && upper.local == collection && lower.local == base_local ->
+                                value.local,
+                            !value.is_length && value.field == 0u32 && !lower.is_length && lower.field == 0u32 && upper.is_length && upper.field == 0u32 && upper.local == collection && value.local == base_local ->
+                                lower.local,
+                            _ -> 0u32
+                        };
+                        let raw_limit: u64 = match positive.limit > negative.limit {
+                            true -> positive.limit,
+                            false -> negative.limit
+                        };
+                        let capped: u64 = match raw_limit <= branches.length {
+                            true -> raw_limit,
+                            false -> branches.length
+                        };
+                        rem_local != 0u32 && local_ge_in_branches(program, verdict, rem_local, need, branches, positive, negative, 0u64, capped)
+                    },
+                    _ -> false
+                };
+                transition matched {
+                    true -> true,
+                    false ->
+                        caller_guard_proves_window(
+                            program,
+                            facts,
+                            verdict,
+                            caller_machine_idx,
+                            base_local,
+                            collection,
+                            need,
+                            branches,
+                            positive,
+                            negative,
+                            slot + 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_win_branches(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        base_local: u32,
+        collection: u32,
+        need: u64,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= branches.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let edge: |bounds|::Branch = branches[slot];
+                let hit: bool8 = yes != no && check_win_edge(program, facts, verdict, edge, yes, base_local, collection, need);
+                transition hit {
+                    true -> true,
+                    false -> scan_win_branches(program, facts, verdict, base_local, collection, need, branches, positive, negative, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine check_win_edge(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        edge: |bounds|::Branch,
+        want_true: bool8,
+        base_local: u32,
+        collection: u32,
+        need: u64
+    ) -> bool8 {
+        mutable ids: [u32; 16];
+        mutable dirs: [bool8; 16];
+        transition {
+            (want_true && edge.op == |ir|::OP_LOG_AND) || (!want_true && edge.op == |ir|::OP_LOG_OR) -> {
+                ids[0] = edge.left_value;
+                dirs[0] = want_true;
+                ids[1] = edge.right_value;
+                dirs[1] = want_true;
+                walk_win(program, facts, verdict, @mutable ids[..], @mutable dirs[..], 2u64, base_local, collection, need, 32u64)
+            },
+            edge.op == |ir|::OP_LOG_NOT -> {
+                ids[0] = edge.left_value;
+                dirs[0] = !want_true;
+                walk_win(program, facts, verdict, @mutable ids[..], @mutable dirs[..], 1u64, base_local, collection, need, 32u64)
+            },
+            _ -> atom_win_margin(program, facts, verdict, edge.op, edge.left_value, edge.right_value, want_true, base_local, collection, need)
+        }
+    }
+
+    machine walk_win(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        ids: @mutable [u32],
+        dirs: @mutable [bool8],
+        work_count: u64,
+        base_local: u32,
+        collection: u32,
+        need: u64,
+        fuel: u64
+    ) -> bool8
+        requires ids.length == 16u64 && dirs.length == 16u64 && work_count <= 16u64
+        terminates by fuel {
+        transition work_count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let top: u64 = work_count - 1u64;
+                let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
+                let want: bool8 = dirs[top];
+                let row: |ir|::LoweredInst = instruction(program, init);
+                transition {
+                    row.op == |ir|::OP_LOG_NOT -> {
+                        ids[top] = row.arg_a;
+                        dirs[top] = !want;
+                        walk_win(program, facts, verdict, ids, dirs, work_count, base_local, collection, need, fuel - 1u64)
+                    },
+                    (want && row.op == |ir|::OP_LOG_AND) || (!want && row.op == |ir|::OP_LOG_OR) -> {
+                        ids[top] = row.arg_a;
+                        dirs[top] = want;
+                        let next_count: u64 = match work_count < 16u64 {
+                            true -> {
+                                ids[work_count] = row.arg_b;
+                                dirs[work_count] = want;
+                                work_count + 1u64
+                            },
+                            false -> work_count
+                        };
+                        walk_win(program, facts, verdict, ids, dirs, next_count, base_local, collection, need, fuel - 1u64)
+                    },
+                    atom_win_margin(program, facts, verdict, row.op, row.arg_a, row.arg_b, want, base_local, collection, need) -> true,
+                    _ -> walk_win(program, facts, verdict, ids, dirs, top, base_local, collection, need, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine atom_win_margin(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        want: bool8,
+        base_local: u32,
+        collection: u32,
+        need: u64
+    ) -> bool8 {
+        let ord: |bounds|::Order = |bounds|::order(op, want, true);
+        let fwd: bool8 = !ord.greater && (ord.less || ord.equal) && pair_proves_win(program, facts, verdict, lhs, rhs, base_local, collection, need);
+        let rev: bool8 = !fwd && !ord.less && (ord.greater || ord.equal) && pair_proves_win(program, facts, verdict, rhs, lhs, base_local, collection, need);
+        fwd || rev
+    }
+
+    machine pair_proves_win(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        low_val: u32,
+        high_val: u32,
+        base_local: u32,
+        collection: u32,
+        need: u64
+    ) -> bool8 {
+        // Form 1: `base_local <= col.length - M` with M >= need (exact sub).
+        let sub_row: |ir|::LoweredInst = exact(program, verdict, high_val, |ir|::OP_SUB);
+        let form1: bool8 = |bounds|::stable_local(program, low_val) == base_local && sub_row.op == |ir|::OP_SUB && sub_row.type_id == |types|::TYPE_U64
+            && is_len_of_collection_local(program, facts, sub_row.arg_a, collection) && const_val_ge(verdict, sub_row.arg_b, need, false);
+        // Form 2: `base_local + M <= col.length` with M >= need (exact add).
+        let add_row: |ir|::LoweredInst = exact(program, verdict, low_val, |ir|::OP_ADD);
+        let form2: bool8 = !form1 && add_row.op == |ir|::OP_ADD && add_row.type_id == |types|::TYPE_U64 && is_len_of_collection_local(
+            program,
+            facts,
+            high_val,
+            collection
+        ) && ((|bounds|::stable_local(program, add_row.arg_a) == base_local && const_val_ge(verdict, add_row.arg_b, need, false)) || (|bounds|::stable_local(
+            program,
+            add_row.arg_b
+        ) == base_local && const_val_ge(verdict, add_row.arg_a, need, false)));
+        form1 || form2
     }
 }
