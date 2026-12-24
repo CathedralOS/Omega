@@ -63,14 +63,6 @@ public machine case_flow_copies_meet_into(
     )
 }
 
-public machine case_flow_flat_result_cases_init(
-    cases: @mutable |frc|::FlatResultCases,
-    root_type: u64
-)
-    reaches none {
-    |frc|::flat_result_cases_init(cases, root_type);
-}
-
 public machine case_flow_flat_result_cases_get_fact_slices(
     root_type: u64,
     facts: @[|frc|::ResultFactEntry],
@@ -125,11 +117,13 @@ public machine case_flow_graph_keys_enter(
     |frc|::graph_keys_enter(keys, visited, target)
 }
 
-public machine case_flow_zeroed_fresh(
-    structural_type: u64
-) -> |zs|::ZeroedSubtree
-    ensures result.len == 0u64 {
-    |zs|::zeroed_fresh(structural_type)
+public machine case_flow_csr_excludes_tag(
+    offsets: @[u64],
+    segments: @[|cr|::PathSeg],
+    path_count: u64,
+    rel_path: @[|cr|::PathSeg]
+) -> bool8 {
+    |zs|::csr_excludes_tag(offsets, segments, path_count, rel_path)
 }
 
 public machine case_flow_csr_exclude_write(
