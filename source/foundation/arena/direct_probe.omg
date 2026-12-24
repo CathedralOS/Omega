@@ -1,0 +1,385 @@
+// Open-addressed inline table with an O(1) epoch reset.
+// Mirrors `source-rust/foundation/arena/src/direct_probe.rs` 1:1.
+//
+// Each slot keeps its epoch, key, and value together so a lookup reads one
+// contiguous entry. A slot is occupied when `slot.epoch == header.epoch`.
+// The slot count is a power of two and at most half the slots are occupied,
+// so linear probing always reaches an empty slot. There is no removal, which
+// keeps probe chains unbroken. Stamp zero is never a live epoch; wrapping past
+// `4294967295u32` zeroes active slots and restarts `epoch` at `1u32`.
+
+use {wire}/hashes/fnv_table.omg as fnv;
+
+public const DIRECT_PROBE_MIN_SLOTS: u64 = 16u64;
+
+public const DIRECT_PROBE_OK: u8 = 0u8;
+public const DIRECT_PROBE_FULL: u8 = 1u8;
+public const DIRECT_PROBE_INVALID_CAPACITY: u8 = 2u8;
+
+public data DirectProbeHeader [copy] {
+    slot_count: u64; // Power of two >= DIRECT_PROBE_MIN_SLOTS.
+    len: u64;
+    epoch: u32; // Never zero when initialized.
+}
+
+public data DirectProbeSlotU64U32 [copy] {
+    epoch: u32;
+    value: u32;
+    key: u64;
+}
+
+public data DirectProbeLookupU32 [copy] {
+    found: bool8;
+    value: u32;
+}
+
+public data DirectProbeInsertU32 [copy] {
+    status: u8;
+    replaced: bool8;
+    previous: u32;
+}
+
+public data DirectProbeSlotU32Tag [copy] {
+    epoch: u32;
+    key: u32;
+}
+
+public data DirectProbeInsertTag [copy] {
+    status: u8;
+    existed: bool8;
+}
+
+// Minimum power-of-two slot count that keeps load <= 50% for `capacity` keys.
+public machine direct_probe_recommended_slots(
+    capacity: u64
+) -> u64 {
+    match capacity == 0u64 {
+        true -> DIRECT_PROBE_MIN_SLOTS,
+        false ->
+            match capacity > 4611686018427387904u64 {
+                true -> 0u64,
+                false -> |fnv|::fnv_recommended_buckets(capacity)
+            }
+    }
+}
+
+public machine direct_probe_u64_u32_init(
+    slots: @mutable [DirectProbeSlotU64U32],
+    slot_count: u64
+) -> DirectProbeHeader {
+    transition slot_count < DIRECT_PROBE_MIN_SLOTS || slot_count > slots.length || !|fnv|::fnv_is_power_of_two(slot_count) {
+        true -> DirectProbeHeader { slot_count: 0u64, len: 0u64, epoch: 1u32 },
+        false -> {
+            zero_u64_u32_slots(slots, slot_count, 0u64);
+            DirectProbeHeader { slot_count: slot_count, len: 0u64, epoch: 1u32 }
+        }
+    }
+}
+
+// Forgets every entry in O(1) while retaining slot storage.
+public machine direct_probe_u64_u32_clear(
+    header: @mutable DirectProbeHeader,
+    slots: @mutable [DirectProbeSlotU64U32]
+) {
+    header.len = 0u64;
+    let current_epoch: u32 = match header.epoch == 0u32 {
+        true -> 1u32,
+        false -> header.epoch
+    };
+    let next_epoch: u32 = current_epoch +% 1u32;
+    transition next_epoch == 0u32 {
+        true -> {
+            let clear_len: u64 = match header.slot_count <= slots.length {
+                true -> header.slot_count,
+                false -> slots.length
+            };
+            zero_u64_u32_slots(slots, clear_len, 0u64);
+            header.epoch = 1u32;
+        },
+        false -> {
+            header.epoch = next_epoch;
+        }
+    }
+}
+
+public machine direct_probe_u64_u32_get(
+    header: @DirectProbeHeader,
+    slots: @[DirectProbeSlotU64U32],
+    key: u64
+) -> DirectProbeLookupU32 {
+    direct_probe_u64_u32_get_hashed(header, slots, key, |fnv|::fnv1a_hash_u64(key))
+}
+
+public machine direct_probe_u64_u32_get_hashed(
+    header: @DirectProbeHeader,
+    slots: @[DirectProbeSlotU64U32],
+    key: u64,
+    hash: u64
+) -> DirectProbeLookupU32 {
+    transition header.epoch == 0u32 || header.slot_count < DIRECT_PROBE_MIN_SLOTS || header.slot_count > slots.length || !|fnv|::fnv_is_power_of_two(header.slot_count) {
+        true -> DirectProbeLookupU32 { found: false, value: 0u32 },
+        false -> {
+            probe_get(slots, header.slot_count, header.epoch, key, hash % header.slot_count, 0u64)
+        }
+    }
+
+    machine probe_get(
+        slots: @[DirectProbeSlotU64U32],
+        slot_count: u64,
+        epoch: u32,
+        key: u64,
+        index: u64,
+        steps: u64
+    ) -> DirectProbeLookupU32
+        requires slot_count > 0u64 && slot_count <= slots.length && index < slot_count && steps <= slot_count
+        terminates by slot_count - steps {
+        transition steps >= slot_count {
+            true -> DirectProbeLookupU32 { found: false, value: 0u32 },
+            false -> {
+                let slot_epoch: u32 = slots[index].epoch;
+                transition {
+                    slot_epoch != epoch -> DirectProbeLookupU32 { found: false, value: 0u32 },
+                    slots[index].key == key -> DirectProbeLookupU32 { found: true, value: slots[index].value },
+                    _ -> probe_get(slots, slot_count, epoch, key, (index +% 1u64) % slot_count, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine direct_probe_u64_u32_insert(
+    header: @mutable DirectProbeHeader,
+    slots: @mutable [DirectProbeSlotU64U32],
+    key: u64,
+    value: u32
+) -> DirectProbeInsertU32 {
+    direct_probe_u64_u32_insert_hashed(header, slots, key, value, |fnv|::fnv1a_hash_u64(key))
+}
+
+public machine direct_probe_u64_u32_insert_hashed(
+    header: @mutable DirectProbeHeader,
+    slots: @mutable [DirectProbeSlotU64U32],
+    key: u64,
+    value: u32,
+    hash: u64
+) -> DirectProbeInsertU32 {
+    transition header.slot_count < DIRECT_PROBE_MIN_SLOTS || header.slot_count > slots.length || !|fnv|::fnv_is_power_of_two(header.slot_count) {
+        true -> DirectProbeInsertU32 {
+                status: DIRECT_PROBE_INVALID_CAPACITY,
+                replaced: false,
+                previous: 0u32
+            },
+        false -> {
+            let live_epoch: u32 = match header.epoch == 0u32 {
+                true -> 1u32,
+                false -> header.epoch
+            };
+            header.epoch = live_epoch;
+            let slot_count: u64 = header.slot_count;
+            let max_entries: u64 = slot_count >> 1u64;
+            probe_insert(header, slots, slot_count, max_entries, live_epoch, key, value, hash % slot_count, 0u64)
+        }
+    }
+
+    machine probe_insert(
+        header: @mutable DirectProbeHeader,
+        slots: @mutable [DirectProbeSlotU64U32],
+        slot_count: u64,
+        max_entries: u64,
+        epoch: u32,
+        key: u64,
+        value: u32,
+        index: u64,
+        steps: u64
+    ) -> DirectProbeInsertU32
+        requires slot_count > 0u64 && slot_count <= slots.length && index < slot_count && steps <= slot_count
+        terminates by slot_count - steps {
+        transition steps >= slot_count {
+            true -> DirectProbeInsertU32 { status: DIRECT_PROBE_FULL, replaced: false, previous: 0u32 },
+            false -> {
+                let slot_epoch: u32 = slots[index].epoch;
+                transition {
+                    slot_epoch == epoch && slots[index].key == key -> {
+                        let previous: u32 = slots[index].value;
+                        slots[index].value = value;
+                        DirectProbeInsertU32 { status: DIRECT_PROBE_OK, replaced: true, previous: previous }
+                    },
+                    slot_epoch != epoch -> {
+                        transition header.len >= max_entries {
+                            true -> DirectProbeInsertU32 { status: DIRECT_PROBE_FULL, replaced: false, previous: 0u32 },
+                            false -> {
+                                slots[index] = DirectProbeSlotU64U32 { epoch: epoch, value: value, key: key };
+                                header.len = header.len + 1u64;
+                                DirectProbeInsertU32 { status: DIRECT_PROBE_OK, replaced: false, previous: 0u32 }
+                            }
+                        }
+                    },
+                    _ -> probe_insert(header, slots, slot_count, max_entries, epoch, key, value, (index +% 1u64) % slot_count, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Unit-valued `u32` membership probe table (replaces private `CallbackIdSet` / `CarrierIndex` copies).
+public machine direct_probe_u32_tag_init(
+    slots: @mutable [DirectProbeSlotU32Tag],
+    slot_count: u64
+) -> DirectProbeHeader {
+    transition slot_count < DIRECT_PROBE_MIN_SLOTS || slot_count > slots.length || !|fnv|::fnv_is_power_of_two(slot_count) {
+        true -> DirectProbeHeader { slot_count: 0u64, len: 0u64, epoch: 1u32 },
+        false -> {
+            zero_u32_tag_slots(slots, slot_count, 0u64);
+            DirectProbeHeader { slot_count: slot_count, len: 0u64, epoch: 1u32 }
+        }
+    }
+}
+
+public machine direct_probe_u32_tag_clear(
+    header: @mutable DirectProbeHeader,
+    slots: @mutable [DirectProbeSlotU32Tag]
+) {
+    header.len = 0u64;
+    let current_epoch: u32 = match header.epoch == 0u32 {
+        true -> 1u32,
+        false -> header.epoch
+    };
+    let next_epoch: u32 = current_epoch +% 1u32;
+    transition next_epoch == 0u32 {
+        true -> {
+            let clear_len: u64 = match header.slot_count <= slots.length {
+                true -> header.slot_count,
+                false -> slots.length
+            };
+            zero_u32_tag_slots(slots, clear_len, 0u64);
+            header.epoch = 1u32;
+        },
+        false -> {
+            header.epoch = next_epoch;
+        }
+    }
+}
+
+public machine direct_probe_u32_tag_contains(
+    header: @DirectProbeHeader,
+    slots: @[DirectProbeSlotU32Tag],
+    key: u32
+) -> bool8 {
+    transition header.epoch == 0u32 || header.slot_count < DIRECT_PROBE_MIN_SLOTS || header.slot_count > slots.length || !|fnv|::fnv_is_power_of_two(header.slot_count) {
+        true -> false,
+        false -> {
+            let hash: u64 = |fnv|::fnv1a_hash_u32(key);
+            probe_contains(slots, header.slot_count, header.epoch, key, hash % header.slot_count, 0u64)
+        }
+    }
+
+    machine probe_contains(
+        slots: @[DirectProbeSlotU32Tag],
+        slot_count: u64,
+        epoch: u32,
+        key: u32,
+        index: u64,
+        steps: u64
+    ) -> bool8
+        requires slot_count > 0u64 && slot_count <= slots.length && index < slot_count && steps <= slot_count
+        terminates by slot_count - steps {
+        transition steps >= slot_count {
+            true -> false,
+            false -> {
+                let slot_epoch: u32 = slots[index].epoch;
+                transition {
+                    slot_epoch != epoch -> false,
+                    slots[index].key == key -> true,
+                    _ -> probe_contains(slots, slot_count, epoch, key, (index +% 1u64) % slot_count, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine direct_probe_u32_tag_insert(
+    header: @mutable DirectProbeHeader,
+    slots: @mutable [DirectProbeSlotU32Tag],
+    key: u32
+) -> DirectProbeInsertTag {
+    transition header.slot_count < DIRECT_PROBE_MIN_SLOTS || header.slot_count > slots.length || !|fnv|::fnv_is_power_of_two(header.slot_count) {
+        true -> DirectProbeInsertTag { status: DIRECT_PROBE_INVALID_CAPACITY, existed: false },
+        false -> {
+            let live_epoch: u32 = match header.epoch == 0u32 {
+                true -> 1u32,
+                false -> header.epoch
+            };
+            header.epoch = live_epoch;
+            let slot_count: u64 = header.slot_count;
+            let max_entries: u64 = slot_count >> 1u64;
+            let hash: u64 = |fnv|::fnv1a_hash_u32(key);
+            probe_insert_tag(header, slots, slot_count, max_entries, live_epoch, key, hash % slot_count, 0u64)
+        }
+    }
+
+    machine probe_insert_tag(
+        header: @mutable DirectProbeHeader,
+        slots: @mutable [DirectProbeSlotU32Tag],
+        slot_count: u64,
+        max_entries: u64,
+        epoch: u32,
+        key: u32,
+        index: u64,
+        steps: u64
+    ) -> DirectProbeInsertTag
+        requires slot_count > 0u64 && slot_count <= slots.length && index < slot_count && steps <= slot_count
+        terminates by slot_count - steps {
+        transition steps >= slot_count {
+            true -> DirectProbeInsertTag { status: DIRECT_PROBE_FULL, existed: false },
+            false -> {
+                let slot_epoch: u32 = slots[index].epoch;
+                transition {
+                    slot_epoch == epoch && slots[index].key == key -> DirectProbeInsertTag { status: DIRECT_PROBE_OK, existed: true },
+                    slot_epoch != epoch -> {
+                        transition header.len >= max_entries {
+                            true -> DirectProbeInsertTag { status: DIRECT_PROBE_FULL, existed: false },
+                            false -> {
+                                slots[index] = DirectProbeSlotU32Tag { epoch: epoch, key: key };
+                                header.len = header.len + 1u64;
+                                DirectProbeInsertTag { status: DIRECT_PROBE_OK, existed: false }
+                            }
+                        }
+                    },
+                    _ -> probe_insert_tag(header, slots, slot_count, max_entries, epoch, key, (index +% 1u64) % slot_count, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine zero_u64_u32_slots(
+    slots: @mutable [DirectProbeSlotU64U32],
+    limit: u64,
+    index: u64
+)
+    requires limit <= slots.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            slots[index] = DirectProbeSlotU64U32 { epoch: 0u32, value: 0u32, key: 0u64 };
+            zero_u64_u32_slots(slots, limit, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine zero_u32_tag_slots(
+    slots: @mutable [DirectProbeSlotU32Tag],
+    limit: u64,
+    index: u64
+)
+    requires limit <= slots.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            slots[index] = DirectProbeSlotU32Tag { epoch: 0u32, key: 0u32 };
+            zero_u32_tag_slots(slots, limit, index + 1u64)
+        },
+        false -> {}
+    }
+}

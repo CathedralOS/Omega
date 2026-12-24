@@ -1,0 +1,270 @@
+// Variable-length rows packed into two flat arrays (Compressed Sparse Row).
+// Mirrors `source-rust/foundation/arena/src/csr_table.rs` 1:1.
+//
+// Row `r` is `items[offsets[r]..offsets[r + 1]]`. `offsets` holds `row_count + 1`
+// entries, starts at zero, never decreases, and ends at `item_count`.
+// Building takes two passes over the same input: count each row, convert counts
+// into prefix sums, then scatter items while preserving input order per row.
+
+public const CSR_OK: u8 = 0u8;
+public const CSR_ERR_TOO_MANY_ITEMS: u8 = 1u8;
+public const CSR_ERR_ROW_OUT_OF_RANGE: u8 = 2u8;
+public const CSR_ERR_ROW_OVERFILLED: u8 = 3u8;
+public const CSR_ERR_ROW_UNDERFILLED: u8 = 4u8;
+public const CSR_ERR_BUFFER_TOO_SMALL: u8 = 5u8;
+
+public data CsrStatus [copy] {
+    code: u8;
+    row: u32;
+    rows: u32;
+}
+
+public data CsrHeader [copy] {
+    row_count: u32;
+    item_count: u32;
+}
+
+public data CsrRowRange [copy] {
+    valid: bool8;
+    start: u64;
+    end: u64;
+}
+
+machine csr_ok(
+) -> CsrStatus {
+    CsrStatus { code: CSR_OK, row: 0u32, rows: 0u32 }
+}
+
+machine csr_err(
+    code: u8,
+    row: u32,
+    rows: u32
+) -> CsrStatus {
+    CsrStatus { code: code, row: row, rows: rows }
+}
+
+// Initializes `offsets[0..row_count + 1]` to zero for the count pass.
+public machine csr_begin_count(
+    row_count: u32,
+    offsets: @mutable [u32]
+) -> CsrStatus {
+    let needed: u64 = (row_count as u64) + 1u64;
+    transition needed > offsets.length {
+        true -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, 0u32, row_count),
+        false -> {
+            zero_u32_range(offsets, needed, 0u64);
+            csr_ok()
+        }
+    }
+}
+
+// Records one item belonging to `row` during the count pass.
+// Counts live in `offsets[row + 1]`.
+public machine csr_count(
+    row_count: u32,
+    offsets: @mutable [u32],
+    row: u32
+) -> CsrStatus {
+    let needed: u64 = (row_count as u64) + 1u64;
+    transition {
+        needed > offsets.length -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, row, row_count),
+        row >= row_count -> csr_err(CSR_ERR_ROW_OUT_OF_RANGE, row, row_count),
+        _ -> {
+            let slot: u64 = (row as u64) + 1u64;
+            transition slot >= offsets.length {
+                true -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, row, row_count),
+                false -> {
+                    let current: u32 = offsets[slot];
+                    transition current == 4294967295u32 {
+                        true -> csr_err(CSR_ERR_TOO_MANY_ITEMS, row, row_count),
+                        false -> {
+                            offsets[slot] = current + 1u32;
+                            csr_ok()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Converts per-row counts into prefix sums in `offsets[0..row_count + 1]` and
+// copies starting write cursors into `cursors[0..row_count]`.
+public machine csr_start_fill(
+    row_count: u32,
+    offsets: @mutable [u32],
+    cursors: @mutable [u32],
+    item_capacity: u64,
+    out_header: @mutable CsrHeader
+) -> CsrStatus {
+    let needed: u64 = (row_count as u64) + 1u64;
+    let rows_u64: u64 = row_count as u64;
+    transition needed > offsets.length || rows_u64 > cursors.length {
+        true -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, 0u32, row_count),
+        false -> {
+            let status: CsrStatus = prefix_sum(offsets, needed, 0u64, 0u32, row_count);
+            transition status.code != CSR_OK {
+                true -> status,
+                false -> {
+                    let total_items: u32 = offsets[rows_u64];
+                    transition (total_items as u64) > item_capacity {
+                        true -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, 0u32, row_count),
+                        false -> {
+                            copy_cursors(offsets, cursors, rows_u64, 0u64);
+                            out_header.row_count = row_count;
+                            out_header.item_count = total_items;
+                            csr_ok()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prefix_sum(
+        offsets: @mutable [u32],
+        limit: u64,
+        index: u64,
+        running: u32,
+        row_count: u32
+    ) -> CsrStatus
+        requires limit <= offsets.length && index <= limit
+        terminates by limit - index {
+        transition index >= limit {
+            true -> csr_ok(),
+            false -> {
+                let count: u32 = offsets[index];
+                let sum: u64 = (running as u64) + (count as u64);
+                transition sum > 4294967295u64 {
+                    true -> csr_err(CSR_ERR_TOO_MANY_ITEMS, 0u32, row_count),
+                    false -> {
+                        let next_total: u32 = sum as u32;
+                        offsets[index] = next_total;
+                        prefix_sum(offsets, limit, index + 1u64, next_total, row_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_cursors(
+        offsets: @[u32],
+        cursors: @mutable [u32],
+        rows: u64,
+        index: u64
+    )
+        requires rows <= offsets.length && rows <= cursors.length && index <= rows
+        terminates by rows - index {
+        transition index < rows {
+            true -> {
+                cursors[index] = offsets[index];
+                copy_cursors(offsets, cursors, rows, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Scatters one `u32` item into `row` during the fill pass.
+// Refuses out-of-range rows and rows that receive more items than counted.
+public machine csr_fill_push_u32(
+    header: @CsrHeader,
+    offsets: @[u32],
+    cursors: @mutable [u32],
+    items: @mutable [u32],
+    row: u32,
+    item: u32
+) -> CsrStatus {
+    let rows_u64: u64 = header.row_count as u64;
+    let row_u64: u64 = row as u64;
+    transition {
+        rows_u64 >= offsets.length || rows_u64 > cursors.length -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, row, header.row_count),
+        row >= header.row_count -> csr_err(CSR_ERR_ROW_OUT_OF_RANGE, row, header.row_count),
+        _ -> {
+            let cursor: u32 = cursors[row_u64];
+            let row_end: u32 = offsets[row_u64 + 1u64];
+            transition {
+                cursor == row_end || cursor > row_end -> csr_err(CSR_ERR_ROW_OVERFILLED, row, header.row_count),
+                (cursor as u64) >= items.length -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, row, header.row_count),
+                _ -> {
+                    items[cursor as u64] = item;
+                    cursors[row_u64] = cursor + 1u32;
+                    csr_ok()
+                }
+            }
+        }
+    }
+}
+
+// Refuses any row that received fewer items than counted so unwritten default
+// slots can never be observed as real row entries.
+public machine csr_fill_finish(
+    header: @CsrHeader,
+    offsets: @[u32],
+    cursors: @[u32]
+) -> CsrStatus {
+    let rows_u64: u64 = header.row_count as u64;
+    transition rows_u64 >= offsets.length || rows_u64 > cursors.length {
+        true -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, 0u32, header.row_count),
+        false -> verify_rows(offsets, cursors, rows_u64, 0u64, header.row_count)
+    }
+
+    machine verify_rows(
+        offsets: @[u32],
+        cursors: @[u32],
+        rows: u64,
+        index: u64,
+        row_count: u32
+    ) -> CsrStatus
+        requires rows == row_count as u64 && rows < offsets.length && rows <= cursors.length && index <= rows
+        terminates by rows - index {
+        transition index >= rows {
+            true -> csr_ok(),
+            false -> {
+                transition cursors[index] != offsets[index + 1u64] {
+                    true -> csr_err(CSR_ERR_ROW_UNDERFILLED, index as u32, row_count),
+                    false -> verify_rows(offsets, cursors, rows, index + 1u64, row_count)
+                }
+            }
+        }
+    }
+}
+
+// Returns the `[start, end)` bounds of `row` in `items`, or `valid: false` if
+// `row` is outside the table or offsets are malformed.
+public machine csr_row_range(
+    header: @CsrHeader,
+    offsets: @[u32],
+    item_len: u64,
+    row: u32
+) -> CsrRowRange {
+    let rows_u64: u64 = header.row_count as u64;
+    let row_u64: u64 = row as u64;
+    match row < header.row_count && rows_u64 < offsets.length {
+        false -> CsrRowRange { valid: false, start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = offsets[row_u64] as u64;
+            let end: u64 = offsets[row_u64 + 1u64] as u64;
+            match start <= end && end <= item_len {
+                true -> CsrRowRange { valid: true, start: start, end: end },
+                false -> CsrRowRange { valid: false, start: 0u64, end: 0u64 }
+            }
+        }
+    }
+}
+
+machine zero_u32_range(
+    target: @mutable [u32],
+    limit: u64,
+    index: u64
+)
+    requires limit <= target.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
+        true -> {
+            target [index] = 0u32;
+            zero_u32_range(target, limit, index + 1u64)
+        },
+        false -> {}
+    }
+}

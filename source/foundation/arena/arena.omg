@@ -1,13 +1,21 @@
 // Package entry point for `omega_arena` (`source/foundation/arena`).
 //
 // Directory map:
-// - `arena_slab.omg` — contiguous slab allocation
+// - `arena_slab.omg`   — contiguous slab allocation
+// - `csr_table.omg`    — two-pass compressed sparse row table
+// - `direct_probe.omg` — open-addressed inline table with O(1) epoch reset
+// - `epoch_marks.omg`  — dense membership flags with O(1) epoch reset
+// - `flat_slab.omg`    — pointer-free aligned binary slab writer and cursor
 // - `handles/`       — typed handles, handle sets, hierarchy, and dense ID tables
 // - `storage/`       — paged, retained, rooted, and slot arena storage
 // - `tables/`        — index hasher, interners, normalized sets, and ordered roots
 
 use {wire}/wire.omg as we;
 use arena_slab.omg as slab;
+use csr_table.omg as csr;
+use direct_probe.omg as dp;
+use epoch_marks.omg as em;
+use flat_slab.omg as fs;
 use handles/handle_set.omg as hs;
 use handles/handles.omg as h;
 use handles/hierarchy.omg as hi;
@@ -217,4 +225,33 @@ public machine arena_fnv1a_hash_scoped_bytes(
     text: @[u8]
 ) -> u64 {
     |fnv|::fnv1a_hash_scoped_bytes(scope, text)
+}
+
+// 16. epoch_marks.omg
+public machine arena_epoch_marks_new_zeroed(
+    active_len: u64
+) -> |em|::EpochMarksHeader {
+    |em|::epoch_marks_new_zeroed(active_len)
+}
+
+// 17. csr_table.omg
+public machine arena_csr_begin_count(
+    row_count: u32,
+    offsets: @mutable [u32]
+) -> |csr|::CsrStatus {
+    |csr|::csr_begin_count(row_count, offsets)
+}
+
+// 18. direct_probe.omg
+public machine arena_direct_probe_recommended_slots(
+    capacity: u64
+) -> u64 {
+    |dp|::direct_probe_recommended_slots(capacity)
+}
+
+// 19. flat_slab.omg
+public machine arena_slab_writer_new(
+    declared_len: u64
+) -> |fs|::FlatSlabWriter {
+    |fs|::slab_writer_new(declared_len)
 }
