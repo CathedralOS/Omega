@@ -32,7 +32,8 @@ machine proves(
         return_block_idx,
         return_block_local,
         result_value,
-        program.machines[goal.owner].return_type
+        program.machines[goal.owner].return_type,
+        false
     )
 }
 
@@ -45,7 +46,8 @@ machine proves_record(
     return_block_idx: u32,
     return_block_local: u64,
     result_value: u32,
-    record_type: u32
+    record_type: u32,
+    allow_local_limit: bool8
 ) -> bool8 {
     let param: u64 = goal.value_param as u64;
     transition {
@@ -54,9 +56,13 @@ machine proves_record(
         goal.owner >= program.machines.length || goal.owner >= (program.machine_count as u64) -> false,
         _ -> {
             let owner: |ir|::LoweredMachine = program.machines[goal.owner];
+            let in_scope: bool8 = match allow_local_limit && !goal.value_param_is_length {
+                true -> param >(owner.local_start as u64) && param <= (owner.local_start as u64) + (owner.local_count as u64) && param <= program.locals.length,
+                false -> param >(owner.param_start as u64) && param <= (owner.param_start as u64) + (owner.param_count as u64) && param <= program.locals.length
+            };
             let valid_limit: bool8 = match {
                 goal.result_peer != 0 || param == 0 -> param == 0 && !goal.value_param_is_length,
-                param <= (owner.param_start as u64) || param >(owner.param_start as u64) + (owner.param_count as u64) || param > program.locals.length -> false,
+                !in_scope || param > program.locals.length -> false,
                 _ -> {
                     let limit: |ir|::LoweredLocal = program.locals[param - 1];
                     match goal.value_param_is_length {
@@ -65,7 +71,7 @@ machine proves_record(
                             let elem_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, limit.type_id as u32));
                             limit.is_param && ref_kind == |types|::TY_KIND_REFERENCE && (elem_kind == |types|::TY_KIND_SLICE || elem_kind == |types|::TY_KIND_ARRAY)
                         },
-                        false -> limit.is_param && !limit.is_mutable && limit.type_id == |types|::TYPE_U64
+                        false -> (limit.is_param || allow_local_limit) && !limit.is_mutable && limit.type_id == |types|::TYPE_U64
                     }
                 }
             };
@@ -122,7 +128,7 @@ machine argument_bound(
             };
             goal.prefix_offsets[0] = field - 1;
             // A missing argument binding must never be treated as a constant zero.
-            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32)
+            param != 0 && proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32, !length)
         }
     }
 }
@@ -153,7 +159,7 @@ machine argument_peer_bound(
                 ..
             };
             goal.prefix_offsets[0] = lower_field - 1;
-            proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32)
+            proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id as u32, false)
         }
     }
 }
@@ -235,6 +241,23 @@ machine visit(
                             transition {
                                 scalar(program, facts, workspace, verdict, goal, item.block_idx, item.block_local, block - 1, item.id, id, inst) ->
                                     visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                                inst.op == |ir|::OP_ADD && inst.type_id == |types|::TYPE_U64 && inst.imm_u64 == 0u64 && (id - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1u64] && item.block_local < workspace.dominators.length -> {
+                                    let upper_sum: AddUpper = add_dominated_upper(program, facts, workspace, verdict, item.block_local, inst.arg_a, inst.arg_b);
+                                    transition upper_sum.id != 0u32 && (!goal.strict || upper_sum.strict) {
+                                        true -> {
+                                            pending[slot] = Value {
+                                                effect: 0,
+                                                id: upper_sum.id,
+                                                record: 0,
+                                                field: 0,
+                                                block_idx: item.block_idx,
+                                                block_local: item.block_local
+                                            };
+                                            visit(program, facts, workspace, verdict, goal, pending, count, remaining - 1)
+                                        },
+                                        false -> false
+                                    }
+                                },
                                 inst.op != |ir|::OP_FIELD_READ -> false,
                                 _ -> {
                                     let producer: u32 = |records|::result_projection(program, id as u32);
@@ -596,6 +619,116 @@ machine param_proves_result_peer(
                 transition hit {
                     true -> true,
                     false -> scan_guard_peer(program, caller, rec_local, lo_field, hi_field, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+data AddUpper [copy] {
+    id: u32;
+    strict: bool8;
+}
+
+machine same_u64_add_term(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    a: u32,
+    b: u32
+) -> bool8 {
+    let pa: u32 = |bounds|::unique_immutable_init(program, a);
+    let pb: u32 = |bounds|::unique_immutable_init(program, b);
+    let la: u32 = |bounds|::stable_local(program, pa);
+    let lb: u32 = |bounds|::stable_local(program, pb);
+    let ia: u64 = pa as u64;
+    let ib: u64 = pb as u64;
+    let const_eq: bool8 = ia > 0u64 && ib > 0u64 && ia <= program.insts.length && ib <= program.insts.length && program.insts[ia - 1u64].op == |ir|::OP_CONST_UINT
+        && program.insts[ib - 1u64].op == |ir|::OP_CONST_UINT && program.insts[ia - 1u64].imm_u64 == program.insts[ib - 1u64].imm_u64;
+    let field_eq: bool8 = ia > 0u64 && ib > 0u64 && ia <= program.insts.length && ib <= program.insts.length && program.insts[ia - 1u64].op == |ir|::OP_FIELD_READ
+        && program.insts[ib - 1u64].op == |ir|::OP_FIELD_READ && |projection|::same_path(program, history, pa, pb, 0u64, program.insts.length);
+    pa != 0u32 && (pa == pb || (la != 0u32 && la == lb) || const_eq || field_eq)
+}
+
+// If a dominating branch proves `add_a <= upper - add_b` (or symmetric) over
+// exact u64 subtraction, then exact `add_a + add_b <= upper` (and `<` when strict).
+machine add_dominated_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    block: u64,
+    add_a: u32,
+    add_b: u32
+) -> AddUpper
+    requires block < workspace.dominators.length {
+    scan_upper(program, facts, workspace, verdict, block, add_a, add_b, 0u64)
+
+    machine side_upper(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        add_a: u32,
+        add_b: u32,
+        lo_val: u32,
+        hi_val: u32,
+        ord: |bounds|::Order
+    ) -> AddUpper {
+        let hi_init: u32 = |bounds|::unique_immutable_init(program, hi_val);
+        let hid: u64 = hi_init as u64;
+        transition ord.greater || (!ord.less && !ord.equal) || hid == 0u64 || hid > program.insts.length {
+            true -> AddUpper { .. },
+            false -> {
+                let srow: |ir|::LoweredInst = program.insts[hid - 1u64];
+                let is_sub: bool8 = srow.op == |ir|::OP_SUB && srow.type_id == |types|::TYPE_U64 && srow.imm_u64 == 0u64 && (hid - 1u64) < verdict.exact_arithmetic_proved.length
+                    && verdict.exact_arithmetic_proved[hid - 1u64];
+                let matched: bool8 = is_sub && srow.arg_a != 0u32 && ((same_u64_add_term(program, facts, history, lo_val, add_a) && same_u64_add_term(
+                    program,
+                    facts,
+                    history,
+                    srow.arg_b,
+                    add_b
+                )) || (same_u64_add_term(program, facts, history, lo_val, add_b) && same_u64_add_term(program, facts, history, srow.arg_b, add_a)));
+                match matched {
+                    true -> AddUpper { id: srow.arg_a, strict: ord.less && !ord.equal },
+                    false -> AddUpper { .. }
+                }
+            }
+        }
+    }
+
+    machine scan_upper(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        block: u64,
+        add_a: u32,
+        add_b: u32,
+        slot: u64
+    ) -> AddUpper
+        requires block < workspace.dominators.length && slot <= workspace.branches.length
+        terminates by workspace.branches.length - slot {
+        transition slot >= workspace.branches.length || (slot >= workspace.dominators[block].positive.limit && slot >= workspace.dominators[block].negative.limit) {
+            true -> AddUpper { .. },
+            false -> {
+                let yes: bool8 = |bounds|::has_block(@workspace.dominators[block].positive, slot);
+                let no: bool8 = |bounds|::has_block(@workspace.dominators[block].negative, slot);
+                let b: |bounds|::Branch = workspace.branches[slot];
+                let fwd: AddUpper = match yes != no {
+                    true -> side_upper(program, facts, @workspace.history, verdict, add_a, add_b, b.left_value, b.right_value, |bounds|::order(b.op, yes, true)),
+                    false -> AddUpper { .. }
+                };
+                let rev: AddUpper = match yes != no && fwd.id == 0u32 {
+                    true ->
+                        side_upper(program, facts, @workspace.history, verdict, add_a, add_b, b.right_value, b.left_value, |bounds|::order(b.op, yes, false)),
+                    false -> AddUpper { .. }
+                };
+                transition {
+                    fwd.id != 0u32 -> fwd,
+                    rev.id != 0u32 -> rev,
+                    _ -> scan_upper(program, facts, workspace, verdict, block, add_a, add_b, slot + 1u64)
                 }
             }
         }
@@ -1250,7 +1383,9 @@ machine scalar(
         true -> (goal.owner + 1u64) as u32,
         false -> 0u32
     };
-    let by_comparison: bool8 = goal.value_param != 0 && owner_id != 0u32 && match goal.strict {
+    let param_slot: u64 = goal.value_param as u64;
+    let target_is_param: bool8 = param_slot > 0u64 && param_slot <= program.locals.length && program.locals[param_slot - 1u64].is_param;
+    let by_comparison: bool8 = target_is_param && owner_id != 0u32 && match goal.strict {
         true ->
             |preconditions|::proves_value_below_param(
                 program,
@@ -1286,6 +1421,7 @@ machine scalar(
         by_comparison -> true,
         goal.strict -> false,
         inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> inst.imm_u64 == 0,
+        !goal.value_param_is_length && |bounds|::stable_local(program, raw_id) == goal.value_param -> true,
         !goal.value_param_is_length && inst.op == |ir|::OP_LOAD_LOCAL -> id <= 4294967295u64 && |bounds|::stable_local(program, id as u32) == goal.value_param,
         step && (id == 0 || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1]) -> false,
         _ -> {

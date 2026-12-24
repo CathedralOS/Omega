@@ -1607,6 +1607,8 @@ machine comparison_holds_direct(
             true,
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && |guards|::call_result_field_values_ordered(program, facts, eff_left, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
             true,
+        relation in |lpir|::ParameterRelation::LessOrEqual && |guards|::values_ordered_in_guards(program, facts, caller_machine_idx, carrier, eff_left, eff_left_length, eff_right, eff_right_length) ->
+            true,
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], workspace.inst_base, @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
             true,
         relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, facts, @workspace.history, verdict, carrier, b_init, eff_left, left_local) ->
