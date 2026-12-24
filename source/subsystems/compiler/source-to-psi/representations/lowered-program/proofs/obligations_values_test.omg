@@ -7,12 +7,13 @@ use control_flow/refusals.omg as rf;
 use values/values.omg as val;
 
 public data ObligationsValuesBufs {
-    obligations: |obl|::ObligationTable;
+    obl_rows: [|obl|::ObligationRow; 32];
     out_row: |obl|::ObligationRow;
     knowledge: |val|::KnowledgeRow;
     shapes: [|contracts|::FormalShape; 33];
     columns: [u64; 33];
-    summaries: |rf|::CrashSummaryTable;
+    cs_rows: [|rf|::CrashSummaryRow; 64];
+    cs_slots: [u64; 128];
 }
 
 public trait ObligationsValuesTests {
@@ -49,12 +50,15 @@ machine require_true(
 }
 
 machine push_all_kinds(
-    tbl: @mutable |obl|::ObligationTable,
+    rows: @mutable [|obl|::ObligationRow],
+    len: u64,
     k: u8,
     point: |obl|::ProgramPoint
-) -> bool8
-    requires k <= |obl|::OBL_KIND_COUNT
-    terminates by |obl|::OBL_KIND_COUNT - k {
+) -> u64
+    requires k <= |obl|::OBL_KIND_COUNT && len <= rows.length
+    ensures result <= rows.length
+    terminates by |obl|::OBL_KIND_COUNT - k
+    crashes? Trap {
     transition k < |obl|::OBL_KIND_COUNT {
         true -> {
             let row: |obl|::ObligationRow = |obl|::ObligationRow {
@@ -65,13 +69,14 @@ machine push_all_kinds(
                 aux_id: 0u64,
                 created_at: point
             };
-            let id: u64 = |obl|::obligation_table_push(tbl, row);
-            transition id > 0u64 {
-                true -> push_all_kinds(tbl, k + 1u8, point),
-                _ -> false
+            let res: |obl|::ObligationPushSliceResult = |obl|::obligation_slice_push(rows, len, row);
+            require_true(res.id > 0u64 && res.next_len <= rows.length);
+            match res.next_len <= rows.length {
+                true -> push_all_kinds(rows, res.next_len, k + 1u8, point),
+                false -> len
             }
         },
-        _ -> true
+        _ -> len
     }
 }
 
@@ -101,13 +106,12 @@ public machine test_obligations_classification(
 )
     satisfies ObligationsValuesTests::run
     crashes? Trap {
-    |obl|::obligation_table_init(@mutable bufs.obligations);
     let pt: |obl|::ProgramPoint = |obl|::ProgramPoint {
         kind: |obl|::PT_BLOCK_ENTRY,
         primary_id: 1u64,
         action_ordinal: 0u32
     };
-    require_true(push_all_kinds(@mutable bufs.obligations, 0u8, pt));
+    let obl_len: u64 = push_all_kinds(@mutable bufs.obl_rows[..], 0u64, 0u8, pt);
     // Negative twin: invalid kind >= OBL_KIND_COUNT is refused.
     let bad_row: |obl|::ObligationRow = |obl|::ObligationRow {
         kind: |obl|::OBL_KIND_COUNT,
@@ -117,17 +121,17 @@ public machine test_obligations_classification(
         aux_id: 0u64,
         created_at: pt
     };
-    require_true(|obl|::obligation_table_push(@mutable bufs.obligations, bad_row) == 0u64);
-    require_true(bufs.obligations.len == 21u64);
-    require_true(|obl|::obligation_table_count_conserved(@bufs.obligations) == 5u64);
-    require_true(|obl|::obligation_table_count_preceding(@bufs.obligations) == 7u64);
-    require_true(|obl|::obligation_table_get(@bufs.obligations, 2u64, @mutable bufs.out_row));
+    require_true(|obl|::obligation_slice_push(@mutable bufs.obl_rows[..], obl_len, bad_row).id == 0u64);
+    require_true(obl_len == 21u64);
+    require_true(|obl|::obligation_slice_count_conserved(@bufs.obl_rows[..], obl_len) == 5u64);
+    require_true(|obl|::obligation_slice_count_preceding(@bufs.obl_rows[..], obl_len) == 7u64);
+    require_true(|obl|::obligation_slice_get(@bufs.obl_rows[..], obl_len, 2u64, @mutable bufs.out_row));
     require_true(bufs.out_row.kind == |obl|::OBL_LOAN);
     require_true(|obl|::obligation_kind_is_conserved(bufs.out_row.kind));
     require_true(|obl|::obligation_kind_precedes_execution(bufs.out_row.kind));
     require_true(!|obl|::obligation_kind_is_proof_question(bufs.out_row.kind));
-    require_true(!|obl|::obligation_table_get(@bufs.obligations, 0u64, @mutable bufs.out_row));
-    require_true(!|obl|::obligation_table_get(@bufs.obligations, 22u64, @mutable bufs.out_row));
+    require_true(!|obl|::obligation_slice_get(@bufs.obl_rows[..], obl_len, 0u64, @mutable bufs.out_row));
+    require_true(!|obl|::obligation_slice_get(@bufs.obl_rows[..], obl_len, 22u64, @mutable bufs.out_row));
     require_true(!|obl|::obligation_kind_is_conserved(|obl|::OBL_ARRIVAL_INVARIANT));
     require_true(!|obl|::obligation_kind_precedes_execution(|obl|::OBL_ARRIVAL_INVARIANT));
     require_true(|obl|::obligation_kind_is_proof_question(|obl|::OBL_ARRIVAL_INVARIANT));
@@ -232,39 +236,45 @@ public machine test_refusals_and_crash_summaries(
     require_true(|rf|::refusal_unproved_obligation(@fallback) == 99u64);
 
     // Monotonic append, tail overwrite, out-of-order insert, and unsummarized fallback.
-    |rf|::crash_summary_init(@mutable bufs.summaries);
-    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 2u64, 0u64));
-    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 5u64, 3u64));
-    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 5u64, 1u64));
-    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 3u64, 7u64));
-    require_true(bufs.summaries.len == 3u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 2u64, 255u64) == 0u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 3u64, 255u64) == 7u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 5u64, 255u64) == 1u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 9u64, 255u64) == 255u64);
+    let s0: |rf|::CrashSummarySliceState = |rf|::crash_summary_slice_init();
+    let u1: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(s0, @mutable bufs.cs_rows[..], @mutable bufs.cs_slots[..], 2u64, 0u64);
+    require_true(u1.ok);
+    let u2: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(u1.state, @mutable bufs.cs_rows[..], @mutable bufs.cs_slots[..], 5u64, 3u64);
+    require_true(u2.ok);
+    let u3: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(u2.state, @mutable bufs.cs_rows[..], @mutable bufs.cs_slots[..], 5u64, 1u64);
+    require_true(u3.ok);
+    let u4: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(u3.state, @mutable bufs.cs_rows[..], @mutable bufs.cs_slots[..], 3u64, 7u64);
+    require_true(u4.ok && u4.state.len == 3u64);
+    require_true(|rf|::crash_summary_routes_slices(u4.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 2u64, 255u64) == 0u64);
+    require_true(|rf|::crash_summary_routes_slices(u4.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 3u64, 255u64) == 7u64);
+    require_true(|rf|::crash_summary_routes_slices(u4.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 5u64, 255u64) == 1u64);
+    require_true(|rf|::crash_summary_routes_slices(u4.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 9u64, 255u64) == 255u64);
 
     // Reverse-order inserts past inline threshold 16 trigger open-table promotion and preserve updates.
-    fill_crash_summaries_reverse(@mutable bufs.summaries, 36u64, 10u64);
-    require_true(bufs.summaries.promoted && bufs.summaries.len == 30u64);
-    require_true(|rf|::crash_summary_upsert(@mutable bufs.summaries, 20u64, 42u64));
-    require_true(bufs.summaries.len == 30u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 20u64, 255u64) == 42u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 36u64, 255u64) == 36u64);
-    require_true(|rf|::crash_summary_routes(@bufs.summaries, 99u64, 255u64) == 255u64);
+    let s_rev: |rf|::CrashSummarySliceState = fill_crash_summaries_reverse(u4.state, @mutable bufs.cs_rows[..], @mutable bufs.cs_slots[..], 36u64, 10u64);
+    require_true(s_rev.promoted && s_rev.len == 30u64);
+    let u_ov: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(s_rev, @mutable bufs.cs_rows[..], @mutable bufs.cs_slots[..], 20u64, 42u64);
+    require_true(u_ov.ok && u_ov.state.len == 30u64);
+    require_true(|rf|::crash_summary_routes_slices(u_ov.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 20u64, 255u64) == 42u64);
+    require_true(|rf|::crash_summary_routes_slices(u_ov.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 36u64, 255u64) == 36u64);
+    require_true(|rf|::crash_summary_routes_slices(u_ov.state, @bufs.cs_rows[..], @bufs.cs_slots[..], 99u64, 255u64) == 255u64);
 }
 
 machine fill_crash_summaries_reverse(
-    tbl: @mutable |rf|::CrashSummaryTable,
+    state: |rf|::CrashSummarySliceState,
+    rows: @mutable [|rf|::CrashSummaryRow],
+    slots: @mutable [u64],
     current_id: u64,
     min_id: u64
-)
+) -> |rf|::CrashSummarySliceState
     requires current_id >= min_id && min_id >= 1u64
     terminates by current_id - min_id
     crashes? Trap {
-    require_true(|rf|::crash_summary_upsert(tbl, current_id, current_id));
+    let res: |rf|::CrashSummaryUpsertResult = |rf|::crash_summary_upsert_slices(state, rows, slots, current_id, current_id);
+    require_true(res.ok);
     transition current_id == min_id {
-        true -> {},
-        false -> fill_crash_summaries_reverse(tbl, current_id - 1u64, min_id)
+        true -> res.state,
+        false -> fill_crash_summaries_reverse(res.state, rows, slots, current_id - 1u64, min_id)
     }
 }
 
