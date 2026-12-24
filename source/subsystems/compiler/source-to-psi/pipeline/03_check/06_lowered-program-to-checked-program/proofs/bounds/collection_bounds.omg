@@ -901,9 +901,18 @@ machine result_order_for_call(
                     true -> 0, false -> |records|::result_bound_argument(program, call, owner, last, row)
                 }
                 ;
+                let actual_measured: u32 = |bounds|::stable_collection_local(program, facts, |bounds|::measured_collection(program, actual));
                 let within: bool8 = actual != 0 && collection != 0 && match row.value_param_is_length {
                     true -> |bounds|::stable_collection_local(program, facts, actual) == collection,
-                    false -> ordered(parameter_order(program, machine_idx, |bounds|::stable_local(program, actual), false, collection, true))
+                    false ->
+                        actual_measured == collection || ordered(parameter_order(
+                            program,
+                            machine_idx,
+                            |bounds|::stable_local(program, actual),
+                            false,
+                            collection,
+                            true
+                        ))
                 };
                 let next: ReturnedOrder = ReturnedOrder {
                     ordered: proof.ordered || pair,

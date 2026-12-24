@@ -589,8 +589,33 @@ machine visit_call_record(
                         count,
                         remaining,
                         0u64,
-                        limit
+                        limit,
+                        true
                     )
+            }
+        }
+    }
+
+    machine find_peer_field(
+        program: @|ir|::LoweredProgram,
+        callee_slot: u64,
+        field: u32,
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires index <= limit && limit <= |ir|::MAX_ENSURES_FIELD_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> 0u32,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let matched: bool8 = row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64 && row.prefix_offsets[0] == field
+                    && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict && row.value_param == 0u32 && !row.value_param_is_length
+                    && row.result_peer != 0u32 && row.result_peer - 1u32 != field;
+                transition matched {
+                    true -> row.result_peer,
+                    false -> find_peer_field(program, callee_slot, field, index + 1u64, limit)
+                }
             }
         }
     }
@@ -610,12 +635,40 @@ machine visit_call_record(
         count: u64,
         remaining: u64,
         index: u64,
-        limit: u64
+        limit: u64,
+        allow_peer: bool8
     ) -> bool8
         requires remaining > 0u64 && slot < count && count <= pending.length && index <= limit && limit <= |ir|::MAX_ENSURES_FIELD_BOUNDS
         terminates by (remaining, 0u64, limit - index) {
         transition index >= limit {
-            true -> false,
+            true -> {
+                let peer: u32 = match allow_peer && remaining > 1u64 {
+                    true -> find_peer_field(program, callee_slot, field, 0u64, limit),
+                    false -> 0u32
+                };
+                transition peer != 0u32 && peer - 1u32 != field {
+                    true ->
+                        scan_callee_bounds(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            goal,
+                            item,
+                            callee_slot,
+                            call_inst,
+                            peer - 1u32,
+                            pending,
+                            slot,
+                            count,
+                            remaining - 1u64,
+                            0u64,
+                            limit,
+                            false
+                        ),
+                    false -> false
+                }
+            },
             false -> {
                 let eb: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
                 let actual_arg: u32 = |records|::result_bound_argument(program, call_inst, callee_slot, field, eb);
@@ -644,7 +697,8 @@ machine visit_call_record(
                             count,
                             remaining,
                             index + 1u64,
-                            limit
+                            limit,
+                            allow_peer
                         ),
                     _ -> {
                         match eb.value_param_is_length {
@@ -692,7 +746,8 @@ machine visit_call_record(
                                             count,
                                             remaining,
                                             index + 1u64,
-                                            limit
+                                            limit,
+                                            allow_peer
                                         )
                                 }
                             },
