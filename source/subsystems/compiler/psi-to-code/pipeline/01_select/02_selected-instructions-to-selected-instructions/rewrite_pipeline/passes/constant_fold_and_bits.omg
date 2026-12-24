@@ -550,6 +550,13 @@ machine compute_result_clean_bits(
                 false -> lhs_cb
             }
         },
+        |selected_ir|::SEL_OP_AND_MASK -> {
+            let imm_cb: u8 = |clean_pass|::unsigned_bits_of_u64(inst.immediate_value);
+            match imm_cb < lhs_cb {
+                true -> imm_cb,
+                false -> lhs_cb
+            }
+        },
         |selected_ir|::SEL_OP_SHR_U_RI -> {
             let shift_bits: u8 = inst.shift_amount & 63u8;
             match shift_bits >= lhs_cb {

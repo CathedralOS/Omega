@@ -227,7 +227,7 @@ const RR_DEF_WRAPPING_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)
 
 const RR_DEF_ALWAYS_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_MNEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64));
 
-const EXT_OR_AND_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RI as u64));
+const EXT_OR_AND_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_MASK as u64));
 
 const ALU_IMM_TRIGGER_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_NEG as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHL_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_U_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SHR_S_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ROR_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_ZEXT_U32 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I8 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I16 as u64)) | (1u64 << (|selected_ir|::SEL_OP_SEXT_I32 as u64));
 

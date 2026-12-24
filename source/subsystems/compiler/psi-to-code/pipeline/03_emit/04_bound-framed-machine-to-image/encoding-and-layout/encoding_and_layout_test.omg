@@ -4857,3 +4857,67 @@ public machine test_aarch64_neon_and_pairwise_folding()
     require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 136u64, @mutable vc_words[..]) == 10u64);
     require_true(|avc|::emit_const_vector_copy_words(2u8, 0u8, 4u8, 73u64, @mutable vc_words[..]) == 4294967295u64);
 }
+
+public machine test_aarch64_fold_store_to_load_and_post_pair_stp_forwarding()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // 1. Positive: `str x5, [sp, #0x40]; ldr x5, [sp, #0x40]` -> elides redundant load.
+    mutable same_x: [u32; 2] = [0xf900_23e5u32, 0xf940_23e5u32];
+    require_true(|aa|::fold_store_to_load(@mutable same_x[..]));
+    require_true(same_x[0u64] == 0xf900_23e5u32 && same_x[1u64] == |ldp|::WORD_ELIDED);
+
+    // 2. Positive: `str x5, [sp, #0x40]; ldr x6, [sp, #0x40]` -> `mov x6, x5`.
+    mutable diff_x: [u32; 2] = [0xf900_23e5u32, 0xf940_23e6u32];
+    require_true(|aa|::fold_store_to_load(@mutable diff_x[..]));
+    require_true(diff_x[1u64] == 0xaa05_03e6u32);
+
+    // 3. Positive: `str w5, [sp, #0x40]; ldr w5, [sp, #0x40]` -> `mov w5, w5` (keeps zero-extension).
+    mutable same_w: [u32; 2] = [0xb900_43e5u32, 0xb940_43e5u32];
+    require_true(|aa|::fold_store_to_load(@mutable same_w[..]));
+    require_true(same_w[1u64] == 0x2a05_03e5u32);
+
+    // 4a. Positive (#27588): `str x5, [sp, #0x40]; str x4, [sp, #0x48]; ldr x5, [sp, #0x40]`
+    //     pairs the stores into `stp x5, x4, [sp, #0x40]` (`0xa904_13e5`) and elides `ldr x5`.
+    mutable stp_fwd0: [u32; 3] = [0xf900_23e5u32, 0xf900_27e4u32, 0xf940_23e5u32];
+    require_true(|aa|::optimize_aarch64_region_and_forward(@mutable stp_fwd0[..]));
+    require_true(stp_fwd0[0u64] == 0xa904_13e5u32);
+    require_true(stp_fwd0[1u64] == |ldp|::WORD_ELIDED && stp_fwd0[2u64] == |ldp|::WORD_ELIDED);
+
+    // 4b. Positive (#27588): `str x5, [sp, #0x40]; str x4, [sp, #0x48]; ldr x7, [sp, #0x48]`
+    //     pairs the stores into `stp x5, x4, [sp, #0x40]` and forwards lane 1 as `mov x7, x4`.
+    mutable stp_fwd1: [u32; 3] = [0xf900_23e5u32, 0xf900_27e4u32, 0xf940_27e7u32];
+    require_true(|aa|::optimize_aarch64_region_and_forward(@mutable stp_fwd1[..]));
+    require_true(stp_fwd1[0u64] == 0xa904_13e5u32);
+    require_true(stp_fwd1[1u64] == |ldp|::WORD_ELIDED && stp_fwd1[2u64] == 0xaa04_03e7u32);
+
+    // 4c. Positive: both lanes forwarded when `rt` matches (unpairable `ldp x5, x5`!).
+    mutable stp_both: [u32; 4] = [0xf900_23e5u32, 0xf900_27e4u32, 0xf940_23e5u32, 0xf940_27e5u32];
+    require_true(|aa|::optimize_aarch64_region_and_forward(@mutable stp_both[..]));
+    require_true(stp_both[0u64] == 0xa904_13e5u32 && stp_both[1u64] == |ldp|::WORD_ELIDED);
+    require_true(stp_both[2u64] == |ldp|::WORD_ELIDED && stp_both[3u64] == 0xaa04_03e5u32);
+
+    // 5. Negative: intervening aliasing store prevents forwarding.
+    mutable aliased: [u32; 3] = [0xf900_23e5u32, 0xf900_0001u32, 0xf940_23e5u32];
+    require_true(!|aa|::fold_store_to_load(@mutable aliased[..]));
+    require_true(aliased[2u64] == 0xf940_23e5u32);
+
+    // 6. Negative: intervening clobber of stored register prevents forwarding.
+    mutable clobbered: [u32; 3] = [0xf900_23e5u32, 0xd280_0025u32, 0xf940_23e5u32];
+    require_true(!|aa|::fold_store_to_load(@mutable clobbered[..]));
+    require_true(clobbered[2u64] == 0xf940_23e5u32);
+
+    // 7. Negative: intervening `bl` barrier prevents forwarding.
+    mutable barrier: [u32; 3] = [0xf900_23e5u32, 0x9400_0001u32, 0xf940_23e5u32];
+    require_true(!|aa|::fold_store_to_load(@mutable barrier[..]));
+    require_true(barrier[2u64] == 0xf940_23e5u32);
+
+    // 8. Negative: `ldr xzr, [sp, #0x40]` (rt == 31) is not forwarded.
+    mutable load_zr: [u32; 2] = [0xf900_23e5u32, 0xf940_23ffu32];
+    require_true(!|aa|::fold_store_to_load(@mutable load_zr[..]));
+    require_true(load_zr[1u64] == 0xf940_23ffu32);
+
+    // 9. Negative: width mismatch (`str w5; ldr x5`) is not forwarded.
+    mutable width_mismatch: [u32; 2] = [0xb900_43e5u32, 0xf940_23e5u32];
+    require_true(!|aa|::fold_store_to_load(@mutable width_mismatch[..]));
+    require_true(width_mismatch[1u64] == 0xf940_23e5u32);
+}

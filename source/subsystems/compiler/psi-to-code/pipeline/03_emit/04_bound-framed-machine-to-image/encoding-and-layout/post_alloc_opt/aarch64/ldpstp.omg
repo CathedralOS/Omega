@@ -94,7 +94,7 @@ public data OptWord [copy] {
     word: u32;
 }
 
-machine gpr_or_zr(
+public machine gpr_or_zr(
     reg: u32
 ) -> u64 {
     let r: u64 = (reg & 31u32) as u64;
@@ -104,7 +104,7 @@ machine gpr_or_zr(
     }
 }
 
-machine gpr_or_sp(
+public machine gpr_or_sp(
     reg: u32
 ) -> u64 {
     let r: u64 = (reg & 31u32) as u64;
@@ -118,7 +118,7 @@ machine simd_reg(
     BIT64[32u64 + r]
 }
 
-machine sreg_size(
+public machine sreg_size(
     c: u8
 ) -> u8 {
     transition {
@@ -161,7 +161,7 @@ machine preg_is_gpr(
     c == PREG_X || c == PREG_W
 }
 
-machine preg_stride(
+public machine preg_stride(
     c: u8
 ) -> i64
     ensures result >= 4i64 && result <= 16i64 {

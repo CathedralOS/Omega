@@ -180,3 +180,254 @@ public machine fold_register_operations(
         }
     }
 }
+
+// Mirrors `post_alloc_opt/aarch64/arithmetic.rs::fold_store_to_load` (including
+// post-pairing STP forwarding from #27588).
+// - 64-bit same-reg (`str xA, [m]; ldr xA, [m]`): elides load (`WORD_ELIDED`).
+// - 64-bit diff-reg (`str xA, [m]; ldr xB, [m]`): rewrites load to `mov xB, xA`.
+// - 32-bit (`str wA, [m]; ldr wB, [m]`): rewrites load to `mov wB, wA`
+//   (preserves exact hardware zero-extension into bits 32..63).
+// - Paired `stp xA, xB, [m]` / `stp wA, wB, [m]` tracks both lanes independently.
+// Elided slots are `|ldp|::WORD_ELIDED` (`0u32`).
+const S2L_WINDOW: u64 = 8u64;
+
+data ForwardSlot [copy] {
+    active: bool8;
+    class_kind: u8;
+    rn: u32;
+    offset: i64;
+    rt: u32;
+    loc: |ldp|::A64MemLoc;
+    watch_mask: u64;
+}
+
+machine empty_forward_slot(
+) -> ForwardSlot {
+    ForwardSlot {
+        active: false,
+        class_kind: 0u8,
+        rn: 0u32,
+        offset: 0i64,
+        rt: 0u32,
+        loc: |ldp|::A64MemLoc { known: false, base: 0u8, offset: 0i64, size: 0u8 },
+        watch_mask: 0u64
+    }
+}
+
+machine scan_forward_window(
+    words: @mutable [u32],
+    pos: u64,
+    seen: u64,
+    slot0: @mutable ForwardSlot,
+    slot1: @mutable ForwardSlot,
+    changed: bool8
+) -> bool8
+    requires pos <= words.length && seen <= S2L_WINDOW
+    terminates by words.length - pos {
+    transition pos >= words.length || seen >= S2L_WINDOW || (!slot0.active && !slot1.active) {
+        true -> changed,
+        false -> {
+            let word: u32 = words[pos];
+            transition word == |ldp|::WORD_ELIDED {
+                true -> scan_forward_window(words, pos + 1u64, seen, slot0, slot1, changed),
+                false -> {
+                    let decoded: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
+                    transition decoded.is_barrier {
+                        true -> changed,
+                        false -> {
+                            let is_unsigned_ldr: bool8 = (word & 0xffc0_0000u32) == 0xf940_0000u32 || (word & 0xffc0_0000u32) == 0xb940_0000u32;
+                            let load: |ldp|::SingleMemOp = match is_unsigned_ldr {
+                                true -> |ldp|::match_single_mem_op(word),
+                                false -> |ldp|::SingleMemOp {
+                                        matched: false,
+                                        is_load: false,
+                                        class_kind: 0u8,
+                                        rt: 0u32,
+                                        rn: 0u32,
+                                        offset: 0i64
+                                    }
+                            };
+                            let match0: bool8 = load.matched && load.rt != 31u32 && slot0.active && load.class_kind == slot0.class_kind && load.rn == slot0.rn
+                                && load.offset == slot0.offset;
+                            let match1: bool8 = !match0 && load.matched && load.rt != 31u32 && slot1.active && load.class_kind == slot1.class_kind
+                                && load.rn == slot1.rn && load.offset == slot1.offset;
+                            transition match0 || match1 {
+                                true -> {
+                                    let chosen: ForwardSlot = match match0 {
+                                        true -> $slot0,
+                                        false -> $slot1
+                                    };
+                                    let next_changed: bool8 = match chosen.class_kind == |ldp|::SREG_X {
+                                        true -> {
+                                            words[pos] = match load.rt == chosen.rt {
+                                                true -> |ldp|::WORD_ELIDED,
+                                                false -> 0xaa00_03e0u32 | (chosen.rt <<% 16u32) | load.rt
+                                            };
+                                            true
+                                        },
+                                        false ->
+                                            match chosen.class_kind == |ldp|::SREG_W {
+                                                true -> {
+                                                    words[pos] = 0x2a00_03e0u32 | (chosen.rt <<% 16u32) | load.rt;
+                                                    true
+                                                },
+                                                false -> changed
+                                            }
+                                    };
+                                    let load_mask: u64 = |ldp|::gpr_or_zr(load.rt);
+                                    match slot0.active && (load_mask & slot0.watch_mask) != 0u64 {
+                                        true -> {
+                                            slot0.active = false;
+                                        },
+                                        false -> {}
+                                    };
+                                    match slot1.active && (load_mask & slot1.watch_mask) != 0u64 {
+                                        true -> {
+                                            slot1.active = false;
+                                        },
+                                        false -> {}
+                                    };
+                                    scan_forward_window(words, pos + 1u64, seen + 1u64, slot0, slot1, next_changed)
+                                },
+                                false -> {
+                                    let is_store: bool8 = decoded.mem.kind == |ldp|::A64_MEM_STORE;
+                                    match slot0.active && ((decoded.writes & slot0.watch_mask) != 0u64 || (is_store && |ldp|::may_alias_loc(
+                                            decoded.mem.loc,
+                                            slot0.loc
+                                        ))) {
+                                        true -> {
+                                            slot0.active = false;
+                                        },
+                                        false -> {}
+                                    };
+                                    match slot1.active && ((decoded.writes & slot1.watch_mask) != 0u64 || (is_store && |ldp|::may_alias_loc(
+                                            decoded.mem.loc,
+                                            slot1.loc
+                                        ))) {
+                                        true -> {
+                                            slot1.active = false;
+                                        },
+                                        false -> {}
+                                    };
+                                    scan_forward_window(words, pos + 1u64, seen + 1u64, slot0, slot1, changed)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fold_store_to_load(
+    words: @mutable [u32]
+) -> bool8 {
+    walk_stores(words, 0u64, false)
+
+    machine walk_stores(
+        ws: @mutable [u32],
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires index <= ws.length
+        terminates by ws.length - index {
+        transition index >= ws.length {
+            true -> changed,
+            false -> {
+                let store_word: u32 = ws[index];
+                mutable slot0: ForwardSlot = empty_forward_slot();
+                mutable slot1: ForwardSlot = empty_forward_slot();
+                transition store_word == |ldp|::WORD_ELIDED {
+                    true -> walk_stores(ws, index + 1u64, changed),
+                    false -> {
+                        let is_unsigned_str: bool8 = (store_word & 0xffc0_0000u32) == 0xf900_0000u32 || (store_word & 0xffc0_0000u32) == 0xb900_0000u32;
+                        match is_unsigned_str {
+                            true -> {
+                                let store: |ldp|::SingleMemOp = |ldp|::match_single_mem_op(store_word);
+                                match store.matched {
+                                    true -> {
+                                        slot0 = ForwardSlot {
+                                            active: true,
+                                            class_kind: store.class_kind,
+                                            rn: store.rn,
+                                            offset: store.offset,
+                                            rt: store.rt,
+                                            loc: |ldp|::A64MemLoc {
+                                                known: true,
+                                                base: (store.rn & 31u32) as u8,
+                                                offset: store.offset,
+                                                size: |ldp|::sreg_size(store.class_kind)
+                                            },
+                                            watch_mask: |ldp|::gpr_or_sp(store.rn) | |ldp|::gpr_or_zr(store.rt)
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {
+                                let pair: |ldp|::PairMemOp = |ldp|::match_signed_offset_pair_op(store_word);
+                                match pair.matched && !pair.is_load && (pair.class_kind == |ldp|::PREG_X || pair.class_kind == |ldp|::PREG_W) {
+                                    true -> {
+                                        let single_class: u8 = match pair.class_kind == |ldp|::PREG_X {
+                                            true -> |ldp|::SREG_X,
+                                            false -> |ldp|::SREG_W
+                                        };
+                                        let stride: i64 = |ldp|::preg_stride(pair.class_kind);
+                                        let size: u8 = |ldp|::sreg_size(single_class);
+                                        let base_mask: u64 = |ldp|::gpr_or_sp(pair.rn);
+                                        let base_u8: u8 = (pair.rn & 31u32) as u8;
+                                        slot0 = ForwardSlot {
+                                            active: true,
+                                            class_kind: single_class,
+                                            rn: pair.rn,
+                                            offset: pair.offset,
+                                            rt: pair.rt1,
+                                            loc: |ldp|::A64MemLoc { known: true, base: base_u8, offset: pair.offset, size: size },
+                                            watch_mask: base_mask | |ldp|::gpr_or_zr(pair.rt1)
+                                        };
+                                        slot1 = ForwardSlot {
+                                            active: true,
+                                            class_kind: single_class,
+                                            rn: pair.rn,
+                                            offset: pair.offset +| stride,
+                                            rt: pair.rt2,
+                                            loc: |ldp|::A64MemLoc {
+                                                known: true,
+                                                base: base_u8,
+                                                offset: pair.offset +| stride,
+                                                size: size
+                                            },
+                                            watch_mask: base_mask | |ldp|::gpr_or_zr(pair.rt2)
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        };
+                        let step_changed: bool8 = match slot0.active || slot1.active {
+                            true -> scan_forward_window(ws, index + 1u64, 0u64, @mutable slot0, @mutable slot1, false),
+                            false -> false
+                        };
+                        walk_stores(ws, index + 1u64, changed || step_changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors #27588's exact sequence: fold register operations, run region load/store
+// pairing & post-index folding, and re-run `fold_store_to_load` when pairing changed
+// the region so newly formed `STP` pairs immediately forward/elide trailing `LDR` reloads.
+public machine optimize_aarch64_region_and_forward(
+    words: @mutable [u32]
+) -> bool8 {
+    let folded: bool8 = fold_register_operations(words);
+    let paired: bool8 = |ldp|::optimize_aarch64_region(words);
+    let post_s2l: bool8 = match paired {
+        true -> fold_store_to_load(words),
+        false -> false
+    };
+    folded || paired || post_s2l
+}

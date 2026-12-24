@@ -1462,6 +1462,7 @@ machine rewrite_block_instructions_loop(
                                 |selected_ir|::SEL_OP_ZEXT_U16 -> 5u32,
                                 |selected_ir|::SEL_OP_ZEXT_U32 -> 6u32,
                                 |selected_ir|::SEL_OP_AND_RI -> 7u32,
+                                |selected_ir|::SEL_OP_AND_MASK -> 7u32,
                                 _ -> 0u32
                             };
                             match ext_kind != 0u32 {
