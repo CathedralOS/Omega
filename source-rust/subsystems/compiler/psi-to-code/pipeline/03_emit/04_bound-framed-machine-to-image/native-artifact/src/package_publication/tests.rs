@@ -202,31 +202,38 @@ fn invalid_identity_paths_and_staging_leave_the_previous_package_untouched() {
     );
 }
 
-fn publication_rejects_disturbed_tree(stage: bool, disturb: &dyn Fn(&Path)) {
+fn publication_rejects_disturbed_tree(stage: bool, disturb: &impl Fn(&Path)) {
     let directory = PublicationDirectory::new();
     let identifier = target::ApplicationIdentifier::new(b"org.omega.window-test").unwrap();
     let executable = signed_executable(identifier.as_str());
     let digest = executable_container_digest(&executable);
-    let observers = if stage {
-        PublicationObservers {
-            after_staging: disturb,
-            after_installation: &|_| {},
-        }
+    let result = if stage {
+        publish_package_with_observers(
+            target::MachoPlatform::Macos,
+            &directory.0,
+            "window_test",
+            &identifier,
+            &executable,
+            digest,
+            PublicationObservers {
+                after_staging: disturb,
+                after_installation: |_: &Path| {},
+            },
+        )
     } else {
-        PublicationObservers {
-            after_staging: &|_| {},
-            after_installation: disturb,
-        }
+        publish_package_with_observers(
+            target::MachoPlatform::Macos,
+            &directory.0,
+            "window_test",
+            &identifier,
+            &executable,
+            digest,
+            PublicationObservers {
+                after_staging: |_: &Path| {},
+                after_installation: disturb,
+            },
+        )
     };
-    let result = publish_package_with_observers(
-        target::MachoPlatform::Macos,
-        &directory.0,
-        "window_test",
-        &identifier,
-        &executable,
-        digest,
-        observers,
-    );
     assert!(result.is_err(), "a disturbed package tree must reject");
     assert_eq!(
         fs::read_dir(&directory.0).unwrap().count(),

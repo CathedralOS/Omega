@@ -1437,8 +1437,11 @@ fn visit_terminator_live_values(
     for (_, call) in terminator.cleanup_calls() {
         super::integer_arithmetic::visit_call_values(call, &mut visit);
     }
-    let visit_successor = |successor: &legalized_operations::LegalizedScalarSuccessor,
-                           visit: &mut dyn FnMut(ValueId)| {
+    fn visit_successor(
+        successor: &legalized_operations::LegalizedScalarSuccessor,
+        required_values: &RequiredValues,
+        mut visit: impl FnMut(ValueId),
+    ) {
         for binding in &successor.bindings {
             if required_values.contains(&binding.parameter) {
                 visit(binding.argument);
@@ -1454,7 +1457,7 @@ fn visit_terminator_live_values(
                 visit(index.operand.value);
             }
         }
-    };
+    }
     match terminator {
         LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
             super::integer_arithmetic::visit_call_values(call, &mut visit);
@@ -1479,7 +1482,9 @@ fn visit_terminator_live_values(
                 visit(value);
             }
         }
-        LegalizedScalarTerminator::Jump { successor, .. } => visit_successor(successor, &mut visit),
+        LegalizedScalarTerminator::Jump { successor, .. } => {
+            visit_successor(successor, required_values, &mut visit)
+        }
         LegalizedScalarTerminator::Conditional {
             condition,
             when_true,
@@ -1487,8 +1492,8 @@ fn visit_terminator_live_values(
             ..
         } => {
             visit(*condition);
-            visit_successor(when_true, &mut visit);
-            visit_successor(when_false, &mut visit);
+            visit_successor(when_true, required_values, &mut visit);
+            visit_successor(when_false, required_values, &mut visit);
         }
         LegalizedScalarTerminator::StructuralCase {
             path,
