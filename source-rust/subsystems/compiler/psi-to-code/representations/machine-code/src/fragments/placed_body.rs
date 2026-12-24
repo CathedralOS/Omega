@@ -86,3 +86,33 @@ impl crate::exit_requirements::EncodedExitRequirements {
             .collect()
     }
 }
+
+/// Project decoded per-instruction effects directly from the flat encoding store
+/// and the frozen selected functions without materializing `EncodedExitRequirements`.
+pub fn placed_instruction_effects_from_source(
+    encoding: &crate::SelectedFormEncoding,
+    functions: &selected_instructions::SelectedFunctions,
+) -> Arc<[PlacedInstructionEffects]> {
+    let rows = encoding.rows();
+    let decoded = encoding.encoded();
+    let mut effects = Vec::with_capacity(rows.len());
+    let mut cursor = 0usize;
+    for function in functions.iter() {
+        let count: usize = function
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        let end = cursor.saturating_add(count).min(rows.len());
+        for row in &rows[cursor..end] {
+            effects.push(PlacedInstructionEffects::from_footprint(
+                function.machine,
+                row.instruction,
+                decoded,
+                row.footprint,
+            ));
+        }
+        cursor = end;
+    }
+    effects.into()
+}

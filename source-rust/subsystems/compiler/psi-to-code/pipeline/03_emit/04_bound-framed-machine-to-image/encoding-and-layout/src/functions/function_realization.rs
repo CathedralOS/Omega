@@ -89,7 +89,8 @@ pub(super) fn checked_exits(
         .map_err(FunctionRelativeOptimizationRealizationError::ExitContract)?;
     let program = &layout.program;
     let machine = &program.context.machine;
-    let encoding = &program.exit_requirements.encoding;
+    let encoding_machine = program.encoding.machine();
+    let pre_layout_handle = machine_code::SelectedFormEncodingHandle::of(&program.encoding);
     let baseline_roots = &layout.baseline;
     let frame = &program.frame;
     let protocol = &program.protocol;
@@ -115,15 +116,15 @@ pub(super) fn checked_exits(
         || post_allocation_run.phase_selections() != post_allocation.identity()
         || post.selected != *selected
         || machine.post_allocation_manifest != *post
-        || encoding.machine != machine.plan
+        || *encoding_machine != machine.plan
         || baseline_roots.machine != machine.plan
-        || baseline_roots.pre_layout != encoding.pre_layout
+        || baseline_roots.pre_layout != pre_layout_handle
         || *layout.machine() != machine.plan
-        || *layout.pre_layout() != encoding.pre_layout
+        || *layout.pre_layout() != pre_layout_handle
         || frame.post_allocation_machine != machine.plan
         || !(Arc::ptr_eq(&protocol.frame_layout, frame) || protocol.frame_layout == *frame)
         || exit_contract.post_allocation_machine != machine.plan
-        || exit_contract.pre_layout != encoding.pre_layout
+        || exit_contract.pre_layout != pre_layout_handle
         || !Arc::ptr_eq(&exit_contract.resolved_layout, &program.layout)
         || exit_contract.layout_custody != layout_custody
         || !frame_matches

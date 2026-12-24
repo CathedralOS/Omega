@@ -207,10 +207,10 @@ struct ValidationContext {
     callee_saved: UnitSet,
 }
 
-/// The ABI exit checks read the admitted obligations, frame and resolved offsets.
+/// The ABI exit checks read the frozen source, encoding, frame and resolved offsets.
 pub(super) struct FunctionExitLayout<'a> {
-    pub exit_requirements: &'a machine_code::exit_requirements::EncodedExitRequirements,
-    pub fragment_origins: &'a machine_code::fragment_origins::FragmentOrigins,
+    pub source: &'a post_allocation_machine::PostAllocationMachineProgram,
+    pub encoding: &'a std::sync::Arc<machine_code::SelectedFormEncoding>,
     pub frame_demands: &'a machine_code::frame_demands::MachineFrameDemands,
     pub physical: &'a register_model::ValidatedPhysicalRegisterModel,
     pub layout: &'a std::sync::Arc<machine_code::ResolvedMachineLayout>,
@@ -224,8 +224,8 @@ pub(super) fn function_exits(
 ) -> FunctionExitLayout<'_> {
     let program = &layout.program;
     FunctionExitLayout {
-        exit_requirements: &program.exit_requirements,
-        fragment_origins: &program.fragment_origins,
+        source: &program.source,
+        encoding: &program.encoding,
         frame_demands: &program.frame_demands,
         physical: program.context.physical(),
         layout: &program.layout,
@@ -244,10 +244,15 @@ pub(crate) fn validate_exit_record_for_current_layout(
     contract: &WholeFunctionExitContract,
 ) -> Result<(), WholeFunctionExitContractError> {
     let custody = program.custody;
+    let selected = encoding_admission::fragment_origins::prepare_fragment_origins(program.source);
+    let exits = encoding_admission::exit_requirements::prepare_exit_requirements(
+        program.source,
+        program.encoding,
+    )?;
     let inputs = ValidationInputs {
-        selected: program.fragment_origins,
+        selected: &selected,
         machine: program.frame_demands,
-        exits: program.exit_requirements,
+        exits: &exits,
         physical: program.physical,
         layout: program.layout,
         frame,

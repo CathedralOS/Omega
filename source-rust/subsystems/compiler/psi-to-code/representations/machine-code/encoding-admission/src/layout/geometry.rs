@@ -305,13 +305,23 @@ impl<'rows, Row> InstructionRows<'rows, Row> {
         rows: impl IntoIterator<Item = (SelectedInstructionId, &'rows Row)>,
     ) -> Result<Self, SelectedInstructionId> {
         let mut rows: Vec<_> = rows.into_iter().collect();
-        if !rows.is_sorted_by_key(|(instruction, _)| *instruction) {
-            rows.sort_unstable_by_key(|(instruction, _)| *instruction);
-        }
-        if let Some(pair) = rows.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-            return Err(pair[0].0);
+        if !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            if !rows.is_sorted_by_key(|(instruction, _)| *instruction) {
+                rows.sort_unstable_by_key(|(instruction, _)| *instruction);
+            }
+            if let Some(pair) = rows.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(pair[0].0);
+            }
         }
         Ok(Self { rows })
+    }
+
+    pub fn rows(&self) -> &[(SelectedInstructionId, &'rows Row)] {
+        &self.rows
+    }
+
+    pub fn into_inner(self) -> Vec<(SelectedInstructionId, &'rows Row)> {
+        self.rows
     }
 
     pub fn get(&self, instruction: SelectedInstructionId) -> Option<&'rows Row> {

@@ -265,7 +265,6 @@ impl ResolvedMachineLayout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FramedMachineProgram {
     pub bindings: crate::import_code::EncodedBodyBindings,
-    pub fragment_origins: Arc<crate::fragment_origins::FragmentOrigins>,
     pub frame_demands: Arc<crate::frame_demands::MachineFrameDemands>,
     pub instructions: post_allocation_machine::PostAllocationMachineProgram,
     pub storage: Arc<crate::NonAuthoritativeCalleeSaveStoragePlan>,
@@ -276,9 +275,8 @@ pub struct FramedMachineProgram {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedMachineProgram {
     pub bindings: crate::import_code::EncodedBodyBindings,
-    pub exit_requirements: Arc<crate::exit_requirements::EncodedExitRequirements>,
-    pub fragment_origins: Arc<crate::fragment_origins::FragmentOrigins>,
-    pub layout_requirements: Arc<crate::layout_requirements::EncodedLayoutRequirements>,
+    /// Shared frozen post-allocation program backing zero-copy layout, exit, and origin views.
+    pub source: Arc<post_allocation_machine::PostAllocationMachineProgram>,
     pub frame_demands: Arc<crate::frame_demands::MachineFrameDemands>,
     pub context: Arc<crate::program_context::EncodedProgramContext>,
     pub storage: Arc<crate::NonAuthoritativeCalleeSaveStoragePlan>,
@@ -292,9 +290,8 @@ pub struct ResolvedMachineProgram {
     /// The encoder’s branch alternatives in the same function order as the resolved layout.
     pub control_alternatives: Arc<[crate::EncodedControlIndex]>,
     pub bindings: crate::import_code::EncodedBodyBindings,
-    pub exit_requirements: Arc<crate::exit_requirements::EncodedExitRequirements>,
-    pub fragment_origins: Arc<crate::fragment_origins::FragmentOrigins>,
-    pub layout_requirements: Arc<crate::layout_requirements::EncodedLayoutRequirements>,
+    /// Shared frozen post-allocation program backing zero-copy layout, exit, and origin views.
+    pub source: Arc<post_allocation_machine::PostAllocationMachineProgram>,
     pub frame_demands: Arc<crate::frame_demands::MachineFrameDemands>,
     pub context: Arc<crate::program_context::EncodedProgramContext>,
     pub storage: Arc<crate::NonAuthoritativeCalleeSaveStoragePlan>,

@@ -376,8 +376,8 @@ impl std::error::Error for FunctionTextLayoutError {}
 fn baseline(
     encoding: machine_code::EncodedMachineProgram,
 ) -> Result<machine_code::ResolvedMachineProgram, OptimizedResolvedSelectedFormLayoutError> {
-    let layout = compute(
-        &encoding.layout_requirements,
+    let layout = compute_from_source(
+        &encoding.source,
         encoding.context.physical(),
         &encoding.encoding,
     )?;
@@ -387,9 +387,7 @@ fn baseline(
     Ok(machine_code::ResolvedMachineProgram {
         control_alternatives: control_alternatives.into(),
         bindings: encoding.bindings,
-        exit_requirements: encoding.exit_requirements,
-        fragment_origins: encoding.fragment_origins,
-        layout_requirements: encoding.layout_requirements,
+        source: encoding.source,
         frame_demands: encoding.frame_demands,
         storage: encoding.storage,
         context: encoding.context,
@@ -400,6 +398,155 @@ fn baseline(
     })
 }
 
+fn select_policy_from_selected(
+    functions: &selected_instructions::SelectedFunctions,
+) -> Result<SelectedFunctionLayoutPolicy, OptimizedResolvedSelectedFormLayoutError> {
+    use selected_instructions::SelectedTerminator as Term;
+    let is_single_return = |function: &selected_instructions::SelectedFunction| {
+        function.blocks.len() == 1
+            && function.blocks[0].id == function.entry_block
+            && matches!(function.blocks[0].terminator, Term::Return { .. })
+    };
+    let single_entry_count = functions.iter().filter(|f| is_single_return(f)).count();
+    if single_entry_count == functions.len() {
+        Ok(SelectedFunctionLayoutPolicy::SingleEntryBlockV1)
+    } else if single_entry_count == 0
+        && functions.iter().all(|f| {
+            matches!(
+                f.blocks.first().map(|b| &b.terminator),
+                Some(Term::ConditionalBranch { .. })
+            )
+        })
+    {
+        Ok(SelectedFunctionLayoutPolicy::EntryThenZeroFallthroughThenNonzeroV1)
+    } else if single_entry_count == 0
+        && functions.iter().all(|f| {
+            matches!(
+                f.blocks.first().map(|b| &b.terminator),
+                Some(
+                    Term::ConditionalBranchU64LessThan { .. }
+                        | Term::ConditionalBranchI64LessThan { .. }
+                )
+            )
+        })
+    {
+        Ok(SelectedFunctionLayoutPolicy::EntryThenNotLessFallthroughThenLessV1)
+    } else if let Some(function) = functions
+        .iter()
+        .find(|f| f.blocks.is_empty() || !f.blocks.iter().any(|b| b.id == f.entry_block))
+    {
+        Err(OptimizedResolvedSelectedFormLayoutError::UnsupportedFunctionShape(function.machine))
+    } else {
+        Ok(SelectedFunctionLayoutPolicy::PerFunctionCanonicalShapeV1)
+    }
+}
+
+fn compute_from_source(
+    source: &post_allocation_machine::PostAllocationMachineProgram,
+    physical: &register_model::ValidatedPhysicalRegisterModel,
+    pre_layout: &Arc<SelectedFormEncoding>,
+) -> Result<ResolvedMachineLayout, OptimizedResolvedSelectedFormLayoutError> {
+    let machine_plan = &source.machine;
+    if *pre_layout.machine()
+        != post_allocation_machine::PostAllocationMachinePlanHandle::of(machine_plan)
+        || source.target.architecture != physical.model().architecture
+        || source.functions.len() != machine_plan.functions.len()
+    {
+        return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
+    }
+
+    let policy = select_policy_from_selected(&source.functions)?;
+    let mut remaining = pre_layout.rows();
+    let mut order_scratch = ordinary::OrdinaryOrderScratch::default();
+    let mut pre_rows_buf = Vec::new();
+    let mut alt_rows_buf = Vec::new();
+    let mut fn_blocks_buf = Vec::new();
+    let mut functions = Vec::with_capacity(source.functions.len());
+    for (index, selected_fn) in source.functions.iter().enumerate() {
+        let count: usize = selected_fn
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len() + 1)
+            .sum();
+        let (rows, rest) = remaining.split_at(count.min(remaining.len()));
+        remaining = rest;
+        // Project only this single function's control blocks into one recycled
+        // L1d-resident buffer (zero program-wide EncodedLayoutRequirements copy!).
+        fn_blocks_buf.clear();
+        fn_blocks_buf.extend(
+            selected_fn
+                .blocks
+                .iter()
+                .map(encoding_admission::layout_requirements::prepare_block_control),
+        );
+        let function = machine_code::layout_requirements::EncodedLayoutFunction {
+            machine: selected_fn.machine,
+            entry_block: selected_fn.entry_block,
+            blocks: std::mem::take(&mut fn_blocks_buf),
+        };
+        let mut pre_collected = std::mem::take(&mut pre_rows_buf);
+        pre_collected.clear();
+        let mut rows_iter = rows.iter();
+        for block in &function.blocks {
+            for instruction in ordinary::instructions(block) {
+                let row = rows_iter
+                    .next()
+                    .filter(|row| row.instruction == instruction.id)
+                    .ok_or(
+                        OptimizedResolvedSelectedFormLayoutError::MissingInstruction(
+                            instruction.id,
+                        ),
+                    )?;
+                pre_collected.push((instruction.id, row));
+            }
+        }
+        let function_pre_rows = InstructionRows::new(pre_collected)
+            .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
+        let mut alternative_rows = std::mem::take(&mut alt_rows_buf);
+        alternative_rows.clear();
+        for block in &machine_plan.functions[index].blocks {
+            for instruction in &block.instructions {
+                // Zero Arc::clone! Borrow &MachineAlternative directly from PostAllocationMachinePlan!
+                alternative_rows.push((instruction.instruction, instruction.alternative.as_ref()));
+            }
+        }
+        let machine_rows = InstructionRows::new(alternative_rows)
+            .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
+        let resolved = ordinary::layout_with_scratch(
+            source.target.architecture,
+            &function,
+            &function_pre_rows,
+            &machine_rows,
+            physical,
+            policy,
+            pre_layout.encoded(),
+            &mut order_scratch,
+        )?;
+        fn_blocks_buf = function.blocks;
+        pre_rows_buf = function_pre_rows.into_inner();
+        alt_rows_buf = machine_rows.into_inner();
+        functions.push(resolved);
+    }
+    if !remaining.is_empty() {
+        return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
+    }
+
+    let machine_root = post_allocation_machine::PostAllocationMachinePlanHandle::of(machine_plan);
+    let selected_root =
+        selected_instructions::SelectedInstructionPlanHandle::of(&machine_plan.selected);
+    let pre_layout_root = machine_code::SelectedFormEncodingHandle::of(pre_layout);
+    let target = source.target;
+    Ok(ResolvedMachineLayout {
+        machine: machine_root,
+        selected: selected_root,
+        pre_layout: pre_layout_root,
+        target,
+        policy,
+        functions,
+    })
+}
+
+#[cfg(test)]
 fn compute(
     input: &machine_code::layout_requirements::EncodedLayoutRequirements,
     physical: &register_model::ValidatedPhysicalRegisterModel,
@@ -411,36 +558,27 @@ fn compute(
     {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
-
-    let policy = ordinary::select(&input.functions)?;
-    // The encoding is one flat stream in function order. Partition by the
-    // declared block lengths, leaving short slices for function_pre_rows to
-    // diagnose at the original instruction. Indexed collection preserves the
-    // first error in roster order, even when workers finish out of order.
+    let policy = encoding_admission::layout::geometry::select(&input.functions)?;
     let mut remaining = pre_layout.rows();
-    let mut take_rows = |function: &machine_code::layout_requirements::EncodedLayoutFunction| {
-        let count = function
+    let mut order_scratch = ordinary::OrdinaryOrderScratch::default();
+    let mut functions = Vec::with_capacity(input.functions.len());
+    for (index, function) in input.functions.iter().enumerate() {
+        let count: usize = function
             .blocks
             .iter()
             .map(|block| block.instructions.len() + 1)
-            .sum::<usize>();
+            .sum();
         let (rows, rest) = remaining.split_at(count.min(remaining.len()));
         remaining = rest;
-        rows
-    };
-    let mut order_scratch = ordinary::OrdinaryOrderScratch::default();
-    let resolve = |(index, rows): (usize, &[machine_code::SelectedFormEncodingRow])| {
-        let function = &input.functions[index];
-        let function_pre_rows = ordinary::function_pre_rows(function, &mut rows.iter())?;
-        let mut alternative_rows = Vec::with_capacity(rows.len());
-        alternative_rows.extend(
+        let function_pre_rows =
+            encoding_admission::layout::geometry::function_pre_rows(function, &mut rows.iter())?;
+        let machine_rows = InstructionRows::new(
             input.alternatives[index]
                 .instructions()
-                .map(|instruction| (instruction.instruction, instruction)),
-        );
-        let machine_rows = InstructionRows::new(alternative_rows)
-            .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
-        ordinary::layout_with_scratch(
+                .map(|instruction| (instruction.instruction, &*instruction.alternative)),
+        )
+        .map_err(OptimizedResolvedSelectedFormLayoutError::DuplicateInstruction)?;
+        functions.push(ordinary::layout_with_scratch(
             input.target.architecture,
             function,
             &function_pre_rows,
@@ -449,29 +587,16 @@ fn compute(
             policy,
             pre_layout.encoded(),
             &mut order_scratch,
-        )
-    };
-    let functions = {
-        input
-            .functions
-            .iter()
-            .map(&mut take_rows)
-            .enumerate()
-            .map(resolve)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+        )?);
+    }
     if !remaining.is_empty() {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
-
-    let machine_root = input.machine.clone();
-    let pre_layout_root = machine_code::SelectedFormEncodingHandle::of(pre_layout);
-    let target = input.target;
     Ok(ResolvedMachineLayout {
-        machine: machine_root,
+        machine: input.machine.clone(),
         selected: input.selected.clone(),
-        pre_layout: pre_layout_root,
-        target,
+        pre_layout: machine_code::SelectedFormEncodingHandle::of(pre_layout),
+        target: input.target,
         policy,
         functions,
     })

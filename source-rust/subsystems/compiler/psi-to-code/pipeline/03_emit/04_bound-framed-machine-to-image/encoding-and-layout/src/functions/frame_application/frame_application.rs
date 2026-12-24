@@ -108,7 +108,10 @@ pub(super) fn capture_placed_body_evidence(
         program.bindings.clone(),
         Arc::new(machine_code::placed_body::NativeBodyReadback {
             environment: program.context.environment.clone(),
-            instruction_effects: program.exit_requirements.placed_instruction_effects(),
+            instruction_effects: machine_code::placed_body::placed_instruction_effects_from_source(
+                &program.encoding,
+                &program.source.functions,
+            ),
             layout: Arc::clone(&program.layout),
             frame: Arc::clone(&program.frame),
             protocol: Arc::clone(&program.protocol),
