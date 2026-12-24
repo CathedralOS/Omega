@@ -477,6 +477,11 @@ public machine test_emit_x86_64_elf_and_pe_images(
     require_ok(elf_img.encoded_instruction_count == 4u64);
     require_ok(elf_img.text_byte_length > 0u64 && elf_img.image_byte_length > 4096u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+    // Live ELF64 local symtab section table: e_shentsize=64, e_shnum=5, e_shstrndx=4.
+    require_ok(bufs.image_output[58] == 64u8 && bufs.image_output[59] == 0u8 && bufs.image_output[60] == 5u8 && bufs.image_output[61] == 0u8 && bufs.image_output[62] == 4u8
+        && bufs.image_output[63] == 0u8);
+    let elf_shoff: u64 = (bufs.image_output[40] as u64) | ((bufs.image_output[41] as u64) << 8u64) | ((bufs.image_output[42] as u64) << 16u64) | ((bufs.image_output[43] as u64) << 24u64) | ((bufs.image_output[44] as u64) << 32u64) | ((bufs.image_output[45] as u64) << 40u64) | ((bufs.image_output[46] as u64) << 48u64) | ((bufs.image_output[47] as u64) << 56u64);
+    require_ok(elf_shoff > 0u64 && elf_shoff <= elf_img.image_byte_length && elf_img.image_byte_length - elf_shoff == 320u64);
 
     // 2. Windows x86-64 PE64 executable.
     let pe_img: |emitter|::EmittedNativeImage = emit_image(
@@ -489,6 +494,10 @@ public machine test_emit_x86_64_elf_and_pe_images(
     require_ok(pe_img.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
     require_ok(bufs.image_output[128] == 80u8 && bufs.image_output[129] == 69u8 && bufs.image_output[130] == 0u8 && bufs.image_output[131] == 0u8);
+    // Live COFF local symtab appended at PointerToSymbolTable with NumberOfSymbols == 1.
+    let pe_sym_ptr: u64 = (bufs.image_output[140] as u64) | ((bufs.image_output[141] as u64) << 8u64) | ((bufs.image_output[142] as u64) << 16u64) | ((bufs.image_output[143] as u64) << 24u64);
+    let pe_sym_cnt: u64 = (bufs.image_output[144] as u64) | ((bufs.image_output[145] as u64) << 8u64) | ((bufs.image_output[146] as u64) << 16u64) | ((bufs.image_output[147] as u64) << 24u64);
+    require_ok(pe_sym_ptr > 0u64 && pe_sym_ptr < pe_img.image_byte_length && pe_sym_cnt == 1u64);
 }
 
 public machine test_emit_crash_terminator_ud2_and_brk0(
