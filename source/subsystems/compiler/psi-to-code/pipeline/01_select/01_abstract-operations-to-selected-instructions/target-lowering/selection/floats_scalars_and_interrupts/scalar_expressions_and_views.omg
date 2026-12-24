@@ -1022,21 +1022,15 @@ machine path_has_referent_loop(
     }
 }
 
-machine safe_validate_runtime_indices(
-    tables: @|fsi|::ScalarTables,
-    runtime_runs: @[|fsi|::RuntimeIndexSelector]
-) -> u8 {
-    match tables.int_count <= |fsi|::MAX_ENTRIES && tables.home_count <= |fsi|::MAX_ENTRIES && tables.bool_count <= |fsi|::MAX_ENTRIES && tables.float_count <= |fsi|::MAX_ENTRIES
-            && tables.block_param_count <= |fsi|::MAX_ENTRIES && tables.fn_param_count <= |fsi|::MAX_ENTRIES {
-        true -> |fsi|::validate_runtime_indices(tables, runtime_runs),
-        false -> |fsi|::ERR_VALUE_TYPE_MISMATCH
-    }
-}
-
 public machine descriptor_projection(
     spec: DescriptorProjSpec,
     segs: @[PathSegment],
-    tables: @|fsi|::ScalarTables,
+    integers: @[|fsi|::ScalarDefEntry],
+    scalar_homes: @[|fsi|::ScalarDefEntry],
+    booleans: @[|fsi|::ScalarDefEntry],
+    floats: @[|fsi|::ScalarDefEntry],
+    block_params: @[|fsi|::ScalarDefEntry],
+    fn_params: @[|fsi|::ScalarDefEntry],
     runtime_runs: @[|fsi|::RuntimeIndexSelector]
 ) -> DescriptorProjResult {
     let acc: u8 = spec.source.access;
@@ -1060,7 +1054,21 @@ public machine descriptor_projection(
                                     match !spec.regions_valid {
                                         true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
                                         false ->
-                                            match safe_validate_runtime_indices(tables, runtime_runs) != |fsi|::ERR_OK {
+                                            match |fsi|::validate_runtime_indices_from(
+                                                    integers,
+                                                    integers.length,
+                                                    scalar_homes,
+                                                    scalar_homes.length,
+                                                    booleans,
+                                                    booleans.length,
+                                                    floats,
+                                                    floats.length,
+                                                    block_params,
+                                                    block_params.length,
+                                                    fn_params,
+                                                    fn_params.length,
+                                                    runtime_runs
+                                                ) != |fsi|::ERR_OK {
                                                 true -> DescriptorProjResult { err: SEV_ERR_VALUE_TYPE_MISMATCH, selected_type: 0u64 },
                                                 false -> DescriptorProjResult { err: SEV_ERR_OK, selected_type: spec.selected_type }
                                             }
@@ -1406,7 +1414,12 @@ machine err_est(
 public machine establish_element_view_source(
     spec: ElementViewEstSpec,
     segs: @[PathSegment],
-    tables: @|fsi|::ScalarTables,
+    integers: @[|fsi|::ScalarDefEntry],
+    scalar_homes: @[|fsi|::ScalarDefEntry],
+    booleans: @[|fsi|::ScalarDefEntry],
+    floats: @[|fsi|::ScalarDefEntry],
+    block_params: @[|fsi|::ScalarDefEntry],
+    fn_params: @[|fsi|::ScalarDefEntry],
     runtime_runs: @[|fsi|::RuntimeIndexSelector],
     source_leaves: @[LeafOffsetCheck],
     target_leaves: @[LeafOffsetCheck]
@@ -1500,7 +1513,21 @@ public machine establish_element_view_source(
                     || !spec.geometry_valid {
                 true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
                 false ->
-                    match safe_validate_runtime_indices(tables, runtime_runs) != |fsi|::ERR_OK {
+                    match |fsi|::validate_runtime_indices_from(
+                            integers,
+                            integers.length,
+                            scalar_homes,
+                            scalar_homes.length,
+                            booleans,
+                            booleans.length,
+                            floats,
+                            floats.length,
+                            block_params,
+                            block_params.length,
+                            fn_params,
+                            fn_params.length,
+                            runtime_runs
+                        ) != |fsi|::ERR_OK {
                         true -> err_est(SEV_ERR_VALUE_TYPE_MISMATCH),
                         false -> {
                             // 3. WholeCollection with differing FixedArray element requires valid representation relation & leaves.
