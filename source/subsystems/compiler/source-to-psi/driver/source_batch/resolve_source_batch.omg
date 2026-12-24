@@ -1999,7 +1999,7 @@ machine resolve_exact(
                     && ((file.package_root.len > 0 && !|custody|::text_span_eq(file.path, bytes, file.package_root, bytes)) || relative_core);
                 let keep_file: bool8 = match product_entry {
                     true -> local || ((installed || keyed) && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT),
-                    false -> !local && installed
+                    false -> !local && (installed || keyed)
                 };
                 let saved: ModuleResult = match {
                     !keep_file -> ModuleResult::Complete,

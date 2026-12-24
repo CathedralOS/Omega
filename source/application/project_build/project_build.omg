@@ -5751,7 +5751,11 @@ machine publish_product(
         |executable|::Outcome::PublicationFailed ->
             match from_saved {
                 true -> failure("error: saved Psi verification failed"),
-                false -> failure("omega: could not publish the selected program entry to checked Psi")
+                false -> {
+                    mutable message: [u8; 192];
+                    let end: u64 = |executable|::format_publication_failure(@mutable message[..], emission);
+                    failure(@message[..end])
+                }
             },
         |executable|::Outcome::ImageBufferTooSmall -> failure("omega: target output exceeds the output buffer capacity"),
         |executable|::Outcome::EmissionFailed { stage, code, site } -> {

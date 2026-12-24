@@ -2192,6 +2192,26 @@ public data ApplicationPublicationWorkspace {
     publication: CanonicalPsiartWorkspace;
 }
 
+public data PublicationDiagnostic [copy] {
+    step: u8;
+    code: u8;
+    machine_slot: u64;
+    inst: u64;
+    op: u8;
+}
+
+public machine publication_diagnostic(
+    workspace: @ApplicationPublicationWorkspace
+) -> PublicationDiagnostic {
+    PublicationDiagnostic {
+        step: workspace.publication.diagnostic_step,
+        code: workspace.publication.diagnostic_code,
+        machine_slot: workspace.publication.diagnostic_machine,
+        inst: workspace.publication.diagnostic_inst,
+        op: workspace.publication.diagnostic_op
+    }
+}
+
 // The frontend owns the stage boundary. The launcher borrows the exact
 // companion that belongs to this workspace until the next publication.
 public machine build_request_sites(
