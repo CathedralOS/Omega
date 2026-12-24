@@ -1081,6 +1081,9 @@ public machine clear_lowered_types_sparse_tables(
     clear_cc(@mutable facts.callable_contracts);
     clear_u32(@mutable facts.binding_domains);
     clear_u32(@mutable facts.byte_field_domains);
+    clear_u32(@mutable facts.boundary_owner);
+    clear_u32(@mutable facts.variant_owner);
+    clear_u32(@mutable facts.variant_arity);
     clear_u8(@mutable facts.has_cleanup);
     clear_u8(@mutable facts.boundary_crashes);
     clear_dp(@mutable facts.data_parameters);
@@ -1194,9 +1197,9 @@ public machine clear_lowered_types_sparse_tables(
 public machine lowered_types_sparse_overflowed(
     facts: @LoweredTypes
 ) -> bool8 {
-    facts.callable_contracts.overflowed || facts.binding_domains.overflowed || facts.byte_field_domains.overflowed || facts.has_cleanup.overflowed
-        || facts.boundary_crashes.overflowed || facts.data_parameters.overflowed || facts.waiting.overflowed || facts.domain_predicates.overflowed
-        || facts.declarations.overflowed
+    facts.callable_contracts.overflowed || facts.binding_domains.overflowed || facts.byte_field_domains.overflowed || facts.boundary_owner.overflowed
+        || facts.variant_owner.overflowed || facts.variant_arity.overflowed || facts.has_cleanup.overflowed || facts.boundary_crashes.overflowed
+        || facts.data_parameters.overflowed || facts.waiting.overflowed || facts.domain_predicates.overflowed || facts.declarations.overflowed
 }
 
 public machine callable_contract_at(
