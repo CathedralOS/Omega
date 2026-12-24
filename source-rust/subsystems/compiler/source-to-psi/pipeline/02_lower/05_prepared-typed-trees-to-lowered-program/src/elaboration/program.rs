@@ -259,8 +259,8 @@ pub(crate) fn prepare_call_components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
     publication: terminal_codec::TerminalPublication,
     runtime_entry: Option<MachineId>,
-    sync_retry_eligible: &dyn Fn(MachineId) -> bool,
-    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
+    sync_retry_eligible: &impl Fn(MachineId) -> bool,
+    describe: &impl Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<components::Components> {
     for (machine, body) in bodies.iter() {
         lower::operational::positions(machine, body)?;

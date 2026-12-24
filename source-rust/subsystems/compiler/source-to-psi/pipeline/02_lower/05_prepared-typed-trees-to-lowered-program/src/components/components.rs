@@ -81,7 +81,7 @@ struct CallSite<'body> {
 fn unranked_cycle(
     machine: MachineId,
     cycle: MachineId,
-    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
+    describe: &impl Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> terminal_check_tables::Refusal {
     const RULE: &str = "recursive machine-call cycle has no ordinary termination proof";
     let Some((caller, at)) = describe(machine) else {
@@ -158,8 +158,8 @@ pub(crate) fn components<'a>(
     const_scopes: impl Iterator<Item = (MachineId, &'a [crate::read::ConstBinding])>,
     allow_nontail_ranked: bool,
     runtime_entry: Option<MachineId>,
-    sync_retry_eligible: &dyn Fn(MachineId) -> bool,
-    describe: &dyn Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
+    sync_retry_eligible: &impl Fn(MachineId) -> bool,
+    describe: &impl Fn(MachineId) -> Option<(String, crate::SourceOrigin)>,
 ) -> Checked<Components> {
     let (calls, mut table) = call_graph(bodies)?;
     rankings::carry(&calls, &table, signatures)?;
