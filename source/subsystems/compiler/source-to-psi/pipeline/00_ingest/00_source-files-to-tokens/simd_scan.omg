@@ -494,10 +494,89 @@ public machine run_ends_with_tables(
     tables: @RunEndsTables
 ) -> u64
     requires src.length >= 64u64 && pos <= src.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
-        true -> run_ends_avx2(src, pos),
-        false -> run_ends_with_tables_16(src, pos, tables)
+    transition {
+        |x86|::cpu_supports(|x86|::Feature::Avx2) -> run_ends_avx2(src, pos),
+        |arm|::cpu_supports(|arm|::Feature::DotProd) -> run_ends_64_dotprod(src, pos, tables),
+        _ -> run_ends_with_tables_16(src, pos, tables)
     }
+}
+
+// Fused zero-call, zero-spill ARM64 NEON+DotProd 64-byte run-ends classifier.
+// Avoids `u16x8::from_le_bytes` calls (`m2566`) and the separate `movemask64` call
+// (`m874`) so all 4 vectors stay in NEON registers from `vld1q_u8` through `udot`.
+machine run_ends_64_dotprod(
+    src: @[u8],
+    pos: u64,
+    tables: @RunEndsTables
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::DotProd) {
+    let lo1: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.lo1.values };
+    let hi1: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.hi1.values };
+    let mask0f: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.mask0f.values };
+    let zero: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.zero.values };
+    let v_four: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.v_four.values };
+    let cls_map: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.cls_map.values };
+    let wlo_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.weights.values };
+    let whi_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.w_hi.values };
+    let ones: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.ones.values };
+    let sixteens: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.sixteens.values };
+    let dot_shuffle: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.order.values };
+
+    let v0: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos);
+    let v0_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v0)));
+    let a_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v0, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v0_hr, @mask0f))
+    );
+    let ca: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@a_raw, @v_four));
+
+    let v1: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos + 16u64);
+    let v1_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v1)));
+    let b_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v1, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v1_hr, @mask0f))
+    );
+    let cb: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@b_raw, @v_four));
+
+    let v2: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos + 32u64);
+    let v2_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v2)));
+    let c_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v2, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v2_hr, @mask0f))
+    );
+    let cc: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@c_raw, @v_four));
+
+    let v3: |arm_reg|::Uint8x16 = |arm_reg|::vld1q_u8(src, pos + 48u64);
+    let v3_hr: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u16(@|arm_neon|::vshrq_n_u16::<4u64>(@|arm_reg|::vreinterpretq_u16_u8(@v3)));
+    let d_raw: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vqtbl1q_u8(@lo1, @|arm_neon|::vandq_u8(@v3, @mask0f)),
+        @|arm_neon|::vqtbl1q_u8(@hi1, @|arm_neon|::vandq_u8(@v3_hr, @mask0f))
+    );
+    let cd: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@cls_map, @|arm_neon|::vminq_u8(@d_raw, @v_four));
+
+    let b0: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(@|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@ca, @|arm_neon|::vextq_u8::<1u64>(@ca, @cb)), @zero), @ones);
+    let b1: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@cb, @|arm_neon|::vextq_u8::<1u64>(@cb, @cc)), @zero),
+        @sixteens
+    );
+    let b2: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(@|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@cc, @|arm_neon|::vextq_u8::<1u64>(@cc, @cd)), @zero), @ones);
+    let b3: |arm_reg|::Uint8x16 = |arm_neon|::vandq_u8(
+        @|arm_neon|::vceqq_u8(@|arm_neon|::vandq_u8(@cd, @|arm_neon|::vextq_u8::<1u64>(@cd, @zero)), @zero),
+        @sixteens
+    );
+
+    let a0: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@b0, @wlo_r);
+    let a01: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a0, @b1, @whi_r);
+    let a2: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_zero_u32(@b2, @wlo_r);
+    let a23: |arm_reg|::Uint32x4 = |arm_dot|::vdotq_u32(@a2, @b3, @whi_r);
+    let all_u32: |arm_reg|::Uint32x4 = |arm_neon|::vorrq_u32(@a01, @|arm_neon|::vshlq_n_u32::<16u64>(@a23));
+    let hi_u32: |arm_reg|::Uint32x4 = |arm_neon|::vshlq_n_u32::<4u64>(@all_u32);
+    let all_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@all_u32);
+    let hi_u8: |arm_reg|::Uint8x16 = |arm_reg|::vreinterpretq_u8_u32(@hi_u32);
+    let shifted_hi: |arm_reg|::Uint8x16 = |arm_neon|::vextq_u8::<4u64>(@hi_u8, @hi_u8);
+    let merged: |arm_reg|::Uint8x16 = |arm_neon|::vorrq_u8(@all_u8, @shifted_hi);
+    let packed: |arm_reg|::Uint8x16 = |arm_neon|::vqtbl1q_u8(@merged, @dot_shuffle);
+    |u8x16|::low_u64(@|simd|::Lanes { values: packed.lanes }) & 9223372036854775807u64
 }
 
 machine run_ends_with_tables_16(
