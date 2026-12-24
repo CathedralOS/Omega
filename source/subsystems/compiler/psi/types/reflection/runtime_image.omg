@@ -507,14 +507,6 @@ public machine schema_encode_image_slice(
     }
 }
 
-public machine schema_encode_image(
-    g: @|n|::SchemaGraph,
-    output: @mutable [u8],
-    scratch: @mutable [u8]
-) -> ImageEncodeResult {
-    schema_encode_image_slice(|n|::schema_header_of(g), @g.nodes[..], @g.bytes[..], @g.handles[..], @g.u64s[..], output, scratch)
-}
-
 // Validates a v2 runtime image header, node directory, declaration reserved
 // carry-policy slot (word 22 must have length 0), and source revision suffix.
 public machine schema_validate_image(
