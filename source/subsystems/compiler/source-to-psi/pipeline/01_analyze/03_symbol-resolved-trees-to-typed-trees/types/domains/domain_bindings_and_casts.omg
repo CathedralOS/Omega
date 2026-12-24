@@ -125,7 +125,7 @@ machine bind_generic_scalar_domain(
 ) {
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-    let scalar: bool8 = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_POLICY_INTEGER;
+    let scalar: bool8 = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
     match scalar && symbol > 0 && (symbol as u64) <= typed.binding_domains.length && typed.binding_domains[(symbol - 1) as u64] == 0 && index > 0
             && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         true -> {
@@ -566,7 +566,7 @@ machine check_binding_domain(
 ) {
     let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-    let scalar: bool8 = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_POLICY_INTEGER;
+    let scalar: bool8 = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
     match scalar && |tside|::is_ok(typed) && symbol > 0 && (symbol as u64) <= typed.binding_domains.length {
         true -> {
             let slot: u64 = (symbol - 1) as u64;

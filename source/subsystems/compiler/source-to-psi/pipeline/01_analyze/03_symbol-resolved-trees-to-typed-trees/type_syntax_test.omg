@@ -7181,3 +7181,97 @@ public machine test_fixed_width_bool_builtin_dispatch_twins()
     let boolx_id: u32 = |rside|::intern_name(@mutable resolved.names, "boolx");
     require_ok(boolx_id != 0u32 && |type_declarations|::builtin_type_id_for_name(@resolved.names, boolx_id, @mutable typed) == |tside|::TYPE_NONE);
 }
+
+public trait PolicyIntegerBindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_integer_operator_local_binding_twins()
+    satisfies PolicyIntegerBindingTests::run
+    crashes? Trap {
+    // Source text: "scale mul x" (0..5, 6..9, 10..11)
+    let source: @[u8] = "scale mul x";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "scale");
+    let mul_name: u32 = |rside|::intern_name(@mutable resolved.names, "mul");
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 5u64);
+    let mul_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, mul_name, true, 1u32, 6u64, 9u64);
+    let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, owner, local_name, false, 0u32, 10u64, 11u64);
+    resolved.expr_syms[0] = mul_sym;
+    resolved.expr_syms[1] = mul_sym;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Unit;
+    tables.type_references.count = 1u64;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        members: |rel|::PageHandleSpan { .. },
+        extra: |exprs|::store_name_extra(
+            @mutable tables.expressions,
+            make_ident(6u64, 9u64),
+            |rel|::PageHandleSpan { .. },
+            |exprs|::StaticSymbolApplication { .. }
+        )
+    };
+    tables.expressions.call_expressions[0] = |exprs|::TableCallExpression {
+        callee: make_handle(0u64),
+        arguments: |rel|::PageHandleSpan { .. },
+        ..
+    };
+    tables.expressions.call_count = 1u32;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call { slot: 0u32 };
+    tables.expressions.count = 2u64;
+    tables.statements.local_data[0] = |flow|::TableLocalData {
+        name: make_ident(10u64, 11u64),
+        type_reference: make_handle(0u64),
+        initial_value: make_handle(1u64),
+        ..
+    };
+    tables.statements.local_data_count = 1u32;
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData { slot: 0u32 };
+    tables.statements.count = 1u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handle_count = 1u32;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let wrapping_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 7u32, 0u32);
+    let saturating_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 8u32, 0u32);
+    let mul_fn: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, wrapping_u64);
+    |type_declarations|::set_sym_type(@mutable typed, mul_sym, mul_fn);
+    |type_declarations|::set_sym_type(@mutable typed, local_sym, wrapping_u64);
+    typed.type_ref_types[0] = wrapping_u64;
+    match mul_sym > 0u32 && (mul_sym as u64) <= typed.binding_domains.length {
+        true -> {
+            typed.binding_domains[(mul_sym - 1u32) as u64] = 7u32;
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_BINDING_DOMAINS, (mul_sym - 1u32) as u64);
+        },
+        false -> require_ok(false)
+    };
+
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    mutable scratch: |typer|::TypeScratch;
+
+    // Positive twin: `let x: u64 in Wrapping = mul()` must succeed even when
+    // the callee carries a binding_domains entry (matches time_host.omg:34).
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body_reusing(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable scratch, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && typed.expr_types[1] == wrapping_u64);
+
+    // Negative twin 1 (LANG-04): binding `u64 in Wrapping` to `u64 in Saturating` refuses with TYPE_MISMATCH.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    typed.type_ref_types[0] = saturating_u64;
+    |type_declarations|::set_sym_type(@mutable typed, local_sym, saturating_u64);
+    |fixtures|::prepare(@mutable tables.spellings, source);
+    |typer|::type_machine_body_reusing(@tables, @resolved, @parameters, @clauses, declaration, owner, @mutable scratch, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twins 2 (LANG-04): `runtime_types_compatible` refuses implicit unwrap/wrap between plain `u64` and `u64 in Wrapping`.
+    require_ok(!|tside|::runtime_types_compatible(@typed.pool, wrapping_u64, |tside|::TYPE_U64));
+    require_ok(!|tside|::runtime_types_compatible(@typed.pool, |tside|::TYPE_U64, wrapping_u64));
+}
