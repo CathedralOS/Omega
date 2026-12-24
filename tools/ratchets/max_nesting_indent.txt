@@ -194,7 +194,6 @@
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/call_marshaling_and_dispatch/lowering/aggregate_abi_lowering.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/control_flow_and_terminators/control_flow_lowering.omg
 104 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/ieee_float_arithmetic/ieee_float_lowering.omg
-128 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/memory_atomics_and_accessors/memory_lowering.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/packed_simd_and_crypto_lowering/packed_integer_and_float.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/scoped_ranges/fact_transport.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/scoped_ranges/scoped_ranges.omg
