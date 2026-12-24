@@ -727,14 +727,8 @@ machine fast_value(
                             transition {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, handle) -> {
                                     stack.fast_error = |st|::ExpressionError::NonCallableDescription {
-                                        start: match call_location.span.start <= 4294967295u64 {
-                                            true -> call_location.span.start as u32,
-                                            false -> 0u32
-                                        },
-                                        end: match call_location.span.end <= 4294967295u64 {
-                                            true -> call_location.span.end as u32,
-                                            false -> 0u32
-                                        }
+                                        start: call_location.span.start,
+                                        end: call_location.span.end
                                     };
                                     stack.fast_pos = first_arg;
                                     |st|::FAST_REFUSED

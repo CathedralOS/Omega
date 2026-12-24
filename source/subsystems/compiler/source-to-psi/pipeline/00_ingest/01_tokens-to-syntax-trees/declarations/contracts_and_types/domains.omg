@@ -320,22 +320,17 @@ machine parent_path(
         false -> |spans|::PageHandleSpan { .. },
         true -> {
             let end: u64 = first + parents.length;
-            transition {
-                end >= table.path_members.length || first > end || end > 4294967295 -> |spans|::PageHandleSpan { .. },
-                _ -> {
-                    match (base as u64) < first && (base as u64) < table.path_members.length {
-                        true -> {
-                            table.path_members[base as u64] = target;
-                        },
-                        false -> {}
-                    };
-                    transition copy_parents(stream, cursor, generation, parents, @mutable table.path_members[first..end], 0) {
-                        false -> |spans|::PageHandleSpan { .. },
-                        true -> {
-                            table.path_count = end as u32;
-                            |facts|::row_span(base, table.path_count, generation)
-                        }
-                    }
+            match (base as u64) < first && (base as u64) < table.path_members.length {
+                true -> {
+                    table.path_members[base as u64] = target;
+                },
+                false -> {}
+            };
+            transition copy_parents(stream, cursor, generation, parents, @mutable table.path_members[first..end], 0) {
+                false -> |spans|::PageHandleSpan { .. },
+                true -> {
+                    table.path_count = end as u32;
+                    |facts|::row_span(base, table.path_count, generation)
                 }
             }
         }

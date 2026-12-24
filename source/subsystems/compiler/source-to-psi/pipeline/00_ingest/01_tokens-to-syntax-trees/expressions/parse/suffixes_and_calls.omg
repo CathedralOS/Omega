@@ -359,14 +359,8 @@ machine push_operator(
         next.infix.policy != |domain|::ARITH_EXACT && site.constant_position -> {
             |st|::refuse(
                 |st|::ExpressionError::ConstantPolicy {
-                    start: match next.span.span.start <= 4294967295u64 {
-                        true -> next.span.span.start as u32,
-                        false -> 0u32
-                    },
-                    end: match next.span.span.end <= 4294967295u64 {
-                        true -> next.span.span.end as u32,
-                        false -> 0u32
-                    },
+                    start: next.span.span.start,
+                    end: next.span.span.end,
                     spelling_end: match next.spelling_end <= 4294967295u64 {
                         true -> next.spelling_end as u32,
                         false -> 0u32
@@ -375,8 +369,6 @@ machine push_operator(
                 site
             )
         },
-        next.span.source_id > 4294967295u64 || next.span.span.start > 4294967295u64 || next.span.span.end > 4294967295u64 ->
-            |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         _ ->
             |st|::descend(
                 stack,
@@ -384,9 +376,9 @@ machine push_operator(
                 |st|::Frame::Binary {
                     left: left,
                     infix: next.infix,
-                    source_id: next.span.source_id as u32,
-                    span_start: next.span.span.start as u32,
-                    span_end: next.span.span.end as u32
+                    source_id: next.span.source_id,
+                    span_start: next.span.span.start,
+                    span_end: next.span.span.end
                 },
                 next.rest
             )
@@ -660,19 +652,7 @@ public machine finish_arguments(
                             };
                             transition {
                                 handle.arena_index == 0u32 && |calls|::is_applied_name(table, owner) ->
-                                    |st|::refuse(
-                                        |st|::ExpressionError::NonCallableDescription {
-                                            start: match location.span.start <= 4294967295u64 {
-                                                true -> location.span.start as u32,
-                                                false -> 0u32
-                                            },
-                                            end: match location.span.end <= 4294967295u64 {
-                                                true -> location.span.end as u32,
-                                                false -> 0u32
-                                            }
-                                        },
-                                        closing
-                                    ),
+                                    |st|::refuse(|st|::ExpressionError::NonCallableDescription { start: location.span.start, end: location.span.end }, closing),
                                 handle.arena_index == 0u32 -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 _ ->
                                     |st|::Step::Value {

@@ -373,16 +373,7 @@ machine fast_simple_call_frame_leaf(
                             let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, callee, handles, call_loc);
                             transition {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
-                                    stack.fast_error = |st|::ExpressionError::NonCallableDescription {
-                                        start: match call_loc.span.start <= 4294967295u64 {
-                                            true -> call_loc.span.start as u32,
-                                            false -> 0u32
-                                        },
-                                        end: match call_loc.span.end <= 4294967295u64 {
-                                            true -> call_loc.span.end as u32,
-                                            false -> 0u32
-                                        }
-                                    };
+                                    stack.fast_error = |st|::ExpressionError::NonCallableDescription { start: call_loc.span.start, end: call_loc.span.end };
                                     stack.fast_pos = pos;
                                     |st|::FAST_LEAF_REFUSED
                                 },
@@ -515,16 +506,7 @@ machine fast_close_call_leaf(
             };
             transition {
                 built.arena_index == 0u32 && |calls|::is_applied_name(table, callee) -> {
-                    stack.fast_error = |st|::ExpressionError::NonCallableDescription {
-                        start: match call_loc.span.start <= 4294967295u64 {
-                            true -> call_loc.span.start as u32,
-                            false -> 0u32
-                        },
-                        end: match call_loc.span.end <= 4294967295u64 {
-                            true -> call_loc.span.end as u32,
-                            false -> 0u32
-                        }
-                    };
+                    stack.fast_error = |st|::ExpressionError::NonCallableDescription { start: call_loc.span.start, end: call_loc.span.end };
                     stack.fast_pos = pos;
                     |st|::FAST_LEAF_REFUSED
                 },
