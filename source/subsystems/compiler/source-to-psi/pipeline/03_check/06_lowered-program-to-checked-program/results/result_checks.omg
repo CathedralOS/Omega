@@ -1825,7 +1825,8 @@ machine proves_all_result_bool_guards(
                             |lpir|::ScalarGuard::Window { .. } -> false,
                             |lpir|::ScalarGuard::NotEqual { .. } -> false,
                             |lpir|::ScalarGuard::NoWrap { .. } -> false,
-                            |lpir|::ScalarGuard::LinearRelation { .. } -> false
+                            |lpir|::ScalarGuard::LinearRelation { .. } -> false,
+                            |lpir|::ScalarGuard::SubConstUpper { .. } -> false
                         }
                 };
                 transition ok {
@@ -1982,7 +1983,8 @@ machine proves_ensures_guards(
             |lpir|::ScalarGuard::LengthBound { .. } -> false,
             |lpir|::ScalarGuard::DifferenceBound { .. } -> false,
             |lpir|::ScalarGuard::NotEqual { .. } -> false,
-            |lpir|::ScalarGuard::LinearRelation { .. } -> false
+            |lpir|::ScalarGuard::LinearRelation { .. } -> false,
+            |lpir|::ScalarGuard::SubConstUpper { .. } -> false
         }
     }
 
@@ -2297,7 +2299,8 @@ machine proves_ensures_guards(
                     |lpir|::ScalarGuard::LengthBound { .. } -> false,
                     |lpir|::ScalarGuard::DifferenceBound { .. } -> false,
                     |lpir|::ScalarGuard::NotEqual { .. } -> false,
-                    |lpir|::ScalarGuard::LinearRelation { .. } -> false
+                    |lpir|::ScalarGuard::LinearRelation { .. } -> false,
+                    |lpir|::ScalarGuard::SubConstUpper { .. } -> false
                 };
                 transition discharged {
                     true -> true,

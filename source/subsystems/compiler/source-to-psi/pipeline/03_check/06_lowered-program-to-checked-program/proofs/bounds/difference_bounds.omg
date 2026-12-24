@@ -81,8 +81,29 @@ public machine branch_difference_bound(
                         DifferenceBound { .. }
                     )
             };
-            match by_branch.proved {
-                true -> by_branch,
+            let by_branch_upgraded: DifferenceBound = match by_branch.proved && !by_branch.strict {
+                true ->
+                    better_difference_bound(
+                        by_branch,
+                        entry_guard_strict_difference_bound(
+                            program,
+                            facts,
+                            carrier_ty,
+                            caller,
+                            branches,
+                            positive,
+                            negative,
+                            a_op,
+                            b_op,
+                            true,
+                            want_upper_local,
+                            want_upper_length
+                        )
+                    ),
+                false -> by_branch
+            };
+            match by_branch_upgraded.proved {
+                true -> by_branch_upgraded,
                 false -> {
                     let by_call: DifferenceBound = call_result_difference_bound(
                         program,
@@ -122,8 +143,8 @@ public machine branch_difference_bound(
                     };
                     match by_join.proved {
                         true -> by_join,
-                        false ->
-                            call_bool_guard_difference_bound(
+                        false -> {
+                            let by_bool: DifferenceBound = call_bool_guard_difference_bound(
                                 program,
                                 facts,
                                 verdict,
@@ -138,7 +159,26 @@ public machine branch_difference_bound(
                                 want_upper_local,
                                 want_upper_length,
                                 limit
-                            )
+                            );
+                            match by_bool.proved {
+                                true -> by_bool,
+                                false ->
+                                    entry_guard_strict_difference_bound(
+                                        program,
+                                        facts,
+                                        carrier_ty,
+                                        caller,
+                                        branches,
+                                        positive,
+                                        negative,
+                                        a_op,
+                                        b_op,
+                                        want_strict,
+                                        want_upper_local,
+                                        want_upper_length
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -363,7 +403,8 @@ machine call_bool_guard_difference_bound(
                             |ir|::ScalarGuard::Window { .. } -> DifferenceBound { .. },
                             |ir|::ScalarGuard::NotEqual { .. } -> DifferenceBound { .. },
                             |ir|::ScalarGuard::NoWrap { .. } -> DifferenceBound { .. },
-                            |ir|::ScalarGuard::LinearRelation { .. } -> DifferenceBound { .. }
+                            |ir|::ScalarGuard::LinearRelation { .. } -> DifferenceBound { .. },
+                            |ir|::ScalarGuard::SubConstUpper { .. } -> DifferenceBound { .. }
                         }
                 };
                 transition found.proved {
@@ -540,6 +581,10 @@ machine match_addend(
             AddendMatch { matched: true, strict: true },
         y_op.field != 0 && z_op.value.local != 0 && z_op.value.delta == 0i128 && |limits|::bounded_cursor(program, caller, z_op.value.local, |limits|::CursorLimit::Read { value: y_op.field }, branches, positive, negative) ->
             AddendMatch { matched: true, strict: edge_strict },
+        z_op.value.local != 0 && y_op.value.local != 0 && |bounds|::relative(branches, positive, negative, z_op.value, y_op.value).less && !|bounds|::relative(branches, positive, negative, z_op.value, y_op.value).greater -> {
+            let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, z_op.value, y_op.value);
+            AddendMatch { matched: true, strict: edge_strict || !rel.equal }
+        },
         _ -> AddendMatch { .. }
     }
 }
@@ -2006,5 +2051,146 @@ machine join_result_difference_bound(
                 want_upper_local,
                 want_upper_length
             )
+    }
+}
+
+// W5-7: Compose an entry guard `y <= u - x` (`DifferenceBound(value=y, lower=x, upper=u)`)
+// with a dominating strict branch `z < y` to prove `x + z < u <= u64::MAX` (`strict: true`).
+machine entry_guard_strict_difference_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carrier_ty: u32,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    let lim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition caller == 0u32 || carrier_ty != |types|::TYPE_U64 || lim == 0u64 {
+        true -> DifferenceBound { .. },
+        false -> scan_eg_strict(program, caller, branches, positive, negative, a_op, b_op, want_strict, want_upper_local, want_upper_length, 0u64, lim)
+    }
+}
+
+machine strict_below_guard_val(
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    op: |bounds|::Operand,
+    v_local: u32
+) -> bool8 {
+    let v_op: |bounds|::Operand = |bounds|::Operand { local: v_local, delta: 0i128, .. };
+    let ord: |bounds|::Order = |bounds|::relative(branches, positive, negative, op, v_op);
+    op.local != 0u32 && ord.less && !ord.equal && !ord.greater
+}
+
+machine check_eg_strict_row(
+    g: |ir|::EntryGuard,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    a_op: Addend,
+    b_op: Addend,
+    want_upper_local: u32,
+    want_upper_length: bool8
+) -> DifferenceBound {
+    transition g.machine_id != caller || g.carrier != |types|::TYPE_U64 {
+        true -> DifferenceBound { .. },
+        false ->
+            match g.predicate {
+                |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
+                    let ok_shape: bool8 = value.field == 0u32 && !value.is_length && value.local != 0u32 && lower.field == 0u32 && !lower.is_length
+                        && lower.local != 0u32 && upper.field == 0u32 && upper.local != 0u32 && (want_upper_local == 0u32 || (upper.local == want_upper_local
+                        && (!want_upper_length || upper.is_length)));
+                    let strict_ab: bool8 = ok_shape && a_op.value.local == lower.local && a_op.value.delta == 0i128 && strict_below_guard_val(
+                        branches,
+                        positive,
+                        negative,
+                        b_op.value,
+                        value.local
+                    );
+                    let strict_ba: bool8 = ok_shape && !strict_ab && b_op.value.local == lower.local && b_op.value.delta == 0i128 && strict_below_guard_val(
+                        branches,
+                        positive,
+                        negative,
+                        a_op.value,
+                        value.local
+                    );
+                    match strict_ab || strict_ba {
+                        true ->
+                            DifferenceBound {
+                                proved: true,
+                                strict: true,
+                                upper_local: upper.local,
+                                upper_is_length: upper.is_length,
+                                upper_range: |checks|::unsigned_interval(0u64, 18446744073709551615u64),
+                                upper_val: 0u32
+                            },
+                        false -> DifferenceBound { .. }
+                    }
+                },
+                _ -> DifferenceBound { .. }
+            }
+    }
+}
+
+machine scan_eg_strict(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    a_op: Addend,
+    b_op: Addend,
+    want_strict: bool8,
+    want_upper_local: u32,
+    want_upper_length: bool8,
+    slot: u64,
+    limit: u64
+) -> DifferenceBound
+    requires slot <= limit && limit <= program.guards.length
+    terminates by limit - slot {
+    transition slot == limit {
+        true -> DifferenceBound { .. },
+        false -> {
+            let hit: DifferenceBound = check_eg_strict_row(
+                program.guards[slot],
+                caller,
+                branches,
+                positive,
+                negative,
+                a_op,
+                b_op,
+                want_upper_local,
+                want_upper_length
+            );
+            transition hit.proved && (!want_strict || hit.strict) {
+                true -> hit,
+                false ->
+                    scan_eg_strict(
+                        program,
+                        caller,
+                        branches,
+                        positive,
+                        negative,
+                        a_op,
+                        b_op,
+                        want_strict,
+                        want_upper_local,
+                        want_upper_length,
+                        slot + 1u64,
+                        limit
+                    )
+            }
+        }
     }
 }

@@ -922,6 +922,7 @@ machine tighten_from_linear_guards(
                                     }
                             },
                         |lpir|::ScalarGuard::Ordered { .. } -> {},
+                        |lpir|::ScalarGuard::SubConstUpper { .. } -> {},
                         |lpir|::ScalarGuard::Alternative { .. } -> {},
                         |lpir|::ScalarGuard::Affine { .. } -> {},
                         |lpir|::ScalarGuard::EmbeddedSum { .. } -> {},
