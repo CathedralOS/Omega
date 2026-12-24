@@ -135,11 +135,11 @@ machine rule_allows_first_half(
         6u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
                 package_name,
-                "omega_source_text"
-            ) || |byte_buffers|::slice_equal(package_name, "omega_record_storage") || |byte_buffers|::slice_equal(package_name, "psi_application_identity")
-                || |byte_buffers|::slice_equal(package_name, "psi_effect_contracts") || |byte_buffers|::slice_equal(package_name, "psi_publication_records")
-                || |byte_buffers|::slice_equal(package_name, "psi_callable_encoding") || |byte_buffers|::slice_equal(package_name, "psi_declaration_encoding")
-                || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire"),
+                "omega_arena"
+            ) || |byte_buffers|::slice_equal(package_name, "omega_source_text") || |byte_buffers|::slice_equal(package_name, "omega_record_storage")
+                || |byte_buffers|::slice_equal(package_name, "psi_application_identity") || |byte_buffers|::slice_equal(package_name, "psi_effect_contracts")
+                || |byte_buffers|::slice_equal(package_name, "psi_publication_records") || |byte_buffers|::slice_equal(package_name, "psi_callable_encoding")
+                || |byte_buffers|::slice_equal(package_name, "psi_declaration_encoding") || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire"),
         7u64 -> |byte_buffers|::slice_equal(package_name, "omega"),
         8u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_access_capabilities"),
         9u64 -> |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "psi_access_capabilities"),
