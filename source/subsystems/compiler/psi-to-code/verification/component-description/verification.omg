@@ -37,10 +37,10 @@ public machine digest32_is_zero(
         terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
-            _ ->
+            true ->
                 match d[idx] != 0u8 {
                     true -> false,
-                    _ -> check(d, idx + 1u64)
+                    false -> check(d, idx + 1u64)
                 }
         }
     }
@@ -62,10 +62,10 @@ public machine digest32_eq(
         terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
-            _ ->
+            true ->
                 match a[idx] == b[idx] {
                     true -> cmp(a, b, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -81,10 +81,10 @@ public machine require_bound_assumption_slices(
     requires digest.length == 32u64 {
     match assumption_count > assumptions.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
+        false ->
             match digest32_is_zero(digest) {
                 true -> VER_UNBOUND_ASSUMPTION,
-                _ -> find_digest(assumptions, digest, 0u64, assumption_count)
+                false -> find_digest(assumptions, digest, 0u64, assumption_count)
             }
     }
 
@@ -98,10 +98,10 @@ public machine require_bound_assumption_slices(
         terminates by count - assumption_index {
         transition assumption_index < count {
             false -> VER_UNBOUND_ASSUMPTION,
-            _ ->
+            true ->
                 match digest32_eq(@assumptions[assumption_index][..], digest) {
                     true -> VER_OK,
-                    _ -> find_digest(assumptions, digest, assumption_index + 1u64, count)
+                    false -> find_digest(assumptions, digest, assumption_index + 1u64, count)
                 }
         }
     }
@@ -118,14 +118,14 @@ machine kind_span_eq(
 ) -> bool8 {
     match kind_a != kind_b || span_a.len != span_b.len {
         true -> false,
-        _ -> {
+        false -> {
             let start_a: u64 = span_a.start as u64;
             let len_a: u64 = span_a.len as u64;
             let start_b: u64 = span_b.start as u64;
             let len_b: u64 = span_b.len as u64;
             match start_a <= pool_a.length && len_a <= pool_a.length - start_a && start_b <= pool_b.length && len_b <= pool_b.length - start_b {
                 true -> eq_bytes(pool_a, start_a, pool_b, start_b, len_a, 0u64),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -146,10 +146,10 @@ machine kind_span_eq(
         terminates by length - byte_index {
         transition byte_index < length {
             false -> true,
-            _ ->
+            true ->
                 match pool_a[start_a + byte_index] == pool_b[start_b + byte_index] {
                     true -> eq_bytes(pool_a, start_a, pool_b, start_b, length, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -168,10 +168,10 @@ public machine verify_entries_slices(
 ) -> u8 {
     match described_entry_count > described_entries.length || derived_entry_count > derived_entries.length || described_assumption_count > described_assumptions.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
+        false ->
             match described_entry_count == 0u64 && derived_entry_count == 0u64 {
                 true -> VER_OK,
-                _ -> {
+                false -> {
                     let forward_status: u8 = check_described(
                         described_entries,
                         described_entry_count,
@@ -185,7 +185,7 @@ public machine verify_entries_slices(
                     );
                     match forward_status != VER_OK {
                         true -> forward_status,
-                        _ ->
+                        false ->
                             check_all_derived_present(
                                 described_entries,
                                 described_entry_count,
@@ -213,11 +213,11 @@ public machine verify_entries_slices(
         terminates by derived_entry_count - entry_index {
         transition entry_index < derived_entry_count {
             false -> false,
-            _ -> {
+            true -> {
                 let row: |r|::ComponentEntry = derived_entries[entry_index];
                 match kind_span_eq(described_text_pool, kind, span, derived_text_pool, row.kind, row.identity) {
                     true -> true,
-                    _ -> has_derived_entry(described_text_pool, derived_entries, derived_text_pool, kind, span, derived_entry_count, entry_index + 1u64)
+                    false -> has_derived_entry(described_text_pool, derived_entries, derived_text_pool, kind, span, derived_entry_count, entry_index + 1u64)
                 }
             }
         }
@@ -236,11 +236,12 @@ public machine verify_entries_slices(
         terminates by described_entry_count - entry_index {
         transition entry_index < described_entry_count {
             false -> false,
-            _ -> {
+            true -> {
                 let row: |r|::ComponentEntry = described_entries[entry_index];
                 match kind_span_eq(described_text_pool, row.kind, row.identity, derived_text_pool, kind, span) {
                     true -> true,
-                    _ -> has_described_entry(described_entries, described_text_pool, derived_text_pool, kind, span, described_entry_count, entry_index + 1u64)
+                    false ->
+                        has_described_entry(described_entries, described_text_pool, derived_text_pool, kind, span, described_entry_count, entry_index + 1u64)
                 }
             }
         }
@@ -264,11 +265,11 @@ public machine verify_entries_slices(
         terminates by described_entry_count - entry_index {
         transition entry_index < described_entry_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let row: |r|::ComponentEntry = described_entries[entry_index];
                 let step_result: u8 = match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds_slice(described_text_pool.length, row.identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match row.evidence_kind == |r|::EV_MODULE_DERIVED {
                             true ->
                                 match has_derived_entry(
@@ -281,18 +282,18 @@ public machine verify_entries_slices(
                                         0u64
                                     ) {
                                     true -> VER_OK,
-                                    _ -> VER_UNEXPECTED_DERIVED_ENTRY
+                                    false -> VER_UNEXPECTED_DERIVED_ENTRY
                                 },
-                            _ ->
+                            false ->
                                 match row.evidence_kind == |r|::EV_ASSUMPTION_BOUND {
                                     true -> require_bound_assumption_slices(described_assumptions, described_assumption_count, @row.evidence_digest[..]),
-                                    _ -> VER_INVALID_AUTHORITY_EVIDENCE
+                                    false -> VER_INVALID_AUTHORITY_EVIDENCE
                                 }
                         }
                 };
                 match step_result != VER_OK {
                     true -> step_result,
-                    _ ->
+                    false ->
                         check_described(
                             described_entries,
                             described_entry_count,
@@ -322,11 +323,11 @@ public machine verify_entries_slices(
         terminates by derived_entry_count - entry_index {
         transition entry_index < derived_entry_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let row: |r|::ComponentEntry = derived_entries[entry_index];
                 match !|r|::entry_kind_tag_valid(row.kind) || !|r|::span_in_bounds_slice(derived_text_pool.length, row.identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match has_described_entry(
                                 described_entries,
                                 described_text_pool,
@@ -337,7 +338,7 @@ public machine verify_entries_slices(
                                 0u64
                             ) {
                             false -> VER_MISSING_COMPONENT_ENTRY,
-                            _ ->
+                            true ->
                                 check_all_derived_present(
                                     described_entries,
                                     described_entry_count,
@@ -365,10 +366,10 @@ public machine verify_exports_slices(
 ) -> u8 {
     match described_export_count > described_exports.length || derived_export_count > derived_exports.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
+        false ->
             match described_export_count == 0u64 && derived_export_count == 0u64 {
                 true -> VER_OK,
-                _ -> {
+                false -> {
                     let forward_status: u8 = check_described(
                         described_exports,
                         described_export_count,
@@ -380,7 +381,7 @@ public machine verify_exports_slices(
                     );
                     match forward_status != VER_OK {
                         true -> forward_status,
-                        _ ->
+                        false ->
                             check_derived(
                                 described_exports,
                                 described_export_count,
@@ -407,10 +408,10 @@ public machine verify_exports_slices(
         terminates by derived_export_count - export_index {
         transition export_index < derived_export_count {
             false -> false,
-            _ ->
+            true ->
                 match kind_span_eq(described_text_pool, 0u8, span, derived_text_pool, 0u8, derived_exports[export_index].identity) {
                     true -> true,
-                    _ -> has_derived_export(described_text_pool, derived_exports, derived_text_pool, span, derived_export_count, export_index + 1u64)
+                    false -> has_derived_export(described_text_pool, derived_exports, derived_text_pool, span, derived_export_count, export_index + 1u64)
                 }
         }
     }
@@ -427,10 +428,10 @@ public machine verify_exports_slices(
         terminates by described_export_count - export_index {
         transition export_index < described_export_count {
             false -> false,
-            _ ->
+            true ->
                 match kind_span_eq(described_text_pool, 0u8, described_exports[export_index].identity, derived_text_pool, 0u8, span) {
                     true -> true,
-                    _ -> has_described_export(described_exports, described_text_pool, derived_text_pool, span, described_export_count, export_index + 1u64)
+                    false -> has_described_export(described_exports, described_text_pool, derived_text_pool, span, described_export_count, export_index + 1u64)
                 }
         }
     }
@@ -448,10 +449,10 @@ public machine verify_exports_slices(
         terminates by described_export_count - export_index {
         transition export_index < described_export_count {
             false -> VER_OK,
-            _ ->
+            true ->
                 match !|r|::span_in_bounds_slice(described_text_pool.length, described_exports[export_index].identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match has_derived_export(
                                 described_text_pool,
                                 derived_exports,
@@ -461,7 +462,7 @@ public machine verify_exports_slices(
                                 0u64
                             ) {
                             false -> VER_UNEXPECTED_DERIVED_EXPORT,
-                            _ ->
+                            true ->
                                 check_described(
                                     described_exports,
                                     described_export_count,
@@ -489,10 +490,10 @@ public machine verify_exports_slices(
         terminates by derived_export_count - export_index {
         transition export_index < derived_export_count {
             false -> VER_OK,
-            _ ->
+            true ->
                 match !|r|::span_in_bounds_slice(derived_text_pool.length, derived_exports[export_index].identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match has_described_export(
                                 described_exports,
                                 described_text_pool,
@@ -502,7 +503,7 @@ public machine verify_exports_slices(
                                 0u64
                             ) {
                             false -> VER_MISSING_EXPORT,
-                            _ ->
+                            true ->
                                 check_derived(
                                     described_exports,
                                     described_export_count,
@@ -528,14 +529,14 @@ public machine verify_imports_slices(
 ) -> u8 {
     match outgoing_count > outgoing.length || import_count > imports.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
+        false ->
             match outgoing_count == 0u64 && import_count == 0u64 {
                 true -> VER_OK,
-                _ -> {
+                false -> {
                     let forward_status: u8 = check_slots_unsealed(imports, import_count, outgoing, outgoing_count, text_pool, 0u64);
                     match forward_status != VER_OK {
                         true -> forward_status,
-                        _ -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, 0u64)
+                        false -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, 0u64)
                     }
                 }
             }
@@ -552,7 +553,7 @@ public machine verify_imports_slices(
         terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
             false -> false,
-            _ -> {
+            true -> {
                 let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
                 match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED && kind_span_eq(
                         text_pool,
@@ -563,7 +564,7 @@ public machine verify_imports_slices(
                         span
                     ) {
                     true -> true,
-                    _ -> is_unsealed_req(outgoing, text_pool, span, outgoing_count, outgoing_index + 1u64)
+                    false -> is_unsealed_req(outgoing, text_pool, span, outgoing_count, outgoing_index + 1u64)
                 }
             }
         }
@@ -580,10 +581,10 @@ public machine verify_imports_slices(
         terminates by import_count - import_index {
         transition import_index < import_count {
             false -> false,
-            _ ->
+            true ->
                 match kind_span_eq(text_pool, 0u8, imports[import_index].requirement_identity, text_pool, 0u8, span) {
                     true -> true,
-                    _ -> has_import_slot(imports, text_pool, span, import_count, import_index + 1u64)
+                    false -> has_import_slot(imports, text_pool, span, import_count, import_index + 1u64)
                 }
         }
     }
@@ -600,13 +601,13 @@ public machine verify_imports_slices(
         terminates by import_count - import_index {
         transition import_index < import_count {
             false -> VER_OK,
-            _ ->
+            true ->
                 match !|r|::span_in_bounds_slice(text_pool.length, imports[import_index].requirement_identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match is_unsealed_req(outgoing, text_pool, imports[import_index].requirement_identity, outgoing_count, 0u64) {
                             false -> VER_SMUGGLED_IMPORT,
-                            _ -> check_slots_unsealed(imports, import_count, outgoing, outgoing_count, text_pool, import_index + 1u64)
+                            true -> check_slots_unsealed(imports, import_count, outgoing, outgoing_count, text_pool, import_index + 1u64)
                         }
                 }
         }
@@ -624,18 +625,18 @@ public machine verify_imports_slices(
         terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
                 match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind) || !|r|::span_in_bounds_slice(
                         text_pool.length,
                         row.identity
                     ) {
                     true -> VER_INVALID_AUTHORITY_EVIDENCE,
-                    _ -> {
+                    false -> {
                         let needs_slot: bool8 = row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED;
                         match needs_slot && !has_import_slot(imports, text_pool, row.identity, import_count, 0u64) {
                             true -> VER_UNBOUND_REQUIREMENT,
-                            _ -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, outgoing_index + 1u64)
+                            false -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, outgoing_index + 1u64)
                         }
                     }
                 }
@@ -656,18 +657,18 @@ public machine verify_obligations_slices(
 ) -> u8 {
     match import_count > imports.length || custody_count > custody.length || obligation_count > obligations.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
+        false -> {
             let obligations_valid: u8 = check_obligations_well_formed(obligations, obligation_count, text_pool, 0u64);
             match obligations_valid != VER_OK {
                 true -> obligations_valid,
-                _ ->
+                false ->
                     match import_count == 0u64 && custody_count == 0u64 {
                         true -> VER_OK,
-                        _ -> {
+                        false -> {
                             let import_result: u8 = check_import_obls(imports, import_count, obligations, obligation_count, text_pool, 0u64);
                             match import_result != VER_OK {
                                 true -> import_result,
-                                _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, 0u64)
+                                false -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, 0u64)
                             }
                         }
                     }
@@ -685,14 +686,14 @@ public machine verify_obligations_slices(
         terminates by obligation_count - obligation_index {
         transition obligation_index < obligation_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let obligation: |r|::InstallationObligation = obligations[obligation_index];
                 match !|r|::obligation_kind_tag_valid(obligation.kind) || !|r|::span_in_bounds_slice(text_pool.length, obligation.identity) || !|r|::span_in_bounds_slice(
                         text_pool.length,
                         obligation.detail
                     ) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ -> check_obligations_well_formed(obligations, obligation_count, text_pool, obligation_index + 1u64)
+                    false -> check_obligations_well_formed(obligations, obligation_count, text_pool, obligation_index + 1u64)
                 }
             }
         }
@@ -710,11 +711,11 @@ public machine verify_obligations_slices(
         terminates by obligation_count - obligation_index {
         transition obligation_index < obligation_count {
             false -> false,
-            _ -> {
+            true -> {
                 let obligation: |r|::InstallationObligation = obligations[obligation_index];
                 match kind_span_eq(text_pool, obligation.kind, obligation.identity, text_pool, kind, span) {
                     true -> true,
-                    _ -> has_obligation(obligations, text_pool, kind, span, obligation_count, obligation_index + 1u64)
+                    false -> has_obligation(obligations, text_pool, kind, span, obligation_count, obligation_index + 1u64)
                 }
             }
         }
@@ -732,14 +733,14 @@ public machine verify_obligations_slices(
         terminates by import_count - import_index {
         transition import_index < import_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let requirement_span: |r|::ByteSpan = imports[import_index].requirement_identity;
                 match !|r|::span_in_bounds_slice(text_pool.length, requirement_span) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match has_obligation(obligations, text_pool, |r|::OBL_IMPORT_BINDING, requirement_span, obligation_count, 0u64) {
                             false -> VER_MISSING_OBLIGATION,
-                            _ -> check_import_obls(imports, import_count, obligations, obligation_count, text_pool, import_index + 1u64)
+                            true -> check_import_obls(imports, import_count, obligations, obligation_count, text_pool, import_index + 1u64)
                         }
                 }
             }
@@ -758,11 +759,11 @@ public machine verify_obligations_slices(
         terminates by custody_count - custody_index {
         transition custody_index < custody_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let constraint: |r|::CustodyConstraint = custody[custody_index];
                 match !|r|::custody_kind_tag_valid(constraint.kind) || !|r|::span_in_bounds_slice(text_pool.length, constraint.identity) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ ->
+                    false ->
                         match constraint.kind == |r|::CUSTODY_PROGRAM_LOCAL_ROOT_INTRO && !has_obligation(
                                 obligations,
                                 text_pool,
@@ -772,7 +773,7 @@ public machine verify_obligations_slices(
                                 0u64
                             ) {
                             true -> VER_MISSING_OBLIGATION,
-                            _ -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, custody_index + 1u64)
+                            false -> check_root_obls(custody, custody_count, obligations, obligation_count, text_pool, custody_index + 1u64)
                         }
                 }
             }
@@ -789,14 +790,14 @@ public machine verify_provider_roster_invariants_slices(
     requires provider_closure_digest.length == 32u64 {
     match provider_count > providers.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ -> {
+        false -> {
             let rows_status: u8 = check_rows(providers, provider_count, 0u64);
             match rows_status != VER_OK {
                 true -> rows_status,
-                _ ->
+                false ->
                     match provider_count > 0u64 && digest32_is_zero(provider_closure_digest) {
                         true -> VER_INCONSISTENT_PROVIDER,
-                        _ -> VER_OK
+                        false -> VER_OK
                     }
             }
         }
@@ -812,10 +813,10 @@ public machine verify_provider_roster_invariants_slices(
         terminates by limit - provider_index {
         transition provider_index < limit {
             false -> false,
-            _ ->
+            true ->
                 match digest32_eq(@providers[provider_index].plan_digest[..], digest) {
                     true -> true,
-                    _ -> has_prior_digest(providers, limit, digest, provider_index + 1u64)
+                    false -> has_prior_digest(providers, limit, digest, provider_index + 1u64)
                 }
         }
     }
@@ -829,7 +830,7 @@ public machine verify_provider_roster_invariants_slices(
         terminates by provider_count - provider_index {
         transition provider_index < provider_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
                 match provider.req_len == 0u32 || digest32_is_zero(@provider.plan_digest[..]) || has_prior_digest(
                         providers,
@@ -838,7 +839,7 @@ public machine verify_provider_roster_invariants_slices(
                         0u64
                     ) {
                     true -> VER_INCONSISTENT_PROVIDER,
-                    _ -> check_rows(providers, provider_count, provider_index + 1u64)
+                    false -> check_rows(providers, provider_count, provider_index + 1u64)
                 }
             }
         }
@@ -856,10 +857,10 @@ public machine verify_provider_claims_disjoint_slices(
 ) -> u8 {
     match provider_count > providers.length || req_span_count > req_spans.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
+        false ->
             match provider_count == 0u64 {
                 true -> VER_OK,
-                _ -> check_providers_loop(providers, provider_count, req_spans, req_span_count, text_pool, 0u64)
+                false -> check_providers_loop(providers, provider_count, req_spans, req_span_count, text_pool, 0u64)
             }
     }
 
@@ -877,25 +878,25 @@ public machine verify_provider_claims_disjoint_slices(
         terminates by high_index - low_index {
         transition low_index < high_index {
             false -> false,
-            _ -> {
+            true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
                 match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                     true -> {
                         let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[mid_index], needle);
                         match !cmp_result.ok {
                             true -> false,
-                            _ ->
+                            false ->
                                 match cmp_result.ordering == 0i8 {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match cmp_result.ordering < 0i8 {
                                             true -> provider_has_span(req_spans, text_pool, req_cap, mid_index + 1u64, high_index, needle),
-                                            _ -> provider_has_span(req_spans, text_pool, req_cap, low_index, mid_index, needle)
+                                            false -> provider_has_span(req_spans, text_pool, req_cap, low_index, mid_index, needle)
                                         }
                                 }
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             }
         }
@@ -914,17 +915,17 @@ public machine verify_provider_claims_disjoint_slices(
         terminates by limit - provider_index {
         transition provider_index < limit {
             false -> false,
-            _ -> {
+            true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
                 let start: u64 = provider.req_start as u64;
                 let length: u64 = provider.req_len as u64;
                 let hit: bool8 = match start <= req_cap && length <= req_cap - start {
                     true -> provider_has_span(req_spans, text_pool, req_cap, start, start + length, needle),
-                    _ -> false
+                    false -> false
                 };
                 match hit {
                     true -> true,
-                    _ -> prior_providers_claim(providers, req_spans, text_pool, limit, req_cap, needle, provider_index + 1u64)
+                    false -> prior_providers_claim(providers, req_spans, text_pool, limit, req_cap, needle, provider_index + 1u64)
                 }
             }
         }
@@ -944,21 +945,21 @@ public machine verify_provider_claims_disjoint_slices(
         terminates by end - span_index {
         transition span_index < end {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let current_span: |r|::ByteSpan = req_spans[span_index];
                 match !|r|::span_in_bounds_slice(text_pool.length, current_span) {
                     true -> VER_MALFORMED_DESCRIPTION,
-                    _ -> {
+                    false -> {
                         let order_ok: bool8 = match span_index > start {
                             true -> {
                                 let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[span_index - 1u64], current_span);
                                 cmp_result.ok && cmp_result.ordering < 0i8
                             },
-                            _ -> true
+                            false -> true
                         };
                         match !order_ok || prior_providers_claim(providers, req_spans, text_pool, provider_index, req_cap, current_span, 0u64) {
                             true -> VER_INCONSISTENT_PROVIDER,
-                            _ -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, end, span_index + 1u64)
+                            false -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, end, span_index + 1u64)
                         }
                     }
                 }
@@ -978,17 +979,17 @@ public machine verify_provider_claims_disjoint_slices(
         terminates by provider_count - provider_index {
         transition provider_index < provider_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
                 let start: u64 = provider.req_start as u64;
                 let length: u64 = provider.req_len as u64;
                 let step_status: u8 = match length == 0u64 || start > req_cap || length > req_cap - start {
                     true -> VER_INCONSISTENT_PROVIDER,
-                    _ -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, start + length, start)
+                    false -> check_provider_reqs(providers, req_spans, text_pool, provider_index, req_cap, start, start + length, start)
                 };
                 match step_status != VER_OK {
                     true -> step_status,
-                    _ -> check_providers_loop(providers, provider_count, req_spans, req_cap, text_pool, provider_index + 1u64)
+                    false -> check_providers_loop(providers, provider_count, req_spans, req_cap, text_pool, provider_index + 1u64)
                 }
             }
         }
@@ -1009,10 +1010,10 @@ public machine verify_outgoing_boundary_evidence_slices(
 ) -> u8 {
     match outgoing_count > outgoing.length || provider_count > providers.length || import_count > imports.length || req_span_count > req_spans.length {
         true -> VER_MALFORMED_DESCRIPTION,
-        _ ->
+        false ->
             match outgoing_count == 0u64 {
                 true -> VER_OK,
-                _ -> check_loop(outgoing, outgoing_count, providers, provider_count, imports, import_count, req_spans, req_span_count, text_pool, 0u64)
+                false -> check_loop(outgoing, outgoing_count, providers, provider_count, imports, import_count, req_spans, req_span_count, text_pool, 0u64)
             }
     }
 
@@ -1029,10 +1030,10 @@ public machine verify_outgoing_boundary_evidence_slices(
         terminates by end - span_index {
         transition span_index < end {
             false -> false,
-            _ ->
+            true ->
                 match kind_span_eq(text_pool, 0u8, req_spans[span_index], text_pool, 0u8, needle) {
                     true -> true,
-                    _ -> provider_claims_span(req_spans, text_pool, req_cap, start, end, needle, span_index + 1u64)
+                    false -> provider_claims_span(req_spans, text_pool, req_cap, start, end, needle, span_index + 1u64)
                 }
         }
     }
@@ -1051,7 +1052,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         terminates by provider_count - provider_index {
         transition provider_index < provider_count {
             false -> false,
-            _ -> {
+            true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
                 match digest32_eq(@provider.plan_digest[..], digest) {
                     true -> {
@@ -1059,10 +1060,10 @@ public machine verify_outgoing_boundary_evidence_slices(
                         let length: u64 = provider.req_len as u64;
                         match start <= req_cap && length <= req_cap - start {
                             true -> provider_claims_span(req_spans, text_pool, req_cap, start, start + length, req_span, start),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> find_sealing_provider(providers, req_spans, text_pool, provider_count, req_cap, digest, req_span, provider_index + 1u64)
+                    false -> find_sealing_provider(providers, req_spans, text_pool, provider_count, req_cap, digest, req_span, provider_index + 1u64)
                 }
             }
         }
@@ -1079,10 +1080,10 @@ public machine verify_outgoing_boundary_evidence_slices(
         terminates by import_count - import_index {
         transition import_index < import_count {
             false -> false,
-            _ ->
+            true ->
                 match kind_span_eq(text_pool, 0u8, imports[import_index].requirement_identity, text_pool, 0u8, req_span) {
                     true -> true,
-                    _ -> has_import_slot(imports, text_pool, import_count, req_span, import_index + 1u64)
+                    false -> has_import_slot(imports, text_pool, import_count, req_span, import_index + 1u64)
                 }
         }
     }
@@ -1107,15 +1108,15 @@ public machine verify_outgoing_boundary_evidence_slices(
         terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
             false -> VER_OK,
-            _ -> {
+            true -> {
                 let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
                 let step_status: u8 = match !|r|::outgoing_class_tag_valid(row.class_tag) || !|r|::outgoing_evidence_tag_valid(row.evidence_kind)
                         || !|r|::span_in_bounds_slice(text_pool.length, row.identity) {
                     true -> VER_INVALID_AUTHORITY_EVIDENCE,
-                    _ ->
+                    false ->
                         match row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT {
                             false -> VER_OK,
-                            _ ->
+                            true ->
                                 match row.evidence_kind == |r|::OUT_EV_PROVIDER_SEALED {
                                     true ->
                                         match !digest32_is_zero(@row.evidence_digest[..]) && find_sealing_provider(
@@ -1129,23 +1130,23 @@ public machine verify_outgoing_boundary_evidence_slices(
                                                 0u64
                                             ) {
                                             true -> VER_OK,
-                                            _ -> VER_UNSEALED_PROVIDER
+                                            false -> VER_UNSEALED_PROVIDER
                                         },
-                                    _ ->
+                                    false ->
                                         match row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED {
                                             true ->
                                                 match has_import_slot(imports, text_pool, import_count, row.identity, 0u64) {
                                                     true -> VER_OK,
-                                                    _ -> VER_UNBOUND_REQUIREMENT
+                                                    false -> VER_UNBOUND_REQUIREMENT
                                                 },
-                                            _ -> VER_INVALID_AUTHORITY_EVIDENCE
+                                            false -> VER_INVALID_AUTHORITY_EVIDENCE
                                         }
                                 }
                         }
                 };
                 match step_status != VER_OK {
                     true -> step_status,
-                    _ ->
+                    false ->
                         check_loop(
                             outgoing,
                             outgoing_count,

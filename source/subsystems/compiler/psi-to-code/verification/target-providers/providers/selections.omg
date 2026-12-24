@@ -135,16 +135,16 @@ machine find_adapter_header_loop(
                 true -> {
                     transition match_count == 0u64 {
                         true -> find_adapter_header_loop(machine_id, has_pkg, pkg, headers, i + 1u64, 1u64, i),
-                        _ -> HeaderLookupResult { status: SEL_ERR_DUPLICATE_HEADER, header_index: 0u64 }
+                        false -> HeaderLookupResult { status: SEL_ERR_DUPLICATE_HEADER, header_index: 0u64 }
                     }
                 },
-                _ -> find_adapter_header_loop(machine_id, has_pkg, pkg, headers, i + 1u64, match_count, first_idx)
+                false -> find_adapter_header_loop(machine_id, has_pkg, pkg, headers, i + 1u64, match_count, first_idx)
             }
         },
-        _ ->
+        false ->
             match match_count == 1u64 {
                 true -> HeaderLookupResult { status: SEL_OK, header_index: first_idx },
-                _ -> HeaderLookupResult { status: SEL_ERR_NO_HEADER, header_index: 0u64 }
+                false -> HeaderLookupResult { status: SEL_ERR_NO_HEADER, header_index: 0u64 }
             }
     }
 }
@@ -156,16 +156,17 @@ public machine selected_checked_adapter_header(
 ) -> HeaderLookupResult {
     transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
         true -> HeaderLookupResult { status: SEL_ERR_NOT_CHECKED_ADAPTER, header_index: 0u64 },
-        _ -> {
+        false -> {
             transition !opt_pkg_eq(row.has_machine_package, row.machine_package_key, plan.has_origin_package, plan.origin_package_key) {
                 true -> HeaderLookupResult { status: SEL_ERR_PACKAGE_MISMATCH, header_index: 0u64 },
-                _ -> {
+                false -> {
                     transition row.machine_identity == 0u64 {
                         true -> HeaderLookupResult { status: SEL_ERR_EMPTY_CALLABLE, header_index: 0u64 },
-                        _ -> {
+                        false -> {
                             transition !selected_plan_target_ok(plan) {
                                 true -> HeaderLookupResult { status: SEL_ERR_NO_TARGET, header_index: 0u64 },
-                                _ -> find_adapter_header_loop(row.machine_identity, row.has_machine_package, row.machine_package_key, headers, 0u64, 0u64, 0u64)
+                                false ->
+                                    find_adapter_header_loop(row.machine_identity, row.has_machine_package, row.machine_package_key, headers, 0u64, 0u64, 0u64)
                             }
                         }
                     }
@@ -191,10 +192,10 @@ machine req_in_slice_loop(
         true -> {
             transition req_ids[start + i] == req_id {
                 true -> true,
-                _ -> req_in_slice_loop(req_ids, start, len, req_id, i + 1u64)
+                false -> req_in_slice_loop(req_ids, start, len, req_id, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -205,7 +206,7 @@ machine receiver_has_req(
 ) -> bool8 {
     transition rec.req_start > receiver_reqs.length || rec.req_len > receiver_reqs.length - rec.req_start {
         true -> false,
-        _ -> req_in_slice_loop(receiver_reqs, rec.req_start, rec.req_len, req_id, 0u64)
+        false -> req_in_slice_loop(receiver_reqs, rec.req_start, rec.req_len, req_id, 0u64)
     }
 }
 
@@ -233,17 +234,17 @@ machine find_declaring_receiver_app_loop(
                     // where parent traits appear after child views).
                     let expected: u64 = match rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 {
                         true -> 0u64,
-                        _ -> rec.application_id
+                        false -> rec.application_id
                     };
                     find_declaring_receiver_app_loop(receivers, receiver_reqs, start, len, req_id, i + 1u64, true, expected)
                 },
-                _ -> find_declaring_receiver_app_loop(receivers, receiver_reqs, start, len, req_id, i + 1u64, found, best_app)
+                false -> find_declaring_receiver_app_loop(receivers, receiver_reqs, start, len, req_id, i + 1u64, found, best_app)
             }
         },
-        _ ->
+        false ->
             match found {
                 true -> best_app,
-                _ -> EXPECTED_APP_NOT_FOUND
+                false -> EXPECTED_APP_NOT_FOUND
             }
     }
 }
@@ -267,13 +268,13 @@ machine candidate_duplicate_coord_loop(
                         && prev.receiving_application_id == cand.receiving_application_id;
                     transition same_coord {
                         true -> true,
-                        _ -> candidate_duplicate_coord_loop(candidates, out_positions, end_pos, cand, i + 1u64)
+                        false -> candidate_duplicate_coord_loop(candidates, out_positions, end_pos, cand, i + 1u64)
                     }
                 },
-                _ -> candidate_duplicate_coord_loop(candidates, out_positions, end_pos, cand, i + 1u64)
+                false -> candidate_duplicate_coord_loop(candidates, out_positions, end_pos, cand, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -307,11 +308,11 @@ machine match_row_candidates_loop(
                     let cur: u64 = $out_count;
                     transition out_start > cur || cur >= out_positions.length {
                         true -> SEL_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             let dup: bool8 = candidate_duplicate_coord_loop(candidates, out_positions, cur, cand, out_start);
                             transition dup {
                                 true -> SEL_ERR_DUPLICATE_REALIZATION,
-                                _ -> {
+                                false -> {
                                     out_positions[cur] = ci;
                                     $out_count = cur + 1u64;
                                     match_row_candidates_loop(plan, row, expected_app, candidates, ci + 1u64, out_start, out_positions, out_count)
@@ -320,10 +321,10 @@ machine match_row_candidates_loop(
                         }
                     }
                 },
-                _ -> match_row_candidates_loop(plan, row, expected_app, candidates, ci + 1u64, out_start, out_positions, out_count)
+                false -> match_row_candidates_loop(plan, row, expected_app, candidates, ci + 1u64, out_start, out_positions, out_count)
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -347,13 +348,13 @@ machine required_instance_present_loop(
                         && c.declaration_application_id == req_inst.declaration_application_id && c.receiving_application_id == req_inst.receiving_application_id;
                     transition ok {
                         true -> true,
-                        _ -> required_instance_present_loop(req_inst, candidates, out_positions, out_start, out_len, i + 1u64)
+                        false -> required_instance_present_loop(req_inst, candidates, out_positions, out_start, out_len, i + 1u64)
                     }
                 },
-                _ -> required_instance_present_loop(req_inst, candidates, out_positions, out_start, out_len, i + 1u64)
+                false -> required_instance_present_loop(req_inst, candidates, out_positions, out_start, out_len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -376,10 +377,10 @@ machine check_req_group_instances_loop(
             let present: bool8 = required_instance_present_loop(inst, candidates, out_positions, out_start, out_len, 0u64);
             transition !present {
                 true -> false,
-                _ -> check_req_group_instances_loop(instances, start, len, i + 1u64, candidates, out_positions, out_start, out_len)
+                false -> check_req_group_instances_loop(instances, start, len, i + 1u64, candidates, out_positions, out_start, out_len)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -407,7 +408,7 @@ machine check_instance_requirements_loop(
                 true -> {
                     transition g.instances_start > req_instances.length || g.instances_len > req_instances.length - g.instances_start {
                         true -> SEL_ERR_MISSING_REQUIRED_INSTANCE,
-                        _ -> {
+                        false -> {
                             let all_present: bool8 = check_req_group_instances_loop(
                                 req_instances,
                                 g.instances_start,
@@ -420,7 +421,7 @@ machine check_instance_requirements_loop(
                             );
                             transition !all_present {
                                 true -> SEL_ERR_MISSING_REQUIRED_INSTANCE,
-                                _ ->
+                                false ->
                                     check_instance_requirements_loop(
                                         plan,
                                         row,
@@ -436,10 +437,10 @@ machine check_instance_requirements_loop(
                         }
                     }
                 },
-                _ -> check_instance_requirements_loop(plan, row, req_groups, req_instances, candidates, out_positions, out_start, out_len, gi + 1u64)
+                false -> check_instance_requirements_loop(plan, row, req_groups, req_instances, candidates, out_positions, out_start, out_len, gi + 1u64)
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -457,7 +458,7 @@ machine resolve_expected_app(
 ) -> u64 {
     transition plan.receivers_start > receivers.length || plan.receivers_len > receivers.length - plan.receivers_start {
         true -> EXPECTED_APP_NOT_FOUND,
-        _ -> find_declaring_receiver_app_loop(receivers, receiver_reqs, plan.receivers_start, plan.receivers_len, req_id, 0u64, false, 0u64)
+        false -> find_declaring_receiver_app_loop(receivers, receiver_reqs, plan.receivers_start, plan.receivers_len, req_id, 0u64, false, 0u64)
     }
 }
 
@@ -500,20 +501,20 @@ machine project_plan_rows_loop(
                         out_positions,
                         out_pos_count
                     ),
-                _ -> {
+                false -> {
                     let expected_app: u64 = resolve_expected_app(plan, receivers, receiver_reqs, row.declared_requirement_identity);
                     let p_start: u64 = $out_pos_count;
                     let m_st: u8 = match expected_app == EXPECTED_APP_NOT_FOUND {
                         true -> SEL_OK,
-                        _ -> match_row_candidates_loop(plan, row, expected_app, candidates, 0u64, p_start, out_positions, out_pos_count)
+                        false -> match_row_candidates_loop(plan, row, expected_app, candidates, 0u64, p_start, out_positions, out_pos_count)
                     };
                     transition m_st != SEL_OK {
                         true -> m_st,
-                        _ -> {
+                        false -> {
                             let p_end: u64 = $out_pos_count;
                             transition p_end < p_start || p_end > out_positions.length {
                                 true -> SEL_ERR_CAPACITY,
-                                _ -> {
+                                false -> {
                                     let req_st: u8 = check_instance_requirements_loop(
                                         plan,
                                         row,
@@ -527,11 +528,11 @@ machine project_plan_rows_loop(
                                     );
                                     transition req_st != SEL_OK {
                                         true -> req_st,
-                                        _ -> {
+                                        false -> {
                                             let rc: u64 = $out_row_count;
                                             transition rc >= out_rows.length {
                                                 true -> SEL_ERR_CAPACITY,
-                                                _ -> {
+                                                false -> {
                                                     out_rows[rc] = ProjectedRowSlice {
                                                         row_index: r_start + ri,
                                                         positions_start: p_start,
@@ -565,7 +566,7 @@ machine project_plan_rows_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -584,11 +585,11 @@ public machine selected_provider_candidate_rows(
 ) -> u8 {
     transition !plan.has_provider_declaration || plan.provider_declaration_id == 0u64 {
         true -> SEL_ERR_NO_SELECTING_DECL,
-        _ -> {
+        false -> {
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start || plan.receivers_start > receivers.length
                     || plan.receivers_len > receivers.length - plan.receivers_start {
                 true -> SEL_ERR_CAPACITY,
-                _ ->
+                false ->
                     project_plan_rows_loop(
                         plan,
                         rows,
@@ -621,23 +622,23 @@ machine find_callable_declaration_loop(
     terminates by callables.length - i {
     transition machine_id == 0u64 {
         true -> callables.length,
-        _ -> {
+        false -> {
             transition i < callables.length {
                 true -> {
                     transition callables[i].machine_id == machine_id {
                         true -> {
                             transition found_count == 0u64 {
                                 true -> find_callable_declaration_loop(callables, machine_id, i + 1u64, 1u64, i),
-                                _ -> callables.length
+                                false -> callables.length
                             }
                         },
-                        _ -> find_callable_declaration_loop(callables, machine_id, i + 1u64, found_count, found_index)
+                        false -> find_callable_declaration_loop(callables, machine_id, i + 1u64, found_count, found_index)
                     }
                 },
-                _ -> {
+                false -> {
                     transition found_count == 1u64 {
                         true -> found_index,
-                        _ -> callables.length
+                        false -> callables.length
                     }
                 }
             }
@@ -660,16 +661,16 @@ machine find_header_by_decl_loop(
                 true -> {
                     transition count == 0u64 {
                         true -> find_header_by_decl_loop(headers, decl_id, i + 1u64, 1u64, i),
-                        _ -> HeaderLookupResult { status: SEL_ERR_DUPLICATE_HEADER, header_index: 0u64 }
+                        false -> HeaderLookupResult { status: SEL_ERR_DUPLICATE_HEADER, header_index: 0u64 }
                     }
                 },
-                _ -> find_header_by_decl_loop(headers, decl_id, i + 1u64, count, first_idx)
+                false -> find_header_by_decl_loop(headers, decl_id, i + 1u64, count, first_idx)
             }
         },
-        _ ->
+        false ->
             match count == 1u64 {
                 true -> HeaderLookupResult { status: SEL_OK, header_index: first_idx },
-                _ -> HeaderLookupResult { status: SEL_ERR_NO_HEADER, header_index: 0u64 }
+                false -> HeaderLookupResult { status: SEL_ERR_NO_HEADER, header_index: 0u64 }
             }
     }
 }
@@ -693,34 +694,34 @@ machine authenticate_candidates_loop(
             let c_idx: u64 = positions[pos_start + pi];
             transition c_idx >= candidates.length {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let cand: ProviderCandidateConformance = candidates[c_idx];
                     transition cand.candidate_machine_id == 0u64 {
                         true -> SEL_ERR_NO_DECLARATION,
-                        _ -> {
+                        false -> {
                             let assoc_idx: u64 = find_callable_declaration_loop(callables, cand.candidate_machine_id, 0u64, 0u64, 0u64);
                             transition assoc_idx >= callables.length {
                                 true -> SEL_ERR_NO_DECLARATION,
-                                _ -> {
+                                false -> {
                                     let decl_id: u32 = callables[assoc_idx].declaration_id;
                                     let hres: HeaderLookupResult = find_header_by_decl_loop(headers, decl_id, 0u64, 0u64, 0u64);
                                     transition hres.status != SEL_OK {
                                         true -> hres.status,
-                                        _ -> {
+                                        false -> {
                                             transition hres.header_index >= headers.length {
                                                 true -> SEL_ERR_CAPACITY,
-                                                _ -> {
+                                                false -> {
                                                     let h: ProofCallableHeader = headers[hres.header_index];
                                                     let ok: bool8 = cand.candidate_identity != 0u64 && h.product_eligible && h.supplies_checked_body
                                                         && opt_pkg_eq(h.has_package, h.package_key, row.has_machine_package, row.machine_package_key)
                                                         && h.callable_ok && h.callable_id == cand.candidate_identity;
                                                     transition !ok {
                                                         true -> SEL_ERR_HEADER_MISMATCH,
-                                                        _ -> {
+                                                        false -> {
                                                             let cc: u64 = $out_cand_count;
                                                             transition cc >= out_cands.length {
                                                                 true -> SEL_ERR_CAPACITY,
-                                                                _ -> {
+                                                                false -> {
                                                                     out_cands[cc] = SelectedCheckedInvocationCandidate {
                                                                         candidate_index: c_idx,
                                                                         header_index: hres.header_index
@@ -753,7 +754,7 @@ machine authenticate_candidates_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -769,10 +770,10 @@ machine plan_has_checked_adapter_loop(
         true -> {
             transition rows[start + i].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
                 true -> true,
-                _ -> plan_has_checked_adapter_loop(rows, start, len, i + 1u64)
+                false -> plan_has_checked_adapter_loop(rows, start, len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -782,7 +783,7 @@ machine plan_has_checked_adapter(
 ) -> bool8 {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
-        _ -> plan_has_checked_adapter_loop(rows, plan.rows_start, plan.rows_len, 0u64)
+        false -> plan_has_checked_adapter_loop(rows, plan.rows_start, plan.rows_len, 0u64)
     }
 }
 
@@ -810,28 +811,28 @@ machine build_invocation_rows_for_proj_loop(
             let pr: ProjectedRowSlice = proj_rows[proj_start + pi];
             transition pr.row_index >= rows.length {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let row: |si|::PlanRowSpec = rows[pr.row_index];
                     transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
                         true -> SEL_ERR_NOT_CHECKED_ADAPTER,
-                        _ -> {
+                        false -> {
                             transition !opt_pkg_eq(row.has_machine_package, row.machine_package_key, plan.has_origin_package, plan.origin_package_key) {
                                 true -> SEL_ERR_PACKAGE_MISMATCH,
-                                _ -> {
+                                false -> {
                                     transition row.machine_identity == 0u64 {
                                         true -> SEL_ERR_EMPTY_CALLABLE,
-                                        _ -> {
+                                        false -> {
                                             transition !selected_plan_target_ok(plan) {
                                                 true -> SEL_ERR_NO_TARGET,
-                                                _ -> {
+                                                false -> {
                                                     let ps: u64 = pr.positions_start;
                                                     let pl: u64 = pr.positions_len;
                                                     transition ps > proj_positions.length {
                                                         true -> SEL_ERR_CAPACITY,
-                                                        _ -> {
+                                                        false -> {
                                                             transition pl > proj_positions.length - ps {
                                                                 true -> SEL_ERR_CAPACITY,
-                                                                _ -> {
+                                                                false -> {
                                                                     let c_start: u64 = $out_cand_count;
                                                                     let st: u8 = authenticate_candidates_loop(
                                                                         row,
@@ -847,12 +848,12 @@ machine build_invocation_rows_for_proj_loop(
                                                                     );
                                                                     transition st != SEL_OK {
                                                                         true -> st,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             let c_end: u64 = $out_cand_count;
                                                                             let rc: u64 = $out_inv_row_count;
                                                                             transition rc >= out_inv_rows.length || c_end < c_start {
                                                                                 true -> SEL_ERR_CAPACITY,
-                                                                                _ -> {
+                                                                                false -> {
                                                                                     out_inv_rows[rc] = SelectedCheckedInvocationRow {
                                                                                         plan_index: plan_index,
                                                                                         row_index: pr.row_index,
@@ -896,7 +897,7 @@ machine build_invocation_rows_for_proj_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -930,7 +931,7 @@ machine selected_checked_invocation_rows_loop(
             let plan: |si|::ProviderPlanSpec = plans[pi];
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let has_checked: bool8 = plan_has_checked_adapter(plan, rows);
                     transition !has_checked {
                         true ->
@@ -952,7 +953,7 @@ machine selected_checked_invocation_rows_loop(
                                 out_cands,
                                 out_cand_count
                             ),
-                        _ -> {
+                        false -> {
                             mutable proj_row_count: u64 = 0u64;
                             mutable proj_pos_count: u64 = 0u64;
                             let proj_st: u8 = selected_provider_candidate_rows(
@@ -970,10 +971,10 @@ machine selected_checked_invocation_rows_loop(
                             );
                             transition proj_st != SEL_OK {
                                 true -> proj_st,
-                                _ -> {
+                                false -> {
                                     transition proj_row_count > proj_rows_scratch.length {
                                         true -> SEL_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             let inv_st: u8 = build_invocation_rows_for_proj_loop(
                                                 pi,
                                                 plan,
@@ -993,7 +994,7 @@ machine selected_checked_invocation_rows_loop(
                                             );
                                             transition inv_st != SEL_OK {
                                                 true -> inv_st,
-                                                _ ->
+                                                false ->
                                                     selected_checked_invocation_rows_loop(
                                                         plans,
                                                         rows,
@@ -1022,7 +1023,7 @@ machine selected_checked_invocation_rows_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1069,7 +1070,7 @@ public machine selected_checked_invocation_rows_slices(
             $out_cand_count = 0u64;
             st
         },
-        _ -> st
+        false -> st
     }
 }
 
@@ -1086,13 +1087,13 @@ public machine installation_lt(
 ) -> bool8 {
     match a.boundary_id != b.boundary_id {
         true -> a.boundary_id < b.boundary_id,
-        _ ->
+        false ->
             match a.candidate_machine_id != b.candidate_machine_id {
                 true -> a.candidate_machine_id < b.candidate_machine_id,
-                _ ->
+                false ->
                     match a.provider_identity != b.provider_identity {
                         true -> a.provider_identity < b.provider_identity,
-                        _ -> a.provider_declaration_id < b.provider_declaration_id
+                        false -> a.provider_declaration_id < b.provider_declaration_id
                     }
             }
     }
@@ -1109,10 +1110,10 @@ public machine installations_nondecreasing_loop(
         true -> {
             transition installation_lt(arr[i], arr[i - 1u64]) {
                 true -> false,
-                _ -> installations_nondecreasing_loop(arr, len, i + 1u64)
+                false -> installations_nondecreasing_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1127,10 +1128,10 @@ machine installations_strictly_sorted_loop(
         true -> {
             transition !installation_lt(arr[i - 1u64], arr[i]) {
                 true -> false,
-                _ -> installations_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> installations_strictly_sorted_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1151,10 +1152,10 @@ machine sift_down_installations(
                     let right_child: u64 = heap_size - (tail_count - 1u64);
                     match installation_lt(arr[left_child], arr[right_child]) {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_size - largest_child < heap_size - root_index && installation_lt(arr[root_index], arr[largest_child]) {
                 true -> {
@@ -1163,10 +1164,10 @@ machine sift_down_installations(
                     arr[largest_child] = saved_root;
                     sift_down_installations(arr, largest_child, heap_size)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1183,7 +1184,7 @@ machine build_heap_installations(
             sift_down_installations(arr, root_index, heap_size);
             build_heap_installations(arr, heap_size, root_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1202,7 +1203,7 @@ machine drain_heap_installations(
             sift_down_installations(arr, 0u64, last_index);
             drain_heap_installations(arr, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1218,10 +1219,10 @@ public machine heapsort_installations(
                     build_heap_installations(arr, len, len / 2u64);
                     drain_heap_installations(arr, len);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1238,13 +1239,13 @@ machine dedup_sorted_installations_loop(
             let cur: ProviderInstallationSelection = arr[read];
             transition installation_eq(cur, arr[write - 1u64]) {
                 true -> dedup_sorted_installations_loop(arr, len, read + 1u64, write),
-                _ -> {
+                false -> {
                     arr[write] = cur;
                     dedup_sorted_installations_loop(arr, len, read + 1u64, write + 1u64)
                 }
             }
         },
-        _ -> write
+        false -> write
     }
 }
 
@@ -1260,10 +1261,10 @@ public machine sort_and_dedup_installations(
                     heapsort_installations(arr, n);
                     $count = dedup_sorted_installations_loop(arr, n, 1u64, 1u64);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1283,18 +1284,18 @@ machine binary_search_installation_loop(
                     let current_item: ProviderInstallationSelection = arr[mid_index];
                     transition installation_eq(current_item, target) {
                         true -> true,
-                        _ -> {
+                        false -> {
                             transition installation_lt(target, current_item) {
                                 true -> binary_search_installation_loop(arr, low_index, mid_index, target),
-                                _ -> binary_search_installation_loop(arr, mid_index + 1u64, high_index, target)
+                                false -> binary_search_installation_loop(arr, mid_index + 1u64, high_index, target)
                             }
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1306,30 +1307,30 @@ machine append_unique_installation_buffered(
     let n: u64 = $count;
     transition n > arr.length {
         true -> SEL_ERR_CAPACITY,
-        _ -> {
+        false -> {
             transition n < arr.length {
                 true -> {
                     transition n > 0u64 && installation_eq(arr[n - 1u64], item) {
                         true -> SEL_OK,
-                        _ -> {
+                        false -> {
                             arr[n] = item;
                             $count = n + 1u64;
                             SEL_OK
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     sort_and_dedup_installations(arr, count);
                     let new_n: u64 = $count;
                     transition new_n > arr.length {
                         true -> SEL_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             transition binary_search_installation_loop(@arr[..], 0u64, new_n, item) {
                                 true -> SEL_OK,
-                                _ -> {
+                                false -> {
                                     transition new_n >= arr.length {
                                         true -> SEL_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             arr[new_n] = item;
                                             $count = new_n + 1u64;
                                             SEL_OK
@@ -1362,7 +1363,7 @@ machine append_proj_installations_loop(
             let c_idx: u64 = positions[pos_start + i];
             transition c_idx >= candidates.length {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let cand: ProviderCandidateConformance = candidates[c_idx];
                     let item: ProviderInstallationSelection = ProviderInstallationSelection {
                         boundary_id: cand.boundary_id,
@@ -1373,12 +1374,12 @@ machine append_proj_installations_loop(
                     let st: u8 = append_unique_installation_buffered(out_installs, out_count, item);
                     transition st != SEL_OK {
                         true -> st,
-                        _ -> append_proj_installations_loop(plan, candidates, positions, pos_start, pos_len, i + 1u64, out_installs, out_count)
+                        false -> append_proj_installations_loop(plan, candidates, positions, pos_start, pos_len, i + 1u64, out_installs, out_count)
                     }
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1400,10 +1401,10 @@ machine roster_proj_rows_loop(
             let pr: ProjectedRowSlice = proj_rows[ri];
             transition require_non_empty && pr.positions_len == 0u64 {
                 true -> SEL_ERR_NO_CANDIDATE,
-                _ -> {
+                false -> {
                     transition pr.positions_start > proj_positions.length || pr.positions_len > proj_positions.length - pr.positions_start {
                         true -> SEL_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             let st: u8 = append_proj_installations_loop(
                                 plan,
                                 candidates,
@@ -1416,7 +1417,7 @@ machine roster_proj_rows_loop(
                             );
                             transition st != SEL_OK {
                                 true -> st,
-                                _ ->
+                                false ->
                                     roster_proj_rows_loop(
                                         plan,
                                         candidates,
@@ -1434,7 +1435,7 @@ machine roster_proj_rows_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1460,7 +1461,7 @@ machine collect_roster_plans_loop(
             let plan: |si|::ProviderPlanSpec = plans[pi];
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let has_checked: bool8 = plan_has_checked_adapter(plan, rows);
                     transition !has_checked {
                         true ->
@@ -1479,7 +1480,7 @@ machine collect_roster_plans_loop(
                                 out_installs,
                                 out_count
                             ),
-                        _ -> {
+                        false -> {
                             mutable proj_row_count: u64 = 0u64;
                             mutable proj_pos_count: u64 = 0u64;
                             let st: u8 = selected_provider_candidate_rows(
@@ -1497,10 +1498,10 @@ machine collect_roster_plans_loop(
                             );
                             transition st != SEL_OK {
                                 true -> st,
-                                _ -> {
+                                false -> {
                                     transition proj_row_count > proj_rows_scratch.length {
                                         true -> SEL_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             let r_st: u8 = roster_proj_rows_loop(
                                                 plan,
                                                 candidates,
@@ -1514,7 +1515,7 @@ machine collect_roster_plans_loop(
                                             );
                                             transition r_st != SEL_OK {
                                                 true -> r_st,
-                                                _ ->
+                                                false ->
                                                     collect_roster_plans_loop(
                                                         plans,
                                                         rows,
@@ -1540,7 +1541,7 @@ machine collect_roster_plans_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1578,7 +1579,7 @@ public machine checked_candidate_roster_slices(
             $out_count = 0u64;
             st
         },
-        _ -> {
+        false -> {
             sort_and_dedup_installations(out_installs, out_count);
             st
         }
@@ -1619,7 +1620,7 @@ public machine selected_checked_installations_slices(
             $out_count = 0u64;
             st
         },
-        _ -> {
+        false -> {
             sort_and_dedup_installations(out_installs, out_count);
             st
         }
@@ -1644,20 +1645,20 @@ machine close_specs_positions_loop(
             let c_idx: u64 = positions[pos_start + i];
             transition c_idx >= candidates.length {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let cand: ProviderCandidateConformance = candidates[c_idx];
                     transition template_req_id == 0u64 || cand.requirement_identity == 0u64 || cand.source_candidate_identity == 0u64 || cand.candidate_identity == 0u64 {
                         true -> SEL_ERR_EMPTY_ASSOCIATION_IDENTITY,
-                        _ -> {
+                        false -> {
                             let is_identity: bool8 = cand.requirement_identity == template_req_id && cand.candidate_identity == cand.source_candidate_identity;
                             transition is_identity {
                                 true ->
                                     close_specs_positions_loop(plan, template_req_id, candidates, positions, pos_start, pos_len, i + 1u64, out_specs, out_count),
-                                _ -> {
+                                false -> {
                                     let sc: u64 = $out_count;
                                     transition sc >= out_specs.length {
                                         true -> SEL_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             out_specs[sc] = SelectedRequirementSpecialization {
                                                 provider_plan_report_identity: plan.report_fingerprint,
                                                 selected_requirement_identity: template_req_id,
@@ -1686,7 +1687,7 @@ machine close_specs_positions_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1708,7 +1709,7 @@ machine close_specs_proj_rows_loop(
             let pr: ProjectedRowSlice = proj_rows[ri];
             transition pr.row_index >= rows.length || pr.positions_start > proj_positions.length || pr.positions_len > proj_positions.length - pr.positions_start {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let template_req: u64 = rows[pr.row_index].requirement_identity;
                     let st: u8 = close_specs_positions_loop(
                         plan,
@@ -1723,12 +1724,12 @@ machine close_specs_proj_rows_loop(
                     );
                     transition st != SEL_OK {
                         true -> st,
-                        _ -> close_specs_proj_rows_loop(plan, rows, candidates, proj_rows, proj_len, ri + 1u64, proj_positions, out_specs, out_count)
+                        false -> close_specs_proj_rows_loop(plan, rows, candidates, proj_rows, proj_len, ri + 1u64, proj_positions, out_specs, out_count)
                     }
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1753,7 +1754,7 @@ machine close_specs_plans_loop(
             let plan: |si|::ProviderPlanSpec = plans[pi];
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> SEL_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let has_checked: bool8 = plan_has_checked_adapter(plan, rows);
                     transition !has_checked {
                         true ->
@@ -1771,7 +1772,7 @@ machine close_specs_plans_loop(
                                 out_specs,
                                 out_count
                             ),
-                        _ -> {
+                        false -> {
                             mutable proj_row_count: u64 = 0u64;
                             mutable proj_pos_count: u64 = 0u64;
                             let st: u8 = selected_provider_candidate_rows(
@@ -1789,10 +1790,10 @@ machine close_specs_plans_loop(
                             );
                             transition st != SEL_OK {
                                 true -> st,
-                                _ -> {
+                                false -> {
                                     transition proj_row_count > proj_rows_scratch.length {
                                         true -> SEL_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             let r_st: u8 = close_specs_proj_rows_loop(
                                                 plan,
                                                 rows,
@@ -1806,7 +1807,7 @@ machine close_specs_plans_loop(
                                             );
                                             transition r_st != SEL_OK {
                                                 true -> r_st,
-                                                _ ->
+                                                false ->
                                                     close_specs_plans_loop(
                                                         plans,
                                                         rows,
@@ -1831,7 +1832,7 @@ machine close_specs_plans_loop(
                 }
             }
         },
-        _ -> SEL_OK
+        false -> SEL_OK
     }
 }
 
@@ -1868,6 +1869,6 @@ public machine close_checked_provider_specializations_slices(
             $out_count = 0u64;
             st
         },
-        _ -> st
+        false -> st
     }
 }

@@ -141,23 +141,23 @@ machine find_service_decl_loop(
     terminates by len - i {
     transition service_id == 0u64 {
         true -> services.length,
-        _ -> {
+        false -> {
             transition i < len {
                 true -> {
                     transition services[start + i].service_id == service_id {
                         true -> {
                             transition found_count == 0u64 {
                                 true -> find_service_decl_loop(services, start, len, service_id, i + 1u64, 1u64, start + i),
-                                _ -> services.length
+                                false -> services.length
                             }
                         },
-                        _ -> find_service_decl_loop(services, start, len, service_id, i + 1u64, found_count, found_index)
+                        false -> find_service_decl_loop(services, start, len, service_id, i + 1u64, found_count, found_index)
                     }
                 },
-                _ -> {
+                false -> {
                     transition found_count == 1u64 {
                         true -> found_index,
-                        _ -> services.length
+                        false -> services.length
                     }
                 }
             }
@@ -180,10 +180,10 @@ machine find_schema_receiver_loop(
                 true -> {
                     start + i
                 },
-                _ -> find_schema_receiver_loop(receivers, start, len, application_id, i + 1u64)
+                false -> find_schema_receiver_loop(receivers, start, len, application_id, i + 1u64)
             }
         },
-        _ -> receivers.length
+        false -> receivers.length
     }
 }
 
@@ -220,7 +220,7 @@ machine match_service_schema_loop(
             let rec_len: u64 = sc.receivers_len;
             transition rec_start > receivers.length || rec_len > receivers.length - rec_start {
                 true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_service_entry() },
-                _ -> {
+                false -> {
                     let rec_idx: u64 = find_schema_receiver_loop(receivers, rec_start, rec_len, application_id, 0u64);
                     transition rec_idx < receivers.length {
                         true -> {
@@ -233,14 +233,14 @@ machine match_service_schema_loop(
                                     has_declaration: has_decl,
                                     declaration_id: match has_decl {
                                         true -> rec.trait_name_id,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     },
                                     has_package: rec.has_trait_package,
                                     package_key: rec.trait_package_key
                                 }
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition sc.application_id == application_id {
                                 true -> {
                                     let unparam: bool8 = match rec_len != 0u64 && rec_start < receivers.length {
@@ -248,7 +248,7 @@ machine match_service_schema_loop(
                                             let first_rec: |si|::ReceiverApplicationSpec = receivers[rec_start];
                                             first_rec.arg_count == 0u64 && first_rec.lifetime_arg_count == 0u64
                                         },
-                                        _ -> true
+                                        false -> true
                                     };
                                     let has_decl: bool8 = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
                                     ServiceEntryResult {
@@ -258,21 +258,21 @@ machine match_service_schema_loop(
                                             has_declaration: has_decl,
                                             declaration_id: match has_decl {
                                                 true -> sc.trait_name_id,
-                                                _ -> 0u64
+                                                false -> 0u64
                                             },
                                             has_package: sc.has_trait_package,
                                             package_key: sc.trait_package_key
                                         }
                                     }
                                 },
-                                _ -> match_service_schema_loop(schemas, start, len, receivers, application_id, i + 1u64)
+                                false -> match_service_schema_loop(schemas, start, len, receivers, application_id, i + 1u64)
                             }
                         }
                     }
                 }
             }
         },
-        _ ->
+        false ->
             ServiceEntryResult {
                 status: COMP_OK,
                 entry: |si|::SynchronousEntryIdentity {
@@ -299,18 +299,18 @@ public machine resolve_service_entry_identity(
     let empty_entry: |si|::SynchronousEntryIdentity = empty_service_entry();
     transition svc_start > services.length || svc_len > services.length - svc_start {
         true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
-        _ -> {
+        false -> {
             let idx: u64 = find_service_decl_loop(services, svc_start, svc_len, service_id, 0u64, 0u64, 0u64);
             transition idx >= services.length {
                 true -> ServiceEntryResult { status: COMP_ERR_UNKNOWN_SERVICE, entry: empty_entry },
-                _ -> {
+                false -> {
                     let app_id: u64 = services[idx].identity_id;
                     transition app_id == 0u64 {
                         true -> ServiceEntryResult { status: COMP_ERR_EMPTY_SERVICE_IDENTITY, entry: empty_entry },
-                        _ -> {
+                        false -> {
                             transition sch_start > schemas.length || sch_len > schemas.length - sch_start {
                                 true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
-                                _ -> match_service_schema_loop(schemas, sch_start, sch_len, receivers, app_id, 0u64)
+                                false -> match_service_schema_loop(schemas, sch_start, sch_len, receivers, app_id, 0u64)
                             }
                         }
                     }
@@ -331,10 +331,10 @@ machine u64_nondecreasing_loop(
         true -> {
             transition arr[i] < arr[i - 1u64] {
                 true -> false,
-                _ -> u64_nondecreasing_loop(arr, len, i + 1u64)
+                false -> u64_nondecreasing_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -349,10 +349,10 @@ machine u64_strictly_sorted_loop(
         true -> {
             transition arr[i] <= arr[i - 1u64] {
                 true -> false,
-                _ -> u64_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> u64_strictly_sorted_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -373,10 +373,10 @@ machine sift_down_u64(
                     let right_child: u64 = heap_size - (tail_count - 1u64);
                     match arr[left_child] < arr[right_child] {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
                 true -> {
@@ -385,10 +385,10 @@ machine sift_down_u64(
                     arr[largest_child] = saved_root;
                     sift_down_u64(arr, largest_child, heap_size)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -405,7 +405,7 @@ machine build_heap_u64(
             sift_down_u64(arr, root_index, heap_size);
             build_heap_u64(arr, heap_size, root_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -424,7 +424,7 @@ machine drain_heap_u64(
             sift_down_u64(arr, 0u64, last_index);
             drain_heap_u64(arr, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -440,10 +440,10 @@ machine heapsort_u64(
                     build_heap_u64(arr, len, len / 2u64);
                     drain_heap_u64(arr, len);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -460,13 +460,13 @@ machine dedup_sorted_u64_loop(
             let cur: u64 = arr[read];
             transition cur == arr[write - 1u64] {
                 true -> dedup_sorted_u64_loop(arr, len, read + 1u64, write),
-                _ -> {
+                false -> {
                     arr[write] = cur;
                     dedup_sorted_u64_loop(arr, len, read + 1u64, write + 1u64)
                 }
             }
         },
-        _ -> write
+        false -> write
     }
 }
 
@@ -482,10 +482,10 @@ machine sort_and_dedup_u64(
                     heapsort_u64(arr, n);
                     $count = dedup_sorted_u64_loop(arr, n, 1u64, 1u64);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -505,24 +505,24 @@ machine binary_search_u64_loop(
                     let current_value: u64 = arr[mid_index];
                     transition current_value == target {
                         true -> true,
-                        _ -> {
+                        false -> {
                             transition target < current_value {
                                 true -> binary_search_u64_loop(arr, low_index, mid_index, target),
-                                _ -> {
+                                false -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                         true -> binary_search_u64_loop(arr, next_low, high_index, target),
-                                        _ -> false
+                                        false -> false
                                     }
                                 }
                             }
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -534,30 +534,30 @@ machine append_unique_u64_buffered(
     let n: u64 = $count;
     transition n > arr.length {
         true -> COMP_ERR_CAPACITY,
-        _ -> {
+        false -> {
             transition n < arr.length {
                 true -> {
                     transition n > 0u64 && arr[n - 1u64] == val {
                         true -> COMP_OK,
-                        _ -> {
+                        false -> {
                             arr[n] = val;
                             $count = n + 1u64;
                             COMP_OK
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     sort_and_dedup_u64(arr, count);
                     let new_n: u64 = $count;
                     transition new_n > arr.length {
                         true -> COMP_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             transition binary_search_u64_loop(@arr[..], 0u64, new_n, val) {
                                 true -> COMP_OK,
-                                _ -> {
+                                false -> {
                                     transition new_n >= arr.length {
                                         true -> COMP_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             arr[new_n] = val;
                                             $count = new_n + 1u64;
                                             COMP_OK
@@ -584,10 +584,10 @@ machine entries_nondecreasing_loop(
         true -> {
             transition |si|::entry_lt(arr[i], arr[i - 1u64]) {
                 true -> false,
-                _ -> entries_nondecreasing_loop(arr, len, i + 1u64)
+                false -> entries_nondecreasing_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -602,10 +602,10 @@ machine entries_strictly_sorted_loop(
         true -> {
             transition !|si|::entry_lt(arr[i - 1u64], arr[i]) {
                 true -> false,
-                _ -> entries_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> entries_strictly_sorted_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -626,10 +626,10 @@ machine sift_down_entries(
                     let right_child: u64 = heap_size - (tail_count - 1u64);
                     match |si|::entry_lt(arr[left_child], arr[right_child]) {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_size - largest_child < heap_size - root_index && |si|::entry_lt(arr[root_index], arr[largest_child]) {
                 true -> {
@@ -638,10 +638,10 @@ machine sift_down_entries(
                     arr[largest_child] = saved_root;
                     sift_down_entries(arr, largest_child, heap_size)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -658,7 +658,7 @@ machine build_heap_entries(
             sift_down_entries(arr, root_index, heap_size);
             build_heap_entries(arr, heap_size, root_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -677,7 +677,7 @@ machine drain_heap_entries(
             sift_down_entries(arr, 0u64, last_index);
             drain_heap_entries(arr, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -693,10 +693,10 @@ machine heapsort_entries(
                     build_heap_entries(arr, len, len / 2u64);
                     drain_heap_entries(arr, len);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -713,13 +713,13 @@ machine dedup_sorted_entries_loop(
             let cur: |si|::SynchronousEntryIdentity = arr[read];
             transition |si|::entry_eq(cur, arr[write - 1u64]) {
                 true -> dedup_sorted_entries_loop(arr, len, read + 1u64, write),
-                _ -> {
+                false -> {
                     arr[write] = cur;
                     dedup_sorted_entries_loop(arr, len, read + 1u64, write + 1u64)
                 }
             }
         },
-        _ -> write
+        false -> write
     }
 }
 
@@ -735,10 +735,10 @@ machine sort_and_dedup_entries(
                     heapsort_entries(arr, n);
                     $count = dedup_sorted_entries_loop(arr, n, 1u64, 1u64);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -758,24 +758,24 @@ machine binary_search_entry_loop(
                     let current_entry: |si|::SynchronousEntryIdentity = arr[mid_index];
                     transition |si|::entry_eq(current_entry, target) {
                         true -> true,
-                        _ -> {
+                        false -> {
                             transition |si|::entry_lt(target, current_entry) {
                                 true -> binary_search_entry_loop(arr, low_index, mid_index, target),
-                                _ -> {
+                                false -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                         true -> binary_search_entry_loop(arr, next_low, high_index, target),
-                                        _ -> false
+                                        false -> false
                                     }
                                 }
                             }
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -787,30 +787,30 @@ machine append_unique_entry_buffered(
     let n: u64 = $count;
     transition n > arr.length {
         true -> COMP_ERR_CAPACITY,
-        _ -> {
+        false -> {
             transition n < arr.length {
                 true -> {
                     transition n > 0u64 && |si|::entry_eq(arr[n - 1u64], item) {
                         true -> COMP_OK,
-                        _ -> {
+                        false -> {
                             arr[n] = item;
                             $count = n + 1u64;
                             COMP_OK
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     sort_and_dedup_entries(arr, count);
                     let new_n: u64 = $count;
                     transition new_n > arr.length {
                         true -> COMP_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             transition binary_search_entry_loop(@arr[..], 0u64, new_n, item) {
                                 true -> COMP_OK,
-                                _ -> {
+                                false -> {
                                     transition new_n >= arr.length {
                                         true -> COMP_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             arr[new_n] = item;
                                             $count = new_n + 1u64;
                                             COMP_OK
@@ -839,10 +839,10 @@ machine find_machine_node_loop(
         true -> {
             transition machines[start + i].machine_id == machine_id {
                 true -> i,
-                _ -> find_machine_node_loop(machines, start, len, machine_id, i + 1u64)
+                false -> find_machine_node_loop(machines, start, len, machine_id, i + 1u64)
             }
         },
-        _ -> len
+        false -> len
     }
 }
 
@@ -859,23 +859,23 @@ machine find_boundary_decl_loop(
     terminates by len - i {
     transition boundary_id == 0u64 {
         true -> boundaries.length,
-        _ -> {
+        false -> {
             transition i < len {
                 true -> {
                     transition boundaries[start + i].boundary_id == boundary_id {
                         true -> {
                             transition found_count == 0u64 {
                                 true -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, 1u64, start + i),
-                                _ -> boundaries.length
+                                false -> boundaries.length
                             }
                         },
-                        _ -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, found_count, found_index)
+                        false -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, found_count, found_index)
                     }
                 },
-                _ -> {
+                false -> {
                     transition found_count == 1u64 {
                         true -> found_index,
-                        _ -> boundaries.length
+                        false -> boundaries.length
                     }
                 }
             }
@@ -906,11 +906,11 @@ machine collect_service_entries_loop(
             let res: ServiceEntryResult = resolve_service_entry_identity(services, svc_start, svc_len, schemas, sch_start, sch_len, receivers, sid);
             transition res.status != COMP_OK {
                 true -> res.status,
-                _ -> {
+                false -> {
                     let st: u8 = append_unique_entry_buffered(out_entries, out_entry_count, res.entry);
                     transition st != COMP_OK {
                         true -> st,
-                        _ ->
+                        false ->
                             collect_service_entries_loop(
                                 svc_ids,
                                 start,
@@ -930,7 +930,7 @@ machine collect_service_entries_loop(
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -964,23 +964,23 @@ machine collect_machine_boundaries_loop(
             let idx: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_len, bid, 0u64, 0u64, 0u64);
             transition idx >= boundaries.length {
                 true -> COMP_ERR_UNKNOWN_BOUNDARY,
-                _ -> {
+                false -> {
                     let decl: BoundaryDeclSpec = boundaries[idx];
                     transition decl.identity_id == 0u64 {
                         true -> COMP_ERR_EMPTY_BOUNDARY_IDENTITY,
-                        _ -> {
+                        false -> {
                             let s_st: u8 = append_unique_u64_buffered(out_slots, out_slot_count, decl.identity_id);
                             transition s_st != COMP_OK {
                                 true -> s_st,
-                                _ -> {
+                                false -> {
                                     let se_start: u64 = decl.sync_entries_start;
                                     let se_len: u64 = decl.sync_entries_len;
                                     transition se_start > sync_service_ids.length {
                                         true -> COMP_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             transition se_len > sync_service_ids.length - se_start {
                                                 true -> COMP_ERR_CAPACITY,
-                                                _ -> {
+                                                false -> {
                                                     let e_st: u8 = collect_service_entries_loop(
                                                         sync_service_ids,
                                                         se_start,
@@ -998,7 +998,7 @@ machine collect_machine_boundaries_loop(
                                                     );
                                                     transition e_st != COMP_OK {
                                                         true -> e_st,
-                                                        _ ->
+                                                        false ->
                                                             collect_machine_boundaries_loop(
                                                                 boundary_ids,
                                                                 b_start,
@@ -1032,7 +1032,7 @@ machine collect_machine_boundaries_loop(
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -1063,13 +1063,13 @@ machine push_callees_loop(
                             $stack_top = top + 1u64;
                             push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
+                false -> push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -1085,7 +1085,7 @@ machine init_zero_u8_loop(
             arr[i] = 0u8;
             init_zero_u8_loop(arr, n, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -1124,13 +1124,13 @@ machine derive_inventory_dfs_loop(
     terminates by stack_stride * rem_unvisited + cur_top {
     transition cur_top == 0u64 {
         true -> COMP_OK,
-        _ -> {
+        false -> {
             let next_top: u64 = cur_top - 1u64;
             let local_idx: u64 = stack[next_top];
             $stack_top = next_top;
             transition local_idx >= m_len || local_idx >= visited.length {
                 true -> COMP_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     transition visited[local_idx] != 0u8 {
                         true ->
                             derive_inventory_dfs_loop(
@@ -1161,7 +1161,7 @@ machine derive_inventory_dfs_loop(
                                 rem_unvisited,
                                 next_top
                             ),
-                        _ -> {
+                        false -> {
                             visited[local_idx] = 1u8;
                             let m: MachineCallNode = machines[m_start + local_idx];
                             let m_se_s: u64 = m.sync_entries_start;
@@ -1175,11 +1175,11 @@ machine derive_inventory_dfs_loop(
                             transition m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length
                                     || m_cl_s > callee_ids.length {
                                 true -> COMP_ERR_CAPACITY,
-                                _ -> {
+                                false -> {
                                     transition m_se_l > sync_service_ids.length - m_se_s || m_cb_l > sync_service_ids.length - m_cb_s || m_bd_l > boundary_call_ids.length - m_bd_s
                                             || m_cl_l > callee_ids.length - m_cl_s {
                                         true -> COMP_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             let st1: u8 = collect_service_entries_loop(
                                                 sync_service_ids,
                                                 m_se_s,
@@ -1197,7 +1197,7 @@ machine derive_inventory_dfs_loop(
                                             );
                                             transition st1 != COMP_OK {
                                                 true -> st1,
-                                                _ -> {
+                                                false -> {
                                                     let st2: u8 = collect_service_entries_loop(
                                                         sync_service_ids,
                                                         m_cb_s,
@@ -1215,7 +1215,7 @@ machine derive_inventory_dfs_loop(
                                                     );
                                                     transition st2 != COMP_OK {
                                                         true -> st2,
-                                                        _ -> {
+                                                        false -> {
                                                             let st3: u8 = collect_machine_boundaries_loop(
                                                                 boundary_call_ids,
                                                                 m_bd_s,
@@ -1239,7 +1239,7 @@ machine derive_inventory_dfs_loop(
                                                             );
                                                             transition st3 != COMP_OK {
                                                                 true -> st3,
-                                                                _ -> {
+                                                                false -> {
                                                                     let push_ok: bool8 = push_callees_loop(
                                                                         callee_ids,
                                                                         m_cl_s,
@@ -1254,7 +1254,7 @@ machine derive_inventory_dfs_loop(
                                                                     let pushed_top: u64 = $stack_top;
                                                                     transition !push_ok {
                                                                         true -> COMP_ERR_CAPACITY,
-                                                                        _ -> {
+                                                                        false -> {
                                                                             transition rem_unvisited > 0u64 && pushed_top <= stack.length && (stack_stride * (rem_unvisited - 1u64) + pushed_top) < (stack_stride * rem_unvisited + cur_top) {
                                                                                 true ->
                                                                                     derive_inventory_dfs_loop(
@@ -1285,7 +1285,7 @@ machine derive_inventory_dfs_loop(
                                                                                         rem_unvisited - 1u64,
                                                                                         pushed_top
                                                                                     ),
-                                                                                _ -> COMP_ERR_CAPACITY
+                                                                                false -> COMP_ERR_CAPACITY
                                                                             }
                                                                         }
                                                                     }
@@ -1347,15 +1347,15 @@ public machine derive_provider_realization_inventory_slices(
     $out_entry_count = 0u64;
     transition svc_start > services.length || svc_len > services.length - svc_start || sch_start > schemas.length || sch_len > schemas.length - sch_start {
         true -> COMP_ERR_INVALID_SPAN,
-        _ -> {
+        false -> {
             transition m_start > machines.length || m_len > machines.length - m_start || bdecl_start > boundaries.length || bdecl_len > boundaries.length - bdecl_start
                     || m_len > visited_scratch.length || m_len > INVENTORY_DFS_MAX_NODES || stack_scratch.length == 0u64 || stack_scratch.length > INVENTORY_DFS_MAX_STACK {
                 true -> COMP_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let root_local: u64 = find_machine_node_loop(machines, m_start, m_len, candidate_machine_id, 0u64);
                     transition root_local >= m_len {
                         true -> COMP_OK,
-                        _ -> {
+                        false -> {
                             init_zero_u8_loop(visited_scratch, m_len, 0u64);
                             stack_scratch[0u64] = root_local;
                             mutable stack_top: u64 = 1u64;
@@ -1393,7 +1393,7 @@ public machine derive_provider_realization_inventory_slices(
                                     $out_entry_count = 0u64;
                                     dfs_st
                                 },
-                                _ -> {
+                                false -> {
                                     sort_and_dedup_u64(out_slots, out_slot_count);
                                     sort_and_dedup_entries(out_entries, out_entry_count);
                                     dfs_st
@@ -1423,10 +1423,10 @@ machine find_independent_by_digest_loop(
         true -> {
             transition |si|::digest_eq(independent[i].plan_digest, digest) {
                 true -> i,
-                _ -> find_independent_by_digest_loop(independent, digest, i + 1u64)
+                false -> find_independent_by_digest_loop(independent, digest, i + 1u64)
             }
         },
-        _ -> independent.length
+        false -> independent.length
     }
 }
 
@@ -1443,10 +1443,10 @@ machine u64_in_slice_loop(
         true -> {
             transition arr[start + i] == val {
                 true -> true,
-                _ -> u64_in_slice_loop(arr, start, len, val, i + 1u64)
+                false -> u64_in_slice_loop(arr, start, len, val, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1459,7 +1459,7 @@ machine add_req_slot(
     let n: u64 = $slot_count;
     transition n >= slots.length {
         true -> COMP_ERR_CAPACITY,
-        _ -> {
+        false -> {
             slots[n] = RequirementSlot { requirement_id: req_id, plan_index: plan_index };
             $slot_count = n + 1u64;
             COMP_OK
@@ -1495,26 +1495,26 @@ machine resolve_slot_index_loop(
                 true -> {
                     transition s.plan_index >= plan_count {
                         true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
-                        _ -> {
+                        false -> {
                             transition !has_match {
                                 true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, true, s.plan_index),
-                                _ -> {
+                                false -> {
                                     transition matched_plan == s.plan_index {
                                         true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, true, matched_plan),
-                                        _ -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 }
+                                        false -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 }
                                     }
                                 }
                             }
                         }
                     }
                 },
-                _ -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, has_match, matched_plan)
+                false -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, has_match, matched_plan)
             }
         },
-        _ ->
+        false ->
             match has_match {
                 true -> SlotResolution { status: SLOT_RES_UNIQUE, plan_index: matched_plan },
-                _ -> SlotResolution { status: SLOT_RES_NONE, plan_index: 0u64 }
+                false -> SlotResolution { status: SLOT_RES_NONE, plan_index: 0u64 }
             }
     }
 }
@@ -1533,10 +1533,10 @@ machine plan_rows_match_req_loop(
             let r: |si|::PlanRowSpec = rows[start + ri];
             transition r.requirement_identity == req_id || r.declared_requirement_identity == req_id {
                 true -> true,
-                _ -> plan_rows_match_req_loop(rows, start, len, req_id, ri + 1u64)
+                false -> plan_rows_match_req_loop(rows, start, len, req_id, ri + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -1555,22 +1555,22 @@ machine resolve_selected_row_plan_loop(
             let p: |si|::ProviderPlanSpec = plans[pi];
             transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
                 true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
-                _ -> {
+                false -> {
                     transition plan_rows_match_req_loop(rows, p.rows_start, p.rows_len, req_id, 0u64) {
                         true ->
                             match has_match {
                                 true -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 },
-                                _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, true, pi)
+                                false -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, true, pi)
                             },
-                        _ -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, has_match, matched_plan)
+                        false -> resolve_selected_row_plan_loop(plans, rows, req_id, pi + 1u64, has_match, matched_plan)
                     }
                 }
             }
         },
-        _ ->
+        false ->
             match has_match {
                 true -> SlotResolution { status: SLOT_RES_UNIQUE, plan_index: matched_plan },
-                _ -> SlotResolution { status: SLOT_RES_NONE, plan_index: 0u64 }
+                false -> SlotResolution { status: SLOT_RES_NONE, plan_index: 0u64 }
             }
     }
 }
@@ -1586,17 +1586,17 @@ machine resolve_requirement_slot(
     let from_idx: SlotResolution = resolve_slot_index_loop(req_slots, slot_count, plans.length, req_id, 0u64, false, 0u64);
     transition from_idx.status == SLOT_RES_INVALID || from_idx.status == SLOT_RES_CONFLICT {
         true -> from_idx,
-        _ -> {
+        false -> {
             let from_row: SlotResolution = resolve_selected_row_plan_loop(plans, rows, req_id, 0u64, false, 0u64);
             transition from_row.status == SLOT_RES_INVALID || from_row.status == SLOT_RES_CONFLICT {
                 true -> from_row,
-                _ -> {
+                false -> {
                     transition from_idx.status == SLOT_RES_NONE {
                         true -> from_row,
-                        _ -> {
+                        false -> {
                             transition from_row.status == SLOT_RES_UNIQUE && from_row.plan_index != from_idx.plan_index {
                                 true -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 },
-                                _ -> from_idx
+                                false -> from_idx
                             }
                         }
                     }
@@ -1615,10 +1615,10 @@ machine check_slot_in_outgoing(
 ) -> bool8 {
     transition !check_outgoing {
         true -> true,
-        _ -> {
+        false -> {
             transition out_start > outgoing.length || out_len > outgoing.length - out_start {
                 true -> false,
-                _ -> u64_in_slice_loop(outgoing, out_start, out_len, slot_req, 0u64)
+                false -> u64_in_slice_loop(outgoing, out_start, out_len, slot_req, 0u64)
             }
         }
     }
@@ -1648,20 +1648,20 @@ machine append_inventory_slots_as_targets_loop(
             let outgoing_ok: bool8 = check_slot_in_outgoing(check_outgoing, outgoing, out_start, out_len, slot_req);
             transition !outgoing_ok {
                 true -> comp_err(COMP_ERR_ABSENT_OUTGOING_REQ, |si|::SYNC_OK, slot_req),
-                _ -> {
+                false -> {
                     let resolved: SlotResolution = resolve_requirement_slot(req_slots, req_slot_count, plans, rows, slot_req);
                     transition resolved.status == SLOT_RES_CONFLICT {
                         true -> comp_err(COMP_ERR_COMPETING_SELECTED_SLOTS, |si|::SYNC_OK, slot_req),
-                        _ -> {
+                        false -> {
                             transition resolved.status == SLOT_RES_INVALID {
                                 true -> comp_err(COMP_ERR_INVALID_SPAN, |si|::SYNC_OK, slot_req),
-                                _ -> {
+                                false -> {
                                     transition resolved.status == SLOT_RES_UNIQUE && resolved.plan_index < plans.length {
                                         true -> {
                                             let tc: u64 = $out_target_count;
                                             transition tc >= out_targets.length {
                                                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, slot_req),
-                                                _ -> {
+                                                false -> {
                                                     let target_plan: |si|::ProviderPlanSpec = plans[resolved.plan_index];
                                                     out_targets[tc] = |si|::SynchronousBoundaryTarget {
                                                         kind: |si|::TARGET_SELECTED,
@@ -1694,7 +1694,7 @@ machine append_inventory_slots_as_targets_loop(
                                                 }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             append_inventory_slots_as_targets_loop(
                                                 inv_slots,
                                                 inv_slot_count,
@@ -1718,7 +1718,7 @@ machine append_inventory_slots_as_targets_loop(
                 }
             }
         },
-        _ -> comp_ok()
+        false -> comp_ok()
     }
 }
 
@@ -1740,7 +1740,7 @@ machine append_inventory_entries_loop(
             let ec: u64 = $out_entry_count;
             transition tc >= out_targets.length || ec >= out_entries.length {
                 true -> COMP_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     out_targets[tc] = |si|::entry_as_boundary_target(e);
                     $out_target_count = tc + 1u64;
                     out_entries[ec] = e;
@@ -1749,7 +1749,7 @@ machine append_inventory_entries_loop(
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -1788,17 +1788,17 @@ machine index_fused_positions_loop(
             let fp: u64 = $fused_pos_count;
             transition c_idx >= candidates.length || fp >= fused_positions.length {
                 true -> COMP_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     fused_positions[fp] = c_idx;
                     $fused_pos_count = fp + 1u64;
                     let req_id: u64 = candidates[c_idx].requirement_identity;
                     let s_st: u8 = match req_id != 0u64 {
                         true -> add_req_slot(req_slots, req_slot_count, req_id, plan_index),
-                        _ -> COMP_OK
+                        false -> COMP_OK
                     };
                     transition s_st != COMP_OK {
                         true -> s_st,
-                        _ ->
+                        false ->
                             index_fused_positions_loop(
                                 plan_index,
                                 candidates,
@@ -1815,7 +1815,7 @@ machine index_fused_positions_loop(
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -1842,7 +1842,7 @@ machine index_fused_proj_rows_loop(
             transition pr.row_index >= fused_row_pos_starts.length || pr.row_index >= fused_row_pos_lens.length || pr.row_index >= fused_row_has_proj.length
                     || pr.positions_start > proj_positions.length || pr.positions_len > proj_positions.length - pr.positions_start {
                 true -> COMP_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let f_start: u64 = $fused_pos_count;
                     let st: u8 = index_fused_positions_loop(
                         plan_index,
@@ -1858,11 +1858,11 @@ machine index_fused_proj_rows_loop(
                     );
                     transition st != COMP_OK {
                         true -> st,
-                        _ -> {
+                        false -> {
                             let f_end: u64 = $fused_pos_count;
                             transition f_end < f_start {
                                 true -> COMP_ERR_CAPACITY,
-                                _ -> {
+                                false -> {
                                     fused_row_pos_starts[pr.row_index] = f_start;
                                     fused_row_pos_lens[pr.row_index] = f_end - f_start;
                                     fused_row_has_proj[pr.row_index] = 1u8;
@@ -1888,7 +1888,7 @@ machine index_fused_proj_rows_loop(
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -1908,10 +1908,10 @@ machine index_independent_candidates_loop(
             let st: u8 = add_req_slot(req_slots, req_slot_count, ind_cands[start + i].requirement_id, plan_index);
             transition st != COMP_OK {
                 true -> st,
-                _ -> index_independent_candidates_loop(plan_index, ind_cands, start, len, i + 1u64, req_slots, req_slot_count)
+                false -> index_independent_candidates_loop(plan_index, ind_cands, start, len, i + 1u64, req_slots, req_slot_count)
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -1921,7 +1921,7 @@ machine plan_has_checked_row(
 ) -> bool8 {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
-        _ -> row_slice_has_checked_loop(rows, plan.rows_start, plan.rows_len, 0u64)
+        false -> row_slice_has_checked_loop(rows, plan.rows_start, plan.rows_len, 0u64)
     }
 }
 
@@ -1959,14 +1959,14 @@ machine index_all_plans_slots_loop(
                     let ic_l: u64 = ind.candidates_len;
                     transition ic_s > ind_cands.length {
                         true -> COMP_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             transition ic_l > ind_cands.length - ic_s {
                                 true -> COMP_ERR_CAPACITY,
-                                _ -> {
+                                false -> {
                                     let st: u8 = index_independent_candidates_loop(pi, ind_cands, ic_s, ic_l, 0u64, req_slots, req_slot_count);
                                     transition st != COMP_OK {
                                         true -> st,
-                                        _ ->
+                                        false ->
                                             index_all_plans_slots_loop(
                                                 plans,
                                                 rows,
@@ -1994,7 +1994,7 @@ machine index_all_plans_slots_loop(
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     let has_checked: bool8 = plan_has_checked_row(plan, rows);
                     transition !has_checked {
                         true ->
@@ -2019,7 +2019,7 @@ machine index_all_plans_slots_loop(
                                 req_slots,
                                 req_slot_count
                             ),
-                        _ -> {
+                        false -> {
                             mutable proj_row_count: u64 = 0u64;
                             mutable proj_pos_count: u64 = 0u64;
                             let p_st: u8 = |sel|::selected_provider_candidate_rows(
@@ -2037,10 +2037,10 @@ machine index_all_plans_slots_loop(
                             );
                             transition p_st != |sel|::SEL_OK {
                                 true -> COMP_ERR_SELECTION_FAILED,
-                                _ -> {
+                                false -> {
                                     transition proj_row_count > sel_proj_rows_scratch.length {
                                         true -> COMP_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             let i_st: u8 = index_fused_proj_rows_loop(
                                                 pi,
                                                 candidates,
@@ -2058,7 +2058,7 @@ machine index_all_plans_slots_loop(
                                             );
                                             transition i_st != COMP_OK {
                                                 true -> i_st,
-                                                _ ->
+                                                false ->
                                                     index_all_plans_slots_loop(
                                                         plans,
                                                         rows,
@@ -2090,7 +2090,7 @@ machine index_all_plans_slots_loop(
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -2106,10 +2106,10 @@ machine row_slice_has_checked_loop(
         true -> {
             transition rows[start + i].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
                 true -> true,
-                _ -> row_slice_has_checked_loop(rows, start, len, i + 1u64)
+                false -> row_slice_has_checked_loop(rows, start, len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -2182,7 +2182,7 @@ machine build_independent_row_facts_loop(
                         out_entries,
                         out_entry_count
                     ),
-                _ -> {
+                false -> {
                     mutable slot_count: u64 = 0u64;
                     mutable entry_count: u64 = 0u64;
                     let d_st: u8 = derive_provider_realization_inventory_slices(
@@ -2212,10 +2212,10 @@ machine build_independent_row_facts_loop(
                     );
                     transition d_st != COMP_OK {
                         true -> comp_err(d_st, |si|::SYNC_OK, pair.machine_id),
-                        _ -> {
+                        false -> {
                             transition slot_count > inv_slots_scratch.length || entry_count > inv_entries_scratch.length {
                                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, pair.machine_id),
-                                _ -> {
+                                false -> {
                                     let s_res: CompositionResult = append_inventory_slots_as_targets_loop(
                                         @inv_slots_scratch[..],
                                         slot_count,
@@ -2233,7 +2233,7 @@ machine build_independent_row_facts_loop(
                                     );
                                     transition s_res.status != COMP_OK {
                                         true -> s_res,
-                                        _ -> {
+                                        false -> {
                                             let e_st: u8 = append_inventory_entries_loop(
                                                 @inv_entries_scratch[..],
                                                 entry_count,
@@ -2245,7 +2245,7 @@ machine build_independent_row_facts_loop(
                                             );
                                             transition e_st != COMP_OK {
                                                 true -> comp_err(e_st, |si|::SYNC_OK, pair.machine_id),
-                                                _ ->
+                                                false ->
                                                     build_independent_row_facts_loop(
                                                         row,
                                                         ind,
@@ -2286,10 +2286,10 @@ machine build_independent_row_facts_loop(
                 }
             }
         },
-        _ ->
+        false ->
             match matched_any {
                 true -> comp_ok(),
-                _ -> comp_err(COMP_ERR_INDEPENDENT_CANDIDATE_LOST, |si|::SYNC_OK, row.requirement_identity)
+                false -> comp_err(COMP_ERR_INDEPENDENT_CANDIDATE_LOST, |si|::SYNC_OK, row.requirement_identity)
             }
     }
 }
@@ -2337,7 +2337,7 @@ machine build_fused_row_facts_loop(
             let c_idx: u64 = fused_positions[pos_start + pi];
             transition c_idx >= candidates.length {
                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, c_idx),
-                _ -> {
+                false -> {
                     let cand: |sel|::ProviderCandidateConformance = candidates[c_idx];
                     mutable slot_count: u64 = 0u64;
                     mutable entry_count: u64 = 0u64;
@@ -2368,10 +2368,10 @@ machine build_fused_row_facts_loop(
                     );
                     transition d_st != COMP_OK {
                         true -> comp_err(d_st, |si|::SYNC_OK, cand.candidate_machine_id),
-                        _ -> {
+                        false -> {
                             transition slot_count > inv_slots_scratch.length || entry_count > inv_entries_scratch.length {
                                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, cand.candidate_machine_id),
-                                _ -> {
+                                false -> {
                                     let s_res: CompositionResult = append_inventory_slots_as_targets_loop(
                                         @inv_slots_scratch[..],
                                         slot_count,
@@ -2389,7 +2389,7 @@ machine build_fused_row_facts_loop(
                                     );
                                     transition s_res.status != COMP_OK {
                                         true -> s_res,
-                                        _ -> {
+                                        false -> {
                                             let e_st: u8 = append_inventory_entries_loop(
                                                 @inv_entries_scratch[..],
                                                 entry_count,
@@ -2401,7 +2401,7 @@ machine build_fused_row_facts_loop(
                                             );
                                             transition e_st != COMP_OK {
                                                 true -> comp_err(e_st, |si|::SYNC_OK, cand.candidate_machine_id),
-                                                _ ->
+                                                false ->
                                                     build_fused_row_facts_loop(
                                                         candidates,
                                                         fused_positions,
@@ -2447,7 +2447,7 @@ machine build_fused_row_facts_loop(
                 }
             }
         },
-        _ -> comp_ok()
+        false -> comp_ok()
     }
 }
 
@@ -2533,13 +2533,13 @@ machine build_single_checked_row_facts(
                                 out_entries,
                                 out_entry_count
                             ),
-                        _ -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
+                        false -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
                     }
                 },
-                _ -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
+                false -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
             }
         },
-        _ -> {
+        false -> {
             transition global_row < fused_row_has_proj.length && global_row < fused_row_pos_starts.length && global_row < fused_row_pos_lens.length
                     && fused_row_has_proj[global_row] != 0u8 {
                 true -> {
@@ -2582,10 +2582,10 @@ machine build_single_checked_row_facts(
                                 out_entries,
                                 out_entry_count
                             ),
-                        _ -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
+                        false -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row)
                     }
                 },
-                _ -> comp_err(COMP_ERR_CHECKED_ROW_LOST, |si|::SYNC_OK, row.requirement_identity)
+                false -> comp_err(COMP_ERR_CHECKED_ROW_LOST, |si|::SYNC_OK, row.requirement_identity)
             }
         }
     }
@@ -2686,10 +2686,10 @@ machine build_checked_facts_plan_rows_loop(
                         out_entries,
                         out_entry_count
                     ),
-                _ -> {
+                false -> {
                     transition global_row >= row_facts.length {
                         true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row),
-                        _ -> {
+                        false -> {
                             let t_start: u64 = $out_target_count;
                             let e_start: u64 = $out_entry_count;
                             let res: CompositionResult = build_single_checked_row_facts(
@@ -2735,12 +2735,12 @@ machine build_checked_facts_plan_rows_loop(
                             );
                             transition res.status != COMP_OK {
                                 true -> res,
-                                _ -> {
+                                false -> {
                                     let t_end: u64 = $out_target_count;
                                     let e_end: u64 = $out_entry_count;
                                     transition t_end < t_start || e_end < e_start {
                                         true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, global_row),
-                                        _ -> {
+                                        false -> {
                                             row_facts[global_row] = |si|::RowFactsSlice {
                                                 targets_start: t_start,
                                                 targets_len: t_end - t_start,
@@ -2799,7 +2799,7 @@ machine build_checked_facts_plan_rows_loop(
                 }
             }
         },
-        _ -> comp_ok()
+        false -> comp_ok()
     }
 }
 
@@ -2850,7 +2850,7 @@ machine build_checked_facts_all_plans_loop(
             let plan: |si|::ProviderPlanSpec = plans[pi];
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, pi),
-                _ -> {
+                false -> {
                     let res: CompositionResult = build_checked_facts_plan_rows_loop(
                         plan,
                         plans,
@@ -2896,7 +2896,7 @@ machine build_checked_facts_all_plans_loop(
                     );
                     transition res.status != COMP_OK {
                         true -> res,
-                        _ ->
+                        false ->
                             build_checked_facts_all_plans_loop(
                                 plans,
                                 rows,
@@ -2941,7 +2941,7 @@ machine build_checked_facts_all_plans_loop(
                 }
             }
         },
-        _ -> comp_ok()
+        false -> comp_ok()
     }
 }
 
@@ -2957,10 +2957,10 @@ machine validate_plan_row_spans_loop(
             let p: |si|::ProviderPlanSpec = plans[pi];
             transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
                 true -> false,
-                _ -> validate_plan_row_spans_loop(plans, rows, pi + 1u64)
+                false -> validate_plan_row_spans_loop(plans, rows, pi + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3024,7 +3024,7 @@ public machine validate_provider_composition_slices(
 ) -> CompositionResult {
     transition rows.length > fused_row_has_proj_scratch.length {
         true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, rows.length),
-        _ -> {
+        false -> {
             init_zero_u8_loop(fused_row_has_proj_scratch, rows.length, 0u64);
             mutable fused_pos_count: u64 = 0u64;
             mutable req_slot_count: u64 = 0u64;
@@ -3055,10 +3055,10 @@ public machine validate_provider_composition_slices(
             };
             transition idx_st != COMP_OK {
                 true -> comp_err(idx_st, |si|::SYNC_OK, 0u64),
-                _ -> {
+                false -> {
                     transition req_slot_count > req_slots_scratch.length {
                         true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, req_slot_count),
-                        _ -> {
+                        false -> {
                             mutable target_count: u64 = 0u64;
                             mutable entry_count: u64 = 0u64;
                             let facts_res: CompositionResult = build_checked_facts_all_plans_loop(
@@ -3103,7 +3103,7 @@ public machine validate_provider_composition_slices(
                             );
                             transition facts_res.status != COMP_OK {
                                 true -> facts_res,
-                                _ -> {
+                                false -> {
                                     let sync_res: |si|::SyncValidationResult = |si|::validate_selected_synchronous_composition_slices(
                                         plans,
                                         receivers,
@@ -3130,7 +3130,7 @@ public machine validate_provider_composition_slices(
                                     );
                                     transition sync_res.status != |si|::SYNC_OK {
                                         true -> comp_err(COMP_ERR_SYNC_COMPOSITION, sync_res.status, sync_res.detail_id),
-                                        _ -> comp_ok()
+                                        false -> comp_ok()
                                     }
                                 }
                             }
@@ -3154,10 +3154,10 @@ machine digests_nondecreasing_loop(
         true -> {
             transition |si|::digest_lt(arr[i], arr[i - 1u64]) {
                 true -> false,
-                _ -> digests_nondecreasing_loop(arr, len, i + 1u64)
+                false -> digests_nondecreasing_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3172,10 +3172,10 @@ machine digests_strictly_sorted_loop(
         true -> {
             transition !|si|::digest_lt(arr[i - 1u64], arr[i]) {
                 true -> false,
-                _ -> digests_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> digests_strictly_sorted_loop(arr, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -3196,10 +3196,10 @@ machine sift_down_digests(
                     let right_child: u64 = heap_size - (tail_count - 1u64);
                     match |si|::digest_lt(arr[left_child], arr[right_child]) {
                         true -> right_child,
-                        _ -> left_child
+                        false -> left_child
                     }
                 },
-                _ -> left_child
+                false -> left_child
             };
             transition heap_size - largest_child < heap_size - root_index && |si|::digest_lt(arr[root_index], arr[largest_child]) {
                 true -> {
@@ -3208,10 +3208,10 @@ machine sift_down_digests(
                     arr[largest_child] = saved_root;
                     sift_down_digests(arr, largest_child, heap_size)
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3228,7 +3228,7 @@ machine build_heap_digests(
             sift_down_digests(arr, root_index, heap_size);
             build_heap_digests(arr, heap_size, root_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3247,7 +3247,7 @@ machine drain_heap_digests(
             sift_down_digests(arr, 0u64, last_index);
             drain_heap_digests(arr, last_index)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3263,10 +3263,10 @@ machine heapsort_digests(
                     build_heap_digests(arr, len, len / 2u64);
                     drain_heap_digests(arr, len);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3283,13 +3283,13 @@ machine dedup_sorted_digests_loop(
             let cur: |si|::Digest32 = arr[read];
             transition |si|::digest_eq(cur, arr[write - 1u64]) {
                 true -> dedup_sorted_digests_loop(arr, len, read + 1u64, write),
-                _ -> {
+                false -> {
                     arr[write] = cur;
                     dedup_sorted_digests_loop(arr, len, read + 1u64, write + 1u64)
                 }
             }
         },
-        _ -> write
+        false -> write
     }
 }
 
@@ -3305,10 +3305,10 @@ machine sort_and_dedup_digests(
                     heapsort_digests(arr, n);
                     $count = dedup_sorted_digests_loop(arr, n, 1u64, 1u64);
                 },
-                _ -> {}
+                false -> {}
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3328,24 +3328,24 @@ machine binary_search_digest_loop(
                     let current_digest: |si|::Digest32 = arr[mid_index];
                     transition |si|::digest_eq(current_digest, target) {
                         true -> true,
-                        _ -> {
+                        false -> {
                             transition |si|::digest_lt(target, current_digest) {
                                 true -> binary_search_digest_loop(arr, low_index, mid_index, target),
-                                _ -> {
+                                false -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                         true -> binary_search_digest_loop(arr, next_low, high_index, target),
-                                        _ -> false
+                                        false -> false
                                     }
                                 }
                             }
                         }
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -3357,30 +3357,30 @@ machine append_unique_digest_buffered(
     let n: u64 = $count;
     transition n > arr.length {
         true -> COMP_ERR_CAPACITY,
-        _ -> {
+        false -> {
             transition n < arr.length {
                 true -> {
                     transition n > 0u64 && |si|::digest_eq(arr[n - 1u64], item) {
                         true -> COMP_OK,
-                        _ -> {
+                        false -> {
                             arr[n] = item;
                             $count = n + 1u64;
                             COMP_OK
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     sort_and_dedup_digests(arr, count);
                     let new_n: u64 = $count;
                     transition new_n > arr.length {
                         true -> COMP_ERR_CAPACITY,
-                        _ -> {
+                        false -> {
                             transition binary_search_digest_loop(@arr[..], 0u64, new_n, item) {
                                 true -> COMP_OK,
-                                _ -> {
+                                false -> {
                                     transition new_n >= arr.length {
                                         true -> COMP_ERR_CAPACITY,
-                                        _ -> {
+                                        false -> {
                                             arr[new_n] = item;
                                             $count = new_n + 1u64;
                                             COMP_OK
@@ -3413,10 +3413,10 @@ machine folded_candidate_corresponds_loop(
                 && |sel|::opt_pkg_eq(c.has_source_candidate_package, c.source_candidate_package_key, row.has_machine_package, row.machine_package_key);
             transition ok {
                 true -> true,
-                _ -> folded_candidate_corresponds_loop(dep, plan, row, candidates, ci + 1u64)
+                false -> folded_candidate_corresponds_loop(dep, plan, row, candidates, ci + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -3428,15 +3428,15 @@ machine folded_row_matches(
 ) -> bool8 {
     transition row.requirement_identity != dep.requirement_id {
         true -> false,
-        _ -> {
+        false -> {
             transition dep.has_candidate {
                 true -> {
                     transition row.binding_kind != |si|::BINDING_CHECKED_ADAPTER {
                         true -> false,
-                        _ -> folded_candidate_corresponds_loop(dep, plan, row, candidates, 0u64)
+                        false -> folded_candidate_corresponds_loop(dep, plan, row, candidates, 0u64)
                     }
                 },
-                _ -> {
+                false -> {
                     row.binding_kind == |si|::BINDING_COMPILER_INTRINSIC
                 }
             }
@@ -3464,13 +3464,13 @@ machine count_folded_row_matches_loop(
                 true ->
                     match acc < 2u64 {
                         true -> acc + 1u64,
-                        _ -> 2u64
+                        false -> 2u64
                     },
-                _ -> acc
+                false -> acc
             };
             count_folded_row_matches_loop(dep, plan, rows, r_start, r_len, ri + 1u64, candidates, next_acc)
         },
-        _ -> acc
+        false -> acc
     }
 }
 
@@ -3493,13 +3493,13 @@ machine match_folded_dep_plans_loop(
             let plan: |si|::ProviderPlanSpec = plans[pi];
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> COMP_ERR_INVALID_SPAN,
-                _ -> {
+                false -> {
                     transition plan.target_id == target_id && |si|::digest_eq(plan.plan_digest, dep.plan_digest) {
                         true -> {
                             let row_hits: u64 = count_folded_row_matches_loop(dep, plan, rows, plan.rows_start, plan.rows_len, 0u64, candidates, 0u64);
                             let next_total: u64 = match total_matches >= 2u64 || row_hits >= 2u64 {
                                 true -> 2u64,
-                                _ -> total_matches + row_hits
+                                false -> total_matches + row_hits
                             };
                             transition row_hits > 0u64 {
                                 true ->
@@ -3515,7 +3515,7 @@ machine match_folded_dep_plans_loop(
                                         out_preimages,
                                         out_count
                                     ),
-                                _ ->
+                                false ->
                                     match_folded_dep_plans_loop(
                                         dep,
                                         target_id,
@@ -3530,7 +3530,7 @@ machine match_folded_dep_plans_loop(
                                     )
                             }
                         },
-                        _ ->
+                        false ->
                             match_folded_dep_plans_loop(
                                 dep,
                                 target_id,
@@ -3547,10 +3547,10 @@ machine match_folded_dep_plans_loop(
                 }
             }
         },
-        _ -> {
+        false -> {
             transition total_matches != 1u64 {
                 true -> COMP_ERR_FOLDED_REALIZATION_DIFFERS,
-                _ -> append_unique_digest_buffered(out_preimages, out_count, matched_preimage)
+                false -> append_unique_digest_buffered(out_preimages, out_count, matched_preimage)
             }
         }
     }
@@ -3573,10 +3573,10 @@ machine matching_folded_deps_loop(
             let dep: FoldedConstantDependencySpec = deps[di];
             transition dep.target_id != target_id {
                 true -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, out_preimages, out_count),
-                _ -> {
+                false -> {
                     transition dep.requirement_id == 0u64 {
                         true -> COMP_ERR_FOLDED_REQ_ABSENT,
-                        _ -> {
+                        false -> {
                             let st: u8 = match_folded_dep_plans_loop(
                                 dep,
                                 target_id,
@@ -3591,14 +3591,14 @@ machine matching_folded_deps_loop(
                             );
                             transition st != COMP_OK {
                                 true -> st,
-                                _ -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, out_preimages, out_count)
+                                false -> matching_folded_deps_loop(target_id, deps, di + 1u64, plans, rows, candidates, out_preimages, out_count)
                             }
                         }
                     }
                 }
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -3618,22 +3618,22 @@ public machine matching_folded_constant_dependencies(
         true ->
             match deps.length == 0u64 {
                 true -> COMP_OK,
-                _ -> COMP_ERR_FOLDED_TARGET_MISMATCH
+                false -> COMP_ERR_FOLDED_TARGET_MISMATCH
             },
-        _ -> {
+        false -> {
             transition closure_target_id != target_id {
                 true -> COMP_ERR_FOLDED_TARGET_MISMATCH,
-                _ -> {
+                false -> {
                     transition deps.length == 0u64 {
                         true -> COMP_OK,
-                        _ -> {
+                        false -> {
                             let st: u8 = matching_folded_deps_loop(target_id, deps, 0u64, plans, rows, candidates, out_preimages, out_count);
                             transition st != COMP_OK {
                                 true -> {
                                     $out_count = 0u64;
                                     st
                                 },
-                                _ -> {
+                                false -> {
                                     sort_and_dedup_digests(out_preimages, out_count);
                                     st
                                 }
@@ -3660,10 +3660,10 @@ machine find_schema_by_coords_loop(
             let s: ServiceSchemaEntry = schemas[i];
             transition s.schema_declaration_id == decl_id && s.schema_application_id == app_id {
                 true -> i,
-                _ -> find_schema_by_coords_loop(schemas, decl_id, app_id, i + 1u64)
+                false -> find_schema_by_coords_loop(schemas, decl_id, app_id, i + 1u64)
             }
         },
-        _ -> schemas.length
+        false -> schemas.length
     }
 }
 
@@ -3687,25 +3687,25 @@ machine match_plan_service_schema_loop(
             ) && plan.has_provider_declaration && choice.provider_declaration_id == plan.provider_declaration_id && choice.provider_identity == plan.provider_type_id;
             transition !key_ok {
                 true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),
-                _ -> {
+                false -> {
                     transition choice.provider_application_unresolved {
                         true -> COMP_ERR_UNRESOLVED_PROVIDER_APP,
-                        _ -> {
+                        false -> {
                             let app_ok: bool8 = choice.has_provider_application == plan.has_application_identity && (!choice.has_provider_application
                                 || choice.provider_application_id == plan.application_identity);
                             transition !app_ok {
                                 true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),
-                                _ -> {
+                                false -> {
                                     let sch_idx: u64 = find_schema_by_coords_loop(schemas, choice.schema_declaration_id, choice.schema_application_id, 0u64);
                                     transition sch_idx >= schemas.length {
                                         true -> COMP_ERR_SCHEMA_MISMATCH,
-                                        _ -> {
+                                        false -> {
                                             transition !|si|::digest_eq(schemas[sch_idx].surface_digest, plan.schema_surface_digest) {
                                                 true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),
-                                                _ -> {
+                                                false -> {
                                                     transition match_count >= 1u64 {
                                                         true -> COMP_ERR_COMPETING_SCHEMA,
-                                                        _ -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, 1u64)
+                                                        false -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, 1u64)
                                                     }
                                                 }
                                             }
@@ -3718,10 +3718,10 @@ machine match_plan_service_schema_loop(
                 }
             }
         },
-        _ ->
+        false ->
             match match_count == 1u64 {
                 true -> COMP_OK,
-                _ -> COMP_ERR_SCHEMA_MISMATCH
+                false -> COMP_ERR_SCHEMA_MISMATCH
             }
     }
 }
@@ -3739,10 +3739,10 @@ machine validate_schemas_plans_loop(
             let st: u8 = match_plan_service_schema_loop(plans[pi], provider_selections, schemas, 0u64, 0u64);
             transition st != COMP_OK {
                 true -> st,
-                _ -> validate_schemas_plans_loop(plans, provider_selections, schemas, pi + 1u64)
+                false -> validate_schemas_plans_loop(plans, provider_selections, schemas, pi + 1u64)
             }
         },
-        _ -> COMP_OK
+        false -> COMP_OK
     }
 }
 
@@ -3753,6 +3753,6 @@ public machine validate_selected_service_schemas(
 ) -> u8 {
     transition plans.length == 0u64 {
         true -> COMP_OK,
-        _ -> validate_schemas_plans_loop(plans, provider_selections, schemas, 0u64)
+        false -> validate_schemas_plans_loop(plans, provider_selections, schemas, 0u64)
     }
 }

@@ -469,13 +469,6 @@
 1 source/subsystems/compiler/psi-to-code/targets/wasm/emit.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/memory_layout.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/lowering/scalar/rotate.omg
-16 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.omg
-5 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.omg
-7 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.omg
-1 source/subsystems/compiler/psi-to-code/verification/component-description/records.omg
-15 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg
-1 source/subsystems/compiler/psi-to-code/verification/component-description/verification.omg
-2 source/subsystems/compiler/psi-to-code/verification/component-description/wire_format.omg
 10 source/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations/bound_installations.omg
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/review.omg
 18 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg
@@ -492,12 +485,6 @@
 2 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/allocation.omg
 1 source/subsystems/compiler/psi-to-code/verification/published-objects/geometry/backing_geometry.omg
 4 source/subsystems/compiler/psi-to-code/verification/published-objects/verify_published_objects.omg
-8 source/subsystems/compiler/psi-to-code/verification/runtime-publication/publication.omg
-7 source/subsystems/compiler/psi-to-code/verification/runtime-publication/runtime_provisions.omg
-35 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/composition.omg
-20 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/selections.omg
-3 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/synchronous_invocations.omg
-2 source/subsystems/compiler/psi-to-code/verification/target-providers/target_providers.omg
 1 source/subsystems/compiler/psi/access/extents/extents.omg
 1 source/subsystems/compiler/psi/artifact/authorization/authorization.omg
 15 source/subsystems/compiler/psi/artifact/authorization/selection_questions.omg

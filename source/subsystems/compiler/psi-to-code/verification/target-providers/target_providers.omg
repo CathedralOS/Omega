@@ -83,15 +83,15 @@ machine check_plans_target_loop(
             let p: |si|::ProviderPlanSpec = plans[i];
             transition !|sel|::selected_plan_target_ok(p) {
                 true -> TP_ERR_NO_TARGET,
-                _ -> {
+                false -> {
                     transition p.target_id != target_id {
                         true -> TP_ERR_WRONG_TARGET,
-                        _ -> check_plans_target_loop(plans, target_id, i + 1u64)
+                        false -> check_plans_target_loop(plans, target_id, i + 1u64)
                     }
                 }
             }
         },
-        _ -> TP_OK
+        false -> TP_OK
     }
 }
 
@@ -107,10 +107,10 @@ machine rosters_equal_loop(
         true -> {
             transition !|sel|::installation_eq(a[i], b[i]) {
                 true -> false,
-                _ -> rosters_equal_loop(a, b, len, i + 1u64)
+                false -> rosters_equal_loop(a, b, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -127,7 +127,7 @@ machine copy_installations_loop(
             dst[i] = src[i];
             copy_installations_loop(src, dst, len, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -148,10 +148,10 @@ machine installation_in_candidates_loop(
                 && c.provider_declaration_id == inst.provider_declaration_id;
             transition ok {
                 true -> true,
-                _ -> installation_in_candidates_loop(inst, candidates, i + 1u64)
+                false -> installation_in_candidates_loop(inst, candidates, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -166,10 +166,10 @@ machine supplied_nondecreasing_by_boundary_loop(
         true -> {
             transition supplied[i].boundary_id < supplied[i - 1u64].boundary_id {
                 true -> false,
-                _ -> supplied_nondecreasing_by_boundary_loop(supplied, len, i + 1u64)
+                false -> supplied_nondecreasing_by_boundary_loop(supplied, len, i + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -186,7 +186,7 @@ machine supplied_has_duplicate_boundary_before(
         true -> {
             transition supplied[idx].boundary_id == boundary_id {
                 true -> true,
-                _ -> supplied_has_duplicate_boundary_before(supplied, limit, boundary_id, idx + 1u64)
+                false -> supplied_has_duplicate_boundary_before(supplied, limit, boundary_id, idx + 1u64)
             }
         }
     }
@@ -205,20 +205,20 @@ machine check_catalog_installations_loop(
         true -> {
             let dup: bool8 = match sorted_by_boundary {
                 true -> i > 0u64 && supplied[i].boundary_id == supplied[i - 1u64].boundary_id,
-                _ -> supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64)
+                false -> supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64)
             };
             transition dup {
                 true -> false,
-                _ -> {
+                false -> {
                     let found: bool8 = installation_in_candidates_loop(supplied[i], candidates, 0u64);
                     transition !found {
                         true -> false,
-                        _ -> check_catalog_installations_loop(supplied, len, i + 1u64, sorted_by_boundary, candidates)
+                        false -> check_catalog_installations_loop(supplied, len, i + 1u64, sorted_by_boundary, candidates)
                     }
                 }
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -241,7 +241,7 @@ public machine selection_from_plans_slices(
     let schema_status: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
     transition schema_status != |comp|::COMP_OK {
         true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
-        _ -> {
+        false -> {
             let roster_status: u8 = |sel|::checked_candidate_roster_slices(
                 plans,
                 rows,
@@ -257,7 +257,7 @@ public machine selection_from_plans_slices(
             );
             transition roster_status != |sel|::SEL_OK {
                 true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
-                _ -> tp_ok($out_roster_count, 0u64)
+                false -> tp_ok($out_roster_count, 0u64)
             }
         }
     }
@@ -319,7 +319,7 @@ public machine admit_checked_roster_slices(
     let target_status: u8 = check_plans_target_loop(plans, target_id, 0u64);
     transition target_status != TP_OK {
         true -> tp_err(target_status, 0u8),
-        _ -> {
+        false -> {
             mutable dependency_count: u64 = 0u64;
             let dependency_status: u8 = |comp|::matching_folded_constant_dependencies(
                 target_id,
@@ -334,18 +334,18 @@ public machine admit_checked_roster_slices(
             );
             transition dependency_status != |comp|::COMP_OK {
                 true -> tp_err(TP_ERR_FOLDED_DEPS, dependency_status),
-                _ -> {
+                false -> {
                     transition supplied_len > supplied.length {
                         true -> tp_err(TP_ERR_CAPACITY, 0u8),
-                        _ -> {
+                        false -> {
                             let sorted_by_boundary: bool8 = match supplied_len <= 1u64 {
                                 true -> true,
-                                _ -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
+                                false -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
                             };
                             let catalog_ok: bool8 = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
                             transition !catalog_ok {
                                 true -> tp_err(TP_ERR_CATALOG_ADMISSION, 0u8),
-                                _ -> {
+                                false -> {
                                     let empty_independent: [|comp|::IndependentProviderModuleSpec; 0] = [];
                                     let empty_independent_candidates: [|comp|::IndependentCandidatePair; 0] = [];
                                     let empty_outgoing: [u64; 0] = [];
@@ -408,7 +408,7 @@ public machine admit_checked_roster_slices(
                                     );
                                     transition composition_result.status != |comp|::COMP_OK {
                                         true -> tp_err(TP_ERR_COMPOSITION, composition_result.sync_status),
-                                        _ -> tp_ok(supplied_len, dependency_count)
+                                        false -> tp_ok(supplied_len, dependency_count)
                                     }
                                 }
                             }
@@ -478,7 +478,7 @@ public machine admit_selection_slices(
     let schema_status: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
     transition schema_status != |comp|::COMP_OK {
         true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
-        _ -> {
+        false -> {
             mutable expected_count: u64 = 0u64;
             let roster_status: u8 = |sel|::checked_candidate_roster_slices(
                 plans,
@@ -495,10 +495,10 @@ public machine admit_selection_slices(
             );
             transition roster_status != |sel|::SEL_OK {
                 true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
-                _ -> {
+                false -> {
                     transition supplied_candidates.length != expected_count || expected_count > expected_roster_scratch.length {
                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
-                        _ -> {
+                        false -> {
                             // Fast path: check direct equality first without sorting.
                             let direct_equal: bool8 = rosters_equal_loop(supplied_candidates, @expected_roster_scratch[..], expected_count, 0u64);
                             transition direct_equal {
@@ -556,15 +556,15 @@ public machine admit_selection_slices(
                                         sync_stack_scratch,
                                         folded_preimages_scratch
                                     ),
-                                _ -> {
+                                false -> {
                                     // If supplied is already sorted (or <= 1) and didn't equal expected, skip copying and sorting.
                                     let already_sorted: bool8 = match expected_count <= 1u64 {
                                         true -> true,
-                                        _ -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
+                                        false -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
                                     };
                                     transition already_sorted || expected_count > sorted_supplied_scratch.length {
                                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
-                                        _ -> {
+                                        false -> {
                                             copy_installations_loop(supplied_candidates, sorted_supplied_scratch, expected_count, 0u64);
                                             |sel|::heapsort_installations(sorted_supplied_scratch, expected_count);
                                             let sorted_equal: bool8 = rosters_equal_loop(
@@ -575,7 +575,7 @@ public machine admit_selection_slices(
                                             );
                                             transition !sorted_equal {
                                                 true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
-                                                _ ->
+                                                false ->
                                                     admit_checked_roster_slices(
                                                         target_id,
                                                         plans,
@@ -710,7 +710,7 @@ public machine admit_selected_checked_providers_slices(
     );
     transition roster_status != |sel|::SEL_OK {
         true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
-        _ ->
+        false ->
             admit_checked_roster_slices(
                 target_id,
                 plans,
