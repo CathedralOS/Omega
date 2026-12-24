@@ -9,7 +9,21 @@ use crate::signature::Signature;
 use crate::substitution::{instantiate_levels, shift, substitute};
 use crate::term::{Term, TermArena, TermHandle, levels_equal, sorts_equal};
 
-type Retention<'a> = &'a dyn Fn(u32) -> bool;
+#[derive(Clone, Copy)]
+pub(super) enum Retention {
+    ExpandAll,
+    Caller,
+}
+
+impl Retention {
+    #[inline]
+    fn retains(self, declaration: u32, caller_retained: &impl Fn(u32) -> bool) -> bool {
+        match self {
+            Self::ExpandAll => false,
+            Self::Caller => caller_retained(declaration),
+        }
+    }
+}
 
 fn expand_all(_: u32) -> bool {
     false
@@ -30,24 +44,24 @@ fn terms(left: TermHandle, right: TermHandle) -> Terms {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Query<'a> {
+pub(super) struct Query {
     pub terms: Terms,
     pub shared_type: TermHandle,
-    pub retained: Retention<'a>, // Predicate returning true for definitions held opaque during WHNF and delta congruence.
+    pub retained: Retention, // Policy controlling which definitions stay opaque during WHNF and delta congruence.
 }
 
-impl Query<'_> {
+impl Query {
     pub(super) fn ordinary(left: TermHandle, right: TermHandle, shared_type: TermHandle) -> Self {
         Self {
             terms: Terms { left, right },
             shared_type,
-            retained: &expand_all,
+            retained: Retention::ExpandAll,
         }
     }
 }
 
 impl Terms {
-    fn at(self, shared_type: TermHandle, retained: Retention<'_>) -> Query<'_> {
+    fn at(self, shared_type: TermHandle, retained: Retention) -> Query {
         Query {
             terms: self,
             shared_type,
@@ -56,22 +70,16 @@ impl Terms {
     }
 }
 
-pub(super) enum Step<'a> {
-    Infer {
-        term: TermHandle,
-        next: Work<'a>,
-    },
-    Compare {
-        query: Query<'a>,
-        next: Option<Work<'a>>,
-    },
+pub(super) enum Step {
+    Infer { term: TermHandle, next: Work },
+    Compare { query: Query, next: Option<Work> },
     Complete(bool),
 }
 
-fn infer(term: TermHandle, next: Work<'_>) -> Step<'_> {
+fn infer(term: TermHandle, next: Work) -> Step {
     Step::Infer { term, next }
 }
-fn compare<'a>(query: Query<'a>, next: Option<Work<'a>>) -> Step<'a> {
+fn compare(query: Query, next: Option<Work>) -> Step {
     Step::Compare { query, next }
 }
 
@@ -146,59 +154,59 @@ pub(super) enum Elimination {
     },
 }
 
-pub(super) struct PairFirstWork<'a> {
+pub(super) struct PairFirstWork {
     left: Second,
     right: Second,
     codomain: TermHandle,
     substitution: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct SpeculativeSpineTypeWork<'a> {
-    fallback: Query<'a>, // Full-WHNF query to resume if any speculative argument check fails.
+pub(super) struct SpeculativeSpineTypeWork {
+    fallback: Query, // Full-WHNF query to resume if any speculative argument check fails.
     remaining: Vec<Terms>, // Argument pairs stored right-to-left so `pop()` visits them left-to-right.
 }
 
-pub(super) struct SpeculativeSpineArgWork<'a> {
-    fallback: Query<'a>, // Full-WHNF query to resume if this argument pair is not convertible.
+pub(super) struct SpeculativeSpineArgWork {
+    fallback: Query, // Full-WHNF query to resume if this argument pair is not convertible.
     codomain: TermHandle,
     substitution: TermHandle, // Left argument substituted into `codomain` once the pair is proved equal.
     remaining: Vec<Terms>,    // Remaining argument pairs right-to-left.
 }
 
-pub(super) struct MotiveTypeWork<'a> {
+pub(super) struct MotiveTypeWork {
     motives: Terms,
     tail: Elimination,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct MotivesComparedWork<'a> {
+pub(super) struct MotivesComparedWork {
     tail: Elimination,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct CaseScrutineesWork<'a> {
+pub(super) struct CaseScrutineesWork {
     motive: TermHandle,
     zero: Terms,
     one: Terms,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct CaseZeroWork<'a> {
+pub(super) struct CaseZeroWork {
     motive: TermHandle,
     one: Terms,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct IdentityLeftProofTypeWork<'a> {
+pub(super) struct IdentityLeftProofTypeWork {
     motives: Terms,
     bases: Terms,
     endpoints: Terms,
     proofs: Terms,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct IdentityRightProofTypeWork<'a> {
+pub(super) struct IdentityRightProofTypeWork {
     motives: Terms,
     bases: Terms,
     endpoints: Terms,
@@ -206,10 +214,10 @@ pub(super) struct IdentityRightProofTypeWork<'a> {
     left_ty: TermHandle,
     left_fixed: TermHandle,
     proof_type: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct IdentityFixedWork<'a> {
+pub(super) struct IdentityFixedWork {
     motives: Terms,
     bases: Terms,
     endpoints: Terms,
@@ -217,106 +225,106 @@ pub(super) struct IdentityFixedWork<'a> {
     ty: TermHandle,
     fixed: TermHandle,
     proof_type: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct IdentityEndpointsWork<'a> {
+pub(super) struct IdentityEndpointsWork {
     motives: Terms,
     bases: Terms,
     proofs: Terms,
     ty: TermHandle,
     fixed: TermHandle,
     proof_type: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct IdentityProofsWork<'a> {
+pub(super) struct IdentityProofsWork {
     motives: Terms,
     bases: Terms,
     ty: TermHandle,
     fixed: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct SquashTypeWork<'a> {
+pub(super) struct SquashTypeWork {
     proposition: TermHandle,
     functions: Terms,
     scrutinees: Terms,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct SquashScrutineesWork<'a> {
+pub(super) struct SquashScrutineesWork {
     proposition: TermHandle,
     functions: Terms,
     carrier: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct BoxLeftScrutineeTypeWork<'a> {
+pub(super) struct BoxLeftScrutineeTypeWork {
     motives: Terms,
     bodies: Terms,
     scrutinees: Terms,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct BoxRightScrutineeTypeWork<'a> {
+pub(super) struct BoxRightScrutineeTypeWork {
     motives: Terms,
     bodies: Terms,
     scrutinees: Terms,
     left_payload: TermHandle,
     box_type: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) struct BoxScrutineesWork<'a> {
+pub(super) struct BoxScrutineesWork {
     motives: Terms,
     bodies: Terms,
     payload: TermHandle,
-    retained: Retention<'a>,
+    retained: Retention,
 }
 
-pub(super) enum Work<'a> {
-    SharedSort(Query<'a>),
+pub(super) enum Work {
+    SharedSort(Query),
     TypeSort {
         types: Terms,
         tail: Box<TypeTail>,
-        retained: Retention<'a>,
+        retained: Retention,
     },
     TypesCompared {
         tail: Box<TypeTail>,
-        retained: Retention<'a>,
+        retained: Retention,
     },
     BinderCodomainSort {
         codomains: Terms,
-        retained: Retention<'a>,
+        retained: Retention,
     },
-    ThenCompare(Query<'a>),
-    PairFirst(Box<PairFirstWork<'a>>),
+    ThenCompare(Query),
+    PairFirst(Box<PairFirstWork>),
     FunctionType {
         functions: Terms,
         arguments: Terms,
-        retained: Retention<'a>,
+        retained: Retention,
     },
-    SpeculativeSpineType(Box<SpeculativeSpineTypeWork<'a>>),
-    SpeculativeSpineArg(Box<SpeculativeSpineArgWork<'a>>),
+    SpeculativeSpineType(Box<SpeculativeSpineTypeWork>),
+    SpeculativeSpineArg(Box<SpeculativeSpineArgWork>),
     ProjectionType {
         pairs: Terms,
-        retained: Retention<'a>,
+        retained: Retention,
     },
-    MotiveType(Box<MotiveTypeWork<'a>>),
-    MotivesCompared(Box<MotivesComparedWork<'a>>),
-    CaseScrutinees(Box<CaseScrutineesWork<'a>>),
-    CaseZero(Box<CaseZeroWork<'a>>),
-    IdentityLeftProofType(Box<IdentityLeftProofTypeWork<'a>>),
-    IdentityRightProofType(Box<IdentityRightProofTypeWork<'a>>),
-    IdentityFixed(Box<IdentityFixedWork<'a>>),
-    IdentityEndpoints(Box<IdentityEndpointsWork<'a>>),
-    IdentityProofs(Box<IdentityProofsWork<'a>>),
-    SquashType(Box<SquashTypeWork<'a>>),
-    SquashScrutinees(Box<SquashScrutineesWork<'a>>),
-    BoxLeftScrutineeType(Box<BoxLeftScrutineeTypeWork<'a>>),
-    BoxRightScrutineeType(Box<BoxRightScrutineeTypeWork<'a>>),
-    BoxScrutinees(Box<BoxScrutineesWork<'a>>),
+    MotiveType(Box<MotiveTypeWork>),
+    MotivesCompared(Box<MotivesComparedWork>),
+    CaseScrutinees(Box<CaseScrutineesWork>),
+    CaseZero(Box<CaseZeroWork>),
+    IdentityLeftProofType(Box<IdentityLeftProofTypeWork>),
+    IdentityRightProofType(Box<IdentityRightProofTypeWork>),
+    IdentityFixed(Box<IdentityFixedWork>),
+    IdentityEndpoints(Box<IdentityEndpointsWork>),
+    IdentityProofs(Box<IdentityProofsWork>),
+    SquashType(Box<SquashTypeWork>),
+    SquashScrutinees(Box<SquashScrutineesWork>),
+    BoxLeftScrutineeType(Box<BoxLeftScrutineeTypeWork>),
+    BoxRightScrutineeType(Box<BoxRightScrutineeTypeWork>),
+    BoxScrutinees(Box<BoxScrutineesWork>),
 }
 
 fn head(
@@ -324,16 +332,25 @@ fn head(
     context: &Context,
     term: TermHandle,
     budget: &mut Budget,
-    retained: Retention<'_>,
+    retained: Retention,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<TermHandle, CoreError> {
-    weak_head_normalize_retaining(arena, context.signature(), term, budget, retained)
+    match retained {
+        Retention::ExpandAll => {
+            weak_head_normalize_retaining(arena, context.signature(), term, budget, &expand_all)
+        }
+        Retention::Caller => {
+            weak_head_normalize_retaining(arena, context.signature(), term, budget, caller_retained)
+        }
+    }
 }
 
 fn unfold_value_definition(
     arena: &mut TermArena,
     signature: &Signature,
     term: TermHandle,
-    retained: Retention<'_>,
+    retained: Retention,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Option<(u32, TermHandle)> {
     let Term::Constant {
         declaration,
@@ -343,7 +360,7 @@ fn unfold_value_definition(
         return None;
     };
     let index = *declaration;
-    if retained(index) {
+    if retained.retains(index, caller_retained) {
         return None;
     }
     let decl = signature.get(index)?;
@@ -386,7 +403,8 @@ fn try_delta_congruent(
     left: TermHandle,
     right: TermHandle,
     budget: &mut Budget,
-    retained: Retention<'_>,
+    retained: Retention,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<bool, CoreError> {
     let mut inline = [(TermHandle::invalid(), TermHandle::invalid()); 16];
     let mut inline_len = 0usize;
@@ -441,8 +459,8 @@ fn try_delta_congruent(
                 return Ok(false);
             }
             _ => {
-                let lu = unfold_value_definition(arena, signature, l, retained);
-                let ru = unfold_value_definition(arena, signature, r, retained);
+                let lu = unfold_value_definition(arena, signature, l, retained, caller_retained);
+                let ru = unfold_value_definition(arena, signature, r, retained, caller_retained);
                 match (lu, ru) {
                     (Some((ld, lb)), Some((rd, rb))) => {
                         budget.consume()?;
@@ -476,7 +494,8 @@ fn shared_unfoldable_spine(
     signature: &Signature,
     left: TermHandle,
     right: TermHandle,
-    retained: Retention<'_>,
+    retained: Retention,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Option<(TermHandle, Vec<Terms>)> {
     // First walk heads without allocating; only build `Vec<Terms>` when both
     // spines share the same unfoldable constant head with equal levels.
@@ -499,7 +518,7 @@ fn shared_unfoldable_spine(
                     declaration: rd,
                     levels: rl,
                 },
-            ) if depth > 0 && ld == rd && !retained(*ld) => {
+            ) if depth > 0 && ld == rd && !retained.retains(*ld, caller_retained) => {
                 if !(signature.get(*ld).is_some_and(|decl| decl.body.is_some())
                     && ll.len() == rl.len()
                     && ll.iter().zip(rl).all(|(a, b)| levels_equal(a, b)))
@@ -537,18 +556,26 @@ fn shared_unfoldable_spine(
 /// Steps speculative spine arguments left-to-right from the shared head's type.
 /// Because every preceding pair `(a_i, b_i)` is already proved equal before
 /// checking `(a_{i+1}, b_{i+1})`, dependent domains are guaranteed to match.
-fn advance_speculative_spine<'a>(
+fn advance_speculative_spine(
     arena: &mut TermArena,
     context: &mut Context,
-    fallback: Query<'a>,
+    fallback: Query,
     mut head_type: TermHandle,
     mut remaining: Vec<Terms>,
     budget: &mut Budget,
-) -> Result<Step<'a>, CoreError> {
+    caller_retained: &impl Fn(u32) -> bool,
+) -> Result<Step, CoreError> {
     while let Some(arg) = remaining.pop() {
-        let pi_type = head(arena, context, head_type, budget, fallback.retained)?;
+        let pi_type = head(
+            arena,
+            context,
+            head_type,
+            budget,
+            fallback.retained,
+            caller_retained,
+        )?;
         let &Term::Pi { domain, codomain } = arena.node(pi_type) else {
-            return normalize_and_enter(arena, context, fallback, budget);
+            return normalize_and_enter(arena, context, fallback, budget, caller_retained);
         };
         if arg.left == arg.right || arena.structurally_equal_dag(arg.left, arg.right) {
             head_type = substitute(arena, codomain, arg.left);
@@ -569,14 +596,29 @@ fn advance_speculative_spine<'a>(
     Ok(Step::Complete(true))
 }
 
-fn normalize_and_enter<'a>(
+fn normalize_and_enter(
     arena: &mut TermArena,
     context: &mut Context,
-    query: Query<'a>,
+    query: Query,
     budget: &mut Budget,
-) -> Result<Step<'a>, CoreError> {
-    let left = head(arena, context, query.terms.left, budget, query.retained)?;
-    let right = head(arena, context, query.terms.right, budget, query.retained)?;
+    caller_retained: &impl Fn(u32) -> bool,
+) -> Result<Step, CoreError> {
+    let left = head(
+        arena,
+        context,
+        query.terms.left,
+        budget,
+        query.retained,
+        caller_retained,
+    )?;
+    let right = head(
+        arena,
+        context,
+        query.terms.right,
+        budget,
+        query.retained,
+        caller_retained,
+    )?;
     if arena.structurally_equal_dag(left, right) {
         Ok(Step::Complete(true))
     } else {
@@ -588,11 +630,12 @@ fn normalize_and_enter<'a>(
                 ..query
             },
             budget,
+            caller_retained,
         )
     }
 }
 
-fn type_comparison(types: Terms, tail: TypeTail, retained: Retention<'_>) -> Step<'_> {
+fn type_comparison(types: Terms, tail: TypeTail, retained: Retention) -> Step {
     infer(
         types.left,
         Work::TypeSort {
@@ -603,7 +646,7 @@ fn type_comparison(types: Terms, tail: TypeTail, retained: Retention<'_>) -> Ste
     )
 }
 
-fn motives(motives: Terms, tail: Elimination, retained: Retention<'_>) -> Step<'_> {
+fn motives(motives: Terms, tail: Elimination, retained: Retention) -> Step {
     infer(
         motives.left,
         Work::MotiveType(Box::new(MotiveTypeWork {
@@ -614,12 +657,13 @@ fn motives(motives: Terms, tail: Elimination, retained: Retention<'_>) -> Step<'
     )
 }
 
-fn enter_heads<'a>(
+fn enter_heads(
     arena: &mut TermArena,
     context: &mut Context,
-    query: Query<'a>,
+    query: Query,
     budget: &mut Budget,
-) -> Result<Step<'a>, CoreError> {
+    caller_retained: &impl Fn(u32) -> bool,
+) -> Result<Step, CoreError> {
     let Query {
         terms: Terms { left, right },
         shared_type,
@@ -680,7 +724,14 @@ fn enter_heads<'a>(
             retained,
         ),
         (&Term::Lambda { body: lb, .. }, &Term::Lambda { body: rb, .. }) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Pi { domain, codomain } = *arena.node(ty) {
                 context.bindings.push(domain);
                 compare(terms(lb, rb).at(codomain, retained), None)
@@ -698,7 +749,14 @@ fn enter_heads<'a>(
                 second: rs,
             },
         ) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Sigma { domain, codomain } = *arena.node(ty) {
                 compare(
                     terms(lf, rf).at(domain, retained),
@@ -783,7 +841,14 @@ fn enter_heads<'a>(
             retained,
         ),
         (&Term::Refl { value: lv, .. }, &Term::Refl { value: rv, .. }) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Id { ty, .. } = *arena.node(ty) {
                 compare(terms(lv, rv).at(ty, retained), None)
             } else {
@@ -818,7 +883,14 @@ fn enter_heads<'a>(
             type_comparison(Terms { left, right }, TypeTail::Return, retained)
         }
         (&Term::SquashIntro { value: lv, .. }, &Term::SquashIntro { value: rv, .. }) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Squash { ty } = *arena.node(ty) {
                 compare(terms(lv, rv).at(ty, retained), None)
             } else {
@@ -826,7 +898,14 @@ fn enter_heads<'a>(
             }
         }
         (&Term::BoxIntro { value: lv, .. }, &Term::BoxIntro { value: rv, .. }) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Box { ty } = *arena.node(ty) {
                 compare(terms(lv, rv).at(ty, retained), None)
             } else {
@@ -890,7 +969,14 @@ fn enter_heads<'a>(
             })),
         ),
         (&Term::Pair { first, second }, _) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Sigma { domain, codomain } = *arena.node(ty) {
                 let other_first = arena.insert(Term::Fst { pair: right });
                 compare(
@@ -908,7 +994,14 @@ fn enter_heads<'a>(
             }
         }
         (_, &Term::Pair { first, second }) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Sigma { domain, codomain } = *arena.node(ty) {
                 let other_first = arena.insert(Term::Fst { pair: left });
                 compare(
@@ -926,7 +1019,14 @@ fn enter_heads<'a>(
             }
         }
         (&Term::Lambda { body, .. }, _) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Pi { domain, codomain } = *arena.node(ty) {
                 context.bindings.push(domain);
                 let lifted = shift(arena, right, 0, 1);
@@ -941,7 +1041,14 @@ fn enter_heads<'a>(
             }
         }
         (_, &Term::Lambda { body, .. }) => {
-            let ty = head(arena, context, shared_type, budget, retained)?;
+            let ty = head(
+                arena,
+                context,
+                shared_type,
+                budget,
+                retained,
+                caller_retained,
+            )?;
             if let Term::Pi { domain, codomain } = *arena.node(ty) {
                 context.bindings.push(domain);
                 let lifted = shift(arena, left, 0, 1);
@@ -959,13 +1066,14 @@ fn enter_heads<'a>(
     })
 }
 
-impl<'a> Work<'a> {
+impl Work {
     pub(super) fn start_non_strict(
         arena: &mut TermArena,
         context: &mut Context,
-        query: Query<'a>,
+        query: Query,
         budget: &mut Budget,
-    ) -> Result<Step<'a>, CoreError> {
+        caller_retained: &impl Fn(u32) -> bool,
+    ) -> Result<Step, CoreError> {
         if arena.structurally_equal_dag(query.terms.left, query.terms.right) {
             return Ok(Step::Complete(true));
         }
@@ -974,8 +1082,20 @@ impl<'a> Work<'a> {
         // such as `(λx. int_mul a x) b == int_mul a b` in one step
         // and avoids paying those reductions twice if full WHNF is
         // needed later.
-        let left = head(arena, context, query.terms.left, budget, &retain_all)?;
-        let right = head(arena, context, query.terms.right, budget, &retain_all)?;
+        let left = weak_head_normalize_retaining(
+            arena,
+            context.signature(),
+            query.terms.left,
+            budget,
+            &retain_all,
+        )?;
+        let right = weak_head_normalize_retaining(
+            arena,
+            context.signature(),
+            query.terms.right,
+            budget,
+            &retain_all,
+        )?;
         let reduced = Query {
             terms: Terms { left, right },
             ..query
@@ -988,12 +1108,18 @@ impl<'a> Work<'a> {
                 right,
                 budget,
                 query.retained,
+                caller_retained,
             )?
         {
             Ok(Step::Complete(true))
-        } else if let Some((spine_head, remaining)) =
-            shared_unfoldable_spine(arena, context.signature(), left, right, query.retained)
-        {
+        } else if let Some((spine_head, remaining)) = shared_unfoldable_spine(
+            arena,
+            context.signature(),
+            left,
+            right,
+            query.retained,
+            caller_retained,
+        ) {
             Ok(infer(
                 spine_head,
                 Self::SpeculativeSpineType(Box::new(SpeculativeSpineTypeWork {
@@ -1002,7 +1128,7 @@ impl<'a> Work<'a> {
                 })),
             ))
         } else {
-            normalize_and_enter(arena, context, reduced, budget)
+            normalize_and_enter(arena, context, reduced, budget, caller_retained)
         }
     }
 
@@ -1012,14 +1138,15 @@ impl<'a> Work<'a> {
         context: &mut Context,
         value: JudgmentValue,
         budget: &mut Budget,
-    ) -> Result<Step<'a>, CoreError> {
+        caller_retained: &impl Fn(u32) -> bool,
+    ) -> Result<Step, CoreError> {
         Ok(match self {
             Self::SharedSort(query) => {
                 let inferred = value.require_inferred();
                 if inferred_sort_is_strict(arena, context, query.shared_type, inferred, budget)? {
                     Step::Complete(true)
                 } else {
-                    return Self::start_non_strict(arena, context, query, budget);
+                    return Self::start_non_strict(arena, context, query, budget, caller_retained);
                 }
             }
             Self::SpeculativeSpineType(work) => {
@@ -1034,6 +1161,7 @@ impl<'a> Work<'a> {
                     value.require_inferred(),
                     remaining,
                     budget,
+                    caller_retained,
                 );
             }
             Self::SpeculativeSpineArg(work) => {
@@ -1044,14 +1172,20 @@ impl<'a> Work<'a> {
                     remaining,
                 } = *work;
                 if !value.require_converted() {
-                    return normalize_and_enter(arena, context, fallback, budget);
+                    return normalize_and_enter(arena, context, fallback, budget, caller_retained);
                 }
                 if remaining.is_empty() {
                     Step::Complete(true)
                 } else {
                     let next_type = substitute(arena, codomain, substitution);
                     return advance_speculative_spine(
-                        arena, context, fallback, next_type, remaining, budget,
+                        arena,
+                        context,
+                        fallback,
+                        next_type,
+                        remaining,
+                        budget,
+                        caller_retained,
                     );
                 }
             }
@@ -1195,7 +1329,14 @@ impl<'a> Work<'a> {
                 retained,
             } => {
                 let function_type = value.require_inferred();
-                let type_head = head(arena, context, function_type, budget, retained)?;
+                let type_head = head(
+                    arena,
+                    context,
+                    function_type,
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if let Term::Pi { domain, .. } = *arena.node(type_head) {
                     if arguments.left == arguments.right {
                         compare(functions.at(function_type, retained), None)
@@ -1214,7 +1355,14 @@ impl<'a> Work<'a> {
                 }
             }
             Self::ProjectionType { pairs, retained } => {
-                let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
+                let inferred = head(
+                    arena,
+                    context,
+                    value.require_inferred(),
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if matches!(arena.node(inferred), Term::Sigma { .. }) {
                     compare(pairs.at(inferred, retained), None)
                 } else {
@@ -1333,7 +1481,14 @@ impl<'a> Work<'a> {
                     proofs,
                     retained,
                 } = *work;
-                let proof_type = head(arena, context, value.require_inferred(), budget, retained)?;
+                let proof_type = head(
+                    arena,
+                    context,
+                    value.require_inferred(),
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if let Term::Id {
                     ty: left_ty,
                     left: left_fixed,
@@ -1368,8 +1523,14 @@ impl<'a> Work<'a> {
                     proof_type,
                     retained,
                 } = *work;
-                let right_proof_type =
-                    head(arena, context, value.require_inferred(), budget, retained)?;
+                let right_proof_type = head(
+                    arena,
+                    context,
+                    value.require_inferred(),
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if let Term::Id {
                     ty: right_ty,
                     left: right_fixed,
@@ -1473,7 +1634,14 @@ impl<'a> Work<'a> {
                     scrutinees,
                     retained,
                 } = *work;
-                let inferred = head(arena, context, value.require_inferred(), budget, retained)?;
+                let inferred = head(
+                    arena,
+                    context,
+                    value.require_inferred(),
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if let Term::Squash { ty: carrier } = *arena.node(inferred) {
                     compare(
                         scrutinees.at(inferred, retained),
@@ -1512,7 +1680,14 @@ impl<'a> Work<'a> {
                     scrutinees,
                     retained,
                 } = *work;
-                let box_type = head(arena, context, value.require_inferred(), budget, retained)?;
+                let box_type = head(
+                    arena,
+                    context,
+                    value.require_inferred(),
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if let Term::Box { ty: left_payload } = *arena.node(box_type) {
                     infer(
                         scrutinees.right,
@@ -1538,8 +1713,14 @@ impl<'a> Work<'a> {
                     box_type,
                     retained,
                 } = *work;
-                let right_box_type =
-                    head(arena, context, value.require_inferred(), budget, retained)?;
+                let right_box_type = head(
+                    arena,
+                    context,
+                    value.require_inferred(),
+                    budget,
+                    retained,
+                    caller_retained,
+                )?;
                 if let Term::Box { ty: right_payload } = *arena.node(right_box_type) {
                     type_comparison(
                         terms(left_payload, right_payload),

@@ -7,12 +7,13 @@ use super::inferred_frames::resume_inferred_frame;
 use super::operations::{StepOutcome, step_operation, try_infer_known};
 use super::*;
 
-pub(super) fn drive_in_context<'a>(
+pub(super) fn drive_in_context(
     arena: &mut TermArena,
     context: &Context,
-    operation: Operation<'a>,
+    operation: Operation,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<JudgmentValue, CoreError> {
     let mut context = context.clone();
     let mut pending = Vec::new();
@@ -25,17 +26,20 @@ pub(super) fn drive_in_context<'a>(
         operation,
         budget,
         inferred_types,
+        caller_retained,
     )
 }
 
-pub(super) fn drive_in_mut_context<'a>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive_in_mut_context(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
-    operation: Operation<'a>,
+    operation: Operation,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<JudgmentValue, CoreError> {
     let base_bindings = context.bindings.len();
     pending.clear();
@@ -48,6 +52,7 @@ pub(super) fn drive_in_mut_context<'a>(
         operation,
         budget,
         inferred_types,
+        caller_retained,
     );
     context.bindings.truncate(base_bindings);
     pending.clear();
@@ -122,16 +127,16 @@ pub(super) fn try_infer_trivial_leaf(
 /// Arguments applied since `state.applied_base` stay in `spines.args` and are
 /// substituted simultaneously via `instantiate` only for dependent domains,
 /// non-`Pi` weak-head reductions, and the final result type.
-pub(super) fn advance_apply_spine<'a>(
+pub(super) fn advance_apply_spine(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
     inferred_types: &mut InferredTypes,
     mut state: ApplySpineState,
     mut raw_type: TermHandle,
     budget: &mut Budget,
-) -> Result<StepOutcome<'a>, CoreError> {
+) -> Result<StepOutcome, CoreError> {
     let start = state.args_start as usize;
     let end = start + state.args_len as usize;
     let checked_env = context.has_checked_environment();
@@ -242,14 +247,16 @@ pub(super) fn advance_apply_spine<'a>(
     Ok(StepOutcome::Value(JudgmentValue::Inferred(result)))
 }
 
-fn drive_loop<'a>(
+#[allow(clippy::too_many_arguments)]
+fn drive_loop(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
-    operation: Operation<'a>,
+    operation: Operation,
     budget: &mut Budget,
     inferred_types: &mut InferredTypes,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<JudgmentValue, CoreError> {
     let mut current = operation;
     loop {
@@ -270,6 +277,7 @@ fn drive_loop<'a>(
                         inferred_types,
                         Operation::Infer(term),
                         budget,
+                        caller_retained,
                     )? {
                         StepOutcome::Value(value) => value,
                         StepOutcome::Next(next) => {
@@ -288,6 +296,7 @@ fn drive_loop<'a>(
                 inferred_types,
                 current,
                 budget,
+                caller_retained,
             )? {
                 StepOutcome::Value(value) => value,
                 StepOutcome::Next(next) => {
@@ -355,7 +364,7 @@ fn drive_loop<'a>(
                     value = JudgmentValue::Converted(equal);
                 }
                 Some(Pending::Conversion(work)) => {
-                    match work.resume(arena, context, value, budget)? {
+                    match work.resume(arena, context, value, budget, caller_retained)? {
                         comparison::Step::Infer { term, next } => {
                             pending.push(Pending::Conversion(next));
                             current = Operation::Infer(term);

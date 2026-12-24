@@ -4,9 +4,9 @@
 
 use super::*;
 
-pub(super) enum StepOutcome<'a> {
+pub(super) enum StepOutcome {
     Value(JudgmentValue),
-    Next(Operation<'a>),
+    Next(Operation),
 }
 
 pub(super) fn try_infer_known(
@@ -32,15 +32,17 @@ fn try_known_sort(
     matches!(arena.node(ty), Term::Sort(_)).then_some(ty)
 }
 
-pub(super) fn step_operation<'a>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_operation(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
     inferred_types: &mut InferredTypes,
-    current: Operation<'a>,
+    current: Operation,
     budget: &mut Budget,
-) -> Result<StepOutcome<'a>, CoreError> {
+    caller_retained: &impl Fn(u32) -> bool,
+) -> Result<StepOutcome, CoreError> {
     let value = match current {
         Operation::CheckConversion(query) => {
             pending.push(Pending::ConversionType(Box::new(query)));
@@ -58,7 +60,13 @@ pub(super) fn step_operation<'a>(
                 // A closed constant universe always has type `Type(level + 1)`,
                 // which is never strict and cannot fail level checking.
                 let prefix = context.bindings.len();
-                match comparison::Work::start_non_strict(arena, context, query, budget)? {
+                match comparison::Work::start_non_strict(
+                    arena,
+                    context,
+                    query,
+                    budget,
+                    caller_retained,
+                )? {
                     comparison::Step::Infer { term, next } => {
                         pending.push(Pending::ConversionScope { prefix });
                         pending.push(Pending::Conversion(next));

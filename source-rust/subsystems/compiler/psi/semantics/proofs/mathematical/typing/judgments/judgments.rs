@@ -53,7 +53,8 @@ pub(super) fn infer(
     term: TermHandle,
     budget: &mut Budget,
 ) -> Result<TermHandle, CoreError> {
-    drive(arena, context, Operation::Infer(term), budget).map(JudgmentValue::require_inferred)
+    drive(arena, context, Operation::Infer(term), budget, &|_| false)
+        .map(JudgmentValue::require_inferred)
 }
 
 pub(super) fn check(
@@ -63,8 +64,14 @@ pub(super) fn check(
     expected: TermHandle,
     budget: &mut Budget,
 ) -> Result<(), CoreError> {
-    drive(arena, context, Operation::Check { term, expected }, budget)
-        .map(JudgmentValue::require_checked)
+    drive(
+        arena,
+        context,
+        Operation::Check { term, expected },
+        budget,
+        &|_| false,
+    )
+    .map(JudgmentValue::require_checked)
 }
 
 pub(super) fn convert(
@@ -74,24 +81,31 @@ pub(super) fn convert(
     right: TermHandle,
     shared_type: TermHandle,
     budget: &mut Budget,
-    retained: &dyn Fn(u32) -> bool,
+    retained: &impl Fn(u32) -> bool,
 ) -> Result<bool, CoreError> {
     let query = comparison::Query {
         terms: comparison::Terms { left, right },
         shared_type,
-        retained,
+        retained: comparison::Retention::Caller,
     };
     // A public conversion question owns both operand judgments. Internal
     // comparisons already have their premises from typing continuations.
-    drive(arena, context, Operation::CheckConversion(query), budget)
-        .map(JudgmentValue::require_converted)
+    drive(
+        arena,
+        context,
+        Operation::CheckConversion(query),
+        budget,
+        retained,
+    )
+    .map(JudgmentValue::require_converted)
 }
 
-fn drive<'a>(
+fn drive(
     arena: &mut TermArena,
     context: &Context,
-    operation: Operation<'a>,
+    operation: Operation,
     budget: &mut Budget,
+    caller_retained: &impl Fn(u32) -> bool,
 ) -> Result<JudgmentValue, CoreError> {
     drive_in_context(
         arena,
@@ -99,6 +113,7 @@ fn drive<'a>(
         operation,
         budget,
         &mut InferredTypes::under_arena(arena, context),
+        caller_retained,
     )
 }
 
@@ -158,7 +173,7 @@ pub(super) struct ApplySpineState {
 
 #[derive(Default)]
 pub(crate) struct JudgmentStack {
-    pending: Vec<Pending<'static>>,
+    pending: Vec<Pending>,
     spines: SpineBuffers,
 }
 
@@ -241,11 +256,13 @@ pub(crate) fn infer_sort_handle_with_stack(
         Operation::Infer(term),
         budget,
         inferred,
+        &|_| false,
     )?
     .require_inferred();
     inferred_sort_handle(arena, context, term, ty, budget)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_formed_with_stack(
     arena: &mut TermArena,
     context: &mut Context,
@@ -268,6 +285,7 @@ pub(crate) fn check_formed_with_stack(
         },
         budget,
         inferred,
+        &|_| false,
     )
     .map(JudgmentValue::require_checked)
 }
@@ -294,6 +312,7 @@ pub(crate) fn check_proof_evidence_context(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_proof_evidence_context_with_stack(
     arena: &mut TermArena,
     mut context: Context,
@@ -317,6 +336,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
             Operation::Infer(binding),
             budget,
             inferred,
+            &|_| false,
         )?
         .require_inferred();
         inferred_sort_handle(arena, &context, binding, ty, budget)?;
@@ -333,6 +353,7 @@ pub(crate) fn check_proof_evidence_context_with_stack(
         Operation::Check { term, expected },
         budget,
         inferred,
+        &|_| false,
     )
     .map(JudgmentValue::require_checked);
     if !bindings.is_empty() {
@@ -1041,13 +1062,13 @@ struct IdentityMotiveFrame {
     prefix: usize,
 }
 
-struct ConversionLeftFrame<'a> {
-    query: comparison::Query<'a>,
+struct ConversionLeftFrame {
+    query: comparison::Query,
     shared_sort: TermHandle,
 }
 
-struct ConversionRightFrame<'a> {
-    query: comparison::Query<'a>,
+struct ConversionRightFrame {
+    query: comparison::Query,
     shared_sort: TermHandle,
 }
 
@@ -1096,7 +1117,7 @@ enum Compared {
     },
 }
 
-enum Pending<'a> {
+enum Pending {
     RememberInference {
         scope: InferenceScope,
         term: TermHandle,
@@ -1105,10 +1126,10 @@ enum Pending<'a> {
     ConversionScope {
         prefix: usize,
     },
-    Conversion(comparison::Work<'a>),
-    ConversionType(Box<comparison::Query<'a>>),
-    ConversionLeft(Box<ConversionLeftFrame<'a>>),
-    ConversionRight(Box<ConversionRightFrame<'a>>),
+    Conversion(comparison::Work),
+    ConversionType(Box<comparison::Query>),
+    ConversionLeft(Box<ConversionLeftFrame>),
+    ConversionRight(Box<ConversionRightFrame>),
     IdentityProof {
         motive: TermHandle,
         base: TermHandle,
@@ -1301,9 +1322,9 @@ enum Pending<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Operation<'a> {
-    CheckConversion(comparison::Query<'a>),
-    Convert(comparison::Query<'a>),
+enum Operation {
+    CheckConversion(comparison::Query),
+    Convert(comparison::Query),
     Infer(TermHandle),
     Check {
         term: TermHandle,

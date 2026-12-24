@@ -5,15 +5,15 @@
 use super::operations::StepOutcome;
 use super::*;
 
-pub(super) fn finish_identity_motive<'a>(
+pub(super) fn finish_identity_motive(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     elimination: IdentityElimination,
     motive_codomain: TermHandle,
     prefix: usize,
     budget: &mut Budget,
-) -> Result<StepOutcome<'a>, CoreError> {
+) -> Result<StepOutcome, CoreError> {
     context.bindings.truncate(prefix);
     let head = weak_head_normalize(arena, context.signature(), motive_codomain, budget)?;
     match arena.node(head) {
@@ -78,17 +78,17 @@ pub(super) fn finish_identity_motive<'a>(
     }))
 }
 
-pub(super) fn finish_motive_match<'a>(
+pub(super) fn finish_motive_match(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
     motive: TermHandle,
     domain: TermHandle,
     codomain: TermHandle,
     use_idx: u32,
     budget: &mut Budget,
-) -> Result<StepOutcome<'a>, CoreError> {
+) -> Result<StepOutcome, CoreError> {
     let head = weak_head_normalize(arena, context.signature(), codomain, budget)?;
     match spines.motive_uses[use_idx as usize] {
         MotiveUse::Identity(elim) => {
@@ -205,16 +205,16 @@ pub(super) fn finish_motive_match<'a>(
     }
 }
 
-pub(super) fn resume_compared<'a>(
+pub(super) fn resume_compared(
     arena: &mut TermArena,
     context: &mut Context,
-    pending: &mut Vec<Pending<'a>>,
+    pending: &mut Vec<Pending>,
     spines: &mut SpineBuffers,
     inferred_types: &mut InferredTypes,
     conclusion: Compared,
     equal: bool,
     budget: &mut Budget,
-) -> Result<StepOutcome<'a>, CoreError> {
+) -> Result<StepOutcome, CoreError> {
     match conclusion {
         Compared::Endpoint { elim, recorded } => {
             let elimination = spines.eliminations[elim as usize];
