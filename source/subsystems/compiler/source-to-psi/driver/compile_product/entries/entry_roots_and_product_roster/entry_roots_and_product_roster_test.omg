@@ -57,70 +57,39 @@ machine make_application(
     }
 }
 
-machine empty_slot(
-) -> |roots_mod|::CohortSlotRecord
-    reaches none {
-    |roots_mod|::CohortSlotRecord {
-        is_applied: false,
-        binding: |roots_mod|::empty_entry_root_binding(),
-        application: make_application(0u64, false, 0u64, false, 0u64)
-    }
-}
-
 public machine test_entry_roots_cohort_origins_specialization_and_invocation()
     satisfies CompilerDriverEntryRootsAndProductRosterTests::run
     crashes? Trap {
     let empty_binding: |roots_mod|::EntryRootBinding = |roots_mod|::empty_entry_root_binding();
-    let empty_cohort_slot: |roots_mod|::CohortSlotRecord = empty_slot();
     let direct_primary: |roots_mod|::EntryRootBinding = make_binding(1u64, 10u64, 1u64);
     let test_one: |roots_mod|::EntryRootBinding = make_binding(2u64, 20u64, 1u64);
     let test_two: |roots_mod|::EntryRootBinding = make_binding(3u64, 21u64, 1u64);
 
-    let cohort_roots: |roots_mod|::ProductRootsRecord = |roots_mod|::ProductRootsRecord {
-        mode: |roots_mod|::ROOTS_MODE_COHORT,
-        direct_count: 0u64,
-        direct_bindings: [
-            empty_binding,
-            empty_binding,
-            empty_binding,
-            empty_binding,
-            empty_binding,
-            empty_binding,
-            empty_binding,
-            empty_binding
-        ],
-        applied_test: empty_binding,
-        applied_application: make_application(0u64, false, 0u64, false, 0u64),
-        cohort_count: 3u64,
-        cohort_slots: [
-            |roots_mod|::CohortSlotRecord {
-                is_applied: false,
-                binding: direct_primary,
-                application: make_application(0u64, true, 0u64, false, 0u64)
-            },
-            |roots_mod|::CohortSlotRecord {
-                is_applied: true,
-                binding: test_one,
-                application: make_application(101u64, true, 90u64, true, 501u64)
-            },
-            |roots_mod|::CohortSlotRecord {
-                is_applied: true,
-                binding: test_two,
-                application: make_application(102u64, true, 90u64, true, 502u64)
-            },
-            empty_cohort_slot,
-            empty_cohort_slot,
-            empty_cohort_slot,
-            empty_cohort_slot,
-            empty_cohort_slot
-        ]
-    };
+    let empty_direct: [|roots_mod|::EntryRootBinding; 0] = [];
+    let empty_app: |roots_mod|::EntryApplicationRecord = make_application(0u64, false, 0u64, false, 0u64);
+    let cohort_slots: [|roots_mod|::CohortSlotRecord; 3] = [
+        |roots_mod|::CohortSlotRecord {
+            is_applied: false,
+            binding: direct_primary,
+            application: make_application(0u64, true, 0u64, false, 0u64)
+        },
+        |roots_mod|::CohortSlotRecord {
+            is_applied: true,
+            binding: test_one,
+            application: make_application(101u64, true, 90u64, true, 501u64)
+        },
+        |roots_mod|::CohortSlotRecord {
+            is_applied: true,
+            binding: test_two,
+            application: make_application(102u64, true, 90u64, true, 502u64)
+        }
+    ];
 
     mutable direct_bindings: [|roots_mod|::EntryRootBinding; 8];
     let direct: |roots_mod|::DirectRootsOutcome = |roots_mod|::direct_roots_into(
-        cohort_roots.mode,
-        @cohort_roots.direct_bindings[0u64..cohort_roots.direct_count],
-        @cohort_roots.cohort_slots[0u64..cohort_roots.cohort_count],
+        |roots_mod|::ROOTS_MODE_COHORT,
+        @empty_direct[..],
+        @cohort_slots[..],
         @mutable direct_bindings[..]
     );
     require_true(direct.count == 1u64);
@@ -129,11 +98,11 @@ public machine test_entry_roots_cohort_origins_specialization_and_invocation()
     mutable seen_adapters: [|roots_mod|::EntrySymbolKey; 8];
     mutable origins: [|roots_mod|::EntryRootBinding; 16];
     let origins_outcome: |roots_mod|::LayoutOriginsOutcome = |roots_mod|::layout_origins_with_scratch(
-        cohort_roots.mode,
-        @cohort_roots.direct_bindings[0u64..cohort_roots.direct_count],
-        cohort_roots.applied_test,
-        cohort_roots.applied_application,
-        @cohort_roots.cohort_slots[0u64..cohort_roots.cohort_count],
+        |roots_mod|::ROOTS_MODE_COHORT,
+        @empty_direct[..],
+        empty_binding,
+        empty_app,
+        @cohort_slots[..],
         @mutable seen_adapters[..],
         @mutable origins[..]
     );
@@ -145,37 +114,45 @@ public machine test_entry_roots_cohort_origins_specialization_and_invocation()
     require_true(origins[2u64].implementation_symbol.arena_index == 20u64);
     require_true(origins[3u64].implementation_symbol.arena_index == 21u64);
 
-    mutable specialized: |roots_mod|::SpecializedEntriesResult;
-    let specialized_status: u8 = |roots_mod|::specialized_entries(cohort_roots, @mutable specialized);
-    require_true(specialized_status == |roots_mod|::ENTRY_ROOTS_OK);
+    mutable applied_checks: [|roots_mod|::AppliedCheckRecord; 8];
+    mutable cohort_entries: [|roots_mod|::EntrySymbolKey; 8];
+    let specialized: |roots_mod|::SpecializedEntriesOutcome = |roots_mod|::specialized_entries_into(
+        |roots_mod|::ROOTS_MODE_COHORT,
+        empty_binding,
+        empty_app,
+        @cohort_slots[..],
+        @mutable applied_checks[..],
+        @mutable cohort_entries[..]
+    );
+    require_true(specialized.status == |roots_mod|::ENTRY_ROOTS_OK);
     require_true(specialized.has_specialization);
     require_true(specialized.primary_binding.implementation_symbol.arena_index == 10u64);
     require_true(specialized.applied_check_count == 2u64);
     require_true(specialized.cohort_entry_count == 3u64);
-    require_true(specialized.cohort_entries[1u64].arena_index == 501u64);
-    require_true(specialized.cohort_entries[2u64].arena_index == 502u64);
+    require_true(cohort_entries[1u64].arena_index == 501u64);
+    require_true(cohort_entries[2u64].arena_index == 502u64);
 
-    let missing_source_roots: |roots_mod|::ProductRootsRecord = |roots_mod|::ProductRootsRecord {
-        mode: |roots_mod|::ROOTS_MODE_APPLIED,
-        direct_count: 0u64,
-        direct_bindings: cohort_roots.direct_bindings,
-        applied_test: test_one,
-        applied_application: make_application(103u64, false, 90u64, false, 0u64),
-        cohort_count: 0u64,
-        cohort_slots: cohort_roots.cohort_slots
-    };
+    let missing_app: |roots_mod|::EntryApplicationRecord = make_application(103u64, false, 90u64, false, 0u64);
+    let empty_cohort: [|roots_mod|::CohortSlotRecord; 0] = [];
     let missing_origin: |roots_mod|::LayoutOriginsOutcome = |roots_mod|::layout_origins_with_scratch(
-        missing_source_roots.mode,
-        @missing_source_roots.direct_bindings[0u64..missing_source_roots.direct_count],
-        missing_source_roots.applied_test,
-        missing_source_roots.applied_application,
-        @missing_source_roots.cohort_slots[0u64..missing_source_roots.cohort_count],
+        |roots_mod|::ROOTS_MODE_APPLIED,
+        @empty_direct[..],
+        test_one,
+        missing_app,
+        @empty_cohort[..],
         @mutable seen_adapters[..],
         @mutable origins[..]
     );
     require_true(missing_origin.status == |roots_mod|::ENTRY_ROOTS_ADAPTER_OUT_OF_SOURCE);
-    mutable missing_spec: |roots_mod|::SpecializedEntriesResult;
-    require_true(|roots_mod|::specialized_entries(missing_source_roots, @mutable missing_spec) == |roots_mod|::ENTRY_ROOTS_SPECIALIZATION_LOST);
+    let missing_spec: |roots_mod|::SpecializedEntriesOutcome = |roots_mod|::specialized_entries_into(
+        |roots_mod|::ROOTS_MODE_APPLIED,
+        test_one,
+        missing_app,
+        @empty_cohort[..],
+        @mutable applied_checks[..],
+        @mutable cohort_entries[..]
+    );
+    require_true(missing_spec.status == |roots_mod|::ENTRY_ROOTS_SPECIALIZATION_LOST);
 
     let required_ok: |roots_mod|::TestInvocationOutcome = |roots_mod|::verify_test_invocation_at_entry(true, true, |roots_mod|::INVOCATION_VERDICT_REQUIRED);
     let bypassed: |roots_mod|::TestInvocationOutcome = |roots_mod|::verify_test_invocation_at_entry(true, true, |roots_mod|::INVOCATION_VERDICT_BYPASSED);
