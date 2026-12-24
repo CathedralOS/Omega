@@ -1352,6 +1352,7 @@ machine proves_all_result_upper_bounds(
                                     facts,
                                     workspace,
                                     machine_id,
+                                    block_local_slot,
                                     value_id,
                                     row.param_local,
                                     row.field_offset,
@@ -1429,6 +1430,7 @@ machine proves_upper_param_field_bound(
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     machine_id: u32,
+    block_local_slot: u64,
     value_id: u32,
     param_local: u32,
     field_offset: u32,
@@ -1449,7 +1451,20 @@ machine proves_upper_param_field_bound(
             ) == 0u32;
             mutable stack: [u32; 16];
             stack[0] = value_id;
-            unsigned_ret && drain(program, workspace, owner_row, ret_ty, param_local, field_offset - 1u32, verdict, @mutable stack, 1u64, 32u64)
+            unsigned_ret && drain(
+                program,
+                workspace,
+                machine_id,
+                block_local_slot,
+                owner_row,
+                ret_ty,
+                param_local,
+                field_offset - 1u32,
+                verdict,
+                @mutable stack,
+                1u64,
+                32u64
+            )
         }
     }
 
@@ -1495,9 +1510,247 @@ machine proves_upper_param_field_bound(
         }
     }
 
+    machine is_param_field_read(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        param_local: u32,
+        field_zero: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let eff: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> val
+        };
+        let uid: u64 = eff as u64;
+        uid > 0u64 && uid <= program.insts.length && program.insts[uid - 1u64].op == |lpir|::OP_FIELD_READ && program.insts[uid - 1u64].imm_u64 == 0u64
+            && program.insts[uid - 1u64].arg_b == field_zero && stable_or_param_local(program, program.insts[uid - 1u64].arg_a) == param_local
+    }
+
+    machine guard_proves_field_upper(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u32,
+        val_local: u32,
+        param_local: u32,
+        field_one: u32
+    ) -> bool8 {
+        let glim: u64 = match program.guard_count <= program.guards.length {
+            true -> program.guard_count,
+            false -> program.guards.length
+        };
+        transition val_local == 0u32 || glim == 0u64 {
+            true -> false,
+            false -> scan_guards(program, machine_id, val_local, param_local, field_one, 0u64, glim)
+        }
+
+        machine scan_guards(
+            program: @|lpir|::LoweredProgram,
+            machine_id: u32,
+            val_local: u32,
+            param_local: u32,
+            field_one: u32,
+            slot: u64,
+            limit: u64
+        ) -> bool8
+            requires slot <= limit && limit <= program.guards.length
+            terminates by limit - slot {
+            transition slot == limit {
+                true -> false,
+                false -> {
+                    let g: |lpir|::EntryGuard = program.guards[slot];
+                    let matched: bool8 = g.machine_id == machine_id && match g.predicate {
+                        |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                            upper_prefix == 0u32 && lower.local == val_local && lower.field == 0u32 && !lower.is_length && upper.local == param_local
+                                && upper.field == field_one && !upper.is_length,
+                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                            right_const == 0u64 && left_a.local == val_local && left_a.field == 0u32 && !left_a.is_length && left_b.local == 0u32
+                                && right.local == param_local && right.field == field_one && !right.is_length,
+                        _ -> false
+                    };
+                    transition matched {
+                        true -> true,
+                        false -> scan_guards(program, machine_id, val_local, param_local, field_one, slot + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine call_proves_field_upper(
+        program: @|lpir|::LoweredProgram,
+        call_inst: |lpir|::LoweredInst,
+        param_local: u32,
+        field_one: u32
+    ) -> bool8 {
+        let resolved: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+        let lim: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+            true -> program.result_upper_bound_count,
+            false -> program.result_upper_bounds.length
+        };
+        transition resolved == |lpir|::MACHINE_NONE || (resolved as u64) > program.machines.length || lim == 0u64 {
+            true -> false,
+            false -> scan_rub(program, (resolved as u64) - 1u64, program.machines[(resolved as u64) - 1u64], call_inst, param_local, field_one, 0u64, lim)
+        }
+
+        machine scan_rub(
+            program: @|lpir|::LoweredProgram,
+            callee_slot: u64,
+            callee: |lpir|::LoweredMachine,
+            call_inst: |lpir|::LoweredInst,
+            param_local: u32,
+            field_one: u32,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit && limit <= program.result_upper_bounds.length
+            terminates by limit - index {
+            transition index == limit {
+                true -> false,
+                false -> {
+                    let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                    let arg_ok: bool8 = match row.param_local > callee.param_start {
+                        false -> false,
+                        true -> {
+                            let poff: u64 = ((row.param_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                            let apos: u64 = (call_inst.arg_b as u64) +| poff;
+                            poff < (callee.param_count as u64) && apos < (program.arg_count as u64) && apos < program.args.length && stable_or_param_local(
+                                program,
+                                program.args[apos]
+                            ) == param_local
+                        }
+                    };
+                    let ok: bool8 = row.owner == callee_slot && row.field_offset == field_one && !row.equal && !row.strict && row.offset == 0u64
+                        && !row.is_length && arg_ok;
+                    transition ok {
+                        true -> true,
+                        false -> scan_rub(program, callee_slot, callee, call_inst, param_local, field_one, index + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine branch_proves_field_upper(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        val_id: u32,
+        param_local: u32,
+        field_zero: u32
+    ) -> bool8 {
+        transition block_local_slot >= workspace.dominators.length {
+            true -> false,
+            false -> scan_br(program, @workspace.branches[..], @workspace.dominators[block_local_slot], val_id, param_local, field_zero, 0u64)
+        }
+
+        machine cmp_matches(
+            program: @|lpir|::LoweredProgram,
+            val_id: u32,
+            param_local: u32,
+            field_zero: u32,
+            op: u8,
+            lhs: u32,
+            rhs: u32,
+            yes: bool8,
+            no: bool8
+        ) -> bool8 {
+            transition yes == no {
+                true -> false,
+                false -> {
+                    let vl: u32 = stable_or_param_local(program, val_id);
+                    let lhs_is_val: bool8 = lhs == val_id || (vl != 0u32 && stable_or_param_local(program, lhs) == vl);
+                    let rhs_is_val: bool8 = rhs == val_id || (vl != 0u32 && stable_or_param_local(program, rhs) == vl);
+                    let lhs_le_rhs: bool8 = (yes && (op == |lpir|::OP_LE || op == |lpir|::OP_LT || op == |lpir|::OP_EQ)) || (no && (op == |lpir|::OP_GT
+                        || op == |lpir|::OP_GE));
+                    let rhs_le_lhs: bool8 = (yes && (op == |lpir|::OP_GE || op == |lpir|::OP_GT || op == |lpir|::OP_EQ)) || (no && (op == |lpir|::OP_LT
+                        || op == |lpir|::OP_LE));
+                    (lhs_le_rhs && lhs_is_val && is_param_field_read(program, rhs, param_local, field_zero)) || (rhs_le_lhs && rhs_is_val && is_param_field_read(
+                        program,
+                        lhs,
+                        param_local,
+                        field_zero
+                    ))
+                }
+            }
+        }
+
+        machine worklist(
+            program: @|lpir|::LoweredProgram,
+            val_id: u32,
+            param_local: u32,
+            field_zero: u32,
+            ids: @mutable [u32; 16],
+            yes: bool8,
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel {
+            transition count == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_count: u64 = count - 1u64;
+                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
+                    let rid: u64 = raw as u64;
+                    transition rid == 0u64 || rid > program.insts.length {
+                        true -> worklist(program, val_id, param_local, field_zero, ids, yes, next_count, fuel - 1u64),
+                        false -> {
+                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                            transition {
+                                cmp_matches(program, val_id, param_local, field_zero, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                    ids[next_count] = row.arg_a;
+                                    ids[next_count + 1u64] = row.arg_b;
+                                    worklist(program, val_id, param_local, field_zero, ids, yes, next_count + 2u64, fuel - 1u64)
+                                },
+                                _ -> worklist(program, val_id, param_local, field_zero, ids, yes, next_count, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan_br(
+            program: @|lpir|::LoweredProgram,
+            branches: @[|branch_bounds|::Branch],
+            dominators: @|check_workspace|::Dominators,
+            val_id: u32,
+            param_local: u32,
+            field_zero: u32,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot {
+            transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+                true -> false,
+                false -> {
+                    let b: |branch_bounds|::Branch = branches[slot];
+                    let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                    let direct: bool8 = cmp_matches(program, val_id, param_local, field_zero, b.op, b.left_value, b.right_value, yes, no);
+                    let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                        true -> {
+                            mutable ids: [u32; 16];
+                            ids[0] = b.left_value;
+                            ids[1] = b.right_value;
+                            worklist(program, val_id, param_local, field_zero, @mutable ids, yes, 2u64, 32u64)
+                        },
+                        false -> false
+                    };
+                    transition direct || unpacked {
+                        true -> true,
+                        false -> scan_br(program, branches, dominators, val_id, param_local, field_zero, slot + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
     machine drain(
         program: @|lpir|::LoweredProgram,
         workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_local_slot: u64,
         owner_row: |lpir|::LoweredMachine,
         ret_ty: u32,
         param_local: u32,
@@ -1507,7 +1760,7 @@ machine proves_upper_param_field_bound(
         count: u64,
         fuel: u64
     ) -> bool8
-        requires count <= 16u64
+        requires count <= 16u64 && field_zero < 4294967295u32
         terminates by fuel {
         transition {
             count == 0u64 -> true,
@@ -1535,11 +1788,41 @@ machine proves_upper_param_field_bound(
                         ) == param_local;
                         let is_exact_sub: bool8 = inst.op == |lpir|::OP_SUB && inst.imm_u64 == 0u64 && inst.type_id == ret_ty && inst.arg_a != 0u32
                             && (uid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[uid - 1u64];
+                        let by_call: bool8 = inst.op == |lpir|::OP_CALL && call_proves_field_upper(program, inst, param_local, field_zero + 1u32);
+                        let by_guard: bool8 = guard_proves_field_upper(program, machine_id, stable_or_param_local(program, eff), param_local, field_zero + 1u32);
+                        let by_branch: bool8 = branch_proves_field_upper(program, workspace, block_local_slot, eff, param_local, field_zero);
                         transition {
-                            is_zero || is_field -> drain(program, workspace, owner_row, ret_ty, param_local, field_zero, verdict, stack, top, fuel - 1u64),
+                            is_zero || is_field || by_call || by_guard || by_branch ->
+                                drain(
+                                    program,
+                                    workspace,
+                                    machine_id,
+                                    block_local_slot,
+                                    owner_row,
+                                    ret_ty,
+                                    param_local,
+                                    field_zero,
+                                    verdict,
+                                    stack,
+                                    top,
+                                    fuel - 1u64
+                                ),
                             is_exact_sub -> {
                                 stack[top] = inst.arg_a;
-                                drain(program, workspace, owner_row, ret_ty, param_local, field_zero, verdict, stack, count, fuel - 1u64)
+                                drain(
+                                    program,
+                                    workspace,
+                                    machine_id,
+                                    block_local_slot,
+                                    owner_row,
+                                    ret_ty,
+                                    param_local,
+                                    field_zero,
+                                    verdict,
+                                    stack,
+                                    count,
+                                    fuel - 1u64
+                                )
                             },
                             inst.op == |lpir|::OP_BLOCK_PARAM && |check_workspace|::inst_slot_in_window(workspace, uid - 1u64) -> {
                                 let def_slot: u64 = |check_workspace|::val_def_block_at(workspace, uid - 1u64) as u64;
@@ -1557,6 +1840,8 @@ machine proves_upper_param_field_bound(
                                                         drain(
                                                             program,
                                                             workspace,
+                                                            machine_id,
+                                                            block_local_slot,
                                                             owner_row,
                                                             ret_ty,
                                                             param_local,
