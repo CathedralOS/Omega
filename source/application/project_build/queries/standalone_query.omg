@@ -25,10 +25,10 @@ use {pm_bundled_build_store}/member.omg as members;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
-use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 
 // Use page-backed command storage. The Build's own bindings and syntax
 // must remain live while the Product gets checked in its own scope.

@@ -19,7 +19,7 @@ use {application_test_groups}/reporting/results.omg as outcomes;
 use {application_test_groups}/planning/roster.omg;
 use {backend_target}/target_profile.omg as targets;
 use {build_planning}/observations.omg as limits;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega_interpreter}/engine.omg;

@@ -7,7 +7,7 @@ use {bundled_declarations}/bundled_declarations.omg as bundled;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {omega_source_text}/source_text.omg as src;
 use driver/source_batch/imports/foundation_import.omg as foundation;
-use driver/source_batch/type_source_batch.omg as type_batch;
+use driver/source_batch/stages/type_source_batch.omg as type_batch;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
@@ -20,8 +20,8 @@ use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
-use driver/source_batch/parse_source_batch.omg as batch;
-use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/stages/parse_source_batch.omg as batch;
+use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
 
 public trait ImportedTypesTests {
     machine run()

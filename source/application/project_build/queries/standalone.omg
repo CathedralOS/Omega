@@ -1,10 +1,10 @@
 use {compiler_source_to_psi}/driver/source_batch/entry/installed_publication.omg as publication_api;
 use {compiler_facade}/publication/build_publication.omg;
-use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
-use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use {pm_bundled_build_store}/member.omg;
 // The request has already admitted the snapshot ranges. Reuse the same
 // captured-source evaluator and returned receiver as the hosted coordinator.

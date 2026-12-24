@@ -2,14 +2,14 @@
 // Keep the declaration symbol and the selected lowered body together.
 // A spelling alone cannot recover the trait or pick a specialization.
 use source_to_psi_envelope.omg as frontend;
-use driver/source_batch/resolve_source_batch.omg as resolution;
-use driver/source_batch/type_source_batch.omg as typing;
-use driver/source_batch/prepare_source_batch.omg as prep;
+use driver/source_batch/stages/resolve_source_batch.omg as resolution;
+use driver/source_batch/stages/type_source_batch.omg as typing;
+use driver/source_batch/stages/prepare_source_batch.omg as prep;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use driver/source_batch/entry/closed_contracts.omg;
-use driver/source_batch/adapter_requests.omg;
+use driver/source_batch/support/adapter_requests.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/types/types.omg as references;

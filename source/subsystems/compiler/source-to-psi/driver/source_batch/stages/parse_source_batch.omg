@@ -5,7 +5,7 @@ use {symbol_table}/source_selection.omg as sources;
 use {compiler_driver_parsed_files}/batch_paging.omg as paging;
 use source-syntax/source_syntax.omg as syntax;
 
-use driver/source_batch/packed_syntax.omg as packed;
+use driver/source_batch/support/packed_syntax.omg as packed;
 
 public data ParsedSource = |packed|::Block;
 

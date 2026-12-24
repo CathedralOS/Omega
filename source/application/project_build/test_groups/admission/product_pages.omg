@@ -1,10 +1,10 @@
 // The first registered file is the active Product entry. Other registered
 // files precede its ordinary imports in the same checked source batch.
-use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
-use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
-use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
-use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
+use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;

@@ -1,5 +1,5 @@
 use driver/source_batch/rewrite/analysis.omg;
-use driver/source_batch/resolve_source_batch.omg as resolver;
+use driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;

@@ -4,7 +4,7 @@
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/entry/entry_calling.omg as calling;
 use driver/source_batch/entry/entry_projection.omg as projection;
-use driver/source_batch/import_path.omg;
+use driver/source_batch/support/import_path.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;

@@ -1,7 +1,7 @@
 // Product selection supplies symbol pairs, never source names or machine IDs.
 // The selected test is the adapter's sole static argument. Keep this key
 // through publication even when several tests use the same adapter.
-use driver/source_batch/resolve_source_batch.omg as resolution;
+use driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
