@@ -22,7 +22,6 @@ use {checked_program_to_psi}/production/build_requests.omg as sites;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as role;
-use {compiler_build_settings}/normalized_settings.omg as settings;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -423,7 +422,7 @@ public machine admission_message(
 machine local_tickets_accounted(
     roots: @|tickets|::Activation
 ) -> bool8 {
-    roots.service_count == 0 && roots.deferred_count == 0 && roots.option_count == 0 && roots.consumed -| roots.committed -| roots.provider_count -| roots.group_count == roots.native_count
+    roots.service_count == 0 && roots.deferred_count == 0 && roots.option_count == 0 && roots.consumed -| roots.committed -| roots.provider_count -| roots.group_count -| roots.unsafe_enables == roots.native_count
 }
 
 // Authenticate the returned Application before acquiring children. Running
@@ -448,7 +447,7 @@ public machine admit(
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
             let ordinary: bool8 = match
             proof {
-                |receiver|::ProofLimit::Absent -> true, |receiver|::ProofLimit::Terms { value } -> value == |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                |receiver|::ProofLimit::Absent -> true, |receiver|::ProofLimit::Terms { value } -> value != 0u64
             }
             ;
             let named: bool8 = match destination {
@@ -460,6 +459,10 @@ public machine admit(
                 fingerprint: companion.fingerprint
             };
             let roots: @|tickets|::Activation = @session.host.roots;
+            let unsafe_atoms_ok: bool8 = match roots.unsafe_enables == 0 {
+                true -> roots.enabled_unsafe_atoms.bits == 0,
+                false -> roots.enabled_unsafe_atoms.bits != 0 && (roots.enabled_unsafe_atoms.bits & 240u8) == 0u8
+            };
             let local: bool8 = |installed|::pending(session) == 0;
             transition {
                 !named -> Admission::NotApplication,
@@ -469,7 +472,7 @@ public machine admit(
                 session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
                 session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
-                roots.enabled_unsafe_atoms.bits != 0 || roots.native_count != session.native.count -> Admission::UnsupportedRequests,
+                !unsafe_atoms_ok || roots.native_count != session.native.count -> Admission::UnsupportedRequests,
                 roots.group_count != session.groups.count || roots.group_count > roots.groups.length || roots.group_count > session.groups.rows.length ->
                     Admission::UnsupportedRequests,
                 roots.group_sites != companion.groups.count || roots.group_sites > companion.groups.rows.length -> Admission::UnsupportedRequests,
@@ -495,6 +498,12 @@ public data Planning {
     providers: |providers|::Targeted;
     manifest: |planner|::ParsedBuildManifest;
     validated: |planner|::ValidatedBuildPlan;
+}
+
+public machine proof_index_expansion_terms(
+    planning: @Planning
+) -> u64 {
+    planning.validated.evaluated_settings.proof_index_expansion_terms
 }
 
 public data PlanResult [copy] {
@@ -596,8 +605,7 @@ public machine plan_test_package(
                         planning.validated.product_kind != |planner|::PRODUCT_KIND_PACKAGE || planning.validated.dependency_count != count ->
                             PlanResult::Refused,
                         planning.validated.selected_target_profile != target || planning.validated.binding_count != 0 -> PlanResult::Refused,
-                        planning.validated.evaluated_settings.proof_index_expansion_terms != |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS ->
-                            PlanResult::Refused,
+                        planning.validated.evaluated_settings.proof_index_expansion_terms == 0u64 -> PlanResult::Refused,
                         _ -> PlanResult::NeedsPackages
                     }
                 },
@@ -656,7 +664,7 @@ machine validate_application(
         planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
         planning.validated.product_kind != |planner|::PRODUCT_KIND_APPLICATION || planning.validated.dependency_count != count -> PlanResult::Refused,
         planning.validated.selected_target_profile != target || planning.validated.default_main_slot.exists -> PlanResult::Refused,
-        planning.validated.evaluated_settings.proof_index_expansion_terms != |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS -> PlanResult::Refused,
+        planning.validated.evaluated_settings.proof_index_expansion_terms == 0u64 -> PlanResult::Refused,
         planning.validated.target_check_plan.status != |checked|::CHECKED_OK || bit == 0 || planning.validated.target_check_plan.realization_targets_mask != bit ->
             PlanResult::Refused,
         planning.validated.binding_count != 1 -> PlanResult::InvalidCount { selected: planning.validated.binding_count },

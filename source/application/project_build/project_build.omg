@@ -1019,7 +1019,7 @@ machine check_lowered_product_with_prior(
                 prior_target_label,
                 workspace
             ),
-        false -> check_product_verdict_in_scratch(loaded, source, workspace)
+        false -> check_product_verdict_in_scratch(loaded, source, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, workspace)
     };
     match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
         true -> {
@@ -1461,7 +1461,7 @@ machine check_lowered_product(
     reaches |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, workspace);
+    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS, workspace);
     match accepted(checked) && loaded in |plan_core|::SourceCheck::Pending {
         true -> {
             unused_imports(source, logical_path, @workspace.parsed.roots, 0);
@@ -1475,6 +1475,7 @@ machine check_lowered_product(
 machine check_product_verdict_in_scratch(
     loaded: |plan_core|::SourceCheck,
     source: @[u8],
+    index_expansion_terms: u64,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> |plan_core|::SourceCheck
     reaches |vm|::OsPageMemory
@@ -1484,7 +1485,7 @@ machine check_product_verdict_in_scratch(
         !(loaded in |plan_core|::SourceCheck::Pending) -> loaded,
         !|ir|::is_ok(@workspace.lowered) -> |plan_core|::lowering_verdict(source, workspace),
         _ ->
-            match check_in_fresh_scratch(workspace) {
+            match check_in_fresh_scratch_with_policy(workspace, index_expansion_terms) {
                 ScratchCheck::AllocationFailed -> |plan_core|::SourceCheck::PageAllocationFailed { pages: 0u64 },
                 ScratchCheck::Verified { admitted } -> |plan_core|::stage06_verdict(source, workspace, admitted)
             }
@@ -1499,26 +1500,47 @@ machine check_in_fresh_scratch(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
+    check_in_fresh_scratch_with_policy(workspace, |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS)
+}
+
+machine check_in_fresh_scratch_with_policy(
+    workspace: @mutable |frontend|::Stage06Workspace,
+    index_expansion_terms: u64
+) -> ScratchCheck
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
     transition |page_slabs|::allocate_check_scratch() {
         |page_slabs|::CheckScratchAllocation::Failed -> ScratchCheck::AllocationFailed,
         |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
             mutable scratch: |vm_pages|::PageBuffer<|frontend|::Stage06Scratch> = move owned_scratch;
-            let outcome: ScratchCheck = check_in_scratch(workspace, |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch));
+            let outcome: ScratchCheck = check_in_scratch_with_policy(
+                workspace,
+                index_expansion_terms,
+                |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch)
+            );
             |page_slabs|::release_check_scratch(move scratch);
             outcome
         }
     }
 }
 
-machine check_in_scratch(
+machine check_in_scratch_with_policy(
     workspace: @mutable |frontend|::Stage06Workspace,
+    index_expansion_terms: u64,
     scratches: @mutable [|frontend|::Stage06Scratch]
 ) -> ScratchCheck {
     transition scratches.length > 0 {
         false -> ScratchCheck::AllocationFailed,
         true ->
             ScratchCheck::Verified {
-                admitted: |frontend|::check_lowered_in(@workspace.lowered, @workspace.typed, @mutable scratches[0], @mutable workspace.verdict)
+                admitted: |frontend|::check_lowered_in_with_policy(
+                    @workspace.lowered,
+                    @workspace.typed,
+                    @mutable scratches[0],
+                    index_expansion_terms,
+                    @mutable workspace.verdict
+                )
             }
     }
 }
@@ -4516,6 +4538,12 @@ machine prepare_after_admission(
     crashes? Trap
     crashes? Abort {
     let accepted: bool8 = admission in |local|::Admission::Accepted;
+    match accepted {
+        true -> {
+            product.enabled_unsafe_atoms = execution.dependencies.host.roots.enabled_unsafe_atoms.bits & 15u8;
+        },
+        false -> {}
+    };
     let logical_path: @[u8] = match accepted {
         true -> |bound|::author(inputs, root_path),
         false -> ""
@@ -4961,7 +4989,18 @@ machine check_bound_member_in_scratch(
                 true -> |bound|::Preparation::InvalidService { index: index },
                 false -> {
                     |plan_core|::bind_bound_member(loaded, inputs, roots, retained_children, pages, page_slabs, @product.planning, @mutable product.checked);
-                    |plan_core|::bound_member_preparation(check_product_verdict_in_scratch(loaded, source, @mutable product.checked))
+                    let raw_terms: u64 = |local|::proof_index_expansion_terms(@product.planning);
+                    let terms: u64 = match raw_terms == 0u64 {
+                        true -> |frontend|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS,
+                        false -> raw_terms
+                    };
+                    let checked: |plan_core|::SourceCheck = check_product_verdict_in_scratch(loaded, source, terms, @mutable product.checked);
+                    let allowed_unsafe: u8 = (product.enabled_unsafe_atoms | pages.packages.enabled_unsafe_atoms) & 15u8;
+                    let used_unsafe: u8 = |verdict|::program_unsafe_atoms_union(@product.checked.verdict);
+                    match accepted(checked) && (used_unsafe & (allowed_unsafe ^ 15u8)) != 0u8 {
+                        true -> |bound|::Preparation::UnauthorizedUnsafe,
+                        false -> |plan_core|::bound_member_preparation(checked)
+                    }
                 }
             }
         }

@@ -48,6 +48,7 @@ public data Workspace {
     name: |custody|::TextSpan;
     slot: |targets|::EntrySlotInfo;
     machine_id: u64;
+    enabled_unsafe_atoms: u8;
 }
 
 // A failed read is also a result for the rest of the target batch.
@@ -75,6 +76,7 @@ public machine begin(
     workspace.files.product = true;
     workspace.capture_failed = false;
     workspace.machine_id = 0;
+    workspace.enabled_unsafe_atoms = 0u8;
 }
 
 public machine name(
@@ -162,6 +164,7 @@ public data Preparation [copy] {
     case InvisibleBinding;
     case InvalidImports;
     case InvalidBuild;
+    case UnauthorizedUnsafe;
 }
 
 public machine preparation_message(
@@ -192,7 +195,8 @@ public machine preparation_message(
         Preparation::InvalidImport -> "invalid local Product import",
         Preparation::InvisibleBinding -> "entry binding is not a product declaration visible from this Build",
         Preparation::InvalidImports -> "invalid Build imports",
-        Preparation::InvalidBuild -> "invalid Build source"
+        Preparation::InvalidBuild -> "invalid Build source",
+        Preparation::UnauthorizedUnsafe -> "Product uses unsafe operations not enabled by Build::enable_unsafe"
     }
 }
 

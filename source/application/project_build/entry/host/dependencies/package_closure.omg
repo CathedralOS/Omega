@@ -71,9 +71,10 @@ public data Closure {
     // Accounted child package provider and native selections retained across VM reuse.
     child_providers: u64;
     child_natives: u64;
-    // A bundled child can enable unsafe atoms, or name a service without
+    // A child can enable unsafe atoms, or name a service without
     // using it in an edge. Keep that fact after the child VM is reused.
     has_service_or_unsafe_requests: bool8;
+    enabled_unsafe_atoms: u8;
     root: |graph|::PackageKeyDigest;
     count: u64;
     packages: [|graph|::PackageKeyDigest; |acquisition|::MAX_CLOSURE_PACKAGES];
@@ -101,6 +102,7 @@ public machine reset(
     result.child_providers = 0;
     result.child_natives = 0;
     result.has_service_or_unsafe_requests = false;
+    result.enabled_unsafe_atoms = 0u8;
     result.count = 0;
     result.extent = 0;
     result.length = 0;
@@ -161,11 +163,18 @@ machine retain_requests_scoped(
     result.has_service_or_unsafe_requests = result.has_service_or_unsafe_requests || known != 0 || host.roots.unsafe_enables != 0;
     let accounted: u64 = providers +| groups +| described +| natives +| host.roots.unsafe_enables;
     let consumed_after_commit: u64 = consumed -| committed;
-    // Only bundled toolchain libraries (e.g. {system}) may enable unsafe atoms
-    // for their own native bindings; ordinary packages remain strictly fail-closed.
+    // Both root applications and child packages may enable declared unsafe
+    // atoms (low 4 bits). Stage 06 exports per-machine and program-wide unsafe
+    // atom masks so publication enforces the enabled ceiling strictly.
     let unsafe_ok: bool8 = match host.roots.unsafe_enables == 0 {
         true -> host.roots.enabled_unsafe_atoms.bits == 0,
-        false -> bundled_child && !application && returned && host.roots.enabled_unsafe_atoms.bits != 0
+        false -> returned && host.roots.enabled_unsafe_atoms.bits != 0 && (host.roots.enabled_unsafe_atoms.bits & 240u8) == 0u8
+    };
+    match unsafe_ok {
+        true -> {
+            result.enabled_unsafe_atoms = result.enabled_unsafe_atoms | (host.roots.enabled_unsafe_atoms.bits & 15u8);
+        },
+        false -> {}
     };
     let reason: u8 = match {
         result.requires_admission -> result.admission_reason,
