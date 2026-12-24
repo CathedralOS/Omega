@@ -1,6 +1,6 @@
 use publish_canonical_psiart.omg as publisher;
-use production/publication/block_state.omg;
-use production/publication/place_uses.omg;
+use production/publication/structure/block_state.omg;
+use production/publication/places/place_uses.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
 use production/values/field_projection.omg as projection;

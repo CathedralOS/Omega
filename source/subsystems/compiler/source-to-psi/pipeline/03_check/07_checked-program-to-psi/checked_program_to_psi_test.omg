@@ -1,5 +1,5 @@
 use {psi_artifact_codec}/publication/closed_module.omg;
-use production/publication/publication_checks.omg;
+use production/publication/structure/publication_checks.omg;
 use {lowered_program_names}/lowered_types.omg as facts;
 use {lowered_program_names}/publication_facts.omg as declarations;
 use applied_storage.omg as applications;
