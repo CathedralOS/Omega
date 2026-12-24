@@ -63,7 +63,7 @@ machine encode_x86_64_instruction(
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
     slot_calls: @mutable [|thk|::SlotCallSite],
-    call_patch_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall]
 ) -> |text|::EncodeCursor {
     let op: u8 = inst.opcode;

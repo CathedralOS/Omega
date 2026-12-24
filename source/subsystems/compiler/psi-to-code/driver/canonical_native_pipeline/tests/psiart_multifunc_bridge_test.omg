@@ -1331,8 +1331,8 @@ machine check_call(
             crash Trap;
         },
         _ -> {
-            let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller];
-            let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee];
+            let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller] as u64;
+            let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee] as u64;
             require_ok(image.text_byte_length >= 4 && patch <= image.text_byte_length - 4 && target < image.text_byte_length);
             require_ok(patch <= LAST_REL32 && image.text_file_offset <= LAST_REL32 - patch);
             let at: u64 = image.text_file_offset + patch;

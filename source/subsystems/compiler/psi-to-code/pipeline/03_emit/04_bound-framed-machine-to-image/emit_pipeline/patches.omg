@@ -191,14 +191,14 @@ machine apply_branch_patches(
 
 machine record_call_patch(
     workspace: @mutable |pipeline|::EmitScratch,
-    call_patch_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
     text_offset: u64,
     target_machine_id: u64,
     outgoing_bytes: u64
 ) -> bool8 {
     let slot: u64 = workspace.call_patch_count;
-    transition slot < call_patch_offsets.length && slot < calls.length && |hosted_stack|::record_call(
+    transition text_offset <= 4294967295u64 && slot < call_patch_offsets.length && slot < calls.length && |hosted_stack|::record_call(
             @mutable workspace.current_frame,
             calls,
             slot,
@@ -206,7 +206,7 @@ machine record_call_patch(
             outgoing_bytes
         ) {
         true -> {
-            call_patch_offsets[slot] = text_offset;
+            call_patch_offsets[slot] = text_offset as u32;
             workspace.call_patch_count = slot + 1u64;
             true
         },
@@ -216,19 +216,19 @@ machine record_call_patch(
 
 machine find_function_text_offset(
     functions: @[|physical|::PhysicalStackFunction],
-    offsets: @[u64],
+    offsets: @[u32],
     count: u64,
     wanted: u64
 ) -> u64
     requires count <= functions.length && count <= offsets.length {
     transition wanted > 0u64 && wanted <= count && functions[wanted - 1u64].machine_id == wanted {
-        true -> offsets[wanted - 1u64],
+        true -> offsets[wanted - 1u64] as u64,
         false -> search(functions, offsets, 0, count, wanted)
     }
 
     machine search(
         functions: @[|physical|::PhysicalStackFunction],
-        offsets: @[u64],
+        offsets: @[u32],
         start: u64,
         span: u64,
         wanted: u64
@@ -249,7 +249,7 @@ machine find_function_text_offset(
                         transition {
                             id < wanted -> search(functions, offsets, middle + 1, last - half, wanted),
                             id > wanted -> search(functions, offsets, start, half, wanted),
-                            _ -> offsets[middle]
+                            _ -> offsets[middle] as u64
                         }
                     }
                 }
@@ -262,8 +262,8 @@ machine apply_call_patches(
     text_store: @mutable [u8],
     workspace: @|pipeline|::EmitScratch,
     functions: @[|physical|::PhysicalStackFunction],
-    function_offsets: @[u64],
-    call_patch_offsets: @[u64],
+    function_offsets: @[u32],
+    call_patch_offsets: @[u32],
     calls: @[|physical|::PhysicalStackCall],
     function_count: u64,
     architecture: u8
@@ -278,8 +278,8 @@ machine apply_call_patches(
     machine patch_loop(
         text: @mutable [u8],
         functions: @[|physical|::PhysicalStackFunction],
-        offsets: @[u64],
-        patch_offsets: @[u64],
+        offsets: @[u32],
+        patch_offsets: @[u32],
         calls: @[|physical|::PhysicalStackCall],
         arch: u8,
         index: u64,
@@ -292,7 +292,7 @@ machine apply_call_patches(
             _ -> {
                 let callee: u64 = find_function_text_offset(functions, offsets, functions.length, calls[index].target);
                 transition {
-                    callee == |text|::INVALID_OFFSET || !|image_emission|::resolve_direct_call(arch, text, patch_offsets[index], callee) -> false,
+                    callee == |text|::INVALID_OFFSET || !|image_emission|::resolve_direct_call(arch, text, patch_offsets[index] as u64, callee) -> false,
                     _ -> patch_loop(text, functions, offsets, patch_offsets, calls, arch, index + 1, limit)
                 }
             }

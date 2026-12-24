@@ -25,9 +25,9 @@ machine emit_hosted_image(
     selected_profile: u8,
     workspace: @mutable |pipeline|::EmitScratch,
     functions: @mutable [|physical|::PhysicalStackFunction],
-    function_offsets: @mutable [u64],
+    function_offsets: @mutable [u32],
     slot_calls: @mutable [|thk|::SlotCallSite],
-    call_patch_offsets: @mutable [u64],
+    call_patch_offsets: @mutable [u32],
     calls: @mutable [|physical|::PhysicalStackCall],
     nodes: @mutable [|demand|::VisitNode],
     stack: @mutable [|demand|::DfsFrame],
@@ -184,9 +184,9 @@ machine emit_hosted_image(
         flag_events: @mutable [u8],
         ws: @mutable |pipeline|::EmitScratch,
         functions: @mutable [|physical|::PhysicalStackFunction],
-        function_offsets: @mutable [u64],
+        function_offsets: @mutable [u32],
         slot_calls: @mutable [|thk|::SlotCallSite],
-        call_patch_offsets: @mutable [u64],
+        call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires fn_index <= fn_count
@@ -404,7 +404,7 @@ machine emit_hosted_image(
         flag_events: @mutable [u8],
         ws: @mutable |pipeline|::EmitScratch,
         slot_calls: @mutable [|thk|::SlotCallSite],
-        call_patch_offsets: @mutable [u64],
+        call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires boffset <= blen
@@ -589,7 +589,7 @@ machine emit_hosted_image(
         encoded_count: u64,
         ws: @mutable |pipeline|::EmitScratch,
         slot_calls: @mutable [|thk|::SlotCallSite],
-        call_patch_offsets: @mutable [u64],
+        call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor
         requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
@@ -987,7 +987,7 @@ machine emit_hosted_image(
         cursor: |text|::EncodeCursor,
         ws: @mutable |pipeline|::EmitScratch,
         slot_calls: @mutable [|thk|::SlotCallSite],
-        call_patch_offsets: @mutable [u64],
+        call_patch_offsets: @mutable [u32],
         calls: @mutable [|physical|::PhysicalStackCall]
     ) -> |text|::EncodeCursor {
         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {

@@ -17,22 +17,22 @@ public data Entry [copy] {
 // keep their original spans, even when layout order differs from identity.
 public machine insert_function(
     rows: @mutable [|physical|::PhysicalStackFunction],
-    offsets: @mutable [u64],
+    offsets: @mutable [u32],
     count: u64,
     row: |physical|::PhysicalStackFunction,
     offset: u64
 ) -> bool8 {
     transition {
-        count >= rows.length || count >= offsets.length -> false,
-        _ -> insert(rows, offsets, count, row, offset)
+        count >= rows.length || count >= offsets.length || offset > 4294967295u64 -> false,
+        _ -> insert(rows, offsets, count, row, offset as u32)
     }
 
     machine insert(
         rows: @mutable [|physical|::PhysicalStackFunction],
-        offsets: @mutable [u64],
+        offsets: @mutable [u32],
         pos: u64,
         row: |physical|::PhysicalStackFunction,
-        offset: u64
+        offset: u32
     ) -> bool8
         requires pos < rows.length && pos < offsets.length
         terminates by pos {
