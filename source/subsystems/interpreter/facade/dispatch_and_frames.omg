@@ -107,8 +107,10 @@ public data BlockAndTerminatorRequest [copy] {
     param_membership_mask: u64;
     exit_kind: u64;
     returned_place: u64;
-    frontier_table: |bbind_clean|::FrontierTable;
-    claim_table: |bbind_clean|::ClaimTable;
+    frontier_len: u64;
+    frontier_entries: [|bbind_clean|::FrontierEntry; 8];
+    claim_len: u64;
+    claim_entries: [|bbind_clean|::ClaimEntry; 8];
     caller_kind: u64;
     returned_kind: u64;
     live_affine_count: u64;
@@ -434,28 +436,9 @@ public machine push_and_validate_call_frame(
 public machine transition_block_and_terminate(
     request: @BlockAndTerminatorRequest
 ) -> BlockAndTerminatorOutcome {
-    let empty_change: |bbind_arr|::QualificationChangeRow = |bbind_arr|::QualificationChangeRow {
-        machine_id: 0u64,
-        edge_id: 0u64,
-        arg_ordinal: 0u64,
-        source_place: 0u64,
-        dest_place: 0u64
-    };
-    let change_catalog: |bbind_arr|::ChangeCatalog = |bbind_arr|::ChangeCatalog {
-        len: 0u64,
-        rows: [
-            empty_change,
-            empty_change,
-            empty_change,
-            empty_change,
-            empty_change,
-            empty_change,
-            empty_change,
-            empty_change
-        ]
-    };
-    let arrival: |bbind_arr|::ArrivalMembershipResult = |bbind_arr|::present_arrival_memberships(
-        @change_catalog,
+    let empty_changes: [|bbind_arr|::QualificationChangeRow; 0] = [];
+    let arrival: |bbind_arr|::ArrivalMembershipResult = |bbind_arr|::present_arrival_memberships_slice(
+        @empty_changes[..],
         1u64,
         1u64,
         0u64,
@@ -484,7 +467,7 @@ public machine transition_block_and_terminate(
                 homes_disjoint: false
             },
         false ->
-            match request.frontier_table.len > 8u64 || request.claim_table.len > 8u64 {
+            match request.frontier_len > 8u64 || request.claim_len > 8u64 {
                 true ->
                     BlockAndTerminatorOutcome {
                         status: DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED,
@@ -494,11 +477,11 @@ public machine transition_block_and_terminate(
                         homes_disjoint: false
                     },
                 false -> {
-                    let cleanup_settled: bool8 = |bbind_clean|::check_cleanup_exit_settled(
+                    let cleanup_settled: bool8 = |bbind_clean|::check_cleanup_exit_settled_slice(
                         request.exit_kind,
                         request.returned_place,
-                        @request.frontier_table,
-                        @request.claim_table
+                        @request.frontier_entries[..request.frontier_len],
+                        @request.claim_entries[..request.claim_len]
                     );
                     match !cleanup_settled {
                         true ->

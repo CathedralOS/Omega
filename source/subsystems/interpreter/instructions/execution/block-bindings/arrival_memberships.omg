@@ -18,11 +18,6 @@ public data QualificationChangeRow [copy] {
     dest_place: u64;
 }
 
-public data ChangeCatalog [copy] {
-    len: u64;
-    rows: [QualificationChangeRow; 8];
-}
-
 public data ArrivalMembershipResult [copy] {
     ok: bool8;
     cast_applied: bool8;
@@ -125,31 +120,6 @@ public machine present_arrival_memberships_slice(
             }
         }
     }
-}
-
-public machine present_arrival_memberships(
-    catalog: @ChangeCatalog,
-    machine_id: u64,
-    edge_id: u64,
-    arg_ordinal: u64,
-    arg_place: u64,
-    arg_path_len: u64,
-    param_place: u64,
-    value_mask: u64,
-    param_mask: u64
-) -> ArrivalMembershipResult
-    requires catalog.len <= 8u64 {
-    present_arrival_memberships_slice(
-        @catalog.rows[..catalog.len],
-        machine_id,
-        edge_id,
-        arg_ordinal,
-        arg_place,
-        arg_path_len,
-        param_place,
-        value_mask,
-        param_mask
-    )
 }
 
 public machine access_covers(
