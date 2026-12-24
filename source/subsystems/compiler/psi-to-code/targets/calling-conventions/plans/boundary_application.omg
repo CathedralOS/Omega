@@ -194,10 +194,10 @@ machine has_duplicate_id(
         true -> {
             transition params[i].identity == needle {
                 true -> true,
-                _ -> has_duplicate_id(params, len, needle, i + 1u64)
+                false -> has_duplicate_id(params, len, needle, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -216,24 +216,24 @@ public machine close_native_parameter_telescope(
             let sem_err: u8 = copy_semantic(semantic, out_params, 0u64);
             transition sem_err != BA_OK {
                 true -> TelescopeResult { error: sem_err, count: 0u64 },
-                _ -> {
+                false -> {
                     let cb_err: u8 = append_callbacks(callbacks, ptr_size, ptr_align, out_params, semantic.length, 0u64);
                     transition cb_err != BA_OK {
                         true -> TelescopeResult { error: cb_err, count: 0u64 },
-                        _ -> {
+                        false -> {
                             let total: u64 = semantic.length + callbacks.length;
                             maybe_sort(out_params, total);
                             let ord_err: u8 = verify_contiguous(@out_params[..], total, 0u64);
                             transition ord_err == BA_OK {
                                 true -> TelescopeResult { error: BA_OK, count: total },
-                                _ -> TelescopeResult { error: ord_err, count: 0u64 }
+                                false -> TelescopeResult { error: ord_err, count: 0u64 }
                             }
                         }
                     }
                 }
             }
         },
-        _ -> TelescopeResult { error: BA_ERR_BUFFER_TOO_SMALL, count: 0u64 }
+        false -> TelescopeResult { error: BA_ERR_BUFFER_TOO_SMALL, count: 0u64 }
     }
 
     machine done() {
@@ -258,7 +258,7 @@ public machine close_native_parameter_telescope(
                     }
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 
@@ -285,7 +285,7 @@ public machine close_native_parameter_telescope(
                     }
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 
@@ -300,9 +300,9 @@ public machine close_native_parameter_telescope(
             true ->
                 match arr[geometry_index - 1u64].native_ordinal <= arr[geometry_index].native_ordinal {
                     true -> is_ordinals_sorted(arr, len, geometry_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -323,10 +323,10 @@ public machine close_native_parameter_telescope(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match arr[right].native_ordinal > arr[left].native_ordinal {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match largest > root && heap_len - largest < heap_len - root && arr[largest].native_ordinal > arr[root].native_ordinal {
                     true -> {
@@ -335,10 +335,10 @@ public machine close_native_parameter_telescope(
                         arr[largest] = tmp;
                         sift_down_ordinals(arr, largest, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -351,7 +351,7 @@ public machine close_native_parameter_telescope(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_ordinals(arr, root, len);
                 heapify_ordinals(arr, len, root)
@@ -367,7 +367,7 @@ public machine close_native_parameter_telescope(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: NativeParamGeometry = arr[0u64];
                 arr[0u64] = arr[last];
@@ -388,7 +388,7 @@ public machine close_native_parameter_telescope(
                 heapify_ordinals(arr, len, len / 2u64);
                 drain_heap_ordinals(arr, len)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -403,10 +403,10 @@ public machine close_native_parameter_telescope(
             true -> {
                 transition (arr[i].native_ordinal as u64) != i {
                     true -> BA_ERR_NON_CONTIGUOUS_ORDINAL,
-                    _ -> verify_contiguous(arr, len, i + 1u64)
+                    false -> verify_contiguous(arr, len, i + 1u64)
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 }
@@ -437,10 +437,10 @@ public machine extract_direct_callback_demands(
                         };
                         walk(ps, out, i + 1u64, w + 1u64)
                     },
-                    _ -> walk(ps, out, i + 1u64, w)
+                    false -> walk(ps, out, i + 1u64, w)
                 }
             },
-            _ -> w
+            false -> w
         }
     }
 }
@@ -457,7 +457,7 @@ machine clear_bools(
             buf[i] = false;
             clear_bools(buf, len, i + 1u64)
         },
-        _ -> done()
+        false -> done()
     }
 
     machine done() {
@@ -475,10 +475,10 @@ machine has_false_bool(
         true -> {
             transition !buf[i] {
                 true -> true,
-                _ -> has_false_bool(buf, len, i + 1u64)
+                false -> has_false_bool(buf, len, i + 1u64)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -500,7 +500,7 @@ public machine validate_native_call_projection(
                 has_dispatch_only_native: false,
                 dispatch_only_native_ordinal: 0u64
             },
-        _ -> {
+        false -> {
             clear_bools(semantic_seen, semantic_param_count, 0u64);
             walk(params, semantic_param_count, has_dispatch_only, dispatch_only_formal, semantic_seen, 0u64, false, 0u64)
         }
@@ -529,7 +529,7 @@ public machine validate_native_call_projection(
                             has_dispatch_only_native: false,
                             dispatch_only_native_ordinal: 0u64
                         },
-                    _ -> {
+                    false -> {
                         transition p.origin_kind == ORIGIN_SEMANTIC_FORMAL {
                             true -> {
                                 let fi: u64 = p.formal_ordinal as u64;
@@ -541,7 +541,7 @@ public machine validate_native_call_projection(
                                             has_dispatch_only_native: false,
                                             dispatch_only_native_ordinal: 0u64
                                         },
-                                    _ -> {
+                                    false -> {
                                         transition seen[fi] {
                                             true ->
                                                 NativeCallProjectionInfo {
@@ -550,13 +550,13 @@ public machine validate_native_call_projection(
                                                     has_dispatch_only_native: false,
                                                     dispatch_only_native_ordinal: 0u64
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 seen[fi] = true;
                                                 let is_d: bool8 = has_disp && p.formal_ordinal == disp_formal;
                                                 let nf: bool8 = found_disp || is_d;
                                                 let nd: u64 = match is_d {
                                                     true -> i,
-                                                    _ -> disp_native
+                                                    false -> disp_native
                                                 };
                                                 walk(ps, sem_cnt, has_disp, disp_formal, seen, i + 1u64, nf, nd)
                                             }
@@ -564,12 +564,12 @@ public machine validate_native_call_projection(
                                     }
                                 }
                             },
-                            _ -> walk(ps, sem_cnt, has_disp, disp_formal, seen, i + 1u64, found_disp, disp_native)
+                            false -> walk(ps, sem_cnt, has_disp, disp_formal, seen, i + 1u64, found_disp, disp_native)
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition has_false_bool(@seen[..], sem_cnt, 0u64) {
                     true ->
                         NativeCallProjectionInfo {
@@ -578,7 +578,7 @@ public machine validate_native_call_projection(
                             has_dispatch_only_native: false,
                             dispatch_only_native_ordinal: 0u64
                         },
-                    _ ->
+                    false ->
                         NativeCallProjectionInfo {
                             error: BA_OK,
                             param_count: ps.length,
@@ -609,10 +609,10 @@ public machine projection_operand_for_formal(
                 let p: NativeParamGeometry = ps[i];
                 transition p.origin_kind == ORIGIN_SEMANTIC_FORMAL && p.formal_ordinal == target {
                     true -> |voc|::OptU32 { some: true, value: p.native_ordinal },
-                    _ -> scan(ps, target, i + 1u64)
+                    false -> scan(ps, target, i + 1u64)
                 }
             },
-            _ -> |voc|::OptU32 { some: false, value: 0u32 }
+            false -> |voc|::OptU32 { some: false, value: 0u32 }
         }
     }
 }
@@ -626,7 +626,7 @@ public machine projection_parameter_ordinal(
     let ord: u64 = public_ordinal as u64;
     transition proj.error != BA_OK || ord >= proj.param_count {
         true -> |tl|::OptU64Idx { some: false, value: 0u64 },
-        _ -> {
+        false -> {
             transition proj.has_dispatch_only_native {
                 true -> {
                     transition {
@@ -635,7 +635,7 @@ public machine projection_parameter_ordinal(
                         _ -> |tl|::OptU64Idx { some: true, value: ord }
                     }
                 },
-                _ -> |tl|::OptU64Idx { some: true, value: ord }
+                false -> |tl|::OptU64Idx { some: true, value: ord }
             }
         }
     }
@@ -658,17 +658,17 @@ public machine project_foreign_scalar_parameters(
         && formals.length <= scalar_seen.length {
     transition rows.length != plan_param_count {
         true -> BA_ERR_SCALAR_COUNT_MISMATCH,
-        _ -> {
+        false -> {
             clear_bools(native_seen, plan_param_count, 0u64);
             clear_bools(scalar_seen, formals.length, 0u64);
             clear_bools(out_has_scalar, plan_param_count, 0u64);
             let err: u8 = walk(rows, plan_param_count, formal_count, formals, native_seen, scalar_seen, out_has_scalar, out_scalar_tag, 0u64);
             transition err != BA_OK {
                 true -> err,
-                _ -> {
+                false -> {
                     transition has_false_bool(@scalar_seen[..], formals.length, 0u64) {
                         true -> BA_ERR_LOST_SCALAR_TRANSPORT,
-                        _ -> BA_OK
+                        false -> BA_OK
                     }
                 }
             }
@@ -686,10 +686,10 @@ public machine project_foreign_scalar_parameters(
             true -> {
                 transition fs[i].formal_ordinal == target {
                     true -> |tl|::OptU64Idx { some: true, value: i },
-                    _ -> find_formal(fs, target, i + 1u64)
+                    false -> find_formal(fs, target, i + 1u64)
                 }
             },
-            _ -> |tl|::OptU64Idx { some: false, value: 0u64 }
+            false -> |tl|::OptU64Idx { some: false, value: 0u64 }
         }
     }
 
@@ -712,25 +712,25 @@ public machine project_foreign_scalar_parameters(
                 let ord: u64 = row.native_ordinal as u64;
                 transition ord >= cnt {
                     true -> BA_ERR_NON_CONTIGUOUS_ORDINAL,
-                    _ -> {
+                    false -> {
                         transition nseen[ord] {
                             true -> BA_ERR_DUPLICATE_NATIVE_ORDINAL,
-                            _ -> {
+                            false -> {
                                 nseen[ord] = true;
                                 transition row.origin_kind != ORIGIN_SEMANTIC_FORMAL {
                                     true -> walk(rs, cnt, fcnt, fs, nseen, sseen, ohas, otag, i + 1u64),
-                                    _ -> {
+                                    false -> {
                                         let formal: u64 = row.formal_ordinal as u64;
                                         transition formal >= fcnt {
                                             true -> BA_ERR_SEMANTIC_FORMAL_OUT_OF_RANGE,
-                                            _ -> {
+                                            false -> {
                                                 let hit: |tl|::OptU64Idx = find_formal(fs, formal, 0u64);
                                                 transition hit.some && hit.value < fs.length {
                                                     true -> {
                                                         let hidx: u64 = hit.value;
                                                         transition sseen[hidx] {
                                                             true -> BA_ERR_DUPLICATE_SCALAR_TRANSPORT,
-                                                            _ -> {
+                                                            false -> {
                                                                 sseen[hidx] = true;
                                                                 ohas[ord] = true;
                                                                 otag[ord] = fs[hidx].scalar_tag;
@@ -738,7 +738,7 @@ public machine project_foreign_scalar_parameters(
                                                             }
                                                         }
                                                     },
-                                                    _ -> walk(rs, cnt, fcnt, fs, nseen, sseen, ohas, otag, i + 1u64)
+                                                    false -> walk(rs, cnt, fcnt, fs, nseen, sseen, ohas, otag, i + 1u64)
                                                 }
                                             }
                                         }
@@ -749,7 +749,7 @@ public machine project_foreign_scalar_parameters(
                     }
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 }
@@ -776,10 +776,10 @@ machine byte_ranges_eq(
             let lb: u64 = eb - sb;
             transition la == lb && la <= bytes.length - sa && la <= bytes.length - sb {
                 true -> walk(bytes, sa, sb, la, 0u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -795,10 +795,10 @@ machine byte_ranges_eq(
             true -> {
                 transition bs[sa + i] != bs[sb + i] {
                     true -> false,
-                    _ -> walk(bs, sa, sb, len, i + 1u64)
+                    false -> walk(bs, sa, sb, len, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -822,7 +822,7 @@ public machine callback_data_contains(
         true -> {
             (offset % alignment) == 0u64 && offset <= parent.size && size <= parent.size - offset
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -842,12 +842,12 @@ public machine validate_callback_layout_path(
     let fail_res: CallbackPathResult = CallbackPathResult { error: BA_ERR_CB_NOT_FIELD_DEST, composed_offset: 0u64 };
     transition dest.place_kind != |pi|::NATIVE_PLACE_FIELD {
         true -> fail_res,
-        _ -> {
+        false -> {
             let fp_start: u64 = dest.field_path.start;
             let fp_end: u64 = dest.field_path.end;
             transition dest.layout != root.layout || !callback_data_valid(bytes, root) {
                 true -> CallbackPathResult { error: BA_ERR_CB_INVALID_ROOT, composed_offset: 0u64 },
-                _ -> {
+                false -> {
                     transition fp_start <= fp_end && fp_end <= dest_slots.length {
                         true -> {
                             mutable seen: [|pi|::SliceRange; 33];
@@ -873,10 +873,10 @@ public machine validate_callback_layout_path(
                                         0u64
                                     )
                                 },
-                                _ -> CallbackPathResult { error: BA_ERR_BUFFER_TOO_SMALL, composed_offset: 0u64 }
+                                false -> CallbackPathResult { error: BA_ERR_BUFFER_TOO_SMALL, composed_offset: 0u64 }
                             }
                         },
-                        _ -> CallbackPathResult { error: BA_ERR_CB_INVALID_ORDERED_PATH, composed_offset: 0u64 }
+                        false -> CallbackPathResult { error: BA_ERR_CB_INVALID_ORDERED_PATH, composed_offset: 0u64 }
                     }
                 }
             }
@@ -896,10 +896,10 @@ public machine validate_callback_layout_path(
             true -> {
                 transition byte_ranges_eq(bs, s[i], needle) {
                     true -> true,
-                    _ -> seen_contains(bs, s, len, needle, i + 1u64)
+                    false -> seen_contains(bs, s, len, needle, i + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -916,10 +916,10 @@ public machine validate_callback_layout_path(
             true -> {
                 transition a[i] != b[b_start + i] {
                     true -> false,
-                    _ -> paths_match(a, len, b, b_start, i + 1u64)
+                    false -> paths_match(a, len, b, b_start, i + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -962,7 +962,7 @@ public machine validate_callback_layout_path(
                         f.child.alignment
                     ) {
                     true -> CallbackPathResult { error: BA_ERR_CB_INVALID_INLINE_FIELD, composed_offset: 0u64 },
-                    _ -> {
+                    false -> {
                         let fs0: u64 = f.identity.start;
                         let fe0: u64 = f.identity.end;
                         transition fs0 <= fe0 && fe0 <= bs.length && f.offset <= 18446744073709551615u64 - offset {
@@ -987,12 +987,12 @@ public machine validate_callback_layout_path(
                                     plen + 1u64
                                 )
                             },
-                            _ -> CallbackPathResult { error: BA_ERR_CB_OFFSET_OVERFLOW, composed_offset: 0u64 }
+                            false -> CallbackPathResult { error: BA_ERR_CB_OFFSET_OVERFLOW, composed_offset: 0u64 }
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 let ts: u64 = term.identity.start;
                 let te: u64 = term.identity.end;
                 let rs: u64 = term.requirement_identity.start;
@@ -1012,16 +1012,16 @@ public machine validate_callback_layout_path(
                                     true -> {
                                         transition paths_match(@bpath[..], total_path, dslots, fps, 0u64) {
                                             true -> CallbackPathResult { error: BA_OK, composed_offset: offset },
-                                            _ -> CallbackPathResult { error: BA_ERR_CB_INVALID_ORDERED_PATH, composed_offset: 0u64 }
+                                            false -> CallbackPathResult { error: BA_ERR_CB_INVALID_ORDERED_PATH, composed_offset: 0u64 }
                                         }
                                     },
-                                    _ -> CallbackPathResult { error: BA_ERR_CB_INVALID_ORDERED_PATH, composed_offset: 0u64 }
+                                    false -> CallbackPathResult { error: BA_ERR_CB_INVALID_ORDERED_PATH, composed_offset: 0u64 }
                                 }
                             },
-                            _ -> CallbackPathResult { error: BA_ERR_CB_INVALID_TERMINAL, composed_offset: 0u64 }
+                            false -> CallbackPathResult { error: BA_ERR_CB_INVALID_TERMINAL, composed_offset: 0u64 }
                         }
                     },
-                    _ -> CallbackPathResult { error: BA_ERR_CB_INVALID_TERMINAL, composed_offset: 0u64 }
+                    false -> CallbackPathResult { error: BA_ERR_CB_INVALID_TERMINAL, composed_offset: 0u64 }
                 }
             }
         }
@@ -1055,10 +1055,10 @@ public machine validate_opaque_applications(
             true -> {
                 transition opaque_row_eq(rs[j], target) {
                     true -> true,
-                    _ -> has_dup(rs, target, j + 1u64)
+                    false -> has_dup(rs, target, j + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1079,7 +1079,7 @@ public machine validate_opaque_applications(
                     _ -> outer(rs, scnt, i + 1u64)
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 }
@@ -1093,10 +1093,10 @@ public machine validate_callback_bindings(
     let b_err: u8 = check_rows(bytes, bindings, 0u64);
     transition b_err != BA_OK {
         true -> b_err,
-        _ -> {
+        false -> {
             transition bindings.length != context_binders.length {
                 true -> BA_ERR_BINDING_COVERAGE_MISMATCH,
-                _ -> check_coverage(bindings, context_binders, 0u64)
+                false -> check_coverage(bindings, context_binders, 0u64)
             }
         }
     }
@@ -1114,10 +1114,10 @@ public machine validate_callback_bindings(
                 let p: CallbackBindingRow = bs[j];
                 transition p.binder == cur.binder || p.static_machine_ordinal >= cur.static_machine_ordinal {
                     true -> true,
-                    _ -> prior_conflicts(bs, cur, pos, j + 1u64)
+                    false -> prior_conflicts(bs, cur, pos, j + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1138,13 +1138,13 @@ public machine validate_callback_bindings(
                         let exp_req: u64 = |cm|::callback_requirement_id(@text[rs..re]);
                         transition exp_req != b.requirement || prior_conflicts(bs, b, i, 0u64) {
                             true -> BA_ERR_BINDING_INVALID,
-                            _ -> check_rows(text, bs, i + 1u64)
+                            false -> check_rows(text, bs, i + 1u64)
                         }
                     },
-                    _ -> BA_ERR_BINDING_INVALID
+                    false -> BA_ERR_BINDING_INVALID
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 
@@ -1162,11 +1162,11 @@ public machine validate_callback_bindings(
                 let c: |cm|::CallbackBinderRequirement = ctx[i];
                 let nacc: u64 = match c.binder == binder && c.requirement == req {
                     true -> acc + 1u64,
-                    _ -> acc
+                    false -> acc
                 };
                 count_matching_ctx(ctx, binder, req, i + 1u64, nacc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 
@@ -1182,10 +1182,10 @@ public machine validate_callback_bindings(
                 let b: CallbackBindingRow = bs[i];
                 transition count_matching_ctx(ctx, b.binder, b.requirement, 0u64, 0u64) != 1u64 {
                     true -> BA_ERR_BINDING_COVERAGE_MISMATCH,
-                    _ -> check_coverage(bs, ctx, i + 1u64)
+                    false -> check_coverage(bs, ctx, i + 1u64)
                 }
             },
-            _ -> BA_OK
+            false -> BA_OK
         }
     }
 }
@@ -1204,7 +1204,7 @@ public machine validate_candidate_parameter_shapes(
 ) -> CandidateParamResult {
     transition proj.error != BA_OK {
         true -> CandidateParamResult { error: proj.error, emitted_count: 0u64 },
-        _ -> walk(shapes, fields, semantic_roots, native_params, proj, policy, ptr_size, ptr_align, out_call_params, 0u64, 0u64)
+        false -> walk(shapes, fields, semantic_roots, native_params, proj, policy, ptr_size, ptr_align, out_call_params, 0u64, 0u64)
     }
 
     machine walk(
@@ -1230,11 +1230,11 @@ public machine validate_candidate_parameter_shapes(
                         let fo: u64 = p.formal_ordinal as u64;
                         transition p.origin_kind != ORIGIN_SEMANTIC_FORMAL || fo >= sroots.length || sroots[fo] != p.semantic_root {
                             true -> CandidateParamResult { error: BA_ERR_PARAM_ORIGIN_MISMATCH, emitted_count: 0u64 },
-                            _ -> {
+                            false -> {
                                 let cls: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(shs, fs, p.semantic_root, pol);
                                 transition cls.error != |bv|::BV_OK {
                                     true -> CandidateParamResult { error: BA_ERR_PARAM_CLASSIFY_FAILED, emitted_count: 0u64 },
-                                    _ -> {
+                                    false -> {
                                         let keep: |tl|::OptU64Idx = projection_parameter_ordinal(pr, p.native_ordinal);
                                         transition keep.some {
                                             true -> {
@@ -1243,10 +1243,10 @@ public machine validate_candidate_parameter_shapes(
                                                         out[w] = cls.shape;
                                                         walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w + 1u64)
                                                     },
-                                                    _ -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
+                                                    false -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
                                                 }
                                             },
-                                            _ -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w)
+                                            false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w)
                                         }
                                     }
                                 }
@@ -1256,7 +1256,7 @@ public machine validate_candidate_parameter_shapes(
                     p.shape_kind == PARAM_SHAPE_FN_PTR -> {
                         transition p.ptr_byte_size != psz || p.ptr_alignment != pal || p.origin_kind != ORIGIN_PRIVATE_CALLBACK {
                             true -> CandidateParamResult { error: BA_ERR_PARAM_ORIGIN_MISMATCH, emitted_count: 0u64 },
-                            _ -> {
+                            false -> {
                                 let keep: |tl|::OptU64Idx = projection_parameter_ordinal(pr, p.native_ordinal);
                                 transition keep.some {
                                     true -> {
@@ -1265,10 +1265,10 @@ public machine validate_candidate_parameter_shapes(
                                                 out[w] = |voc|::shape_integer(p.ptr_byte_size as u32, p.ptr_alignment);
                                                 walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w + 1u64)
                                             },
-                                            _ -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
+                                            false -> CandidateParamResult { error: BA_ERR_BUFFER_TOO_SMALL, emitted_count: 0u64 }
                                         }
                                     },
-                                    _ -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w)
+                                    false -> walk(shs, fs, sroots, nps, pr, pol, psz, pal, out, i + 1u64, w)
                                 }
                             }
                         }
@@ -1276,7 +1276,7 @@ public machine validate_candidate_parameter_shapes(
                     _ -> CandidateParamResult { error: BA_ERR_PARAM_ORIGIN_MISMATCH, emitted_count: 0u64 }
                 }
             },
-            _ -> CandidateParamResult { error: BA_OK, emitted_count: w }
+            false -> CandidateParamResult { error: BA_OK, emitted_count: w }
         }
     }
 }

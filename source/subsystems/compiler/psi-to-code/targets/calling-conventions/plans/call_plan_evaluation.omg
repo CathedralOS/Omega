@@ -155,7 +155,7 @@ machine u32_checked_add(
 ) -> U32Checked {
     transition b > 4294967295u32 - a {
         true -> U32Checked { ok: false, value: 0u32 },
-        _ -> U32Checked { ok: true, value: a + b }
+        false -> U32Checked { ok: true, value: a + b }
     }
 }
 
@@ -165,11 +165,11 @@ machine u32_align_up(
 ) -> U32Checked {
     transition alignment == 0u32 {
         true -> U32Checked { ok: false, value: 0u32 },
-        _ -> {
+        false -> {
             let rem: u32 = value % alignment;
             transition rem == 0u32 {
                 true -> U32Checked { ok: true, value: value },
-                _ -> u32_checked_add(value, alignment - rem)
+                false -> u32_checked_add(value, alignment - rem)
             }
         }
     }
@@ -187,7 +187,7 @@ machine u32_div_ceil(
         true -> {
             res64 as u32
         },
-        _ -> 4294967295u32
+        false -> 4294967295u32
     }
 }
 
@@ -200,10 +200,10 @@ machine u16_clamp(
     ensures result >= lo && result <= hi {
     transition v < lo {
         true -> lo,
-        _ -> {
+        false -> {
             transition v > hi {
                 true -> hi,
-                _ -> v
+                false -> v
             }
         }
     }
@@ -217,7 +217,7 @@ machine u16_sat_sub(
         true -> {
             a - b
         },
-        _ -> 0u16
+        false -> 0u16
     }
 }
 
@@ -227,7 +227,7 @@ machine u32_min(
 ) -> u32 {
     transition a <= b {
         true -> a,
-        _ -> b
+        false -> b
     }
 }
 
@@ -237,7 +237,7 @@ machine u16_min(
 ) -> u16 {
     transition a <= b {
         true -> a,
-        _ -> b
+        false -> b
     }
 }
 
@@ -345,17 +345,17 @@ public machine validate_signature_shapes(
 ) -> u8 {
     transition |voc|::policy_architecture(policy) == |voc|::ARCH_INVALID {
         true -> PLAN_ERR_UNKNOWN_POLICY,
-        _ -> {
+        false -> {
             transition has_result && borrowed_class(result.class_kind) {
                 true -> PLAN_ERR_BORROWED_RESULT,
-                _ -> {
+                false -> {
                     let p_err: u8 = check_params(policy, params, 0u64);
                     transition p_err != PLAN_OK {
                         true -> p_err,
-                        _ -> {
+                        false -> {
                             transition has_result {
                                 true -> check_one(policy, result),
-                                _ -> PLAN_OK
+                                false -> PLAN_OK
                             }
                         }
                     }
@@ -370,10 +370,10 @@ public machine validate_signature_shapes(
     ) -> u8 {
         transition !is_power_of_two_u16(shape.alignment) {
             true -> PLAN_ERR_BAD_ALIGNMENT,
-            _ -> {
+            false -> {
                 transition shape.byte_size == 0u32 && !borrowed_class(shape.class_kind) && (shape.class_kind != |voc|::VAL_CLASS_INTEGER || shape.alignment != 1u16) {
                     true -> PLAN_ERR_BAD_ZST_SHAPE,
-                    _ -> check_class(policy, shape)
+                    false -> check_class(policy, shape)
                 }
             }
         }
@@ -390,19 +390,19 @@ public machine validate_signature_shapes(
             6u8 -> {
                 transition policy != |voc|::POLICY_DARWIN_AAPCS64 {
                     true -> PLAN_ERR_BAD_INTEGER_AGGREGATE_POLICY,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
             1u8 -> {
                 transition shape.byte_size != 4u32 && shape.byte_size != 8u32 {
                     true -> PLAN_ERR_BAD_FLOAT_SIZE,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
             7u8 -> {
                 transition (!|voc|::policy_is_aapcs64(policy) && policy != |voc|::POLICY_SYSTEM_V_AMD64) || shape.byte_size != 16u32 {
                     true -> PLAN_ERR_BAD_VECTOR128,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
             2u8 -> {
@@ -410,29 +410,33 @@ public machine validate_signature_shapes(
                 transition (!|voc|::policy_is_aapcs64(policy) && policy != |voc|::POLICY_SYSTEM_V_AMD64 && policy != |voc|::POLICY_RISCV_LP64D)
                         || members < 1u8 || members > 4u8 {
                     true -> PLAN_ERR_BAD_HFA,
-                    _ -> {
+                    false -> {
                         let m32: u32 = members as u32;
                         transition (shape.byte_size % m32) != 0u32 {
                             true -> PLAN_ERR_BAD_HFA,
-                            _ -> {
-                                transition {
-                                    policy == |voc|::POLICY_RISCV_LP64D -> {
+                            false -> {
+                                transition policy == |voc|::POLICY_RISCV_LP64D {
+                                    true -> {
                                         let ok_align: bool8 = shape.alignment == 4u16 || shape.alignment == 8u16;
                                         let expected: u32 = m32 * (shape.alignment as u32);
                                         transition members > 2u8 || !ok_align || shape.byte_size != expected {
                                             true -> PLAN_ERR_BAD_RISCV_HFA,
-                                            _ -> PLAN_OK
+                                            false -> PLAN_OK
                                         }
                                     },
-                                    policy == |voc|::POLICY_SYSTEM_V_AMD64 -> {
-                                        let ok_align: bool8 = shape.alignment == 4u16 || shape.alignment == 8u16;
-                                        let expected: u32 = m32 * (shape.alignment as u32);
-                                        transition members < 2u8 || shape.byte_size > 16u32 || !ok_align || shape.byte_size != expected {
-                                            true -> PLAN_ERR_BAD_SYSV_HFA,
-                                            _ -> PLAN_OK
+                                    false -> {
+                                        transition policy == |voc|::POLICY_SYSTEM_V_AMD64 {
+                                            true -> {
+                                                let ok_align: bool8 = shape.alignment == 4u16 || shape.alignment == 8u16;
+                                                let expected: u32 = m32 * (shape.alignment as u32);
+                                                transition members < 2u8 || shape.byte_size > 16u32 || !ok_align || shape.byte_size != expected {
+                                                    true -> PLAN_ERR_BAD_SYSV_HFA,
+                                                    false -> PLAN_OK
+                                                }
+                                            },
+                                            false -> PLAN_OK
                                         }
-                                    },
-                                    _ -> PLAN_OK
+                                    }
                                 }
                             }
                         }
@@ -444,7 +448,7 @@ public machine validate_signature_shapes(
                         || shape.aux_a > |voc|::SYSV_EIGHTBYTE_SSE || shape.aux_b > |voc|::SYSV_EIGHTBYTE_SSE || (shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER
                         && shape.aux_b == |voc|::SYSV_EIGHTBYTE_INTEGER) {
                     true -> PLAN_ERR_BAD_SYSV_AGGREGATE,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
             _ -> PLAN_ERR_BAD_ZST_SHAPE
@@ -463,10 +467,10 @@ public machine validate_signature_shapes(
                 let err: u8 = check_one(policy, params[param_index]);
                 transition err != PLAN_OK {
                     true -> err,
-                    _ -> check_params(policy, params, param_index + 1u64)
+                    false -> check_params(policy, params, param_index + 1u64)
                 }
             },
-            _ -> PLAN_OK
+            false -> PLAN_OK
         }
     }
 }
@@ -483,16 +487,16 @@ public machine validate_value_placement(
         true -> {
             transition locations.length != 1u64 {
                 true -> PLAN_ERR_BAD_BORROWED_PLACEMENT,
-                _ -> {
+                false -> {
                     let loc0: |voc|::ValueLocation = locations[0u64];
                     transition loc0.kind != |voc|::LOC_INDIRECT || loc0.has_copy_stack_offset {
                         true -> PLAN_ERR_BAD_BORROWED_PLACEMENT,
-                        _ -> validate_locs(shape, locations, architecture, scratch)
+                        false -> validate_locs(shape, locations, architecture, scratch)
                     }
                 }
             }
         },
-        _ -> validate_locs(shape, locations, architecture, scratch)
+        false -> validate_locs(shape, locations, architecture, scratch)
     }
 
     machine validate_locs(
@@ -503,11 +507,11 @@ public machine validate_value_placement(
     ) -> u8 {
         transition locations.length > scratch.length {
             true -> PLAN_ERR_BUFFER_OVERFLOW,
-            _ -> {
+            false -> {
                 let err: u8 = collect_ranges(shape, locations, architecture, scratch, 0u64);
                 transition err != PLAN_OK {
                     true -> err,
-                    _ -> {
+                    false -> {
                         sort_intervals_if_needed(scratch, locations.length);
                         check_coverage(scratch, locations.length, shape.byte_size, 0u64, 0u32)
                     }
@@ -537,9 +541,9 @@ public machine validate_value_placement(
             true ->
                 match interval_gt(buf[interval_index - 1u64], buf[interval_index]) {
                     true -> false,
-                    _ -> is_intervals_sorted(buf, len, interval_index + 1u64)
+                    false -> is_intervals_sorted(buf, len, interval_index + 1u64)
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -560,10 +564,10 @@ public machine validate_value_placement(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match interval_gt(buf[right], buf[left]) {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match largest > root && heap_len - largest < heap_len - root && interval_gt(buf[largest], buf[root]) {
                     true -> {
@@ -572,10 +576,10 @@ public machine validate_value_placement(
                         buf[largest] = tmp;
                         sift_down_intervals(buf, largest, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -588,7 +592,7 @@ public machine validate_value_placement(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_intervals(buf, root, len);
                 heapify_intervals(buf, len, root)
@@ -604,7 +608,7 @@ public machine validate_value_placement(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: ByteInterval = buf[0u64];
                 buf[0u64] = buf[last];
@@ -625,7 +629,7 @@ public machine validate_value_placement(
                 heapify_intervals(buf, len, len / 2u64);
                 drain_heap_intervals(buf, len)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -644,15 +648,15 @@ public machine validate_value_placement(
                 let err: u8 = check_one_loc(shape, loc, architecture);
                 transition err != PLAN_OK {
                     true -> err,
-                    _ -> {
+                    false -> {
                         let v_off: u32 = match loc.kind == |voc|::LOC_INDIRECT {
                             true -> 0u32,
-                            _ -> loc.value_byte_offset
+                            false -> loc.value_byte_offset
                         };
                         let end_chk: U32Checked = u32_checked_add(v_off, loc.byte_size);
                         transition !end_chk.ok || (loc.byte_size == 0u32 && !borrowed_class(shape.class_kind)) || end_chk.value > shape.byte_size {
                             true -> PLAN_ERR_EXCEEDS_SHAPE,
-                            _ -> {
+                            false -> {
                                 scratch[location_index] = ByteInterval { start: v_off, end: end_chk.value };
                                 collect_ranges(shape, locations, architecture, scratch, location_index + 1u64)
                             }
@@ -660,7 +664,7 @@ public machine validate_value_placement(
                     }
                 }
             },
-            _ -> PLAN_OK
+            false -> PLAN_OK
         }
     }
 
@@ -673,19 +677,19 @@ public machine validate_value_placement(
             0u8 -> {
                 transition architecture == |voc|::ARCH_INVALID || reg_arch(loc.register) != architecture {
                     true -> PLAN_ERR_REGISTER_ARCH_MISMATCH,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
             1u8 -> {
                 transition loc.alignment == 0u16 || !is_power_of_two_u16(loc.alignment) || (loc.stack_byte_offset % (loc.alignment as u32)) != 0u32 {
                     true -> PLAN_ERR_MISALIGNED_STACK,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
             2u8 -> {
                 transition loc.byte_size != shape.byte_size || loc.alignment != shape.alignment || !is_power_of_two_u16(loc.alignment) {
                     true -> PLAN_ERR_BAD_INDIRECT_SHAPE,
-                    _ -> check_indirect_ptr(loc, architecture)
+                    false -> check_indirect_ptr(loc, architecture)
                 }
             },
             _ -> PLAN_ERR_BAD_INDIRECT_SHAPE
@@ -700,14 +704,14 @@ public machine validate_value_placement(
             0u8 -> {
                 transition architecture == |voc|::ARCH_INVALID || reg_arch(loc.register) != architecture {
                     true -> PLAN_ERR_REGISTER_ARCH_MISMATCH,
-                    _ -> check_indirect_copy(loc)
+                    false -> check_indirect_copy(loc)
                 }
             },
             1u8 -> {
                 let pa: u32 = loc.value_byte_offset;
                 transition pa == 0u32 || !is_power_of_two_u32(pa) || (loc.stack_byte_offset % pa) != 0u32 {
                     true -> PLAN_ERR_MISALIGNED_INDIRECT_PTR,
-                    _ -> check_indirect_copy(loc)
+                    false -> check_indirect_copy(loc)
                 }
             },
             _ -> PLAN_ERR_BAD_INDIRECT_SHAPE
@@ -722,10 +726,10 @@ public machine validate_value_placement(
                 let ca: u32 = u16_clamp(loc.alignment, 8u16, 16u16) as u32;
                 transition ca == 0u32 || (loc.copy_stack_byte_offset % ca) != 0u32 {
                     true -> PLAN_ERR_MISALIGNED_INDIRECT_COPY,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             },
-            _ -> PLAN_OK
+            false -> PLAN_OK
         }
     }
 
@@ -743,18 +747,18 @@ public machine validate_value_placement(
                 let iv: ByteInterval = buf[interval_index];
                 transition iv.start < covered {
                     true -> PLAN_ERR_OVERLAPPING_SOURCE_BYTES,
-                    _ -> {
+                    false -> {
                         transition iv.start != covered {
                             true -> PLAN_ERR_INCOMPLETE_SOURCE_BYTES,
-                            _ -> check_coverage(buf, len, target_bytes, interval_index + 1u64, iv.end)
+                            false -> check_coverage(buf, len, target_bytes, interval_index + 1u64, iv.end)
                         }
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition covered != target_bytes {
                     true -> PLAN_ERR_INCOMPLETE_SOURCE_BYTES,
-                    _ -> PLAN_OK
+                    false -> PLAN_OK
                 }
             }
         }
@@ -778,17 +782,17 @@ public machine validate_call_plan_structure(
 ) -> u8 {
     transition plan_params.length != sig_params.length {
         true -> PLAN_ERR_PARAM_COUNT_MISMATCH,
-        _ -> {
+        false -> {
             transition plan_has_result != sig_has_result || (plan_has_result && !|voc|::shape_eq(plan_result.shape, sig_result)) {
                 true -> PLAN_ERR_RESULT_SHAPE_MISMATCH,
-                _ -> {
+                false -> {
                     transition !is_power_of_two_u16(stack_alignment) {
                         true -> PLAN_ERR_BAD_STACK_ALIGNMENT,
-                        _ -> {
+                        false -> {
                             let arch: u8 = |voc|::policy_architecture(policy);
                             transition arch == |voc|::ARCH_INVALID {
                                 true -> PLAN_ERR_UNKNOWN_POLICY,
-                                _ -> {
+                                false -> {
                                     let init_st: ValLoopState = ValLoopState {
                                         error: PLAN_OK,
                                         regs: RegBitset { words: [0, 0, 0, 0] },
@@ -808,7 +812,7 @@ public machine validate_call_plan_structure(
                                     );
                                     transition pst.error != PLAN_OK {
                                         true -> pst.error,
-                                        _ -> {
+                                        false -> {
                                             let tail_err: u8 = check_tail(
                                                 arch,
                                                 plan_has_result,
@@ -820,7 +824,7 @@ public machine validate_call_plan_structure(
                                             );
                                             transition tail_err != PLAN_OK {
                                                 true -> tail_err,
-                                                _ -> {
+                                                false -> {
                                                     transition arch == |tp|::ARCH_RISCV64 {
                                                         true ->
                                                             validate_riscv_registers(
@@ -833,7 +837,7 @@ public machine validate_call_plan_structure(
                                                                 loc_pool,
                                                                 ordinary_clobbers
                                                             ),
-                                                        _ -> PLAN_OK
+                                                        false -> PLAN_OK
                                                     }
                                                 }
                                             }
@@ -862,10 +866,10 @@ public machine validate_call_plan_structure(
                 let prior: ByteInterval = ranges[range_index];
                 transition start < prior.end && prior.start < end {
                     true -> true,
-                    _ -> has_stack_overlap(ranges, count, start, end, range_index + 1u64)
+                    false -> has_stack_overlap(ranges, count, start, end, range_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -882,14 +886,14 @@ public machine validate_call_plan_structure(
                     regs: st.regs,
                     stack_count: st.stack_count
                 },
-            _ -> {
+            false -> {
                 transition st.stack_count >= scratch_stack.length {
                     true -> ValLoopState {
                             error: PLAN_ERR_BUFFER_OVERFLOW,
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
-                    _ -> {
+                    false -> {
                         scratch_stack[st.stack_count] = ByteInterval { start: start, end: end };
                         ValLoopState {
                             error: PLAN_OK,
@@ -917,19 +921,19 @@ public machine validate_call_plan_structure(
                 let next_st: ValLoopState = track_one_loc(stack_alignment, loc, scratch_stack, st);
                 transition next_st.error != PLAN_OK {
                     true -> next_st,
-                    _ -> {
+                    false -> {
                         transition next_st.stack_count > scratch_stack.length {
                             true -> ValLoopState {
                                     error: PLAN_ERR_BUFFER_OVERFLOW,
                                     regs: next_st.regs,
                                     stack_count: scratch_stack.length
                                 },
-                            _ -> track_param_locs(stack_alignment, locs, scratch_stack, location_index + 1u64, next_st)
+                            false -> track_param_locs(stack_alignment, locs, scratch_stack, location_index + 1u64, next_st)
                         }
                     }
                 }
             },
-            _ -> st
+            false -> st
         }
     }
 
@@ -948,7 +952,7 @@ public machine validate_call_plan_structure(
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
-                    _ -> ValLoopState {
+                    false -> ValLoopState {
                             error: PLAN_OK,
                             regs: reg_bitset_insert(st.regs, loc.register),
                             stack_count: st.stack_count
@@ -963,7 +967,7 @@ public machine validate_call_plan_structure(
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
-                    _ -> push_stack_interval(scratch_stack, st, loc.stack_byte_offset, end_chk.value)
+                    false -> push_stack_interval(scratch_stack, st, loc.stack_byte_offset, end_chk.value)
                 }
             },
             _ -> track_indirect_loc(stack_alignment, loc, scratch_stack, st)
@@ -980,7 +984,7 @@ public machine validate_call_plan_structure(
         let ptr_st: ValLoopState = track_ptr(loc, scratch_stack, st);
         transition ptr_st.error != PLAN_OK {
             true -> ptr_st,
-            _ -> {
+            false -> {
                 transition loc.has_copy_stack_offset {
                     true -> {
                         let extra: u32 = u16_sat_sub(loc.alignment, stack_alignment) as u32;
@@ -991,7 +995,7 @@ public machine validate_call_plan_structure(
                                     regs: ptr_st.regs,
                                     stack_count: ptr_st.stack_count
                                 },
-                            _ -> {
+                            false -> {
                                 let end_chk: U32Checked = u32_checked_add(loc.copy_stack_byte_offset, res_chk.value);
                                 transition !end_chk.ok {
                                     true -> ValLoopState {
@@ -999,21 +1003,21 @@ public machine validate_call_plan_structure(
                                             regs: ptr_st.regs,
                                             stack_count: ptr_st.stack_count
                                         },
-                                    _ -> {
+                                    false -> {
                                         transition ptr_st.stack_count > scratch_stack.length {
                                             true -> ValLoopState {
                                                     error: PLAN_ERR_BUFFER_OVERFLOW,
                                                     regs: ptr_st.regs,
                                                     stack_count: scratch_stack.length
                                                 },
-                                            _ -> push_stack_interval(scratch_stack, ptr_st, loc.copy_stack_byte_offset, end_chk.value)
+                                            false -> push_stack_interval(scratch_stack, ptr_st, loc.copy_stack_byte_offset, end_chk.value)
                                         }
                                     }
                                 }
                             }
                         }
                     },
-                    _ -> ptr_st
+                    false -> ptr_st
                 }
             }
         }
@@ -1033,14 +1037,14 @@ public machine validate_call_plan_structure(
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
-                    _ -> ValLoopState {
+                    false -> ValLoopState {
                             error: PLAN_OK,
                             regs: reg_bitset_insert(st.regs, loc.register),
                             stack_count: st.stack_count
                         }
                 }
             },
-            _ -> {
+            false -> {
                 let end_chk: U32Checked = u32_checked_add(loc.stack_byte_offset, 8u32);
                 transition !end_chk.ok {
                     true -> ValLoopState {
@@ -1048,7 +1052,7 @@ public machine validate_call_plan_structure(
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
-                    _ -> push_stack_interval(scratch_stack, st, loc.stack_byte_offset, end_chk.value)
+                    false -> push_stack_interval(scratch_stack, st, loc.stack_byte_offset, end_chk.value)
                 }
             }
         }
@@ -1099,7 +1103,7 @@ public machine validate_call_plan_structure(
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
-                    _ -> {
+                    false -> {
                         let start_index: u64 = p.locations.start;
                         let end_index: u64 = p.locations.end;
                         transition start_index <= end_index && end_index <= loc_pool.length {
@@ -1123,7 +1127,7 @@ public machine validate_call_plan_structure(
                                         let next_st: ValLoopState = track_param_locs(stack_alignment, locs, scratch_stack, 0u64, st);
                                         transition next_st.error != PLAN_OK {
                                             true -> next_st,
-                                            _ -> {
+                                            false -> {
                                                 transition next_st.stack_count > scratch_stack.length {
                                                     true ->
                                                         ValLoopState {
@@ -1131,7 +1135,7 @@ public machine validate_call_plan_structure(
                                                             regs: next_st.regs,
                                                             stack_count: scratch_stack.length
                                                         },
-                                                    _ ->
+                                                    false ->
                                                         walk_params(
                                                             stack_alignment,
                                                             arch,
@@ -1153,7 +1157,7 @@ public machine validate_call_plan_structure(
                                     }
                                 }
                             },
-                            _ -> ValLoopState {
+                            false -> ValLoopState {
                                     error: PLAN_ERR_INVALID_LOC_RANGE,
                                     regs: st.regs,
                                     stack_count: st.stack_count
@@ -1162,7 +1166,7 @@ public machine validate_call_plan_structure(
                     }
                 }
             },
-            _ -> st
+            false -> st
         }
     }
 
@@ -1183,7 +1187,7 @@ public machine validate_call_plan_structure(
                     _ -> check_clobbers(clobbers, arch, clobber_index + 1u64)
                 }
             },
-            _ -> PLAN_OK
+            false -> PLAN_OK
         }
     }
 
@@ -1199,15 +1203,15 @@ public machine validate_call_plan_structure(
         let rerr: u8 = check_result(arch, plan_has_result, plan_result, loc_pool, scratch_ranges);
         transition rerr != PLAN_OK {
             true -> rerr,
-            _ -> {
+            false -> {
                 let cerr: u8 = check_clobbers(ordinary_clobbers, arch, 0u64);
                 transition cerr != PLAN_OK {
                     true -> cerr,
-                    _ -> {
+                    false -> {
                         transition entry_control.kind > |voc|::ENTRY_CTRL_INTERRUPT_RETURN || (entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL
                                 && reg_arch(entry_control.number_register) != arch) {
                             true -> PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH,
-                            _ -> PLAN_OK
+                            false -> PLAN_OK
                         }
                     }
                 }
@@ -1234,10 +1238,10 @@ public machine validate_call_plan_structure(
                             false -> validate_value_placement(plan_result.shape, locs, arch, scratch_ranges)
                         }
                     },
-                    _ -> PLAN_ERR_INVALID_LOC_RANGE
+                    false -> PLAN_ERR_INVALID_LOC_RANGE
                 }
             },
-            _ -> PLAN_OK
+            false -> PLAN_OK
         }
     }
 
@@ -1277,25 +1281,25 @@ public machine validate_call_plan_structure(
             || (policy == |voc|::POLICY_LINUX_SYSCALL_RISCV64 && is_syscall_ctrl);
         transition !valid_ctrl {
             true -> PLAN_ERR_RISCV_ENTRY_CONTROL,
-            _ -> {
+            false -> {
                 transition stack_alignment != 16u16 {
                     true -> PLAN_ERR_RISCV_STACK_ALIGN,
-                    _ -> {
+                    false -> {
                         let int_start: u8 = match policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN && indirect_result {
                             true -> 11u8,
-                            _ -> 10u8
+                            false -> 10u8
                         };
                         let int_end: u8 = match policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
                             true -> 18u8,
-                            _ ->
+                            false ->
                                 match policy == |voc|::POLICY_LINUX_SYSCALL_RISCV64 {
                                     true -> 16u8,
-                                    _ -> 10u8
+                                    false -> 10u8
                                 }
                         };
                         let flt_end: u8 = match policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
                             true -> 18u8,
-                            _ -> 10u8
+                            false -> 10u8
                         };
                         let init_st: RiscvValState = RiscvValState {
                             error: PLAN_OK,
@@ -1306,11 +1310,11 @@ public machine validate_call_plan_structure(
                         let pst: RiscvValState = walk_rv_params(policy, int_end, flt_end, plan_params, loc_pool, 0u64, init_st);
                         transition pst.error != PLAN_OK {
                             true -> pst.error,
-                            _ -> {
+                            false -> {
                                 let rerr: u8 = check_rv_result(policy, entry_control, indirect_result, plan_has_result, plan_result, loc_pool);
                                 transition rerr != PLAN_OK {
                                     true -> rerr,
-                                    _ -> check_rv_clobbers(policy, ordinary_clobbers, 0u64)
+                                    false -> check_rv_clobbers(policy, ordinary_clobbers, 0u64)
                                 }
                             }
                         }
@@ -1340,7 +1344,7 @@ public machine validate_call_plan_structure(
                             let aligned_int: u8 = match p.shape.alignment >= 16u16 && p.shape.byte_size > 8u32 && !borrowed_class(p.shape.class_kind)
                                     && p.shape.byte_size <= 16u32 && st.int_cur < int_end && (st.int_cur & 1u8) == 1u8 {
                                 true -> st.int_cur + 1u8,
-                                _ -> st.int_cur
+                                false -> st.int_cur
                             };
                             let aligned_st: RiscvValState = RiscvValState {
                                 error: PLAN_OK,
@@ -1352,10 +1356,10 @@ public machine validate_call_plan_structure(
                             let next_st: RiscvValState = walk_rv_param_locs(policy, int_end, flt_end, p.shape, locs, 0u64, aligned_st);
                             transition next_st.error != PLAN_OK {
                                 true -> next_st,
-                                _ -> walk_rv_params(policy, int_end, flt_end, plan_params, loc_pool, param_index + 1u64, next_st)
+                                false -> walk_rv_params(policy, int_end, flt_end, plan_params, loc_pool, param_index + 1u64, next_st)
                             }
                         },
-                        _ -> RiscvValState {
+                        false -> RiscvValState {
                                 error: PLAN_ERR_INVALID_LOC_RANGE,
                                 int_cur: st.int_cur,
                                 flt_cur: st.flt_cur,
@@ -1363,7 +1367,7 @@ public machine validate_call_plan_structure(
                             }
                     }
                 },
-                _ -> st
+                false -> st
             }
         }
 
@@ -1384,10 +1388,10 @@ public machine validate_call_plan_structure(
                     let next_st: RiscvValState = check_one_rv_loc(policy, int_end, flt_end, shape, loc_index, loc, st);
                     transition next_st.error != PLAN_OK {
                         true -> next_st,
-                        _ -> walk_rv_param_locs(policy, int_end, flt_end, shape, locs, loc_index + 1u64, next_st)
+                        false -> walk_rv_param_locs(policy, int_end, flt_end, shape, locs, loc_index + 1u64, next_st)
                     }
                 },
-                _ -> st
+                false -> st
             }
         }
 
@@ -1412,7 +1416,7 @@ public machine validate_call_plan_structure(
                                         flt_cur: st.flt_cur + 1u8,
                                         stack_off: st.stack_off
                                     },
-                                _ ->
+                                false ->
                                     RiscvValState {
                                         error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
                                         int_cur: st.int_cur,
@@ -1429,7 +1433,7 @@ public machine validate_call_plan_structure(
                                         flt_cur: st.flt_cur,
                                         stack_off: st.stack_off
                                     },
-                                _ ->
+                                false ->
                                     RiscvValState {
                                         error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
                                         int_cur: st.int_cur,
@@ -1449,7 +1453,7 @@ public machine validate_call_plan_structure(
                 1u8 -> {
                     transition loc.byte_size >= 1u32 && loc.byte_size <= 8u32 {
                         true -> check_rv_stack_slot(policy, int_end, shape, fragment_index, loc.stack_byte_offset, st),
-                        _ -> RiscvValState {
+                        false -> RiscvValState {
                                 error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
                                 int_cur: st.int_cur,
                                 flt_cur: st.flt_cur,
@@ -1467,7 +1471,7 @@ public machine validate_call_plan_structure(
                                         flt_cur: st.flt_cur,
                                         stack_off: st.stack_off
                                     },
-                                _ ->
+                                false ->
                                     RiscvValState {
                                         error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
                                         int_cur: st.int_cur,
@@ -1476,7 +1480,7 @@ public machine validate_call_plan_structure(
                                     }
                             }
                         },
-                        _ -> check_rv_stack_slot(policy, int_end, shape, fragment_index, loc.stack_byte_offset, st)
+                        false -> check_rv_stack_slot(policy, int_end, shape, fragment_index, loc.stack_byte_offset, st)
                     }
                 }
             }
@@ -1492,7 +1496,7 @@ public machine validate_call_plan_structure(
         ) -> RiscvValState {
             let al_chk: U32Checked = match fragment_index == 0u64 && shape.alignment >= 16u16 && !borrowed_class(shape.class_kind) && shape.byte_size <= 16u32 {
                 true -> u32_align_up(st.stack_off, 16u32),
-                _ -> U32Checked { ok: true, value: st.stack_off }
+                false -> U32Checked { ok: true, value: st.stack_off }
             };
             transition !al_chk.ok {
                 true -> RiscvValState {
@@ -1501,7 +1505,7 @@ public machine validate_call_plan_structure(
                         flt_cur: st.flt_cur,
                         stack_off: st.stack_off
                     },
-                _ -> {
+                false -> {
                     let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
                     transition !end_chk.ok {
                         true -> RiscvValState {
@@ -1510,7 +1514,7 @@ public machine validate_call_plan_structure(
                                 flt_cur: st.flt_cur,
                                 stack_off: st.stack_off
                             },
-                        _ -> {
+                        false -> {
                             transition st.int_cur == int_end && stack_byte_offset == al_chk.value && policy != |voc|::POLICY_LINUX_SYSCALL_RISCV64 {
                                 true -> RiscvValState {
                                         error: PLAN_OK,
@@ -1518,7 +1522,7 @@ public machine validate_call_plan_structure(
                                         flt_cur: st.flt_cur,
                                         stack_off: end_chk.value
                                     },
-                                _ ->
+                                false ->
                                     RiscvValState {
                                         error: PLAN_ERR_RISCV_ARGUMENT_LOCATION,
                                         int_cur: st.int_cur,
@@ -1546,10 +1550,10 @@ public machine validate_call_plan_structure(
                         true -> {
                             transition policy == |voc|::POLICY_RISCV_LP64D && entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN && plan_result.shape.byte_size > 16u32 {
                                 true -> PLAN_OK,
-                                _ -> PLAN_ERR_RISCV_RESULT_LOCATION
+                                false -> PLAN_ERR_RISCV_RESULT_LOCATION
                             }
                         },
-                        _ -> {
+                        false -> {
                             let start_index: u64 = plan_result.locations.start;
                             let end_index: u64 = plan_result.locations.end;
                             transition start_index <= end_index && end_index <= loc_pool.length {
@@ -1558,16 +1562,16 @@ public machine validate_call_plan_structure(
                                     let uses_float: bool8 = locs.length > 0u64 && locs[0u64].kind == |voc|::LOC_REGISTER && locs[0u64].register.wire_class == |na|::REG_CLASS_RISCV_F;
                                     let res_end: u8 = match entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
                                         true -> 12u8,
-                                        _ -> 11u8
+                                        false -> 11u8
                                     };
                                     walk_rv_result_locs(policy, uses_float, res_end, locs, 0u64, 10u8)
                                 },
-                                _ -> PLAN_ERR_INVALID_LOC_RANGE
+                                false -> PLAN_ERR_INVALID_LOC_RANGE
                             }
                         }
                     }
                 },
-                _ -> PLAN_OK
+                false -> PLAN_OK
             }
         }
 
@@ -1588,16 +1592,16 @@ public machine validate_call_plan_structure(
                         true ->
                             policy == |voc|::POLICY_RISCV_LP64D && loc.kind == |voc|::LOC_REGISTER && loc.register.wire_class == |na|::REG_CLASS_RISCV_F
                                 && (loc.byte_size == 4u32 || loc.byte_size == 8u32) && res_cur < res_end && loc.register.index == res_cur,
-                        _ ->
+                        false ->
                             loc.kind == |voc|::LOC_REGISTER && loc.register.wire_class == |na|::REG_CLASS_RISCV_X && loc.byte_size >= 1u32 && loc.byte_size <= 8u32
                                 && res_cur < res_end && loc.register.index == res_cur
                     };
                     transition valid && res_cur < res_end {
                         true -> walk_rv_result_locs(policy, uses_float, res_end, locs, loc_index + 1u64, res_cur + 1u8),
-                        _ -> PLAN_ERR_RISCV_RESULT_LOCATION
+                        false -> PLAN_ERR_RISCV_RESULT_LOCATION
                     }
                 },
-                _ -> PLAN_OK
+                false -> PLAN_OK
             }
         }
 
@@ -1620,10 +1624,10 @@ public machine validate_call_plan_structure(
                     };
                     transition valid {
                         true -> check_rv_clobbers(policy, clobbers, clobber_index + 1u64),
-                        _ -> PLAN_ERR_RISCV_CLOBBER
+                        false -> PLAN_ERR_RISCV_CLOBBER
                     }
                 },
-                _ -> PLAN_OK
+                false -> PLAN_OK
             }
         }
     }
@@ -1645,13 +1649,13 @@ public machine bank_int_reg(
         |voc|::POLICY_RISCV_LP64D -> {
             transition idx < 8u64 {
                 true -> |na|::reg_riscv_x((10u64 + idx) as u8),
-                _ -> |na|::reg_riscv_x(10u8)
+                false -> |na|::reg_riscv_x(10u8)
             }
         },
         |voc|::POLICY_LINUX_SYSCALL_RISCV64 -> {
             transition idx < 6u64 {
                 true -> |na|::reg_riscv_x((10u64 + idx) as u8),
-                _ -> |na|::reg_riscv_x(10u8)
+                false -> |na|::reg_riscv_x(10u8)
             }
         },
         0u8 -> {
@@ -1685,7 +1689,7 @@ public machine bank_int_reg(
         _ -> {
             transition idx < 31u64 {
                 true -> |na|::reg_aarch64_x(idx as u8),
-                _ -> |na|::reg_aarch64_x(0u8)
+                false -> |na|::reg_aarch64_x(0u8)
             }
         }
     }
@@ -1715,7 +1719,7 @@ public machine policy_shadow_bytes(
     ensures result <= 32u16 {
     match policy == |voc|::POLICY_MICROSOFT_X64 {
         true -> 32u16,
-        _ -> 0u16
+        false -> 0u16
     }
 }
 
@@ -1759,7 +1763,7 @@ machine bank_int_reg_for_bank(
                 _ -> |na|::reg_aarch64_x(0u8)
             }
         },
-        _ -> bank_int_reg(policy, register_index)
+        false -> bank_int_reg(policy, register_index)
     }
 }
 
@@ -1770,7 +1774,7 @@ machine bank_int_count_for_bank(
     ensures result <= 15u64 {
     transition extended_aarch64_inputs && |voc|::policy_is_aapcs64(policy) {
         true -> 15u64,
-        _ -> bank_int_count(policy)
+        false -> bank_int_count(policy)
     }
 }
 
@@ -1783,7 +1787,7 @@ machine bank_float_reg(
         policy == |voc|::POLICY_RISCV_LP64D -> {
             transition idx < 8u8 {
                 true -> |na|::reg_riscv_f(10u8 + idx),
-                _ -> |na|::reg_riscv_f(10u8)
+                false -> |na|::reg_riscv_f(10u8)
             }
         },
         _ -> |na|::reg_x86_xmm(idx)
@@ -1798,19 +1802,19 @@ machine bank_int_result_reg(
         |voc|::policy_is_aapcs64(policy) -> {
             transition idx < 2u64 {
                 true -> |na|::reg_aarch64_x(idx as u8),
-                _ -> |na|::reg_aarch64_x(0u8)
+                false -> |na|::reg_aarch64_x(0u8)
             }
         },
         policy == |voc|::POLICY_RISCV_LP64D -> {
             transition idx < 2u64 {
                 true -> |na|::reg_riscv_x((10u64 + idx) as u8),
-                _ -> |na|::reg_riscv_x(10u8)
+                false -> |na|::reg_riscv_x(10u8)
             }
         },
         _ -> {
             transition idx == 0u64 {
                 true -> |na|::reg_x86_gpr(0u8),
-                _ -> |na|::reg_x86_gpr(2u8)
+                false -> |na|::reg_x86_gpr(2u8)
             }
         }
     }
@@ -1841,7 +1845,7 @@ machine append_loc(
                 next_loc_len: loc_len,
                 next_stack_off: 0u32
             },
-        _ -> {
+        false -> {
             locs_out[loc_len] = loc;
             LocAppendResult {
                 error: PLAN_OK,
@@ -1904,7 +1908,7 @@ machine append_reg_fragments_for_bank(
                             next_loc_len: loc_len,
                             next_stack_off: 0u32
                         },
-                    _ -> {
+                    false -> {
                         let off_u64: u64 = (fragment_index as u64) * (fragment_bytes as u64);
                         transition off_u64 >= (total_bytes as u64) {
                             true -> LocAppendResult {
@@ -1912,7 +1916,7 @@ machine append_reg_fragments_for_bank(
                                     next_loc_len: loc_len,
                                     next_stack_off: 0u32
                                 },
-                            _ -> {
+                            false -> {
                                 let v_off: u32 = off_u64 as u32;
                                 let rem_u64: u64 = (total_bytes as u64) - off_u64;
                                 let sz: u32 = u32_min(rem_u64 as u32, fragment_bytes);
@@ -1937,7 +1941,7 @@ machine append_reg_fragments_for_bank(
                     }
                 }
             },
-            _ -> LocAppendResult { error: PLAN_OK, next_loc_len: loc_len, next_stack_off: 0u32 }
+            false -> LocAppendResult { error: PLAN_OK, next_loc_len: loc_len, next_stack_off: 0u32 }
         }
     }
 
@@ -1953,10 +1957,10 @@ machine append_reg_fragments_for_bank(
                 let idx8: u8 = (register_index & 255u64) as u8;
                 bank_float_reg(policy, idx8)
             },
-            _ -> {
+            false -> {
                 transition use_result_int {
                     true -> bank_int_result_reg(policy, register_index),
-                    _ -> bank_int_reg_for_bank(policy, extended_aarch64_inputs, register_index)
+                    false -> bank_int_reg_for_bank(policy, extended_aarch64_inputs, register_index)
                 }
             }
         }
@@ -1978,7 +1982,7 @@ machine spill_integer_fragments(
                 next_loc_len: loc_len,
                 next_stack_off: stack_off
             },
-        _ -> {
+        false -> {
             let aligned_sz_chk: U32Checked = u32_align_up(shape.byte_size, 8u32);
             transition !aligned_sz_chk.ok {
                 true -> LocAppendResult {
@@ -1986,7 +1990,7 @@ machine spill_integer_fragments(
                         next_loc_len: loc_len,
                         next_stack_off: stack_off
                     },
-                _ -> {
+                false -> {
                     let end_chk: U32Checked = u32_checked_add(first_chk.value, aligned_sz_chk.value);
                     transition !end_chk.ok {
                         true -> LocAppendResult {
@@ -1994,7 +1998,7 @@ machine spill_integer_fragments(
                                 next_loc_len: loc_len,
                                 next_stack_off: stack_off
                             },
-                        _ -> {
+                        false -> {
                             let frags: u32 = u32_div_ceil(shape.byte_size, 8u32);
                             walk(first_chk.value, end_chk.value, shape.byte_size, frags, 0u32, locs_out, loc_len)
                         }
@@ -2023,7 +2027,7 @@ machine spill_integer_fragments(
                             next_loc_len: loc_len,
                             next_stack_off: end_off
                         },
-                    _ -> {
+                    false -> {
                         let off_u64: u64 = (fragment_index as u64) * 8u64;
                         transition off_u64 >= (total_bytes as u64) {
                             true -> LocAppendResult {
@@ -2031,7 +2035,7 @@ machine spill_integer_fragments(
                                     next_loc_len: loc_len,
                                     next_stack_off: end_off
                                 },
-                            _ -> {
+                            false -> {
                                 let v_off: u32 = off_u64 as u32;
                                 let s_chk: U32Checked = u32_checked_add(first, v_off);
                                 transition !s_chk.ok {
@@ -2040,7 +2044,7 @@ machine spill_integer_fragments(
                                             next_loc_len: loc_len,
                                             next_stack_off: end_off
                                         },
-                                    _ -> {
+                                    false -> {
                                         let rem_u64: u64 = (total_bytes as u64) - off_u64;
                                         let sz: u32 = u32_min(rem_u64 as u32, 8u32);
                                         locs_out[loc_len] = |voc|::loc_stack(s_chk.value, v_off, sz, 8u16);
@@ -2052,7 +2056,7 @@ machine spill_integer_fragments(
                     }
                 }
             },
-            _ -> LocAppendResult {
+            false -> LocAppendResult {
                     error: PLAN_OK,
                     next_loc_len: loc_len,
                     next_stack_off: end_off
@@ -2093,14 +2097,14 @@ machine reserve_indirect_copies(
                             true -> {
                                 let ca: u32 = match fixed_16_align {
                                     true -> 16u32,
-                                    _ -> {
+                                    false -> {
                                         u16_clamp(loc.alignment, 8u16, 16u16) as u32
                                     }
                                 };
                                 let al_chk: U32Checked = u32_align_up(stack_off, ca);
                                 transition !al_chk.ok {
                                     true -> PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                    _ -> {
+                                    false -> {
                                         transition !borrowed_class(p.shape.class_kind) {
                                             true -> {
                                                 let updated: |voc|::ValueLocation = |voc|::ValueLocation {
@@ -2118,16 +2122,16 @@ machine reserve_indirect_copies(
                                                 let sz_al: U32Checked = u32_align_up(loc.byte_size, 8u32);
                                                 transition !sz_al.ok {
                                                     true -> PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                    _ -> {
+                                                    false -> {
                                                         let s1: U32Checked = u32_checked_add(al_chk.value, sz_al.value);
                                                         transition !s1.ok {
                                                             true -> PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                            _ -> {
+                                                            false -> {
                                                                 let pad: u32 = u16_sat_sub(loc.alignment, stack_alignment) as u32;
                                                                 let s2: U32Checked = u32_checked_add(s1.value, pad);
                                                                 transition !s2.ok {
                                                                     true -> PLAN_ERR_STACK_EXTENT_OVERFLOW,
-                                                                    _ ->
+                                                                    false ->
                                                                         walk(
                                                                             params_out,
                                                                             param_count,
@@ -2143,18 +2147,18 @@ machine reserve_indirect_copies(
                                                     }
                                                 }
                                             },
-                                            _ -> walk(params_out, param_count, locs_out, al_chk.value, fixed_16_align, stack_alignment, param_index + 1u64)
+                                            false -> walk(params_out, param_count, locs_out, al_chk.value, fixed_16_align, stack_alignment, param_index + 1u64)
                                         }
                                     }
                                 }
                             },
-                            _ -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, param_index + 1u64)
+                            false -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, param_index + 1u64)
                         }
                     },
-                    _ -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, param_index + 1u64)
+                    false -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, param_index + 1u64)
                 }
             },
-            _ -> PLAN_OK
+            false -> PLAN_OK
         }
     }
 }
@@ -2168,7 +2172,7 @@ machine emit_result_placement(
     requires loc_len <= locs_out.length {
     transition shape.byte_size == 0u32 {
         true -> LocAppendResult { error: PLAN_OK, next_loc_len: loc_len, next_stack_off: 0u32 },
-        _ -> emit_nonempty_result(policy, shape, locs_out, loc_len)
+        false -> emit_nonempty_result(policy, shape, locs_out, loc_len)
     }
 
     machine emit_nonempty_result(
@@ -2186,17 +2190,17 @@ machine emit_result_placement(
             2u8 -> {
                 transition policy == |voc|::POLICY_SYSTEM_V_AMD64 {
                     true -> append_reg_fragments(policy, true, false, shape, 8u32, 0u64, locs_out, loc_len),
-                    _ -> {
+                    false -> {
                         let m: u32 = match shape.aux_a == 0u8 {
                             true -> 1u32,
-                            _ -> {
+                            false -> {
                                 shape.aux_a as u32
                             }
                         };
                         let fbytes: u32 = shape.byte_size / m;
                         transition fbytes > 0u32 {
                             true -> append_reg_fragments(policy, true, false, shape, fbytes, 0u64, locs_out, loc_len),
-                            _ -> LocAppendResult {
+                            false -> LocAppendResult {
                                     error: PLAN_ERR_BAD_HFA,
                                     next_loc_len: loc_len,
                                     next_stack_off: 0u32
@@ -2225,29 +2229,29 @@ machine emit_result_placement(
             true -> {
                 transition shape.class_kind == |voc|::VAL_CLASS_INTEGER && !|voc|::is_scalar_int_width(shape.byte_size) {
                     true -> append_loc(locs_out, loc_len, |voc|::loc_indirect_register(|na|::reg_x86_gpr(1u8), false, 0u32, shape.byte_size, shape.alignment)),
-                    _ -> append_loc(locs_out, loc_len, |voc|::loc_register(|na|::reg_x86_gpr(0u8), 0u32, shape.byte_size))
+                    false -> append_loc(locs_out, loc_len, |voc|::loc_register(|na|::reg_x86_gpr(0u8), 0u32, shape.byte_size))
                 }
             },
-            _ -> {
+            false -> {
                 transition shape.byte_size > 16u32 {
                     true -> {
                         let ptr_reg: |na|::MachineRegister = match |voc|::policy_is_aapcs64(policy) {
                             true -> |na|::reg_aarch64_x(8u8),
-                            _ -> |na|::reg_x86_gpr(7u8)
+                            false -> |na|::reg_x86_gpr(7u8)
                         };
                         append_loc(locs_out, loc_len, |voc|::loc_indirect_register(ptr_reg, false, 0u32, shape.byte_size, shape.alignment))
                     },
-                    _ -> {
+                    false -> {
                         transition shape.byte_size > 8u32 {
                             true -> append_reg_fragments(policy, false, true, shape, 8u32, 0u64, locs_out, loc_len),
-                            _ -> {
+                            false -> {
                                 transition bank_int_result_count(policy) == 0u64 {
                                     true -> LocAppendResult {
                                             error: PLAN_ERR_NO_INT_RESULT_REG,
                                             next_loc_len: loc_len,
                                             next_stack_off: 0u32
                                         },
-                                    _ -> append_loc(locs_out, loc_len, |voc|::loc_register(bank_int_result_reg(policy, 0u64), 0u32, shape.byte_size))
+                                    false -> append_loc(locs_out, loc_len, |voc|::loc_register(bank_int_result_reg(policy, 0u64), 0u32, shape.byte_size))
                                 }
                             }
                         }
@@ -2270,29 +2274,29 @@ machine emit_result_placement(
                     next_loc_len: loc_len,
                     next_stack_off: 0u32
                 },
-            _ -> {
+            false -> {
                 transition shape.byte_size <= 8u32 {
                     true -> LocAppendResult {
                             error: PLAN_ERR_BAD_SYSV_AGGREGATE,
                             next_loc_len: loc_len,
                             next_stack_off: 0u32
                         },
-                    _ -> {
+                    false -> {
                         let r0: |na|::MachineRegister = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER {
                             true -> bank_int_result_reg(policy, 0u64),
-                            _ -> bank_float_reg(policy, 0u8)
+                            false -> bank_float_reg(policy, 0u8)
                         };
                         let int_next: u64 = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER {
                             true -> 1u64,
-                            _ -> 0u64
+                            false -> 0u64
                         };
                         let flt_next: u8 = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_SSE {
                             true -> 1u8,
-                            _ -> 0u8
+                            false -> 0u8
                         };
                         let r1: |na|::MachineRegister = match shape.aux_b == |voc|::SYSV_EIGHTBYTE_INTEGER {
                             true -> bank_int_result_reg(policy, int_next),
-                            _ -> bank_float_reg(policy, flt_next)
+                            false -> bank_float_reg(policy, flt_next)
                         };
                         locs_out[loc_len] = |voc|::loc_register(r0, 0u32, 8u32);
                         locs_out[loc_len + 1u64] = |voc|::loc_register(r1, 8u32, u32_min(shape.byte_size - 8u32, 8u32));
@@ -2322,30 +2326,30 @@ machine eval_microsoft_x64(
     let indirect_res: bool8 = has_sig_result && sig_result.byte_size != 0u32 && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && !|voc|::is_scalar_int_width(sig_result.byte_size);
     let slot_base: u64 = match indirect_res {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let st: SplitState = walk(sig_params, slot_base, 0u64, 0u64, params_out, locs_out, 0u64);
     transition st.error != PLAN_OK {
         true -> fail_summary(st.error, |voc|::POLICY_MICROSOFT_X64),
-        _ -> {
+        false -> {
             transition st.int_idx > 536870907u64 {
                 true -> fail_summary(PLAN_ERR_STACK_EXTENT_OVERFLOW, |voc|::POLICY_MICROSOFT_X64),
-                _ -> {
+                false -> {
                     let total_slots: u64 = slot_base + st.int_idx;
                     let stack_slots: u64 = match total_slots > 4u64 {
                         true -> {
                             total_slots - 4u64
                         },
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let copy_off: u32 = 32u32 + ((stack_slots * 8u64) as u32);
                     let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, copy_off, true, 16u16);
                     transition cerr != PLAN_OK {
                         true -> fail_summary(cerr, |voc|::POLICY_MICROSOFT_X64),
-                        _ -> {
+                        false -> {
                             transition st.loc_len > locs_out.length {
                                 true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, |voc|::POLICY_MICROSOFT_X64),
-                                _ -> finish_msx64(has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
+                                false -> finish_msx64(has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
                             }
                         }
                     }
@@ -2377,7 +2381,7 @@ machine eval_microsoft_x64(
                         params_out[param_index] = empty_placement(shape, loc_len);
                         walk(sig_params, slot_base, param_index + 1u64, rt_idx, params_out, locs_out, loc_len)
                     },
-                    _ -> {
+                    false -> {
                         transition shape.class_kind == |voc|::VAL_CLASS_HFA || shape.class_kind == |voc|::VAL_CLASS_SYSV_AGGREGATE {
                             true -> SplitState {
                                     error: PLAN_ERR_MSX64_UNSUPPORTED_AGGREGATE,
@@ -2386,7 +2390,7 @@ machine eval_microsoft_x64(
                                     stack_off: 0u32,
                                     loc_len: loc_len
                                 },
-                            _ -> {
+                            false -> {
                                 transition loc_len >= locs_out.length {
                                     true -> SplitState {
                                             error: PLAN_ERR_BUFFER_OVERFLOW,
@@ -2395,7 +2399,7 @@ machine eval_microsoft_x64(
                                             stack_off: 0u32,
                                             loc_len: loc_len
                                         },
-                                    _ -> {
+                                    false -> {
                                         transition rt_idx > 536870907u64 {
                                             true ->
                                                 SplitState {
@@ -2405,7 +2409,7 @@ machine eval_microsoft_x64(
                                                     stack_off: 0u32,
                                                     loc_len: loc_len
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let slot: u64 = slot_base + rt_idx;
                                                 let is_indir: bool8 = borrowed_class(shape.class_kind) || (shape.class_kind == |voc|::VAL_CLASS_INTEGER
                                                     && !|voc|::is_scalar_int_width(shape.byte_size));
@@ -2425,7 +2429,7 @@ machine eval_microsoft_x64(
                     }
                 }
             },
-            _ -> SplitState {
+            false -> SplitState {
                     error: PLAN_OK,
                     int_idx: rt_idx,
                     flt_idx: 0u8,
@@ -2445,19 +2449,19 @@ machine eval_microsoft_x64(
             true -> {
                 transition slot < 4u64 {
                     true -> |voc|::loc_indirect_register(bank_int_reg(|voc|::POLICY_MICROSOFT_X64, slot), false, 0u32, shape.byte_size, shape.alignment),
-                    _ -> |voc|::loc_indirect_stack(32u32 + (((slot - 4u64) * 8u64) as u32), 8u16, false, 0u32, shape.byte_size, shape.alignment)
+                    false -> |voc|::loc_indirect_stack(32u32 + (((slot - 4u64) * 8u64) as u32), 8u16, false, 0u32, shape.byte_size, shape.alignment)
                 }
             },
-            _ -> {
+            false -> {
                 transition slot < 4u64 {
                     true -> {
                         let reg: |na|::MachineRegister = match shape.class_kind == |voc|::VAL_CLASS_FLOAT {
                             true -> |na|::reg_x86_xmm(slot as u8),
-                            _ -> bank_int_reg(|voc|::POLICY_MICROSOFT_X64, slot)
+                            false -> bank_int_reg(|voc|::POLICY_MICROSOFT_X64, slot)
                         };
                         |voc|::loc_register(reg, 0u32, shape.byte_size)
                     },
-                    _ -> |voc|::loc_stack(32u32 + (((slot - 4u64) * 8u64) as u32), 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
+                    false -> |voc|::loc_stack(32u32 + (((slot - 4u64) * 8u64) as u32), 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
                 }
             }
         }
@@ -2483,7 +2487,7 @@ machine eval_microsoft_x64(
                 let rres: LocAppendResult = emit_result_placement(|voc|::POLICY_MICROSOFT_X64, sig_result, locs_out, loc_len);
                 transition rres.error != PLAN_OK {
                     true -> fail_summary(rres.error, |voc|::POLICY_MICROSOFT_X64),
-                    _ ->
+                    false ->
                         CallPlanSummary {
                             error: PLAN_OK,
                             policy: |voc|::POLICY_MICROSOFT_X64,
@@ -2501,7 +2505,7 @@ machine eval_microsoft_x64(
                         }
                 }
             },
-            _ ->
+            false ->
                 CallPlanSummary {
                     error: PLAN_OK,
                     policy: |voc|::POLICY_MICROSOFT_X64,
@@ -2535,7 +2539,7 @@ machine alloc_indirect_pointer(
                 next_int_idx: int_idx + 1u64,
                 next_stack_off: stack_off
             },
-        _ -> {
+        false -> {
             let al_chk: U32Checked = u32_align_up(stack_off, 8u32);
             transition !al_chk.ok {
                 true ->
@@ -2547,7 +2551,7 @@ machine alloc_indirect_pointer(
                         next_int_idx: int_idx,
                         next_stack_off: stack_off
                     },
-                _ -> {
+                false -> {
                     let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
                     transition !end_chk.ok {
                         true ->
@@ -2559,7 +2563,7 @@ machine alloc_indirect_pointer(
                                 next_int_idx: int_idx,
                                 next_stack_off: stack_off
                             },
-                        _ ->
+                        false ->
                             IndirPtrResult {
                                 error: PLAN_OK,
                                 ptr_kind: |voc|::INDIR_PTR_STACK,
@@ -2589,7 +2593,7 @@ machine eval_split_bank(
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64 {
     let init_int: u64 = match policy == |voc|::POLICY_SYSTEM_V_AMD64 && has_sig_result && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && sig_result.byte_size > 16u32 {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let st: SplitState = walk(
         policy,
@@ -2609,14 +2613,14 @@ machine eval_split_bank(
     );
     transition st.error != PLAN_OK {
         true -> fail_summary(st.error, policy),
-        _ -> {
+        false -> {
             let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, st.stack_off, false, 16u16);
             transition cerr != PLAN_OK {
                 true -> fail_summary(cerr, policy),
-                _ -> {
+                false -> {
                     transition st.loc_len > locs_out.length {
                         true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-                        _ -> finish_split(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
+                        false -> finish_split(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
                     }
                 }
             }
@@ -2643,12 +2647,12 @@ machine eval_split_bank(
                         params_out[param_index] = empty_placement(shape, st.loc_len);
                         walk(policy, large_arguments, extended_aarch64_inputs, sig_params, param_index + 1u64, st, params_out, locs_out)
                     },
-                    _ -> {
+                    false -> {
                         let start_loc: u64 = st.loc_len;
                         let nst: SplitState = place_one_param(policy, large_arguments, extended_aarch64_inputs, shape, st, locs_out);
                         transition nst.error != PLAN_OK {
                             true -> nst,
-                            _ -> {
+                            false -> {
                                 transition nst.loc_len > locs_out.length {
                                     true ->
                                         SplitState {
@@ -2658,7 +2662,7 @@ machine eval_split_bank(
                                             stack_off: nst.stack_off,
                                             loc_len: locs_out.length
                                         },
-                                    _ -> {
+                                    false -> {
                                         params_out[param_index] = |pi|::PlacementRef {
                                             shape: shape,
                                             locations: |pi|::SliceRange { start: start_loc, end: nst.loc_len }
@@ -2671,7 +2675,7 @@ machine eval_split_bank(
                     }
                 }
             },
-            _ -> st
+            false -> st
         }
     }
 
@@ -2686,10 +2690,10 @@ machine eval_split_bank(
         requires st.loc_len <= locs_out.length {
         transition borrowed_class(shape.class_kind) {
             true -> place_indirect(policy, extended_aarch64_inputs, shape, st, locs_out),
-            _ -> {
+            false -> {
                 transition shape.class_kind == |voc|::VAL_CLASS_SYSV_AGGREGATE {
                     true -> place_sysv_agg(policy, shape, st, locs_out),
-                    _ -> place_regular(policy, large_arguments, extended_aarch64_inputs, shape, st, locs_out)
+                    false -> place_regular(policy, large_arguments, extended_aarch64_inputs, shape, st, locs_out)
                 }
             }
         }
@@ -2712,10 +2716,10 @@ machine eval_split_bank(
                     stack_off: st.stack_off,
                     loc_len: st.loc_len
                 },
-            _ -> {
+            false -> {
                 let loc: |voc|::ValueLocation = match pr.ptr_kind == |voc|::INDIR_PTR_REGISTER {
                     true -> |voc|::loc_indirect_register(pr.reg, false, 0u32, shape.byte_size, shape.alignment),
-                    _ -> |voc|::loc_indirect_stack(pr.stack_off, 8u16, false, 0u32, shape.byte_size, shape.alignment)
+                    false -> |voc|::loc_indirect_stack(pr.stack_off, 8u16, false, 0u32, shape.byte_size, shape.alignment)
                 };
                 let ar: LocAppendResult = append_loc(locs_out, st.loc_len, loc);
                 SplitState {
@@ -2738,20 +2742,20 @@ machine eval_split_bank(
         requires st.loc_len <= locs_out.length {
         let i0: u64 = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER {
             true -> 1u64,
-            _ -> 0u64
+            false -> 0u64
         };
         let i1: u64 = match shape.aux_b == |voc|::SYSV_EIGHTBYTE_INTEGER {
             true -> 1u64,
-            _ -> 0u64
+            false -> 0u64
         };
         let need_int: u64 = i0 + i1;
         let f0: u8 = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_SSE {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         };
         let f1: u8 = match shape.aux_b == |voc|::SYSV_EIGHTBYTE_SSE {
             true -> 1u8,
-            _ -> 0u8
+            false -> 0u8
         };
         let need_flt: u8 = f0 + f1;
         let cap: u64 = bank_int_count(policy);
@@ -2766,7 +2770,7 @@ machine eval_split_bank(
                             stack_off: st.stack_off,
                             loc_len: st.loc_len
                         },
-                    _ -> {
+                    false -> {
                         transition shape.byte_size <= 8u32 {
                             true ->
                                 SplitState {
@@ -2776,14 +2780,14 @@ machine eval_split_bank(
                                     stack_off: st.stack_off,
                                     loc_len: st.loc_len
                                 },
-                            _ -> {
+                            false -> {
                                 let r0: |na|::MachineRegister = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER {
                                     true -> bank_int_reg(policy, st.int_idx),
-                                    _ -> bank_float_reg(policy, st.flt_idx)
+                                    false -> bank_float_reg(policy, st.flt_idx)
                                 };
                                 let r1: |na|::MachineRegister = match shape.aux_b == |voc|::SYSV_EIGHTBYTE_INTEGER {
                                     true -> bank_int_reg(policy, st.int_idx + i0),
-                                    _ -> bank_float_reg(policy, st.flt_idx + f0)
+                                    false -> bank_float_reg(policy, st.flt_idx + f0)
                                 };
                                 locs_out[st.loc_len] = |voc|::loc_register(r0, 0u32, 8u32);
                                 locs_out[st.loc_len + 1u64] = |voc|::loc_register(r1, 8u32, u32_min(shape.byte_size - 8u32, 8u32));
@@ -2799,7 +2803,7 @@ machine eval_split_bank(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 let sp: LocAppendResult = spill_integer_fragments(shape, st.stack_off, locs_out, st.loc_len);
                 SplitState {
                     error: sp.error,
@@ -2824,22 +2828,22 @@ machine eval_split_bank(
         let is_flt: bool8 = shape.class_kind == |voc|::VAL_CLASS_FLOAT || shape.class_kind == |voc|::VAL_CLASS_VECTOR128 || shape.class_kind == |voc|::VAL_CLASS_HFA;
         let members: u8 = match shape.class_kind == |voc|::VAL_CLASS_HFA {
             true -> shape.aux_a,
-            _ -> 1u8
+            false -> 1u8
         };
         let flt_need: u8 = match policy == |voc|::POLICY_SYSTEM_V_AMD64 && shape.class_kind == |voc|::VAL_CLASS_HFA {
             true -> {
                 (u32_div_ceil(shape.byte_size, 8u32) & 255u32) as u8
             },
-            _ -> members
+            false -> members
         };
         transition is_flt && st.flt_idx <= 8u8 && flt_need <= 8u8 - st.flt_idx {
             true -> {
                 let fbytes: u32 = match policy == |voc|::POLICY_SYSTEM_V_AMD64 && shape.class_kind == |voc|::VAL_CLASS_HFA {
                     true -> 8u32,
-                    _ -> {
+                    false -> {
                         let m32: u32 = match members == 0u8 {
                             true -> 1u32,
-                            _ -> {
+                            false -> {
                                 members as u32
                             }
                         };
@@ -2857,7 +2861,7 @@ machine eval_split_bank(
                             loc_len: ar.next_loc_len
                         }
                     },
-                    _ -> SplitState {
+                    false -> SplitState {
                             error: PLAN_ERR_BAD_HFA,
                             int_idx: st.int_idx,
                             flt_idx: st.flt_idx,
@@ -2866,7 +2870,7 @@ machine eval_split_bank(
                         }
                 }
             },
-            _ -> place_non_flt_reg(policy, large_arguments, extended_aarch64_inputs, shape, is_flt, st, locs_out)
+            false -> place_non_flt_reg(policy, large_arguments, extended_aarch64_inputs, shape, is_flt, st, locs_out)
         }
     }
 
@@ -2884,7 +2888,7 @@ machine eval_split_bank(
             true -> {
                 transition large_arguments == LARGE_ARGUMENTS_INDIRECT_COPY {
                     true -> place_indirect(policy, extended_aarch64_inputs, shape, st, locs_out),
-                    _ -> {
+                    false -> {
                         let sp: LocAppendResult = spill_integer_fragments(shape, st.stack_off, locs_out, st.loc_len);
                         SplitState {
                             error: sp.error,
@@ -2896,10 +2900,10 @@ machine eval_split_bank(
                     }
                 }
             },
-            _ -> {
+            false -> {
                 transition !is_flt && shape.byte_size > 8u32 {
                     true -> place_multi_int(policy, extended_aarch64_inputs, shape, st, locs_out),
-                    _ -> place_single_or_stack(policy, extended_aarch64_inputs, shape, is_flt, st, locs_out)
+                    false -> place_single_or_stack(policy, extended_aarch64_inputs, shape, is_flt, st, locs_out)
                 }
             }
         }
@@ -2919,7 +2923,7 @@ machine eval_split_bank(
             true -> {
                 st.int_idx + 1u64
             },
-            _ -> st.int_idx
+            false -> st.int_idx
         };
         transition eff_idx <= cap && reg_count <= cap - eff_idx {
             true -> {
@@ -2942,10 +2946,10 @@ machine eval_split_bank(
                     loc_len: ar.next_loc_len
                 }
             },
-            _ -> {
+            false -> {
                 let next_int: u64 = match |voc|::policy_is_aapcs64(policy) {
                     true -> cap,
-                    _ -> eff_idx
+                    false -> eff_idx
                 };
                 let sp: LocAppendResult = spill_integer_fragments(shape, st.stack_off, locs_out, st.loc_len);
                 SplitState {
@@ -2980,7 +2984,7 @@ machine eval_split_bank(
                     loc_len: sp.next_loc_len
                 }
             },
-            _ -> {
+            false -> {
                 transition !is_flt && st.int_idx < cap {
                     true -> {
                         let ar: LocAppendResult = append_loc(
@@ -2996,16 +3000,16 @@ machine eval_split_bank(
                             loc_len: ar.next_loc_len
                         }
                     },
-                    _ -> {
+                    false -> {
                         let next_flt: u8 = match is_flt {
                             true -> 8u8,
-                            _ -> st.flt_idx
+                            false -> st.flt_idx
                         };
                         let darwin_pack: bool8 = policy == |voc|::POLICY_DARWIN_AAPCS64 && shape.class_kind != |voc|::VAL_CLASS_INTEGER_AGGREGATE
                             && shape.class_kind != |voc|::VAL_CLASS_VECTOR128;
                         let align_u32: u32 = match !darwin_pack && shape.alignment < 8u16 {
                             true -> 8u32,
-                            _ -> {
+                            false -> {
                                 shape.alignment as u32
                             }
                         };
@@ -3019,10 +3023,10 @@ machine eval_split_bank(
                                     stack_off: st.stack_off,
                                     loc_len: st.loc_len
                                 },
-                            _ -> {
+                            false -> {
                                 let step_chk: U32Checked = match darwin_pack {
                                     true -> U32Checked { ok: true, value: shape.byte_size },
-                                    _ -> u32_align_up(shape.byte_size, 8u32)
+                                    false -> u32_align_up(shape.byte_size, 8u32)
                                 };
                                 transition !step_chk.ok {
                                     true ->
@@ -3033,7 +3037,7 @@ machine eval_split_bank(
                                             stack_off: st.stack_off,
                                             loc_len: st.loc_len
                                         },
-                                    _ -> {
+                                    false -> {
                                         let end_chk: U32Checked = u32_checked_add(al_chk.value, step_chk.value);
                                         transition !end_chk.ok {
                                             true ->
@@ -3044,7 +3048,7 @@ machine eval_split_bank(
                                                     stack_off: st.stack_off,
                                                     loc_len: st.loc_len
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let ar: LocAppendResult = append_loc(
                                                     locs_out,
                                                     st.loc_len,
@@ -3090,7 +3094,7 @@ machine eval_split_bank(
                 let rres: LocAppendResult = emit_result_placement(policy, sig_result, locs_out, loc_len);
                 transition rres.error != PLAN_OK {
                     true -> fail_summary(rres.error, policy),
-                    _ ->
+                    false ->
                         CallPlanSummary {
                             error: PLAN_OK,
                             policy: policy,
@@ -3108,7 +3112,7 @@ machine eval_split_bank(
                         }
                 }
             },
-            _ ->
+            false ->
                 CallPlanSummary {
                     error: PLAN_OK,
                     policy: policy,
@@ -3138,10 +3142,10 @@ machine eval_syscall(
     let st: SplitState = walk(policy, sig_params, 0u64, 0u64, params_out, locs_out, 0u64);
     transition st.error != PLAN_OK {
         true -> fail_summary(st.error, policy),
-        _ -> {
+        false -> {
             transition st.loc_len > locs_out.length {
                 true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-                _ -> finish_syscall(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
+                false -> finish_syscall(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
             }
         }
     }
@@ -3165,7 +3169,7 @@ machine eval_syscall(
                         params_out[param_index] = empty_placement(shape, loc_len);
                         walk(policy, sig_params, param_index + 1u64, used_words, params_out, locs_out, loc_len)
                     },
-                    _ -> {
+                    false -> {
                         transition shape.class_kind != |voc|::VAL_CLASS_INTEGER {
                             true ->
                                 SplitState {
@@ -3175,7 +3179,7 @@ machine eval_syscall(
                                     stack_off: 0u32,
                                     loc_len: loc_len
                                 },
-                            _ -> {
+                            false -> {
                                 let wc: u64 = u32_div_ceil(shape.byte_size, 8u32) as u64;
                                 transition used_words > 6u64 || wc > 6u64 - used_words {
                                     true ->
@@ -3186,7 +3190,7 @@ machine eval_syscall(
                                             stack_off: 0u32,
                                             loc_len: loc_len
                                         },
-                                    _ -> {
+                                    false -> {
                                         let ar: LocAppendResult = append_reg_fragments(policy, false, false, shape, 8u32, used_words, locs_out, loc_len);
                                         transition ar.error != PLAN_OK {
                                             true -> SplitState {
@@ -3196,7 +3200,7 @@ machine eval_syscall(
                                                     stack_off: 0u32,
                                                     loc_len: ar.next_loc_len
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 transition ar.next_loc_len > locs_out.length {
                                                     true ->
                                                         SplitState {
@@ -3206,7 +3210,7 @@ machine eval_syscall(
                                                             stack_off: 0u32,
                                                             loc_len: locs_out.length
                                                         },
-                                                    _ -> {
+                                                    false -> {
                                                         params_out[param_index] = |pi|::PlacementRef {
                                                             shape: shape,
                                                             locations: |pi|::SliceRange { start: loc_len, end: ar.next_loc_len }
@@ -3223,7 +3227,7 @@ machine eval_syscall(
                     }
                 }
             },
-            _ -> SplitState {
+            false -> SplitState {
                     error: PLAN_OK,
                     int_idx: used_words,
                     flt_idx: 0u8,
@@ -3275,14 +3279,14 @@ machine eval_syscall(
                             shadow_bytes: 0u16,
                             entry_control: ctrl
                         },
-                    _ -> {
+                    false -> {
                         transition sig_result.class_kind != |voc|::VAL_CLASS_INTEGER || sig_result.byte_size > 8u32 {
                             true -> fail_summary(PLAN_ERR_SYSCALL_BAD_RESULT, policy),
-                            _ -> {
+                            false -> {
                                 let ar: LocAppendResult = append_loc(locs_out, loc_len, |voc|::loc_register(res_reg, 0u32, sig_result.byte_size));
                                 transition ar.error != PLAN_OK {
                                     true -> fail_summary(ar.error, policy),
-                                    _ ->
+                                    false ->
                                         CallPlanSummary {
                                             error: PLAN_OK,
                                             policy: policy,
@@ -3304,7 +3308,7 @@ machine eval_syscall(
                     }
                 }
             },
-            _ ->
+            false ->
                 CallPlanSummary {
                     error: PLAN_OK,
                     policy: policy,
@@ -3333,10 +3337,10 @@ machine eval_wasm(
     let st: SplitState = walk(sig_params, 0u64, 0u32, params_out, locs_out, 0u64);
     transition st.error != PLAN_OK {
         true -> fail_summary(st.error, policy),
-        _ -> {
+        false -> {
             transition st.loc_len > locs_out.length {
                 true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-                _ -> finish_wasm(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len)
+                false -> finish_wasm(policy, has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len)
             }
         }
     }
@@ -3359,10 +3363,10 @@ machine eval_wasm(
                         params_out[param_index] = empty_placement(shape, loc_len);
                         walk(sig_params, param_index + 1u64, stack_off, params_out, locs_out, loc_len)
                     },
-                    _ -> {
+                    false -> {
                         let align_req: u32 = match borrowed_class(shape.class_kind) {
                             true -> 8u32,
-                            _ -> {
+                            false -> {
                                 shape.alignment as u32
                             }
                         };
@@ -3375,10 +3379,10 @@ machine eval_wasm(
                                     stack_off: stack_off,
                                     loc_len: loc_len
                                 },
-                            _ -> {
+                            false -> {
                                 let step: u32 = match borrowed_class(shape.class_kind) {
                                     true -> 8u32,
-                                    _ -> shape.byte_size
+                                    false -> shape.byte_size
                                 };
                                 let end_chk: U32Checked = u32_checked_add(al_chk.value, step);
                                 transition !end_chk.ok {
@@ -3390,10 +3394,10 @@ machine eval_wasm(
                                             stack_off: stack_off,
                                             loc_len: loc_len
                                         },
-                                    _ -> {
+                                    false -> {
                                         let loc: |voc|::ValueLocation = match borrowed_class(shape.class_kind) {
                                             true -> |voc|::loc_indirect_stack(al_chk.value, 8u16, false, 0u32, shape.byte_size, shape.alignment),
-                                            _ -> |voc|::loc_stack(al_chk.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
+                                            false -> |voc|::loc_stack(al_chk.value, 0u32, shape.byte_size, u16_min(shape.alignment, 16u16))
                                         };
                                         let ar: LocAppendResult = append_loc(locs_out, loc_len, loc);
                                         transition ar.error != PLAN_OK {
@@ -3404,7 +3408,7 @@ machine eval_wasm(
                                                     stack_off: end_chk.value,
                                                     loc_len: loc_len
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 transition ar.next_loc_len > locs_out.length {
                                                     true ->
                                                         SplitState {
@@ -3414,7 +3418,7 @@ machine eval_wasm(
                                                             stack_off: end_chk.value,
                                                             loc_len: locs_out.length
                                                         },
-                                                    _ -> {
+                                                    false -> {
                                                         params_out[param_index] = |pi|::PlacementRef {
                                                             shape: shape,
                                                             locations: |pi|::SliceRange { start: loc_len, end: ar.next_loc_len }
@@ -3431,7 +3435,7 @@ machine eval_wasm(
                     }
                 }
             },
-            _ -> SplitState {
+            false -> SplitState {
                     error: PLAN_OK,
                     int_idx: 0u64,
                     flt_idx: 0u8,
@@ -3471,7 +3475,7 @@ machine eval_wasm(
                             shadow_bytes: 0u16,
                             entry_control: ctrl
                         },
-                    _ -> {
+                    false -> {
                         let ar: LocAppendResult = append_loc(
                             locs_out,
                             loc_len,
@@ -3479,7 +3483,7 @@ machine eval_wasm(
                         );
                         transition ar.error != PLAN_OK {
                             true -> fail_summary(ar.error, policy),
-                            _ ->
+                            false ->
                                 CallPlanSummary {
                                     error: PLAN_OK,
                                     policy: policy,
@@ -3499,7 +3503,7 @@ machine eval_wasm(
                     }
                 }
             },
-            _ ->
+            false ->
                 CallPlanSummary {
                     error: PLAN_OK,
                     policy: policy,
@@ -3533,7 +3537,7 @@ machine eval_riscv_scalar_call(
     let indirect_result: bool8 = has_sig_result && !borrowed_class(sig_result.class_kind) && sig_result.byte_size > 16u32;
     let init_int: u64 = match indirect_result {
         true -> 1u64,
-        _ -> 0u64
+        false -> 0u64
     };
     let init_st: SplitState = SplitState {
         error: PLAN_OK,
@@ -3545,14 +3549,14 @@ machine eval_riscv_scalar_call(
     let st: SplitState = walk(sig_params, 0u64, params_out, locs_out, init_st);
     transition st.error != PLAN_OK {
         true -> fail_summary(st.error, policy),
-        _ -> {
+        false -> {
             let cerr: u8 = reserve_indirect_copies(params_out, sig_params.length, locs_out, st.stack_off, false, 16u16);
             transition cerr != PLAN_OK {
                 true -> fail_summary(cerr, policy),
-                _ -> {
+                false -> {
                     transition st.loc_len > locs_out.length {
                         true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-                        _ -> finish_riscv(has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
+                        false -> finish_riscv(has_sig_result, sig_result, sig_params.length, locs_out, st.loc_len, clobbers_out)
                     }
                 }
             }
@@ -3575,7 +3579,7 @@ machine eval_riscv_scalar_call(
                 let next_st: SplitState = place_param(shape, locs_out, st);
                 transition next_st.error != PLAN_OK {
                     true -> next_st,
-                    _ -> {
+                    false -> {
                         transition next_st.loc_len > locs_out.length {
                             true ->
                                 SplitState {
@@ -3585,7 +3589,7 @@ machine eval_riscv_scalar_call(
                                     stack_off: next_st.stack_off,
                                     loc_len: locs_out.length
                                 },
-                            _ -> {
+                            false -> {
                                 params_out[param_index] = |pi|::PlacementRef {
                                     shape: shape,
                                     locations: |pi|::SliceRange { start: start_loc, end: next_st.loc_len }
@@ -3596,7 +3600,7 @@ machine eval_riscv_scalar_call(
                     }
                 }
             },
-            _ -> st
+            false -> st
         }
     }
 
@@ -3609,17 +3613,17 @@ machine eval_riscv_scalar_call(
         let borrowed: bool8 = borrowed_class(shape.class_kind);
         transition borrowed || shape.byte_size > 16u32 {
             true -> place_indirect(shape, locs_out, st),
-            _ -> {
+            false -> {
                 transition shape.class_kind == |voc|::VAL_CLASS_FLOAT {
                     true -> place_float(shape, locs_out, st),
-                    _ -> {
+                    false -> {
                         let members: u8 = shape.aux_a;
                         transition shape.class_kind == |voc|::VAL_CLASS_HFA && members >= 1u8 && members <= 2u8 && st.flt_idx <= 8u8 && (8u8 - st.flt_idx) >= members {
                             true -> place_hfa(shape, members, locs_out, st),
-                            _ -> {
+                            false -> {
                                 transition shape.byte_size > 0u32 {
                                     true -> place_integer_or_aggregate(shape, locs_out, st),
-                                    _ -> st
+                                    false -> st
                                 }
                             }
                         }
@@ -3653,7 +3657,7 @@ machine eval_riscv_scalar_call(
                     loc_len: ar.next_loc_len
                 }
             },
-            _ -> {
+            false -> {
                 let end_chk: U32Checked = u32_checked_add(st.stack_off, 8u32);
                 transition !end_chk.ok {
                     true ->
@@ -3664,7 +3668,7 @@ machine eval_riscv_scalar_call(
                             stack_off: st.stack_off,
                             loc_len: st.loc_len
                         },
-                    _ -> {
+                    false -> {
                         let loc: |voc|::ValueLocation = |voc|::loc_indirect_stack(st.stack_off, 8u16, false, 0u32, shape.byte_size, shape.alignment);
                         let ar: LocAppendResult = append_loc(locs_out, st.loc_len, loc);
                         SplitState {
@@ -3697,7 +3701,7 @@ machine eval_riscv_scalar_call(
                     loc_len: ar.next_loc_len
                 }
             },
-            _ -> {
+            false -> {
                 transition st.int_idx < 8u64 {
                     true -> {
                         let ar: LocAppendResult = append_loc(
@@ -3713,7 +3717,7 @@ machine eval_riscv_scalar_call(
                             loc_len: ar.next_loc_len
                         }
                     },
-                    _ -> {
+                    false -> {
                         let end_chk: U32Checked = u32_checked_add(st.stack_off, 8u32);
                         transition !end_chk.ok {
                             true ->
@@ -3724,7 +3728,7 @@ machine eval_riscv_scalar_call(
                                     stack_off: st.stack_off,
                                     loc_len: st.loc_len
                                 },
-                            _ -> {
+                            false -> {
                                 let ar: LocAppendResult = append_loc(locs_out, st.loc_len, |voc|::loc_stack(st.stack_off, 0u32, shape.byte_size, 8u16));
                                 SplitState {
                                     error: ar.error,
@@ -3769,7 +3773,7 @@ machine eval_riscv_scalar_call(
                     loc_len: ar.next_loc_len
                 }
             },
-            _ -> SplitState {
+            false -> SplitState {
                     error: PLAN_ERR_BAD_RISCV_HFA,
                     int_idx: st.int_idx,
                     flt_idx: st.flt_idx,
@@ -3787,7 +3791,7 @@ machine eval_riscv_scalar_call(
         requires shape.byte_size > 0u32 && st.loc_len <= locs_out.length {
         let start_int: u64 = match shape.alignment >= 16u16 && shape.byte_size > 8u32 && st.int_idx < 8u64 && (st.int_idx & 1u64) == 1u64 {
             true -> st.int_idx + 1u64,
-            _ -> st.int_idx
+            false -> st.int_idx
         };
         let frags: u32 = u32_div_ceil(shape.byte_size, 8u32);
         walk_frags(
@@ -3825,7 +3829,7 @@ machine eval_riscv_scalar_call(
                                 stack_off: cur.stack_off,
                                 loc_len: cur.loc_len
                             },
-                        _ -> {
+                        false -> {
                             let offset: u32 = off_u64 as u32;
                             let rem_u64: u64 = (shape.byte_size as u64) - off_u64;
                             let size: u32 = u32_min(rem_u64 as u32, 8u32);
@@ -3841,14 +3845,14 @@ machine eval_riscv_scalar_call(
                                             SplitState {
                                                 error: match ar.error != PLAN_OK {
                                                     true -> ar.error,
-                                                    _ -> PLAN_ERR_BUFFER_OVERFLOW
+                                                    false -> PLAN_ERR_BUFFER_OVERFLOW
                                                 },
                                                 int_idx: cur.int_idx + 1u64,
                                                 flt_idx: cur.flt_idx,
                                                 stack_off: cur.stack_off,
                                                 loc_len: cur.loc_len
                                             },
-                                        _ ->
+                                        false ->
                                             walk_frags(
                                                 shape,
                                                 frags,
@@ -3864,10 +3868,10 @@ machine eval_riscv_scalar_call(
                                             )
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     let al_chk: U32Checked = match fragment_index == 0u32 && shape.alignment >= 16u16 {
                                         true -> u32_align_up(cur.stack_off, 16u32),
-                                        _ -> U32Checked { ok: true, value: cur.stack_off }
+                                        false -> U32Checked { ok: true, value: cur.stack_off }
                                     };
                                     transition !al_chk.ok {
                                         true ->
@@ -3878,7 +3882,7 @@ machine eval_riscv_scalar_call(
                                                 stack_off: cur.stack_off,
                                                 loc_len: cur.loc_len
                                             },
-                                        _ -> {
+                                        false -> {
                                             let end_chk: U32Checked = u32_checked_add(al_chk.value, 8u32);
                                             transition !end_chk.ok {
                                                 true ->
@@ -3889,7 +3893,7 @@ machine eval_riscv_scalar_call(
                                                         stack_off: cur.stack_off,
                                                         loc_len: cur.loc_len
                                                     },
-                                                _ -> {
+                                                false -> {
                                                     let ar: LocAppendResult = append_loc(
                                                         locs_out,
                                                         cur.loc_len,
@@ -3900,14 +3904,14 @@ machine eval_riscv_scalar_call(
                                                             SplitState {
                                                                 error: match ar.error != PLAN_OK {
                                                                     true -> ar.error,
-                                                                    _ -> PLAN_ERR_BUFFER_OVERFLOW
+                                                                    false -> PLAN_ERR_BUFFER_OVERFLOW
                                                                 },
                                                                 int_idx: cur.int_idx,
                                                                 flt_idx: cur.flt_idx,
                                                                 stack_off: end_chk.value,
                                                                 loc_len: cur.loc_len
                                                             },
-                                                        _ ->
+                                                        false ->
                                                             walk_frags(
                                                                 shape,
                                                                 frags,
@@ -3931,7 +3935,7 @@ machine eval_riscv_scalar_call(
                         }
                     }
                 },
-                _ -> cur
+                false -> cur
             }
         }
     }
@@ -3957,7 +3961,7 @@ machine eval_riscv_scalar_call(
                 let ar: LocAppendResult = place_result(sig_result, locs_out, loc_len);
                 transition ar.error != PLAN_OK {
                     true -> fail_summary(ar.error, policy),
-                    _ ->
+                    false ->
                         CallPlanSummary {
                             error: PLAN_OK,
                             policy: policy,
@@ -3975,7 +3979,7 @@ machine eval_riscv_scalar_call(
                         }
                 }
             },
-            _ ->
+            false ->
                 CallPlanSummary {
                     error: PLAN_OK,
                     policy: policy,
@@ -4000,24 +4004,24 @@ machine eval_riscv_scalar_call(
         transition sig_result.byte_size > 16u32 {
             true ->
                 append_loc(locs_out, loc_len, |voc|::loc_indirect_register(|na|::reg_riscv_x(10u8), false, 0u32, sig_result.byte_size, sig_result.alignment)),
-            _ -> {
+            false -> {
                 transition sig_result.class_kind == |voc|::VAL_CLASS_FLOAT {
                     true -> append_loc(locs_out, loc_len, |voc|::loc_register(|na|::reg_riscv_f(10u8), 0u32, sig_result.byte_size)),
-                    _ -> {
+                    false -> {
                         let members: u8 = sig_result.aux_a;
                         transition sig_result.class_kind == |voc|::VAL_CLASS_HFA && members >= 1u8 && members <= 2u8 {
                             true -> {
                                 let frag_bytes: u32 = sig_result.byte_size / (members as u32);
                                 transition frag_bytes > 0u32 {
                                     true -> append_reg_fragments(|voc|::POLICY_RISCV_LP64D, true, false, sig_result, frag_bytes, 0u64, locs_out, loc_len),
-                                    _ -> LocAppendResult {
+                                    false -> LocAppendResult {
                                             error: PLAN_ERR_BAD_RISCV_HFA,
                                             next_loc_len: loc_len,
                                             next_stack_off: 0u32
                                         }
                                 }
                             },
-                            _ -> append_reg_fragments(|voc|::POLICY_RISCV_LP64D, false, true, sig_result, 8u32, 0u64, locs_out, loc_len)
+                            false -> append_reg_fragments(|voc|::POLICY_RISCV_LP64D, false, true, sig_result, 8u32, 0u64, locs_out, loc_len)
                         }
                     }
                 }
@@ -4053,7 +4057,7 @@ machine eval_alpha(
             let cerr: u8 = reserve_indirect_copies(placements, n, locations, initial_stack, false, |alpha|::STACK_ALIGNMENT);
             transition cerr != PLAN_OK {
                 true -> fail_summary(cerr, policy),
-                _ -> {
+                false -> {
                     let count: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers);
                     mutable result_ref: |pi|::PlacementRef = empty_placement(|voc|::shape_integer(0, 1), n);
                     match has_result && n < locations.length {
@@ -4205,7 +4209,7 @@ public machine evaluate_direct_only_call_plan(
                 scratch_ranges,
                 scratch_stack
             ),
-        _ -> {
+        false -> {
             let extended_eligible: bool8 = aapcs64_extended_eligible(policy, sig_params, has_sig_result, sig_result);
             evaluate_signature(
                 policy,
@@ -4232,7 +4236,7 @@ public machine evaluate_direct_only_call_plan(
         let bad_result: bool8 = has_sig_result && (sig_result.class_kind != |voc|::VAL_CLASS_INTEGER || !|voc|::is_scalar_int_width(sig_result.byte_size));
         transition !|voc|::policy_is_aapcs64(policy) || bad_result {
             true -> false,
-            _ -> {
+            false -> {
                 count_slots(sig_params, 0u64, 0u64) > 8u64
             }
         }
@@ -4255,24 +4259,24 @@ public machine evaluate_direct_only_call_plan(
                 let is_vec128: bool8 = shape.class_kind == |voc|::VAL_CLASS_VECTOR128 && shape.byte_size == 16u32;
                 let step_slots: u64 = match scalar_int || is_borrowed {
                     true -> 1u64,
-                    _ ->
+                    false ->
                         match pair_int {
                             true -> 2u64,
-                            _ -> 0u64
+                            false -> 0u64
                         }
                 };
                 transition scalar_int || pair_int || is_borrowed || is_vec128 {
                     true -> {
                         let next_slots: u64 = match integer_slots <= 1024u64 {
                             true -> integer_slots + step_slots,
-                            _ -> integer_slots
+                            false -> integer_slots
                         };
                         count_slots(sig_params, param_index + 1u64, next_slots)
                     },
-                    _ -> 0u64
+                    false -> 0u64
                 }
             },
-            _ -> integer_slots
+            false -> integer_slots
         }
     }
 }
@@ -4285,7 +4289,7 @@ public machine plan_uses_extended_aarch64_inputs(
 ) -> bool8 {
     transition !|voc|::policy_is_aapcs64(policy) {
         true -> false,
-        _ -> scan_params(plan_params, loc_pool, 0u64)
+        false -> scan_params(plan_params, loc_pool, 0u64)
     }
 
     machine scan_params(
@@ -4301,14 +4305,14 @@ public machine plan_uses_extended_aarch64_inputs(
                 let valid: bool8 = range.start <= range.end && range.end <= loc_pool.length;
                 let found: bool8 = match valid {
                     true -> scan_locs(loc_pool, range.start, range.end),
-                    _ -> false
+                    false -> false
                 };
                 transition found {
                     true -> true,
-                    _ -> scan_params(plan_params, loc_pool, param_index + 1u64)
+                    false -> scan_params(plan_params, loc_pool, param_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -4323,10 +4327,10 @@ public machine plan_uses_extended_aarch64_inputs(
             true -> {
                 transition |voc|::loc_is_extended_aarch64_input(loc_pool[loc_index]) {
                     true -> true,
-                    _ -> scan_locs(loc_pool, loc_index + 1u64, loc_end)
+                    false -> scan_locs(loc_pool, loc_index + 1u64, loc_end)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -4339,10 +4343,10 @@ public machine plan_uses_direct_only_inputs(
 ) -> bool8 {
     transition plan_uses_extended_aarch64_inputs(policy, plan_params, loc_pool) {
         true -> true,
-        _ -> {
+        false -> {
             transition policy == |voc|::POLICY_SYSTEM_V_AMD64 {
                 true -> scan_sysv_indirect_copies(plan_params, loc_pool, 0u64),
-                _ -> false
+                false -> false
             }
         }
     }
@@ -4360,10 +4364,10 @@ public machine plan_uses_direct_only_inputs(
                 let has_copy: bool8 = range.start < range.end && range.end - range.start == 1u64 && range.start < loc_pool.length && |voc|::loc_has_indirect_copy(loc_pool[range.start]);
                 transition has_copy {
                     true -> true,
-                    _ -> scan_sysv_indirect_copies(plan_params, loc_pool, param_index + 1u64)
+                    false -> scan_sysv_indirect_copies(plan_params, loc_pool, param_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -4384,11 +4388,11 @@ machine evaluate_signature(
     requires clobbers_out.length >= 42u64 {
     transition sig_params.length > params_out.length {
         true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
-        _ -> {
+        false -> {
             let serr: u8 = validate_signature_shapes(policy, sig_params, has_sig_result, sig_result);
             transition serr != PLAN_OK {
                 true -> fail_summary(serr, policy),
-                _ -> {
+                false -> {
                     let plan: CallPlanSummary = dispatch_eval(
                         policy,
                         system_v_large_arguments,
@@ -4402,7 +4406,8 @@ machine evaluate_signature(
                     );
                     transition plan.error != PLAN_OK {
                         true -> plan,
-                        _ -> verify_evaluated(plan, sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out, scratch_ranges, scratch_stack)
+                        false ->
+                            verify_evaluated(plan, sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out, scratch_ranges, scratch_stack)
                     }
                 }
             }
@@ -4490,10 +4495,10 @@ machine evaluate_signature(
                 );
                 transition verr != PLAN_OK {
                     true -> fail_summary(verr, plan.policy),
-                    _ -> plan
+                    false -> plan
                 }
             },
-            _ -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, plan.policy)
+            false -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, plan.policy)
         }
     }
 }

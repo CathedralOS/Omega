@@ -23,7 +23,7 @@ machine ascii_lower(
 ) -> u8 {
     match b >= 65u8 && b <= 90u8 {
         true -> b + 32u8,
-        _ -> b
+        false -> b
     }
 }
 
@@ -37,7 +37,7 @@ machine slice_eq(
     requires len <= buf.length - start {
     match len != expected.length {
         true -> false,
-        _ -> step(buf, start, expected, 0u64)
+        false -> step(buf, start, expected, 0u64)
     }
 
     machine step(
@@ -54,10 +54,10 @@ machine slice_eq(
             true -> {
                 transition buf[start + byte_index] == expected[byte_index] {
                     true -> step(buf, start, expected, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -72,7 +72,7 @@ machine slice_eq_ignore_ascii_case(
     requires len <= buf.length - start {
     match len != expected.length {
         true -> false,
-        _ -> step(buf, start, expected, 0u64)
+        false -> step(buf, start, expected, 0u64)
     }
 
     machine step(
@@ -89,10 +89,10 @@ machine slice_eq_ignore_ascii_case(
             true -> {
                 transition ascii_lower(buf[start + byte_index]) == ascii_lower(expected[byte_index]) {
                     true -> step(buf, start, expected, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -120,22 +120,22 @@ public machine needs_windows_internet_companion(
                 let exp_len: u64 = imp.export_len;
                 transition imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
                     true -> walk(imports, names, import_index + 1u64, requested),
-                    _ -> {
+                    false -> {
                         let is_pe_name: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
                         let is_pe_ord: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
                         transition !(is_pe_name || is_pe_ord) {
                             true -> walk(imports, names, import_index + 1u64, requested),
-                            _ -> {
+                            false -> {
                                 transition lib_start > names.length || lib_len > names.length - lib_start {
                                     true -> false,
-                                    _ -> {
+                                    false -> {
                                         let provider: [u8; 14] = "omega_host.dll";
                                         transition !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
                                             true -> walk(imports, names, import_index + 1u64, requested),
-                                            _ -> {
+                                            false -> {
                                                 let exported: bool8 = match is_pe_ord {
                                                     true -> imp.ordinal == 1u16 || imp.ordinal == 2u16,
-                                                    _ ->
+                                                    false ->
                                                         match exp_start <= names.length && exp_len <= names.length - exp_start {
                                                             true -> {
                                                                 let lnaof: [u8; 10] = "inet_lnaof";
@@ -147,12 +147,12 @@ public machine needs_windows_internet_companion(
                                                                     @makeaddr[..]
                                                                 )
                                                             },
-                                                            _ -> false
+                                                            false -> false
                                                         }
                                                 };
                                                 transition !exported {
                                                     true -> false,
-                                                    _ -> {
+                                                    false -> {
                                                         let exact: bool8 = slice_eq(names, lib_start, lib_len, @provider[..]);
                                                         walk(imports, names, import_index + 1u64, requested || exact)
                                                     }
@@ -166,7 +166,7 @@ public machine needs_windows_internet_companion(
                     }
                 }
             },
-            _ -> requested
+            false -> requested
         }
     }
 }

@@ -2037,8 +2037,8 @@ machine lower_entry(
                 },
                 false -> {}
             };
-            match {
-                policy == |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN && types < MAX_VAL_TYPES -> {
+            match policy == |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN && types < MAX_VAL_TYPES {
+                true -> {
                     match !wide {
                         true -> {
                             at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0));
@@ -2056,12 +2056,15 @@ machine lower_entry(
                     wrapper.result_start = types;
                     wrapper.result_count = 1;
                 },
-                policy == |emit_wrap|::ENTRY_WRAPPER_START_TRAP_NONZERO -> {
-                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
-                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
-                    at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_END));
-                },
-                _ -> {}
+                false ->
+                    match policy == |emit_wrap|::ENTRY_WRAPPER_START_TRAP_NONZERO {
+                        true -> {
+                            at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_block(|atomics|::OP_IF, |atomics|::BLOCK_EMPTY));
+                            at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_UNREACHABLE));
+                            at = push_wasm_op(@mutable state.ops_pool[..], at, |atomics|::wasm_op_simple(|atomics|::OP_END));
+                        },
+                        false -> {}
+                    }
             };
             let end: u64 = at;
             transition end > start && end <= MAX_OPS_POOL {

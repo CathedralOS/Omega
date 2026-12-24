@@ -103,7 +103,7 @@ public machine default_arch_lowering_request(
 ) -> ArchLoweringRequest {
     let default_root: u8 = match architecture == |target_profile|::ARCH_X86_64 {
         true -> 7u8, // rdi on x86-64
-        _ -> 0u8 // x0 on AArch64
+        false -> 0u8 // x0 on AArch64
     };
     ArchLoweringRequest {
         callback_root_index: default_root,
@@ -125,10 +125,10 @@ public machine verify_arch_lowering_and_isa(
 ) -> ArchLoweringReport {
     transition native_target.architecture == |target_profile|::ARCH_X86_64 {
         true -> verify_x86_64_lowering_and_isa(scratch, native_target, physical_model_identity, request),
-        _ -> {
+        false -> {
             transition native_target.architecture == |target_profile|::ARCH_AARCH64 {
                 true -> verify_aarch64_lowering_and_isa(scratch, native_target, physical_model_identity, request),
-                _ -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, native_target.architecture)
+                false -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, native_target.architecture)
             }
         }
     }
@@ -147,7 +147,7 @@ machine verify_x86_64_lowering_and_isa(
     let expected_direct_syscall: bool8 = native_target.object_format == |target_profile|::FMT_ELF || native_target.object_format == |target_profile|::FMT_MACHO;
     transition syscall_supported != expected_direct_syscall || kernel_opt.some != expected_direct_syscall || exit_syscall_opt.some != expected_direct_syscall {
         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 10u8),
-        _ -> {
+        false -> {
             // 2. Callback field geometry & ISA fragment encoding agreement.
             let placement: |scalar_fragments|::LayoutPlacementReport = |scalar_fragments|::placement_at(16u64);
             let one_placement: [|scalar_fragments|::LayoutPlacementReport; 1] = [placement];
@@ -155,11 +155,11 @@ machine verify_x86_64_lowering_and_isa(
             let root_reg: |native_arch|::MachineRegister = |native_arch|::reg_x86_gpr(request.callback_root_index);
             let predicted: |x86_callback_geometry|::OptU16 = match request.empty_callback_placements {
                 true -> |x86_callback_geometry|::callback_field_bytes(root_reg, @no_placements[..]),
-                _ -> |x86_callback_geometry|::callback_field_bytes(root_reg, @one_placement[..])
+                false -> |x86_callback_geometry|::callback_field_bytes(root_reg, @one_placement[..])
             };
             transition !predicted.some {
                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, request.callback_root_index),
-                _ -> {
+                false -> {
                     let encoded_cb: |x86_selected_form|::AppendResult = |x86_callback_encoding|::append_x86_64_callback_field_fragment(
                         @mutable scratch.callback_bytes[..],
                         0u64,
@@ -172,19 +172,19 @@ machine verify_x86_64_lowering_and_isa(
                     // `callback_field_bytes` predicts 7-byte RIP-relative LEA + fragment bytes.
                     transition !encoded_cb.ok || (7u64 + encoded_cb.next_len) != (predicted.value as u64) {
                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, 255u8),
-                        _ -> {
+                        false -> {
                             // 3. Frame protocol validation & real prologue/epilogue emission.
                             transition request.frame_size_bytes > 2147483647u64 {
                                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, |x86_target_frame|::FRAME_ERR_INVALID_FRAME_SIZE),
-                                _ -> {
+                                false -> {
                                     let canonical_touches_u64: u64 = |x86_target_frame|::expected_stack_probe_touches(request.frame_size_bytes);
                                     let canonical_touches: u32 = match canonical_touches_u64 <= 4294967295u64 {
                                         true -> canonical_touches_u64 as u32,
-                                        _ -> 4294967295u32
+                                        false -> 4294967295u32
                                     };
                                     let probe_touches: u32 = match request.use_probe_touches_override {
                                         true -> request.frame_probe_touches_override,
-                                        _ -> canonical_touches
+                                        false -> canonical_touches
                                     };
                                     let probe: |x86_target_frame|::X86_64StackProbe = |x86_target_frame|::X86_64StackProbe {
                                         interval_bytes: |x86_target_frame|::X86_64_STACK_PROBE_INTERVAL_BYTES,
@@ -196,7 +196,7 @@ machine verify_x86_64_lowering_and_isa(
                                         true -> {
                                             supplied_identity[0u64] = supplied_identity[0u64] ^ 1u8;
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     let model_matches: bool8 = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
                                     let frame_valid: u8 = |x86_target_frame|::validate_x86_64_frame_protocol(
@@ -207,7 +207,7 @@ machine verify_x86_64_lowering_and_isa(
                                     );
                                     transition frame_valid != |x86_target_frame|::FRAME_OK {
                                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, frame_valid),
-                                        _ -> {
+                                        false -> {
                                             let encoded_frame: |x86_isa_frame|::EncodedFrameResult = |x86_isa_frame|::encode_system_v_amd64_frame_protocol(
                                                 @supplied_identity,
                                                 @physical_model_identity,
@@ -222,7 +222,7 @@ machine verify_x86_64_lowering_and_isa(
                                             transition encoded_frame.error != |x86_isa_frame|::ISA_FRAME_OK || encoded_frame.prologue_len == 0u64
                                                     || encoded_frame.epilogue_len == 0u64 {
                                                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, encoded_frame.error),
-                                                _ -> {
+                                                false -> {
                                                     // 4. Float arithmetic size bounds check.
                                                     let float_bounds: |x86_float_sizes|::MachineSizeBounds = |x86_float_sizes|::ieee_float_arithmetic_size(
                                                         |x86_float_sizes|::FLOAT_OP_ADD,
@@ -232,11 +232,11 @@ machine verify_x86_64_lowering_and_isa(
                                                     );
                                                     transition float_bounds.minimum_bytes == 0u16 || float_bounds.minimum_bytes > float_bounds.maximum_bytes {
                                                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FLOAT_OR_EFFECTS_INVALID, 1u8),
-                                                        _ -> {
+                                                        false -> {
                                                             // 5. Generated entry sequence & decoder verification (`ret` = 0xc3).
                                                             scratch.entry_bytes[0u64] = match request.corrupt_generated_entry {
                                                                 true -> 0x06u8, // invalid/unsupported opcode in 64-bit mode
-                                                                _ -> |x86_isa_hosted|::ORDINARY_RETURN_BYTE
+                                                                false -> |x86_isa_hosted|::ORDINARY_RETURN_BYTE
                                                             };
                                                             let decoded_entry: |x86_generated_entry|::X86GeneratedEntryDecode = |x86_generated_entry|::decode_x86_64_generated_entry(
                                                                 @scratch.entry_bytes[0u64..1u64],
@@ -250,17 +250,17 @@ machine verify_x86_64_lowering_and_isa(
                                                             transition decoded_entry.error != |x86_generated_entry|::X86_GEN_OK || decoded_entry.inst_count != 1u64 {
                                                                 true ->
                                                                     fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID, decoded_entry.error),
-                                                                _ -> {
+                                                                false -> {
                                                                     // 6. Real ISA encoding round-trip across `isa-x86_64` and `x86_64-encoding`.
                                                                     let jump_form: |x86_selected_form|::SmallForm = |x86_selected_form|::encode_jump(16i64);
                                                                     let jump_len: u64 = jump_form.len as u64;
                                                                     let jump_valid: bool8 = match jump_form.ok && jump_len > 0u64 && jump_len <= 8u64 {
                                                                         true -> |x86_selected_form|::validate_jump(16i64, @jump_form.bytes[0u64..jump_len]),
-                                                                        _ -> false
+                                                                        false -> false
                                                                     };
                                                                     let exit_enc_ok: bool8 = match expected_direct_syscall {
                                                                         true -> |x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok,
-                                                                        _ -> !|x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok
+                                                                        false -> !|x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok
                                                                     };
                                                                     let crypto_insn: |x86_crypto_encoding|::CryptoInstruction = |x86_crypto_encoding|::CryptoInstruction {
                                                                         operation: |x86_crypto_encoding|::CRYPTO_AES_ENCRYPT_ROUND,
@@ -276,7 +276,7 @@ machine verify_x86_64_lowering_and_isa(
                                                                                 && crypto_dec.insn.destination_xmm == crypto_insn.destination_xmm
                                                                                 && crypto_dec.insn.source_xmm == crypto_insn.source_xmm
                                                                         },
-                                                                        _ -> false
+                                                                        false -> false
                                                                     };
                                                                     let packed_insn: |x86_packed_types|::PackedInstruction = |x86_packed_types|::PackedInstruction {
                                                                         op: |x86_packed_types|::OP_ADD_WORDS,
@@ -297,11 +297,11 @@ machine verify_x86_64_lowering_and_isa(
                                                                                 packed_insn
                                                                             )
                                                                         },
-                                                                        _ -> false
+                                                                        false -> false
                                                                     };
                                                                     transition !jump_valid || !exit_enc_ok || !crypto_round_trip || !packed_round_trip {
                                                                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH, 1u8),
-                                                                        _ ->
+                                                                        false ->
                                                                             ArchLoweringReport {
                                                                                 ok: true,
                                                                                 refusal: |refusals|::ABI_DRIVER_OK,
@@ -348,11 +348,11 @@ machine verify_aarch64_lowering_and_isa(
     let root_reg: |native_arch|::MachineRegister = |native_arch|::reg_aarch64_x(request.callback_root_index);
     let predicted: |aarch64_callback_geometry|::OptU16 = match request.empty_callback_placements {
         true -> |aarch64_callback_geometry|::callback_field_bytes(root_reg, @no_placements[..]),
-        _ -> |aarch64_callback_geometry|::callback_field_bytes(root_reg, @one_placement[..])
+        false -> |aarch64_callback_geometry|::callback_field_bytes(root_reg, @one_placement[..])
     };
     transition !predicted.some {
         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, request.callback_root_index),
-        _ -> {
+        false -> {
             let encoded_cb: |aarch64_immediate_offset|::AppendBytesResult = |aarch64_callback_encoding|::append_aarch64_callback_field_fragment(
                 @mutable scratch.callback_bytes[..],
                 0u64,
@@ -365,18 +365,18 @@ machine verify_aarch64_lowering_and_isa(
             // `callback_field_bytes` predicts 8-byte ADRP+ADD address load + fragment bytes.
             transition !encoded_cb.ok || (8u64 + encoded_cb.next_len) != (predicted.value as u64) {
                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, 254u8),
-                _ -> {
+                false -> {
                     // 2. AAPCS64 frame protocol planning & real prologue/epilogue encoding.
                     transition request.frame_size_bytes > 2147483647u64 || request.frame_slot_offset_bytes > 2147483647u64 {
                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, |aarch64_target_frame|::FRAME_ERR_INVALID_FRAME_SIZE),
-                        _ -> {
+                        false -> {
                             let canonical_touches: u32 = match request.frame_size_bytes > 4096u64 {
                                 true -> (((request.frame_size_bytes - 1u64) / 4096u64) + 1u64) as u32,
-                                _ -> 0u32
+                                false -> 0u32
                             };
                             let probe_touches: u32 = match request.use_probe_touches_override {
                                 true -> request.frame_probe_touches_override,
-                                _ -> canonical_touches
+                                false -> canonical_touches
                             };
                             let probe: |aarch64_target_frame|::Aarch64StackProbe = |aarch64_target_frame|::Aarch64StackProbe {
                                 interval_bytes: 4096u64,
@@ -399,7 +399,7 @@ machine verify_aarch64_lowering_and_isa(
                                 true -> {
                                     supplied_identity[0u64] = supplied_identity[0u64] ^ 1u8;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             let model_matches: bool8 = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
                             let frame_plan: |aarch64_target_frame|::Aarch64FramePlanResult = |aarch64_target_frame|::plan_aapcs64_frame_protocol(
@@ -410,7 +410,7 @@ machine verify_aarch64_lowering_and_isa(
                             );
                             transition frame_plan.error != |aarch64_target_frame|::FRAME_OK {
                                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, frame_plan.error),
-                                _ -> {
+                                false -> {
                                     let encoded_frame: |aarch64_isa_frame|::EncodedFrameResult = |aarch64_isa_frame|::encode_aapcs64_frame_protocol(
                                         @supplied_identity,
                                         @physical_model_identity,
@@ -425,7 +425,7 @@ machine verify_aarch64_lowering_and_isa(
                                     transition encoded_frame.error != |aarch64_isa_frame|::ISA_FRAME_OK || encoded_frame.prologue_len == 0u64
                                             || encoded_frame.epilogue_len == 0u64 {
                                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, encoded_frame.error),
-                                        _ -> {
+                                        false -> {
                                             // 3. AArch64 float arithmetic size check.
                                             let float_bytes: u16 = |aarch64_float_sizes|::ieee_float_arithmetic_size(
                                                 |aarch64_float_sizes|::FLOAT_OP_ADD,
@@ -436,11 +436,11 @@ machine verify_aarch64_lowering_and_isa(
                                             );
                                             transition float_bytes == 0u16 || (float_bytes % 4u16) != 0u16 {
                                                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FLOAT_OR_EFFECTS_INVALID, 2u8),
-                                                _ -> {
+                                                false -> {
                                                     // 4. Generated entry sequence (`ret` = 0xd65f_03c0) & decoder check.
                                                     let entry_word: u32 = match request.corrupt_generated_entry {
                                                         true -> 0u32, // invalid UDF #0 word
-                                                        _ -> |aarch64_generated_entry|::ORDINARY_RETURN_WORD
+                                                        false -> |aarch64_generated_entry|::ORDINARY_RETURN_WORD
                                                     };
                                                     _ = |codec_bytes|::write_u32(@mutable scratch.entry_bytes[..], 0u64, entry_word);
                                                     let decoded_entry: |aarch64_generated_entry|::A64GeneratedEntryDecode = |aarch64_generated_entry|::decode_aarch64_generated_entry(
@@ -454,7 +454,7 @@ machine verify_aarch64_lowering_and_isa(
                                                     );
                                                     transition decoded_entry.error != |aarch64_generated_entry|::A64_GEN_OK || decoded_entry.inst_count != 1u64 {
                                                         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID, decoded_entry.error),
-                                                        _ -> {
+                                                        false -> {
                                                             // 5. Real AArch64 instruction encoding checks (`word_movz`, jump, direct call template).
                                                             let movz_x0_42: u32 = |aarch64_selected_form|::word_movz(0u8, 42u16, 0u8);
                                                             mutable call_bytes: [u8; 8];
@@ -477,11 +477,11 @@ machine verify_aarch64_lowering_and_isa(
                                                                 && call_word == |aarch64_selected_form|::BL_ZERO && jump_res.ok && jump_res.next_len == 4u64;
                                                             transition !encoding_ok {
                                                                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH, 2u8),
-                                                                _ -> {
+                                                                false -> {
                                                                     let is_linux: bool8 = native_target.object_format == |target_profile|::FMT_ELF;
                                                                     let exit_num: u32 = match is_linux {
                                                                         true -> 94u32, // Linux AArch64 exit_group
-                                                                        _ -> 0u32
+                                                                        false -> 0u32
                                                                     };
                                                                     ArchLoweringReport {
                                                                         ok: true,

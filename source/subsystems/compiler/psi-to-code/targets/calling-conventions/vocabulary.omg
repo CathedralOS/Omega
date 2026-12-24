@@ -188,7 +188,7 @@ public machine register_code(
 ) -> u16 {
     let cls: u16 = match reg.wire_class > 0u8 {
         true -> (reg.wire_class - 1u8) as u16,
-        _ -> 0u16
+        false -> 0u16
     };
     (cls << 8u16) | (reg.index as u16)
 }
@@ -198,7 +198,7 @@ public machine gpr_code(
 ) -> OptU8 {
     transition reg.wire_class == |na|::REG_CLASS_X86_GPR && reg.index <= 15u8 {
         true -> OptU8 { some: true, value: reg.index },
-        _ -> OptU8 { some: false, value: 0u8 }
+        false -> OptU8 { some: false, value: 0u8 }
     }
 }
 
@@ -213,7 +213,7 @@ public machine machine_state_for_register(
 ) -> u8 {
     match is_vector_register(reg) {
         true -> MSTATE_VECTOR_REGISTERS,
-        _ -> MSTATE_GENERAL_REGISTERS
+        false -> MSTATE_GENERAL_REGISTERS
     }
 }
 
@@ -226,10 +226,10 @@ public machine canonicalize_register_set(
     ensures result <= len {
     transition len <= 1u64 {
         true -> len,
-        _ ->
+        false ->
             match is_strictly_sorted(@regs[..], len, 1u64) {
                 true -> len,
-                _ -> {
+                false -> {
                     heapsort_regs(regs, len);
                     dedup_walk(regs, len, 1u64, 1u64)
                 }
@@ -247,9 +247,9 @@ public machine canonicalize_register_set(
             true ->
                 match register_code(regs[register_index - 1u64]) < register_code(regs[register_index]) {
                     true -> is_strictly_sorted(regs, len, register_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -270,10 +270,10 @@ public machine canonicalize_register_set(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match register_code(regs[right]) > register_code(regs[left]) {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match largest > root && heap_len - largest < heap_len - root && register_code(regs[largest]) > register_code(regs[root]) {
                     true -> {
@@ -282,10 +282,10 @@ public machine canonicalize_register_set(
                         regs[largest] = tmp;
                         sift_down_regs(regs, largest, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -298,7 +298,7 @@ public machine canonicalize_register_set(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_regs(regs, root, len);
                 heapify_regs(regs, len, root)
@@ -314,7 +314,7 @@ public machine canonicalize_register_set(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: |na|::MachineRegister = regs[0u64];
                 regs[0u64] = regs[last];
@@ -332,7 +332,7 @@ public machine canonicalize_register_set(
         requires len <= regs.length {
         match len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 heapify_regs(regs, len, len / 2u64);
                 drain_heap_regs(regs, len)
             }
@@ -357,10 +357,10 @@ public machine canonicalize_register_set(
                         regs[write_index] = cur;
                         dedup_walk(regs, len, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_walk(regs, len, read_index + 1u64, write_index)
+                    false -> dedup_walk(regs, len, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -385,26 +385,26 @@ public machine register_set_contains(
                 let mc: u16 = register_code(regs[mid_index]);
                 transition mc == needle {
                     true -> true,
-                    _ -> {
+                    false -> {
                         transition mc < needle {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> bsearch(regs, needle, next_low, high_index),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
                                     true -> bsearch(regs, needle, low_index, mid_index),
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -535,16 +535,16 @@ public machine shape_for_closed_integer(
                     let bytes: u16 = bits / 8u16;
                     OptValueShape { some: true, shape: shape_integer(bytes as u32, bytes) }
                 },
-                _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+                false -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
             }
         },
-        _ -> {
+        false -> {
             transition bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16 {
                 true -> {
                     let bytes: u16 = bits / 8u16;
                     OptValueShape { some: true, shape: shape_integer(bytes as u32, bytes) }
                 },
-                _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+                false -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
             }
         }
     }
@@ -559,7 +559,7 @@ public machine shape_standalone_integer(
                 some: true,
                 shape: shape_integer(geometry_result.geometry.byte_size as u32, geometry_result.geometry.byte_alignment as u16)
             },
-        _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+        false -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
     }
 }
 
@@ -572,7 +572,7 @@ public machine shape_field_integer(
                 some: true,
                 shape: shape_integer(geometry_result.geometry.byte_size as u32, geometry_result.geometry.byte_alignment as u16)
             },
-        _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+        false -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
     }
 }
 
@@ -586,7 +586,7 @@ public machine shape_for_closed_scalar(
         2u8 -> {
             transition bits_or_bytes == 4u16 || bits_or_bytes == 8u16 {
                 true -> OptValueShape { some: true, shape: shape_float(bits_or_bytes) },
-                _ -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
+                false -> OptValueShape { some: false, shape: shape_integer(0u32, 0u16) }
             }
         },
         3u8 -> shape_for_closed_integer(false, bits_or_bytes),
@@ -606,25 +606,25 @@ public machine shape_for_internal_scalar(
                 true -> {
                     let bytes: u16 = match bits_or_bytes <= 8u16 {
                         true -> 1u16,
-                        _ ->
+                        false ->
                             match bits_or_bytes <= 16u16 {
                                 true -> 2u16,
-                                _ ->
+                                false ->
                                     match bits_or_bytes <= 32u16 {
                                         true -> 4u16,
-                                        _ -> 8u16
+                                        false -> 8u16
                                     }
                             }
                     };
                     OptValueShape { some: true, shape: shape_integer(bytes as u32, bytes) }
                 },
-                _ -> {
+                false -> {
                     let limbs: u32 = (((bits_or_bytes - 1u16) / 64u16) + 1u16) as u32;
                     OptValueShape { some: true, shape: shape_integer(limbs * 8u32, 8u16) }
                 }
             }
         },
-        _ -> shape_for_closed_scalar(scalar_kind, bits_or_bytes)
+        false -> shape_for_closed_scalar(scalar_kind, bits_or_bytes)
     }
 }
 
@@ -720,7 +720,7 @@ public machine loc_direct_register(
 ) -> OptMachineRegister {
     transition loc.kind == LOC_REGISTER || (loc.kind == LOC_INDIRECT && loc.pointer_kind == INDIR_PTR_REGISTER) {
         true -> OptMachineRegister { some: true, reg: loc.register },
-        _ -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
+        false -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
     }
 }
 
@@ -745,10 +745,10 @@ public machine byte_size_at_offset_zero(
             let loc: ValueLocation = locations[0u64];
             transition (loc.kind == LOC_REGISTER || loc.kind == LOC_STACK) && loc.value_byte_offset == 0u32 {
                 true -> OptU32 { some: true, value: loc.byte_size },
-                _ -> OptU32 { some: false, value: 0u32 }
+                false -> OptU32 { some: false, value: 0u32 }
             }
         },
-        _ -> OptU32 { some: false, value: 0u32 }
+        false -> OptU32 { some: false, value: 0u32 }
     }
 }
 
@@ -763,13 +763,13 @@ public machine placement_is_complete_scalar_result(
                 true -> {
                     loc.byte_size == shape.byte_size
                 },
-                _ -> {
+                false -> {
                     loc.kind == LOC_INDIRECT && loc.pointer_kind == INDIR_PTR_REGISTER && !loc.has_copy_stack_offset && loc.byte_size == shape.byte_size
                         && loc.alignment == shape.alignment
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -781,7 +781,7 @@ public machine placement_has_same_parameter_transport(
 ) -> bool8 {
     transition shape_eq(self_shape, boundary_shape) && locs_slice_eq(self_locs, boundary_locs, 0u64) {
         true -> true,
-        _ -> {
+        false -> {
             transition self_shape.class_kind == VAL_CLASS_BORROWED_REF && shape_eq(boundary_shape, shape_integer(8u32, 8u16)) && self_locs.length == 1u64
                     && boundary_locs.length == 1u64 {
                 true -> {
@@ -791,16 +791,16 @@ public machine placement_has_same_parameter_transport(
                         true -> {
                             transition s.pointer_kind == INDIR_PTR_REGISTER && b.kind == LOC_REGISTER && b.value_byte_offset == 0u32 && b.byte_size == 8u32 {
                                 true -> reg_eq(s.register, b.register),
-                                _ -> {
+                                false -> {
                                     s.pointer_kind == INDIR_PTR_STACK && b.kind == LOC_STACK && b.value_byte_offset == 0u32 && b.byte_size == 8u32
                                         && s.stack_byte_offset == b.stack_byte_offset && s.value_byte_offset == (b.alignment as u32)
                                 }
                             }
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         }
     }
@@ -814,15 +814,15 @@ public machine placement_has_same_parameter_transport(
         terminates by a.length - location_index {
         transition a.length != b.length {
             true -> false,
-            _ -> {
+            false -> {
                 transition location_index < a.length {
                     true -> {
                         transition loc_eq(a[location_index], b[location_index]) {
                             true -> locs_slice_eq(a, b, location_index + 1u64),
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> true
+                    false -> true
                 }
             }
         }
@@ -941,22 +941,22 @@ public machine policy_native_for_target(
         target.architecture == |tp|::ARCH_X86_64 ->
             match target.object_format == |tp|::FMT_COFF {
                 true -> POLICY_MICROSOFT_X64,
-                _ -> POLICY_SYSTEM_V_AMD64
+                false -> POLICY_SYSTEM_V_AMD64
             },
         target.architecture == |tp|::ARCH_AARCH64 ->
             match target.object_format == |tp|::FMT_MACHO {
                 true -> POLICY_DARWIN_AAPCS64,
-                _ -> POLICY_AAPCS64
+                false -> POLICY_AAPCS64
             },
         target.architecture == |tp|::ARCH_WASM32 ->
             match target.object_format == |tp|::FMT_WASM_COMPONENT {
                 true -> POLICY_WASM_CANONICAL_ABI,
-                _ -> POLICY_WASM32_CORE
+                false -> POLICY_WASM32_CORE
             },
         target.architecture == |tp|::ARCH_WASM64 ->
             match target.object_format == |tp|::FMT_WASM_COMPONENT {
                 true -> POLICY_WASM_CANONICAL_ABI,
-                _ -> POLICY_WASM64_CORE
+                false -> POLICY_WASM64_CORE
             },
         _ -> POLICY_NONE
     }
@@ -974,7 +974,7 @@ public machine policy_native_syscall_for_target(
                 _ -> POLICY_NONE
             }
         },
-        _ -> POLICY_NONE
+        false -> POLICY_NONE
     }
 }
 
@@ -1102,7 +1102,7 @@ machine hosted_policy_ordinary_clobbers(
                     out[pos + register_index] = |na|::reg_x86_xmm((start_register + register_index) as u8);
                     walk(out, pos, start_register, count, register_index + 1u64)
                 },
-                _ -> done()
+                false -> done()
             }
         }
     }
@@ -1130,7 +1130,7 @@ machine hosted_policy_ordinary_clobbers(
                     out[pos + register_index] = |na|::reg_aarch64_x((start_register + register_index) as u8);
                     walk(out, pos, start_register, count, register_index + 1u64)
                 },
-                _ -> done()
+                false -> done()
             }
         }
     }
@@ -1158,7 +1158,7 @@ machine hosted_policy_ordinary_clobbers(
                     out[pos + register_index] = |na|::reg_aarch64_v((start_register + register_index) as u8);
                     walk(out, pos, start_register, count, register_index + 1u64)
                 },
-                _ -> done()
+                false -> done()
             }
         }
     }
@@ -1197,7 +1197,7 @@ machine hosted_policy_ordinary_clobbers(
                     out[pos + register_index] = |na|::reg_riscv_x((start_register + register_index) as u8);
                     walk(out, pos, start_register, count, register_index + 1u64)
                 },
-                _ -> done()
+                false -> done()
             }
         }
     }
@@ -1225,7 +1225,7 @@ machine hosted_policy_ordinary_clobbers(
                     out[pos + register_index] = |na|::reg_riscv_f((start_register + register_index) as u8);
                     walk(out, pos, start_register, count, register_index + 1u64)
                 },
-                _ -> done()
+                false -> done()
             }
         }
     }
@@ -1324,27 +1324,27 @@ public machine encode_state_plan_identity(
     let w0: |cb|::WriteResult = write_regime(out, pos, state.initial_regime);
     transition !w0.ok {
         true -> w0,
-        _ -> {
+        false -> {
             let w1: |cb|::WriteResult = |cb|::write_u16(out, w0.next_pos, state.interrupted_state.bits);
             transition !w1.ok {
                 true -> w1,
-                _ -> {
+                false -> {
                     let w2: |cb|::WriteResult = |cb|::write_u16(out, w1.next_pos, state.saved_state.bits);
                     transition !w2.ok {
                         true -> w2,
-                        _ -> {
+                        false -> {
                             let w3: |cb|::WriteResult = |cb|::write_u16(out, w2.next_pos, state.restored_state.bits);
                             transition !w3.ok {
                                 true -> w3,
-                                _ -> {
+                                false -> {
                                     let w4: |cb|::WriteResult = |cb|::write_u16(out, w3.next_pos, state.permitted_transitive_use.bits);
                                     transition !w4.ok {
                                         true -> w4,
-                                        _ -> {
+                                        false -> {
                                             let w5: |cb|::WriteResult = write_stack(out, w4.next_pos, state.stack);
                                             transition !w5.ok {
                                                 true -> w5,
-                                                _ -> write_preemption(out, w5.next_pos, state.preemption)
+                                                false -> write_preemption(out, w5.next_pos, state.preemption)
                                             }
                                         }
                                     }
@@ -1368,7 +1368,7 @@ public machine encode_state_plan_identity(
                 let a: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
                 transition !a.ok {
                     true -> a,
-                    _ -> |cb|::write_byte(out, a.next_pos, r.exception_level)
+                    false -> |cb|::write_byte(out, a.next_pos, r.exception_level)
                 }
             },
             2u8 -> |cb|::write_byte(out, pos, 3u8),
@@ -1390,7 +1390,7 @@ public machine encode_state_plan_identity(
                 let a: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
                 transition !a.ok {
                     true -> a,
-                    _ -> |cb|::write_u16(out, a.next_pos, s.dedicated_class)
+                    false -> |cb|::write_u16(out, a.next_pos, s.dedicated_class)
                 }
             },
             2u8 -> |cb|::write_byte(out, pos, 3u8),
@@ -1410,7 +1410,7 @@ public machine encode_state_plan_identity(
                 let a: |cb|::WriteResult = |cb|::write_byte(out, pos, 3u8);
                 transition !a.ok {
                     true -> a,
-                    _ -> |cb|::write_u16(out, a.next_pos, p.maximum_depth)
+                    false -> |cb|::write_u16(out, a.next_pos, p.maximum_depth)
                 }
             },
             3u8 -> |cb|::write_byte(out, pos, 4u8),
@@ -1442,7 +1442,7 @@ public machine indirect_result_return_register(
 ) -> OptMachineRegister {
     transition architecture == |tp|::ARCH_X86_64 {
         true -> OptMachineRegister { some: true, reg: |na|::reg_x86_gpr(0u8) },
-        _ -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
+        false -> OptMachineRegister { some: false, reg: |na|::reg_x86_gpr(0u8) }
     }
 }
 
@@ -1457,7 +1457,7 @@ public machine adapter_register_view_name(
         4u8 -> {
             transition size == 16u8 {
                 true -> aarch64_q_name(reg.index),
-                _ -> aarch64_d_name(reg.index)
+                false -> aarch64_d_name(reg.index)
             }
         },
         6u8 -> riscv_x_name(reg.index),

@@ -122,39 +122,39 @@ public machine plan_hosted_target_profile(
 ) -> HostedTargetPlan {
     transition !|target_profile|::profile_is_valid(profile) {
         true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_UNKNOWN_TARGET, profile),
-        _ -> {
+        false -> {
             transition !is_hosted_native_profile(profile) {
                 true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, profile),
-                _ -> {
+                false -> {
                     let layout_target: |target_layout|::LayoutTarget = |target_layout|::layout_target_for_profile(profile);
                     transition !layout_target.ok {
                         true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH, layout_target.error),
-                        _ -> {
+                        false -> {
                             let native_target: |target_profile|::NativeTarget = layout_target.native;
                             let wire_bytes: |target_profile|::WireIdentityBytesResult = |target_profile|::native_target_wire_identity_bytes(native_target);
                             let decoded: |target_profile|::WireTargetResult = |target_profile|::native_target_from_wire_identity_bytes(@wire_bytes.bytes[..]);
                             transition !wire_bytes.ok || decoded.error != 0u8 || !|target_profile|::native_target_eq(decoded.target, native_target) {
                                 true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH, 1u8),
-                                _ -> {
+                                false -> {
                                     let calling_policy: u8 = |calling_vocabulary|::policy_native_for_target(native_target);
                                     let syscall_policy: u8 = |calling_vocabulary|::policy_native_syscall_for_target(native_target);
                                     let policy_arch: u8 = |calling_vocabulary|::policy_architecture(calling_policy);
                                     let override_conflict: bool8 = enforce_policy_override && (policy_override != calling_policy || |calling_vocabulary|::policy_architecture(policy_override) != native_target.architecture);
                                     transition policy_arch != native_target.architecture || override_conflict {
                                         true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, calling_policy),
-                                        _ -> {
+                                        false -> {
                                             let stack_supply: |target_profile|::OptU64 = |target_profile|::loader_stack_supply_bytes(native_target, 256u64);
                                             let stack_residue: |target_profile|::OptU32 = |target_profile|::call_entry_stack_residue_bytes(native_target);
                                             let entry_slot: |target_profile|::EntrySlotInfo = |target_profile|::profile_program_entry_slot(profile);
                                             transition !stack_supply.some || !stack_residue.some || !entry_slot.exists {
                                                 true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH, 2u8),
-                                                _ -> {
+                                                false -> {
                                                     let has_linux_entry: bool8 = match profile == |target_profile|::PROFILE_LINUX_X64 {
                                                         true -> |process_entry|::linux_x86_64_entry_plan().policy == |calling_vocabulary|::POLICY_SYSTEM_V_AMD64,
-                                                        _ ->
+                                                        false ->
                                                             match profile == |target_profile|::PROFILE_LINUX_ARM64 {
                                                                 true -> |process_entry|::linux_arm64_entry_plan().policy == |calling_vocabulary|::POLICY_AAPCS64,
-                                                                _ -> true
+                                                                false -> true
                                                             }
                                                     };
                                                     HostedTargetPlan {
@@ -227,18 +227,18 @@ public machine plan_and_verify_boundary_layout(
         true -> {
             let refusal: u8 = match ids.error == |target_layout|::LAYOUT_ERR_TARGET_MISMATCH {
                 true -> |refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH,
-                _ -> |refusals|::ABI_DRIVER_ERR_LAYOUT_IDENTITY_INVALID
+                false -> |refusals|::ABI_DRIVER_ERR_LAYOUT_IDENTITY_INVALID
             };
             fail_boundary_layout_plan(refusal, ids.error)
         },
-        _ -> {
+        false -> {
             |boundary_values|::init_boundary_layout(layout_state, native_target);
             let field_scalar: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_integer(4u16);
             let field_descriptor: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_reference(true);
             let use_explicit_storage: bool8 = record_storage_override_alignment != 0u64;
             let explicit_size: u64 = match use_explicit_storage {
                 true -> 24u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let record_recipe: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_record(
                 0u16,
@@ -261,12 +261,12 @@ public machine plan_and_verify_boundary_layout(
             );
             transition layout_result.error != |boundary_values|::BV_OK {
                 true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, layout_result.error),
-                _ -> {
+                false -> {
                     let shape_count: u64 = layout_state.shape_len;
                     let field_count: u64 = layout_state.field_len;
                     transition shape_count == 0u64 || shape_count > |boundary_values|::BOUNDARY_VALUE_SHAPE_CAPACITY || field_count > |boundary_values|::BOUNDARY_VALUE_FIELD_CAPACITY {
                         true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, 255u8),
-                        _ -> {
+                        false -> {
                             let matched: bool8 = |boundary_values|::matches_value(
                                 layout_state,
                                 layout_result.root,
@@ -276,7 +276,7 @@ public machine plan_and_verify_boundary_layout(
                             );
                             transition !matched {
                                 true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, 254u8),
-                                _ ->
+                                false ->
                                     BoundaryLayoutPlan {
                                         ok: true,
                                         refusal: |refusals|::ABI_DRIVER_OK,
@@ -339,13 +339,13 @@ machine build_canonical_descriptor_write_locator(
     let glibc_arm64: [u8; 10] = "GLIBC_2.17";
     transition descriptor_profile == |runtime_abi|::PROFILE_WINDOWS_X64 || descriptor_profile == |runtime_abi|::PROFILE_WINDOWS_ARM64 {
         true -> |descriptor_io|::digest_pe_by_name(encoder, descriptor_profile, @windows_library[..], @underscore_write[..]),
-        _ -> {
+        false -> {
             transition descriptor_profile == |runtime_abi|::PROFILE_MACOS_X64 || descriptor_profile == |runtime_abi|::PROFILE_MACOS_ARM64 {
                 true -> |descriptor_io|::digest_macho_dylib_symbol(encoder, descriptor_profile, @darwin_library[..], @underscore_write[..]),
-                _ -> {
+                false -> {
                     transition descriptor_profile == |runtime_abi|::PROFILE_LINUX_X64 {
                         true -> |descriptor_io|::digest_elf_versioned(encoder, descriptor_profile, @linux_library[..], @plain_write[..], @glibc_x64[..]),
-                        _ -> |descriptor_io|::digest_elf_versioned(encoder, descriptor_profile, @linux_library[..], @plain_write[..], @glibc_arm64[..])
+                        false -> |descriptor_io|::digest_elf_versioned(encoder, descriptor_profile, @linux_library[..], @plain_write[..], @glibc_arm64[..])
                     }
                 }
             }
@@ -375,14 +375,14 @@ public machine verify_runtime_abi_contracts(
     transition carrier.pointer_byte_size != native_target.pointer_size || native_target.pointer_size != 8u64 || carrier.descriptor_byte_size != target_fat.size
             || carrier.descriptor_byte_alignment != target_fat.alignment || |runtime_abi|::NATIVE_FOREIGN_FRAME_BYTE_SIZE != 16u32 || |runtime_abi|::NATIVE_FOREIGN_FRAME_ALIGNMENT != 8u32 {
         true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH, 3u8),
-        _ -> {
+        false -> {
             let owner_home: |activation_owners|::OptExecutionOwnerHome = |activation_owners|::execution_owner_home_for_target(owner_type_id, runtime_target);
             transition !owner_home.some {
                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_OWNER_INVALID, 1u8),
-                _ -> {
+                false -> {
                     let query_profile: u8 = match descriptor_profile_override != 0u8 {
                         true -> descriptor_profile_override,
-                        _ -> profile
+                        false -> profile
                     };
                     let locator: |descriptor_io|::ForeignLocatorDigest = build_canonical_descriptor_write_locator(encoder, query_profile);
                     let descriptor_match: |descriptor_io|::DescriptorMatch = |descriptor_io|::descriptor_import_by_digest(
@@ -392,23 +392,23 @@ public machine verify_runtime_abi_contracts(
                     );
                     transition !locator.ok || !descriptor_match.some || descriptor_match.operation != |descriptor_io|::DESC_OP_WRITE {
                         true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH, query_profile),
-                        _ -> {
+                        false -> {
                             let ref_layout: |scalar_reference|::ScalarReferenceLayout = |scalar_reference|::scalar_reference_layout_for_pointer_width(8u32);
                             let opt_codec: |scalar_reference|::OptScalarStorageCodec = |scalar_reference|::scalar_storage_codec_from_scalar(scalar_desc);
                             transition !opt_codec.some || ref_layout.byte_size != 16u32 || ref_layout.alignment != 8u16 {
                                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_SCALAR_REF_INVALID, 1u8),
-                                _ -> {
+                                false -> {
                                     let encoded_word: |scalar_reference|::OptU64 = |scalar_reference|::scalar_storage_codec_encode(opt_codec.value);
                                     let decoded_codec: |scalar_reference|::OptScalarStorageCodec = match encoded_word.some {
                                         true -> |scalar_reference|::scalar_storage_codec_decode(encoded_word.value),
-                                        _ -> |scalar_reference|::OptScalarStorageCodec { some: false, value: |scalar_reference|::codec_boolean() }
+                                        false -> |scalar_reference|::OptScalarStorageCodec { some: false, value: |scalar_reference|::codec_boolean() }
                                     };
                                     transition !encoded_word.some || !decoded_codec.some || !|scalar_reference|::scalar_storage_codec_eq(
                                             opt_codec.value,
                                             decoded_codec.value
                                         ) {
                                         true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_SCALAR_REF_INVALID, 2u8),
-                                        _ -> {
+                                        false -> {
                                             let path_steps: [|borrowed_storage|::NativeStoragePathStep; 1] = [|borrowed_storage|::NativeStoragePathStep { tag: |borrowed_storage|::PATH_SEG_FIELD, value: 1u64 }];
                                             let empty_reps: [|borrowed_storage|::NativeStorageRepetition; 0] = [];
                                             let field_scalar: |scalar_records|::ScalarTypeDesc = |borrowed_storage|::scalar_fixed_int(
@@ -433,7 +433,7 @@ public machine verify_runtime_abi_contracts(
                                             );
                                             transition sealed.error != |borrowed_storage|::BS_ERR_OK || sealed.written > seal_buffer.length {
                                                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_BORROWED_STORAGE_INVALID, sealed.error),
-                                                _ -> {
+                                                false -> {
                                                     mutable decoded_layouts: [|borrowed_storage|::NativeBorrowedStorageLayout; 2];
                                                     mutable decoded_fields: [|borrowed_storage|::NativeBorrowedStorageField; 2];
                                                     mutable decoded_discs: [|borrowed_storage|::NativeBorrowedStorageDiscriminator; 1];
@@ -462,7 +462,7 @@ public machine verify_runtime_abi_contracts(
                                                                 |refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_BORROWED_STORAGE_INVALID,
                                                                 decoded_storage.error
                                                             ),
-                                                        _ -> {
+                                                        false -> {
                                                             let host_addr: |network_address|::HostInternetAddress = |network_address|::host_internet_address_make(
                                                                 10u32,
                                                                 42u32
@@ -470,7 +470,7 @@ public machine verify_runtime_abi_contracts(
                                                             let recovered_host: u32 = |network_address|::host_internet_address_host_number(host_addr);
                                                             transition recovered_host != 42u32 {
                                                                 true -> fail_runtime_abi_plan(|refusals|::ABI_DRIVER_ERR_RUNTIME_ABI_OWNER_INVALID, 2u8),
-                                                                _ ->
+                                                                false ->
                                                                     RuntimeAbiPlan {
                                                                         ok: true,
                                                                         refusal: |refusals|::ABI_DRIVER_OK,
@@ -529,23 +529,23 @@ machine register_operation_supported_on_architecture(
     // Portable across both x86-64 and AArch64: CPU pause (24), prefetch (25).
     transition operation_kind == 24u8 || operation_kind == 25u8 {
         true -> architecture == |target_profile|::ARCH_X86_64 || architecture == |target_profile|::ARCH_AARCH64,
-        _ -> {
+        false -> {
             // Fences (operation_kind == 3): 0..=2 are x86-64, 3..=5 are AArch64.
             transition operation_kind == 3u8 {
                 true ->
                     match architecture == |target_profile|::ARCH_X86_64 {
                         true -> subcode <= 2u8,
-                        _ -> architecture == |target_profile|::ARCH_AARCH64 && subcode >= 3u8 && subcode <= 5u8
+                        false -> architecture == |target_profile|::ARCH_AARCH64 && subcode >= 3u8 && subcode <= 5u8
                     },
-                _ -> {
+                false -> {
                     // System register read/write (4, 5): 0..=8 are AArch64 EL1, 9..=13 are x86-64 flags/CR.
                     transition operation_kind == 4u8 || operation_kind == 5u8 {
                         true ->
                             match architecture == |target_profile|::ARCH_AARCH64 {
                                 true -> subcode <= 8u8,
-                                _ -> architecture == |target_profile|::ARCH_X86_64 && subcode >= 9u8 && subcode <= 13u8
+                                false -> architecture == |target_profile|::ARCH_X86_64 && subcode >= 9u8 && subcode <= 13u8
                             },
-                        _ -> {
+                        false -> {
                             // x86-64-only privileged/port/MSR/TSC/GDT/segment/FXSAVE ops.
                             architecture == |target_profile|::ARCH_X86_64 && operation_kind <= 23u8
                         }
@@ -567,18 +567,18 @@ public machine verify_target_intrinsic_availability(
     mutable encoded_identity: [u8; 80];
     transition native_target.architecture > |target_profile|::ARCH_WASM64 {
         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, native_target.architecture),
-        _ -> {
+        false -> {
             transition query.query_kind == INTRINSIC_QUERY_SIMPLE {
                 true -> {
                     let tag: u8 = query.primary_code;
                     let subcode: u8 = query.secondary_code;
                     transition tag == |native_intrinsics|::TAG_RETIRED_6 || tag == |native_intrinsics|::TAG_RETIRED_16 {
                         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
-                        _ -> {
+                        false -> {
                             let is_native_arch: bool8 = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64;
                             transition is_native_arch && is_wasm_only_intrinsic_tag(tag) {
                                 true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, tag),
-                                _ -> {
+                                false -> {
                                     let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_simple_identity(
                                         tag,
                                         subcode,
@@ -586,7 +586,7 @@ public machine verify_target_intrinsic_availability(
                                     );
                                     transition !encoded.ok {
                                         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
-                                        _ ->
+                                        false ->
                                             IntrinsicCheckResult {
                                                 ok: true,
                                                 refusal: |refusals|::ABI_DRIVER_OK,
@@ -600,7 +600,7 @@ public machine verify_target_intrinsic_availability(
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     transition query.query_kind == INTRINSIC_QUERY_FLOAT_BINARY {
                         true -> {
                             let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_primitive_float_binary_identity(
@@ -610,7 +610,7 @@ public machine verify_target_intrinsic_availability(
                             );
                             transition !encoded.ok {
                                 true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
-                                _ ->
+                                false ->
                                     IntrinsicCheckResult {
                                         ok: true,
                                         refusal: |refusals|::ABI_DRIVER_OK,
@@ -620,7 +620,7 @@ public machine verify_target_intrinsic_availability(
                                     }
                             }
                         },
-                        _ -> {
+                        false -> {
                             transition query.query_kind == INTRINSIC_QUERY_CHECKED_REGISTER {
                                 true -> {
                                     let resolved: |native_intrinsics|::CheckedRegisterIdentity = |native_intrinsics|::checked_register_identity(
@@ -629,14 +629,14 @@ public machine verify_target_intrinsic_availability(
                                     );
                                     transition !resolved.found {
                                         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
-                                        _ -> {
+                                        false -> {
                                             transition !register_operation_supported_on_architecture(
                                                     native_target.architecture,
                                                     query.primary_code,
                                                     query.secondary_code
                                                 ) {
                                                 true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, query.primary_code),
-                                                _ -> {
+                                                false -> {
                                                     let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_checked_register_identity(
                                                         resolved,
                                                         @mutable encoded_identity[..]
@@ -644,7 +644,7 @@ public machine verify_target_intrinsic_availability(
                                                     transition !encoded.ok {
                                                         true ->
                                                             fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
-                                                        _ ->
+                                                        false ->
                                                             IntrinsicCheckResult {
                                                                 ok: true,
                                                                 refusal: |refusals|::ABI_DRIVER_OK,
@@ -658,7 +658,7 @@ public machine verify_target_intrinsic_availability(
                                         }
                                     }
                                 },
-                                _ -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.query_kind)
+                                false -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.query_kind)
                             }
                         }
                     }

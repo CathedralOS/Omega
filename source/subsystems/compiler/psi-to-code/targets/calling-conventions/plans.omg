@@ -93,7 +93,7 @@ public machine machine_state_for_registers(
                 let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(st) };
                 walk(regs, register_index + 1u64, |voc|::mstate_set_union(acc, bit))
             },
-            _ -> acc
+            false -> acc
         }
     }
 }
@@ -117,11 +117,11 @@ public machine validate_state_effects(
 ) -> u8 {
     transition !|voc|::mstate_set_contains_all(plan.permitted_transitive_use, machine_state) {
         true -> EFFECTS_ERR_OUTSIDE_CEILING,
-        _ -> {
+        false -> {
             let endangered: |voc|::MachineStateSet = |voc|::mstate_set_intersection(clobbered_state, plan.interrupted_state);
             transition !|voc|::mstate_set_contains_all(plan.saved_state, endangered) {
                 true -> EFFECTS_ERR_UNSAVED_CLOBBER,
-                _ -> EFFECTS_OK
+                false -> EFFECTS_OK
             }
         }
     }
@@ -165,20 +165,20 @@ public machine validate_generated_entry_evidence(
     let st: GenWalkState = walk_insts(byte_count, instructions, reg_pool, has_body_call, reads_out, writes_out, 0u64, init);
     transition st.error != GEN_OK {
         true -> fail_gen(st.error),
-        _ -> {
+        false -> {
             transition st.cursor != byte_count {
                 true -> fail_gen(GEN_ERR_INCOMPLETE_COVERAGE),
-                _ -> {
+                false -> {
                     let calls_ok: bool8 = match has_body_call {
                         true -> st.call_count == 1u64 && st.first_call == body_call_field,
-                        _ -> st.call_count == 0u64
+                        false -> st.call_count == 0u64
                     };
                     transition !calls_ok {
                         true -> fail_gen(GEN_ERR_CALL_RELOCATION_MISMATCH),
-                        _ -> {
+                        false -> {
                             transition !check_branches(instructions, 0u64) {
                                 true -> fail_gen(GEN_ERR_BRANCH_OUT_OF_BOUNDS),
-                                _ -> finish_gen(st, reads_out, writes_out)
+                                false -> finish_gen(st, reads_out, writes_out)
                             }
                         }
                     }
@@ -220,7 +220,7 @@ public machine validate_generated_entry_evidence(
                     clobbered_state: clob
                 }
             },
-            _ -> fail_gen(GEN_ERR_BUFFER_OVERFLOW)
+            false -> fail_gen(GEN_ERR_BUFFER_OVERFLOW)
         }
     }
 
@@ -236,13 +236,13 @@ public machine validate_generated_entry_evidence(
             true -> {
                 transition dst_len >= dst.length {
                     true -> CopyRegsRes { ok: false, next_len: dst_len },
-                    _ -> {
+                    false -> {
                         dst[dst_len] = src[source_index];
                         copy_regs(src, dst, dst_len + 1u64, source_index + 1u64)
                     }
                 }
             },
-            _ -> CopyRegsRes { ok: true, next_len: dst_len }
+            false -> CopyRegsRes { ok: true, next_len: dst_len }
         }
     }
 
@@ -257,7 +257,7 @@ public machine validate_generated_entry_evidence(
         let end_index: u64 = r.end;
         transition start_index <= end_index && end_index <= pool.length {
             true -> copy_regs(pool[start_index..end_index], dst, dst_len, 0u64),
-            _ -> CopyRegsRes { ok: false, next_len: dst_len }
+            false -> CopyRegsRes { ok: false, next_len: dst_len }
         }
     }
 
@@ -288,7 +288,7 @@ public machine validate_generated_entry_evidence(
                             use_state: st.use_state,
                             clob_state: st.clob_state
                         },
-                    _ -> {
+                    false -> {
                         transition row.byte_count == 0u32 || (row.byte_offset as u64) != st.cursor {
                             true ->
                                 GenWalkState {
@@ -301,7 +301,7 @@ public machine validate_generated_entry_evidence(
                                     use_state: st.use_state,
                                     clob_state: st.clob_state
                                 },
-                            _ -> {
+                            false -> {
                                 let next_cursor: u64 = st.cursor + (row.byte_count as u64);
                                 transition next_cursor > byte_count {
                                     true ->
@@ -315,7 +315,7 @@ public machine validate_generated_entry_evidence(
                                             use_state: st.use_state,
                                             clob_state: st.clob_state
                                         },
-                                    _ -> {
+                                    false -> {
                                         let rres: CopyRegsRes = copy_range(reg_pool, row.effects.reads_range, reads_out, st.reads_len);
                                         transition !rres.ok || rres.next_len > reads_out.length {
                                             true ->
@@ -329,7 +329,7 @@ public machine validate_generated_entry_evidence(
                                                     use_state: st.use_state,
                                                     clob_state: st.clob_state
                                                 },
-                                            _ -> {
+                                            false -> {
                                                 let wres: CopyRegsRes = copy_range(reg_pool, row.effects.writes_range, writes_out, st.writes_len);
                                                 transition !wres.ok || wres.next_len > writes_out.length {
                                                     true ->
@@ -343,17 +343,17 @@ public machine validate_generated_entry_evidence(
                                                             use_state: st.use_state,
                                                             clob_state: st.clob_state
                                                         },
-                                                    _ -> {
+                                                    false -> {
                                                         let is_call: bool8 = row.control_kind == GEN_CTRL_CALL;
                                                         let ncc: u64 = match is_call && st.call_count < 18446744073709551615u64 {
                                                             true -> {
                                                                 st.call_count + 1u64
                                                             },
-                                                            _ -> st.call_count
+                                                            false -> st.call_count
                                                         };
                                                         let nfc: u32 = match is_call && st.call_count == 0u64 {
                                                             true -> row.field_byte_offset,
-                                                            _ -> st.first_call
+                                                            false -> st.first_call
                                                         };
                                                         let nst: GenWalkState = GenWalkState {
                                                             error: GEN_OK,
@@ -386,7 +386,7 @@ public machine validate_generated_entry_evidence(
                     }
                 }
             },
-            _ -> st
+            false -> st
         }
     }
 
@@ -405,26 +405,26 @@ public machine validate_generated_entry_evidence(
                 let cur: i64 = instructions[mid_index].byte_offset as i64;
                 transition cur == target {
                     true -> true,
-                    _ -> {
+                    false -> {
                         transition cur < target {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> has_instruction_offset(instructions, target, next_low, high_index),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
                                     true -> has_instruction_offset(instructions, target, low_index, mid_index),
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -441,13 +441,13 @@ public machine validate_generated_entry_evidence(
                     true -> {
                         transition !has_instruction_offset(instructions, row.target_byte_offset, 0u64, instructions.length) {
                             true -> false,
-                            _ -> check_branches(instructions, instruction_index + 1u64)
+                            false -> check_branches(instructions, instruction_index + 1u64)
                         }
                     },
-                    _ -> check_branches(instructions, instruction_index + 1u64)
+                    false -> check_branches(instructions, instruction_index + 1u64)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -459,7 +459,7 @@ machine loc_sort_key(
 ) -> u32 {
     transition loc.kind == |voc|::LOC_INDIRECT {
         true -> 0u32,
-        _ -> loc.value_byte_offset
+        false -> loc.value_byte_offset
     }
 }
 
@@ -472,7 +472,7 @@ public machine canonicalize_locations_slice(
             heapify_locs(locs, n, n / 2u64);
             drain_heap_locs(locs, n)
         },
-        _ -> {}
+        false -> {}
     }
 
     machine is_locs_sorted(
@@ -485,9 +485,9 @@ public machine canonicalize_locations_slice(
             true ->
                 match loc_sort_key(locs[location_index - 1u64]) <= loc_sort_key(locs[location_index]) {
                     true -> is_locs_sorted(locs, location_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -508,10 +508,10 @@ public machine canonicalize_locations_slice(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match loc_sort_key(locs[right]) > loc_sort_key(locs[left]) {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match largest > root && heap_len - largest < heap_len - root && loc_sort_key(locs[largest]) > loc_sort_key(locs[root]) {
                     true -> {
@@ -520,10 +520,10 @@ public machine canonicalize_locations_slice(
                         locs[largest] = tmp;
                         sift_down_locs(locs, largest, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -536,7 +536,7 @@ public machine canonicalize_locations_slice(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_locs(locs, root, len);
                 heapify_locs(locs, len, root)
@@ -552,7 +552,7 @@ public machine canonicalize_locations_slice(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: |voc|::ValueLocation = locs[0u64];
                 locs[0u64] = locs[last];
@@ -573,7 +573,7 @@ public machine canonicalize_callback_rows(
             heapify_rows(rows, n, n / 2u64);
             drain_heap_rows(rows, n)
         },
-        _ -> {}
+        false -> {}
     }
 
     machine is_rows_sorted(
@@ -586,9 +586,9 @@ public machine canonicalize_callback_rows(
             true ->
                 match rows[row_index - 1u64].binder <= rows[row_index].binder {
                     true -> is_rows_sorted(rows, row_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -609,10 +609,10 @@ public machine canonicalize_callback_rows(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match rows[right].binder > rows[left].binder {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match largest > root && heap_len - largest < heap_len - root && rows[largest].binder > rows[root].binder {
                     true -> {
@@ -621,10 +621,10 @@ public machine canonicalize_callback_rows(
                         rows[largest] = tmp;
                         sift_down_rows(rows, largest, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -637,7 +637,7 @@ public machine canonicalize_callback_rows(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_rows(rows, root, len);
                 heapify_rows(rows, len, root)
@@ -653,7 +653,7 @@ public machine canonicalize_callback_rows(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: |pi|::CallbackMatRef = rows[0u64];
                 rows[0u64] = rows[last];
@@ -673,21 +673,21 @@ public machine validate_boundary_state_plan(
     let p_arch: u8 = |voc|::policy_architecture(policy);
     transition p_arch == |voc|::ARCH_INVALID || p_arch != |voc|::regime_architecture(state.initial_regime) {
         true -> BSTATE_ERR_ARCH_MISMATCH,
-        _ -> {
+        false -> {
             transition !|voc|::mstate_set_contains_all(state.interrupted_state, state.saved_state) {
                 true -> BSTATE_ERR_SAVED_NOT_INTERRUPTED,
-                _ -> {
+                false -> {
                     transition state.saved_state.bits != state.restored_state.bits {
                         true -> BSTATE_ERR_SAVED_NE_RESTORED,
-                        _ -> {
+                        false -> {
                             let endangered: |voc|::MachineStateSet = |voc|::mstate_set_intersection(state.permitted_transitive_use, state.interrupted_state);
                             transition !|voc|::mstate_set_contains_all(state.saved_state, endangered) {
                                 true -> BSTATE_ERR_UNSAVED_PERMITTED_STATE,
-                                _ -> {
+                                false -> {
                                     let clob_st: |voc|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
                                     transition !|voc|::mstate_set_contains_all(state.permitted_transitive_use, clob_st) {
                                         true -> BSTATE_ERR_CLOBBERS_EXCEED_CEILING,
-                                        _ -> BSTATE_OK
+                                        false -> BSTATE_OK
                                     }
                                 }
                             }
@@ -760,7 +760,7 @@ public machine evaluate_ordinary_boundary_entry_plan(
                 call: call,
                 state: empty_state_plan()
             },
-        _ -> {
+        false -> {
             transition call.clobber_count <= clobbers_out.length {
                 true -> {
                     let clobs: @[|na|::MachineRegister] = clobbers_out[0u64..call.clobber_count];
@@ -768,7 +768,7 @@ public machine evaluate_ordinary_boundary_entry_plan(
                     let serr: u8 = validate_boundary_state_plan(call.policy, clobs, state);
                     let err: u8 = match serr == BSTATE_OK {
                         true -> 0u8,
-                        _ -> 3u8
+                        false -> 3u8
                     };
                     BoundaryEntryResult {
                         error: err,
@@ -779,7 +779,7 @@ public machine evaluate_ordinary_boundary_entry_plan(
                         state: state
                     }
                 },
-                _ ->
+                false ->
                     BoundaryEntryResult {
                         error: 1u8,
                         call_error: |cpe|::PLAN_ERR_BUFFER_OVERFLOW,

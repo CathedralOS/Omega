@@ -224,11 +224,11 @@ machine plan_request(
     );
     transition !target_plan.ok {
         true -> fail_driver_report(request.profile, target_plan.refusal, target_plan.detail),
-        _ -> {
+        false -> {
             // Stage 1B: Target realization facts, nominal layout IDs, and boundary value layout.
             let data_identity: @[u8] = match request.empty_data_identity {
                 true -> "",
-                _ -> "omega.target_abi_driver.boundary_record.v1"
+                false -> "omega.target_abi_driver.boundary_record.v1"
             };
             let policy_identity: @[u8] = "omega.target_abi_driver.layout_policy.v1";
             let layout_plan: |abi_and_layout|::BoundaryLayoutPlan = |abi_and_layout|::plan_and_verify_boundary_layout(
@@ -242,7 +242,7 @@ machine plan_request(
             );
             transition !layout_plan.ok {
                 true -> fail_driver_report(request.profile, layout_plan.refusal, layout_plan.detail),
-                _ -> {
+                false -> {
                     // Stage 1C: Runtime-ABI contracts (activation owner, descriptor IO, scalar ref, borrowed storage, network addr).
                     let runtime_plan: |abi_and_layout|::RuntimeAbiPlan = |abi_and_layout|::verify_runtime_abi_contracts(
                         @mutable workspace.encoder,
@@ -258,7 +258,7 @@ machine plan_request(
                     );
                     transition !runtime_plan.ok {
                         true -> fail_driver_report(request.profile, runtime_plan.refusal, runtime_plan.detail),
-                        _ -> {
+                        false -> {
                             // Stage 1D: Intrinsic catalog & target-architecture availability.
                             let intrinsic_check: |abi_and_layout|::IntrinsicCheckResult = |abi_and_layout|::verify_target_intrinsic_availability(
                                 target_plan.native_target,
@@ -266,7 +266,7 @@ machine plan_request(
                             );
                             transition !intrinsic_check.ok {
                                 true -> fail_driver_report(request.profile, intrinsic_check.refusal, intrinsic_check.detail),
-                                _ -> {
+                                false -> {
                                     // Stage 2A: Physical register model, preservation storage, reservations, and sealed environment.
                                     let row_index: u64 = find_environment(environments, target_plan.native_target, request.force_darwin_platform_overlay, 0);
                                     let reg_env: |register_and_call_abi|::RegisterEnvironmentPlan = match row_index < environments.length {
@@ -288,7 +288,7 @@ machine plan_request(
                                     };
                                     transition !reg_env.ok {
                                         true -> fail_driver_report(request.profile, reg_env.refusal, reg_env.detail),
-                                        _ -> {
+                                        false -> {
                                             // Stage 2B: Ordinary boundary call-plan evaluation and commitment.
                                             let call_plan: |register_and_call_abi|::BoundaryCallPlanReport = |register_and_call_abi|::plan_and_verify_boundary_call(
                                                 @mutable workspace.plan_hasher,
@@ -297,7 +297,7 @@ machine plan_request(
                                             );
                                             transition !call_plan.ok {
                                                 true -> fail_driver_report(request.profile, call_plan.refusal, call_plan.detail),
-                                                _ -> {
+                                                false -> {
                                                     // Stage 3: Arch-specific lowering metadata, callback/frame protocols, and real ISA encoding agreement.
                                                     let arch_report: |arch_lowering_and_isa|::ArchLoweringReport = |arch_lowering_and_isa|::verify_arch_lowering_and_isa(
                                                         @mutable workspace.isa_scratch,
@@ -307,7 +307,7 @@ machine plan_request(
                                                     );
                                                     transition !arch_report.ok {
                                                         true -> fail_driver_report(request.profile, arch_report.refusal, arch_report.detail),
-                                                        _ ->
+                                                        false ->
                                                             TargetAbiDriverReport {
                                                                 ok: true,
                                                                 refusal: |refusals|::ABI_DRIVER_OK,
@@ -427,7 +427,7 @@ public machine verify_hosted_matrix_with_requests(
                 results[index] = plan_request(workspace, requests[index], environments);
                 run_requests(workspace, requests, results, environments, index + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -462,17 +462,17 @@ public machine verify_hosted_matrix_with_requests(
                                 reports[5u64]
                             ]
                         },
-                    _ -> run_target(workspace, reports, environments, target_index + 1u64)
+                    false -> run_target(workspace, reports, environments, target_index + 1u64)
                 }
             },
-            _ -> {
+            false -> {
                 let unique_identities: bool8 = check_unique_outer(reports, 0u64);
                 SixTargetMatrixReport {
                     ok: unique_identities,
                     failed_profile: 0u8,
                     refusal: match unique_identities {
                         true -> |refusals|::ABI_DRIVER_OK,
-                        _ -> |refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID
+                        false -> |refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID
                     },
                     detail: 0u8,
                     verified_count: 6u64,
@@ -498,10 +498,10 @@ public machine verify_hosted_matrix_with_requests(
         terminates by 6u64 - right_index {
         match right_index < 6u64 {
             false -> true,
-            _ ->
+            true ->
                 match |refusals|::digest32_equal(@reports[left_index].environment_identity, @reports[right_index].environment_identity) {
                     true -> false,
-                    _ -> check_unique_inner(reports, left_index, right_index + 1u64)
+                    false -> check_unique_inner(reports, left_index, right_index + 1u64)
                 }
         }
     }
@@ -514,10 +514,10 @@ public machine verify_hosted_matrix_with_requests(
         terminates by 6u64 - left_index {
         match left_index < 6u64 {
             false -> true,
-            _ ->
+            true ->
                 match check_unique_inner(reports, left_index, left_index + 1u64) {
                     false -> false,
-                    _ -> check_unique_outer(reports, left_index + 1u64)
+                    true -> check_unique_outer(reports, left_index + 1u64)
                 }
         }
     }

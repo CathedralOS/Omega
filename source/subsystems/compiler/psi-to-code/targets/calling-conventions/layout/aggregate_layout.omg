@@ -74,10 +74,10 @@ public machine has_ordinal_case_tags(
 ) -> bool8 {
     transition !has_case_tag_values {
         true -> true,
-        _ -> {
+        false -> {
             transition case_tag_values.length != case_count {
                 true -> false,
-                _ -> walk(case_tag_values, 0u64)
+                false -> walk(case_tag_values, 0u64)
             }
         }
     }
@@ -92,10 +92,10 @@ public machine has_ordinal_case_tags(
             true -> {
                 transition tags[tag_index] == tag_index {
                     true -> walk(tags, tag_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -108,13 +108,13 @@ public machine case_selector(
 ) -> OptU64 {
     transition ordinal >= case_count {
         true -> OptU64 { some: false, value: 0u64 },
-        _ -> {
+        false -> {
             transition !has_case_tag_values {
                 true -> OptU64 { some: true, value: ordinal },
-                _ -> {
+                false -> {
                     transition ordinal < case_tag_values.length {
                         true -> OptU64 { some: true, value: case_tag_values[ordinal] },
-                        _ -> OptU64 { some: false, value: 0u64 }
+                        false -> OptU64 { some: false, value: 0u64 }
                     }
                 }
             }
@@ -135,7 +135,7 @@ machine shapes_to_storage_geometries(
             out[shape_index] = |geom|::storage_geometry(s.byte_size as u64, s.alignment as u64);
             shapes_to_storage_geometries(shapes, out, shape_index + 1u64)
         },
-        _ -> done()
+        false -> done()
     }
 
     machine done() {
@@ -155,13 +155,13 @@ machine pack_native_fields(
             let off: u64 = offsets[field_index];
             transition off > 4294967295u64 {
                 true -> AGG_LAYOUT_ERR_SIZE_OVERFLOW,
-                _ -> {
+                false -> {
                     out[field_index] = PackedFieldLayout { shape: shapes[field_index], byte_offset: off as u32 };
                     pack_native_fields(shapes, offsets, out, field_index + 1u64)
                 }
             }
         },
-        _ -> AGG_LAYOUT_OK
+        false -> AGG_LAYOUT_OK
     }
 }
 
@@ -181,7 +181,7 @@ public machine evaluate_conventional_sum_layout(
     transition common_shapes.length > scratch_common_geom.length || all_case_shapes.length > scratch_case_geom.length || common_shapes.length > scratch_common_offs.length
             || common_shapes.length > out_common_fields.length || all_case_shapes.length > scratch_case_offs.length || all_case_shapes.length > out_case_fields.length {
         true -> fail_sum(AGG_LAYOUT_ERR_BUFFER_TOO_SMALL),
-        _ -> {
+        false -> {
             shapes_to_storage_geometries(common_shapes, scratch_common_geom, 0u64);
             shapes_to_storage_geometries(all_case_shapes, scratch_case_geom, 0u64);
             let tag: |geom|::StorageGeometry = |geom|::storage_geometry(|tp|::CASE_TAG_BYTE_SIZE, |tp|::CASE_TAG_BYTE_ALIGNMENT);
@@ -196,19 +196,19 @@ public machine evaluate_conventional_sum_layout(
             );
             transition gres.error != |geom|::AGG_ERR_NONE {
                 true -> fail_sum(map_geom_error(gres.error)),
-                _ -> {
+                false -> {
                     let hdr: |geom|::ConventionalSumHeader = gres.header;
                     transition hdr.storage.byte_size > 4294967295u64 || hdr.storage.byte_alignment > 65535u64 || hdr.tag_byte_offset > 4294967295u64
                             || hdr.tag.byte_size > 4294967295u64 || hdr.tag.byte_alignment > 65535u64 || hdr.payload_byte_offset > 4294967295u64 {
                         true -> fail_sum(AGG_LAYOUT_ERR_SIZE_OVERFLOW),
-                        _ -> {
+                        false -> {
                             transition hdr.common_offset_count != common_shapes.length || gres.total_case_offsets != all_case_shapes.length {
                                 true -> fail_sum(AGG_LAYOUT_ERR_INCONSISTENT_GEOMETRY),
-                                _ -> {
+                                false -> {
                                     let e1: u8 = pack_native_fields(common_shapes, @scratch_common_offs[0u64..common_shapes.length], out_common_fields, 0u64);
                                     transition e1 != AGG_LAYOUT_OK {
                                         true -> fail_sum(e1),
-                                        _ -> {
+                                        false -> {
                                             let e2: u8 = pack_native_fields(
                                                 all_case_shapes,
                                                 @scratch_case_offs[0u64..all_case_shapes.length],
@@ -217,7 +217,7 @@ public machine evaluate_conventional_sum_layout(
                                             );
                                             transition e2 != AGG_LAYOUT_OK {
                                                 true -> fail_sum(e2),
-                                                _ ->
+                                                false ->
                                                     ConventionalSumLayoutHeader {
                                                         error: AGG_LAYOUT_OK,
                                                         shape: |voc|::shape_integer(hdr.storage.byte_size as u32, hdr.storage.byte_alignment as u16),
@@ -252,16 +252,16 @@ public machine evaluate_zero_sentinel_sum_layout(
 ) -> ConventionalSumLayoutHeader {
     transition out_case_fields.length < 1u64 {
         true -> fail_sum(AGG_LAYOUT_ERR_BUFFER_TOO_SMALL),
-        _ -> {
+        false -> {
             let pg: |geom|::StorageGeometry = |geom|::storage_geometry(payload_shape.byte_size as u64, payload_shape.alignment as u64);
             let gres: |pack|::ConventionalSumResult = |pack|::zero_sentinel_sum_geometry(pg, out_case_ranges, scratch_case_offs);
             transition gres.error != |geom|::AGG_ERR_NONE {
                 true -> fail_sum(map_geom_error(gres.error)),
-                _ -> {
+                false -> {
                     let hdr: |geom|::ConventionalSumHeader = gres.header;
                     transition hdr.storage.byte_size > 4294967295u64 || hdr.storage.byte_alignment > 65535u64 {
                         true -> fail_sum(AGG_LAYOUT_ERR_SIZE_OVERFLOW),
-                        _ -> {
+                        false -> {
                             out_case_fields[0u64] = PackedFieldLayout { shape: payload_shape, byte_offset: 0u32 };
                             ConventionalSumLayoutHeader {
                                 error: AGG_LAYOUT_OK,

@@ -40,12 +40,12 @@ public machine conservative_baseline_overlay_active(
         true ->
             match |tp|::bytes_eq(overlay_name, aarch64_platform_reservation_overlay()) {
                 true -> aarch64_reserves_platform_register(target),
-                _ -> true
+                false -> true
             },
-        _ ->
+        false ->
             match target.architecture == |tp|::ARCH_X86_64 {
                 true -> reason != |rp|::RES_REASON_FRAME_POINTER && reason != |rp|::RES_REASON_DISPATCH && reason != |rp|::RES_REASON_METERING,
-                _ -> true
+                false -> true
             }
     }
 }
@@ -57,7 +57,7 @@ machine range_cmp(
 ) -> i8 {
     match a.start <= a.end && a.end <= pool.length && b.start <= b.end && b.end <= pool.length {
         true -> |rv|::bytes_cmp(@pool[a.start..a.end], @pool[b.start..b.end]),
-        _ -> 0i8
+        false -> 0i8
     }
 }
 
@@ -74,11 +74,11 @@ public machine build_conservative_baseline_reservation_overlays(
         true -> {
             match sel.count > 1u64 && !is_overlays_sorted(out_overlays, model_name_pool, sel.count, 1u64) {
                 true -> heapsort_overlays(out_overlays, model_name_pool, sel.count),
-                _ -> {}
+                false -> {}
             };
             sel
         },
-        _ -> OverlaySelectionResult { ok: false, count: 0u64 }
+        false -> OverlaySelectionResult { ok: false, count: 0u64 }
     }
 
     machine collect(
@@ -93,18 +93,18 @@ public machine build_conservative_baseline_reservation_overlays(
         terminates by reservations.length - reservation_index {
         match reservation_index < reservations.length {
             false -> OverlaySelectionResult { ok: true, count: written },
-            _ -> {
+            true -> {
                 let ov: |rm|::RegisterReservationOverlay = reservations[reservation_index];
                 let active: bool8 = match ov.name.start <= ov.name.end && ov.name.end <= pool.length {
                     true -> conservative_baseline_overlay_active(target, @pool[ov.name.start..ov.name.end], ov.reason),
-                    _ -> false
+                    false -> false
                 };
                 match active {
                     false -> collect(target, reservations, pool, out, reservation_index + 1u64, written),
-                    _ ->
+                    true ->
                         match written < out.length {
                             false -> OverlaySelectionResult { ok: false, count: 0u64 },
-                            _ -> {
+                            true -> {
                                 out[written] = ov.name;
                                 collect(target, reservations, pool, out, reservation_index + 1u64, written + 1u64)
                             }
@@ -124,10 +124,10 @@ public machine build_conservative_baseline_reservation_overlays(
         terminates by count - overlay_index {
         match overlay_index < count {
             false -> true,
-            _ ->
+            true ->
                 match range_cmp(pool, out[overlay_index - 1u64], out[overlay_index]) <= 0i8 {
                     true -> is_overlays_sorted(out, pool, count, overlay_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -150,10 +150,10 @@ public machine build_conservative_baseline_reservation_overlays(
                         let right: u64 = heap_len - (rem_after_left - 1u64);
                         match range_cmp(pool, out[right], out[left]) > 0i8 {
                             true -> right,
-                            _ -> left
+                            false -> left
                         }
                     },
-                    _ -> left
+                    false -> left
                 };
                 match largest > root && heap_len - largest < heap_len - root && range_cmp(pool, out[largest], out[root]) > 0i8 {
                     true -> {
@@ -162,10 +162,10 @@ public machine build_conservative_baseline_reservation_overlays(
                         out[largest] = tmp;
                         sift_down_overlays(out, pool, largest, heap_len)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -179,7 +179,7 @@ public machine build_conservative_baseline_reservation_overlays(
         terminates by remaining {
         match remaining == 0u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_overlays(out, pool, root, count);
                 heapify_overlays(out, pool, count, root)
@@ -196,7 +196,7 @@ public machine build_conservative_baseline_reservation_overlays(
         terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 let last: u64 = heap_len - 1u64;
                 let max_elem: |rv|::SliceRange = out[0u64];
                 out[0u64] = out[last];
@@ -215,7 +215,7 @@ public machine build_conservative_baseline_reservation_overlays(
         requires count <= out.length {
         match count <= 1u64 {
             true -> {},
-            _ -> {
+            false -> {
                 heapify_overlays(out, pool, count, count / 2u64);
                 drain_heap_overlays(out, pool, count)
             }

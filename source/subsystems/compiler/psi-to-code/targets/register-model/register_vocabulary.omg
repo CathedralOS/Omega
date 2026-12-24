@@ -69,10 +69,10 @@ public machine range_valid(
         true -> {
             transition r.end <= pool_len {
                 true -> true,
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -95,21 +95,21 @@ public machine bytes_cmp(
                 let bb: u8 = b[byte_index];
                 transition ab < bb {
                     true -> -1i8,
-                    _ -> {
+                    false -> {
                         transition ab > bb {
                             true -> 1i8,
-                            _ -> walk(a, b, byte_index + 1u64)
+                            false -> walk(a, b, byte_index + 1u64)
                         }
                     }
                 }
             },
-            _ ->
+            false ->
                 match a.length < b.length {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match a.length > b.length {
                             true -> 1i8,
-                            _ -> 0i8
+                            false -> 0i8
                         }
                 }
         }
@@ -128,7 +128,7 @@ public machine u16_slice_is_strictly_sorted(
 ) -> bool8 {
     transition vals.length <= 1u64 {
         true -> true,
-        _ -> walk(vals, 0u64)
+        false -> walk(vals, 0u64)
     }
 
     machine walk(
@@ -141,10 +141,10 @@ public machine u16_slice_is_strictly_sorted(
             true -> {
                 transition vals[element_index] < vals[element_index + 1u64] {
                     true -> walk(vals, element_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -169,26 +169,26 @@ public machine u16_slice_contains_sorted(
                 let value: u16 = vals[mid_index];
                 transition value == target {
                     true -> true,
-                    _ -> {
+                    false -> {
                         transition value < target {
                             true -> {
                                 let next_low: u64 = mid_index + 1u64;
                                 transition next_low <= high_index && high_index - next_low < high_index - low_index {
                                     true -> bsearch(vals, target, next_low, high_index),
-                                    _ -> false
+                                    false -> false
                                 }
                             },
-                            _ -> {
+                            false -> {
                                 transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
                                     true -> bsearch(vals, target, low_index, mid_index),
-                                    _ -> false
+                                    false -> false
                                 }
                             }
                         }
                     }
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -210,10 +210,10 @@ public machine u16_slice_contains_linear(
             true -> {
                 transition vals[element_index] == target {
                     true -> true,
-                    _ -> walk(vals, target, element_index + 1u64)
+                    false -> walk(vals, target, element_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -224,7 +224,7 @@ public machine u16_slices_eq(
 ) -> bool8 {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -238,10 +238,10 @@ public machine u16_slices_eq(
             true -> {
                 transition a[element_index] == b[element_index] {
                     true -> walk(a, b, element_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -259,18 +259,18 @@ public machine sort_dedup_u16(
     ensures result <= len {
     transition len <= 1u64 {
         true -> len,
-        _ ->
+        false ->
             match is_strictly_sorted(@vals[..], len, 1u64) {
                 true -> len,
-                _ -> {
+                false -> {
                     match is_non_decreasing(@vals[..], len, 1u64) {
                         true -> dedup_walk(vals, len, 1u64, 1u64),
-                        _ -> {
+                        false -> {
                             match len <= U16_INSERTION_CUTOFF {
                                 true -> {
                                     sort_outer(vals, len, 1u64);
                                 },
-                                _ -> {
+                                false -> {
                                     heapify_u16(vals, len, len / 2u64);
                                     extract_u16(vals, len);
                                 }
@@ -293,9 +293,9 @@ public machine sort_dedup_u16(
             true ->
                 match vals[element_index - 1u64] < vals[element_index] {
                     true -> is_strictly_sorted(vals, len, element_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -310,9 +310,9 @@ public machine sort_dedup_u16(
             true ->
                 match vals[element_index - 1u64] <= vals[element_index] {
                     true -> is_non_decreasing(vals, len, element_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -328,13 +328,13 @@ public machine sort_dedup_u16(
                 let key: u16 = vals[element_index];
                 match vals[element_index - 1u64] <= key {
                     true -> sort_outer(vals, len, element_index + 1u64),
-                    _ -> {
+                    false -> {
                         sort_shift(vals, key, element_index);
                         sort_outer(vals, len, element_index + 1u64)
                     }
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -353,12 +353,12 @@ public machine sort_dedup_u16(
                         vals[shift_index] = prev;
                         sort_shift(vals, key, shift_index - 1u64)
                     },
-                    _ -> {
+                    false -> {
                         vals[shift_index] = key;
                     }
                 }
             },
-            _ -> {
+            false -> {
                 vals[0u64] = key;
             }
         }
@@ -455,14 +455,14 @@ public machine sort_dedup_u16(
                             true -> {
                                 vals[write_index] = current_value;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         dedup_walk(vals, len, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> dedup_walk(vals, len, read_index + 1u64, write_index)
+                    false -> dedup_walk(vals, len, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
@@ -486,7 +486,7 @@ public machine view_footprints_overlap(
                 false -> any_in(au, bu, bw, b_same_writes, 0u64) || (!a_same_writes && any_in(aw, bu, bw, b_same_writes, 0u64))
             }
         },
-        _ -> false
+        false -> false
     }
 
     machine any_in(
@@ -503,10 +503,10 @@ public machine view_footprints_overlap(
                 let unit_id: u16 = src[unit_index];
                 transition u16_slice_contains_linear(bu, unit_id) || (!b_same_writes && u16_slice_contains_linear(bw, unit_id)) {
                     true -> true,
-                    _ -> any_in(src, bu, bw, b_same_writes, unit_index + 1u64)
+                    false -> any_in(src, bu, bw, b_same_writes, unit_index + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
