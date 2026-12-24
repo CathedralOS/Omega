@@ -22,78 +22,131 @@ machine require_true(
 public machine test_static_reach_terms_and_absorption()
     satisfies StaticReachAndActivationTests::run
     crashes? Trap {
-    mutable s1: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
-    require_true(|sra|::sorted_set_insert(@mutable s1, 30u64));
-    require_true(|sra|::sorted_set_insert(@mutable s1, 10u64));
-    require_true(!|sra|::sorted_set_insert(@mutable s1, 10u64));
+    mutable s1: [u64; 16];
+    let i1: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable s1[..], 0u64, 30u64);
+    require_true(i1.inserted && !i1.overflowed && i1.length == 1u64);
+    let i2: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable s1[..], i1.length, 10u64);
+    require_true(i2.inserted && !i2.overflowed && i2.length == 2u64);
+    let i3: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable s1[..], i2.length, 10u64);
+    require_true(!i3.inserted && !i3.overflowed && i3.length == 2u64);
 
-    mutable s2: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
-    require_true(|sra|::sorted_set_insert(@mutable s2, 20u64));
-    require_true(|sra|::sorted_set_insert(@mutable s2, 30u64));
+    mutable s2: [u64; 16];
+    let j1: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable s2[..], 0u64, 20u64);
+    require_true(j1.inserted && !j1.overflowed && j1.length == 1u64);
+    let j2: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable s2[..], j1.length, 30u64);
+    require_true(j2.inserted && !j2.overflowed && j2.length == 2u64);
 
-    let merged: |sra|::SortedU64Set16 = |sra|::sorted_set_union(s1, s2);
-    require_true(merged.len == 3u32);
-    require_true(merged.items[0u64] == 10u64 && merged.items[1u64] == 20u64 && merged.items[2u64] == 30u64);
+    mutable merged_buf: [u64; 16];
+    let merged: |sra|::SortedU64SetSliceUnionResult = |sra|::sorted_set_union_slices(
+        @s1[..],
+        i3.length,
+        false,
+        @s2[..],
+        j2.length,
+        false,
+        @mutable merged_buf[..]
+    );
+    require_true(merged.length == 3u64 && !merged.overflowed);
+    require_true(merged_buf[0u64] == 10u64 && merged_buf[1u64] == 20u64 && merged_buf[2u64] == 30u64);
 
     // Operational terms: `concrete == true` absorbs all callback parameter projections!
-    let op_cond: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: false, parameters: s1 };
-    let op_abs: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: true, parameters: s2 };
-    let op_joined: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(op_cond, op_abs);
-    require_true(op_joined.concrete && op_joined.parameters.len == 0u32);
+    mutable op_out: [u64; 16];
+    let op_joined: |sra|::StaticOperationalTermSlicesResult = |sra|::static_operational_term_union_slices(
+        false,
+        @s1[..],
+        i3.length,
+        false,
+        true,
+        @s2[..],
+        j2.length,
+        false,
+        @mutable op_out[..]
+    );
+    require_true(op_joined.concrete && op_joined.parameters_length == 0u64);
 
-    let op_cond2: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: false, parameters: s2 };
-    let op_both_cond: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(op_cond, op_cond2);
-    require_true(!op_both_cond.concrete && op_both_cond.parameters.len == 3u32 && !op_both_cond.parameters.overflowed);
+    let op_both_cond: |sra|::StaticOperationalTermSlicesResult = |sra|::static_operational_term_union_slices(
+        false,
+        @s1[..],
+        i3.length,
+        false,
+        false,
+        @s2[..],
+        j2.length,
+        false,
+        @mutable op_out[..]
+    );
+    require_true(!op_both_cond.concrete && op_both_cond.parameters_length == 3u64);
 
     // Capacity boundary: 16 distinct elements fit without overflow; a 17th flags overflow and absorbs operational terms.
-    mutable full_a: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 1u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 2u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 3u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 4u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 5u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 6u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 7u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_a, 8u64));
-    mutable full_b: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 9u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 10u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 11u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 12u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 13u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 14u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 15u64));
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 16u64));
+    let full_a: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
+    mutable full_b: [u64; 10] = [
+        9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 0u64, 0u64
+    ];
 
-    let exact16: |sra|::SortedU64Set16 = |sra|::sorted_set_union(full_a, full_b);
-    require_true(exact16.len == 16u32 && !exact16.overflowed);
-    let op_exact16: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(
-        |sra|::StaticOperationalTerm { concrete: false, parameters: full_a },
-        |sra|::StaticOperationalTerm { concrete: false, parameters: full_b }
+    mutable exact16_buf: [u64; 16];
+    let exact16: |sra|::SortedU64SetSliceUnionResult = |sra|::sorted_set_union_slices(
+        @full_a[..],
+        8u64,
+        false,
+        @full_b[..],
+        8u64,
+        false,
+        @mutable exact16_buf[..]
     );
-    require_true(!op_exact16.concrete && op_exact16.parameters.len == 16u32 && !op_exact16.parameters.overflowed);
-
-    // Adding a 17th distinct element to full_b makes the union overflow and absorb to concrete=true.
-    require_true(|sra|::sorted_set_insert(@mutable full_b, 17u64));
-    let over17: |sra|::SortedU64Set16 = |sra|::sorted_set_union(full_a, full_b);
-    require_true(over17.len == 16u32 && over17.overflowed);
-    let op_over17: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(
-        |sra|::StaticOperationalTerm { concrete: false, parameters: full_a },
-        |sra|::StaticOperationalTerm { concrete: false, parameters: full_b }
+    require_true(exact16.length == 16u64 && !exact16.overflowed);
+    let op_exact16: |sra|::StaticOperationalTermSlicesResult = |sra|::static_operational_term_union_slices(
+        false,
+        @full_a[..],
+        8u64,
+        false,
+        false,
+        @full_b[..],
+        8u64,
+        false,
+        @mutable op_out[..]
     );
-    require_true(op_over17.concrete && op_over17.parameters.len == 0u32);
+    require_true(!op_exact16.concrete && op_exact16.parameters_length == 16u64);
 
-    // Inserting a 17th distinct element directly into a 16-element set marks overflowed; duplicate does not.
-    mutable direct_exact: |sra|::SortedU64Set16 = exact16;
-    require_true(!|sra|::sorted_set_insert(@mutable direct_exact, 16u64));
-    require_true(!direct_exact.overflowed);
-    require_true(!|sra|::sorted_set_insert(@mutable direct_exact, 17u64));
-    require_true(direct_exact.overflowed);
-    let norm_over: |sra|::StaticOperationalTerm = |sra|::static_operational_term_normalize(|sra|::StaticOperationalTerm {
-        concrete: false,
-        parameters: direct_exact
-    });
-    require_true(norm_over.concrete && norm_over.parameters.len == 0u32);
+    // Adding a 17th distinct element to full_b makes the 16-slot union overflow and absorb to concrete=true.
+    let ins17: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable full_b[..], 8u64, 17u64);
+    require_true(ins17.inserted && !ins17.overflowed && ins17.length == 9u64);
+    mutable over17_buf: [u64; 16];
+    let over17: |sra|::SortedU64SetSliceUnionResult = |sra|::sorted_set_union_slices(
+        @full_a[..],
+        8u64,
+        false,
+        @full_b[..],
+        ins17.length,
+        false,
+        @mutable over17_buf[..]
+    );
+    require_true(over17.length == 16u64 && over17.overflowed);
+    let op_over17: |sra|::StaticOperationalTermSlicesResult = |sra|::static_operational_term_union_slices(
+        false,
+        @full_a[..],
+        8u64,
+        false,
+        false,
+        @full_b[..],
+        ins17.length,
+        false,
+        @mutable op_out[..]
+    );
+    require_true(op_over17.concrete && op_over17.parameters_length == 0u64);
+
+    // Inserting a 17th distinct element directly into a 16-element slice marks overflowed; duplicate does not.
+    let dup_exact: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable exact16_buf[..], 16u64, 16u64);
+    require_true(!dup_exact.inserted && !dup_exact.overflowed);
+    let ov_exact: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable exact16_buf[..], 16u64, 17u64);
+    require_true(!ov_exact.inserted && ov_exact.overflowed);
+    let norm_over: |sra|::StaticOperationalTermSlicesResult = |sra|::static_operational_term_normalize_slices(
+        false,
+        @exact16_buf[..],
+        ov_exact.length,
+        ov_exact.overflowed,
+        @mutable op_out[..]
+    );
+    require_true(norm_over.concrete && norm_over.parameters_length == 0u64);
 
     let p1: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 0u32, requirement: 5u64 };
     let p2: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 1u32, requirement: 2u64 };

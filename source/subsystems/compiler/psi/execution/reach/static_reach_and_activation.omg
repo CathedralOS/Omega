@@ -165,34 +165,6 @@ public data StaticReachApplicationRow [copy] {
     args_len: u32;
 }
 
-public data SortedU64Set16 [copy] {
-    items: [u64; 16];
-    len: u32;
-    overflowed: bool8;
-}
-
-// Mirrors `ContractDependency<Vec<ServiceId>, Vec<MachineId>>`
-public data StaticReachTerm [copy] {
-    services: SortedU64Set16;
-    parameters: SortedU64Set16;
-}
-
-// Mirrors `ContractDependency<bool, Vec<MachineId>>` where `concrete == true` absorbs all parameters.
-public data StaticOperationalTerm [copy] {
-    concrete: bool8;
-    parameters: SortedU64Set16;
-}
-
-public data StaticReachSummary [copy] {
-    machine_id: u64;
-    term: StaticReachTerm;
-    suspension: StaticOperationalTerm;
-    blocking: StaticOperationalTerm;
-    crash_trap: StaticOperationalTerm;
-    crash_abort: StaticOperationalTerm;
-    termination: StaticOperationalTerm;
-}
-
 public machine static_reach_param_cmp(
     a: StaticReachParameter,
     b: StaticReachParameter
@@ -242,13 +214,6 @@ public data StaticReachSummaryMergeSlicesResult [copy] {
     crash_trap: StaticOperationalTermSlicesResult;
     crash_abort: StaticOperationalTermSlicesResult;
     termination: StaticOperationalTermSlicesResult;
-}
-
-public machine sorted_set_empty(
-) -> SortedU64Set16
-    reaches none {
-    mutable items: [u64; 16];
-    SortedU64Set16 { items: items, len: 0u32, overflowed: false }
 }
 
 machine sorted_u64_lower_bound_loop(
@@ -752,96 +717,6 @@ public machine static_reach_summary_merge_slices(
         crash_trap: merged_crash_trap,
         crash_abort: merged_crash_abort,
         termination: merged_termination
-    }
-}
-
-public machine sorted_set_insert(
-    s: @mutable SortedU64Set16,
-    val: u64
-) -> bool8
-    reaches none {
-    let outcome: SortedU64SetSliceInsertResult = sorted_set_insert_slice(@mutable s.items[..], s.len as u64, val);
-    s.len = outcome.length as u32;
-    match outcome.overflowed {
-        true -> {
-            s.overflowed = true;
-        },
-        false -> {}
-    };
-    outcome.inserted
-}
-
-public machine sorted_set_union(
-    a: SortedU64Set16,
-    b: SortedU64Set16
-) -> SortedU64Set16
-    reaches none {
-    mutable out: SortedU64Set16;
-    let outcome: SortedU64SetSliceUnionResult = sorted_set_union_slices(
-        @a.items[..],
-        a.len as u64,
-        a.overflowed,
-        @b.items[..],
-        b.len as u64,
-        b.overflowed,
-        @mutable out.items[..]
-    );
-    out.len = outcome.length as u32;
-    out.overflowed = outcome.overflowed;
-    out
-}
-
-public machine static_reach_term_union(
-    a: StaticReachTerm,
-    b: StaticReachTerm
-) -> StaticReachTerm
-    reaches none {
-    StaticReachTerm {
-        services: sorted_set_union(a.services, b.services),
-        parameters: sorted_set_union(a.parameters, b.parameters)
-    }
-}
-
-public machine static_operational_term_normalize(
-    t: StaticOperationalTerm
-) -> StaticOperationalTerm
-    reaches none {
-    match t.concrete || t.parameters.overflowed || t.parameters.len > 16u32 {
-        true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
-        _ -> t
-    }
-}
-
-public machine static_operational_term_union(
-    a: StaticOperationalTerm,
-    b: StaticOperationalTerm
-) -> StaticOperationalTerm
-    reaches none {
-    match a.concrete || b.concrete {
-        true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
-        _ -> {
-            let merged: SortedU64Set16 = sorted_set_union(a.parameters, b.parameters);
-            match merged.overflowed {
-                true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
-                _ -> StaticOperationalTerm { concrete: false, parameters: merged }
-            }
-        }
-    }
-}
-
-public machine static_reach_summary_merge(
-    a: StaticReachSummary,
-    b: StaticReachSummary
-) -> StaticReachSummary
-    reaches none {
-    StaticReachSummary {
-        machine_id: a.machine_id,
-        term: static_reach_term_union(a.term, b.term),
-        suspension: static_operational_term_union(a.suspension, b.suspension),
-        blocking: static_operational_term_union(a.blocking, b.blocking),
-        crash_trap: static_operational_term_union(a.crash_trap, b.crash_trap),
-        crash_abort: static_operational_term_union(a.crash_abort, b.crash_abort),
-        termination: static_operational_term_union(a.termination, b.termination)
     }
 }
 
