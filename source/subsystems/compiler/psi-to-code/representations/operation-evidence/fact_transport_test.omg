@@ -5,6 +5,8 @@ use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/semantic-records/proofs/fact_transport.omg as ft;
 use value_ranges.omg as vr;
 use fact_transport.omg as oft;
+use fact_transport/table.omg as ft_table;
+use fact_transport/accounting.omg as ft_acct;
 
 public data OperationFactTransportTestBufs {
     encoder: |dde|::DomainDigestEncoder;
@@ -76,38 +78,8 @@ machine sample_digest(
     seed: u8
 ) -> [u8; 32] {
     mutable digest: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     fill_loop(@mutable digest[..], seed, 0u64);
     digest
@@ -198,7 +170,7 @@ public machine test_value_order_and_physical_carrier_encoding(
 
     // Empty integrity check passes cleanly.
     bufs.up_ranges.count = 0u64;
-    let empty_err: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+    let empty_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_sealed_orders[0u64..0u64],
@@ -260,19 +232,19 @@ public machine test_entry_range_and_order_provenance_and_tampering(
     bufs.up_entry_ranges[0u64] = declared_row;
     bufs.up_entry_ranges[1u64] = range_row;
     bufs.up_entry_ranges[2u64] = range_row;
-    let range_count: u64 = |oft|::sort_and_dedup_entry_range_provenance(@mutable bufs.up_entry_ranges[..], 3u64);
+    let range_count: u64 = |ft_table|::sort_and_dedup_entry_range_provenance(@mutable bufs.up_entry_ranges[..], 3u64);
     require_true(range_count == 2u64);
     require_true(bufs.up_entry_ranges[0u64].value_id == 100u64);
     require_true(bufs.up_entry_ranges[1u64].value_id == 200u64);
 
-    let r_span: |oft|::TableIndexSpan = |oft|::entry_range_provenance_span(@bufs.up_entry_ranges[0u64..2u64], 11u64, 100u64);
+    let r_span: |oft|::TableIndexSpan = |ft_table|::entry_range_provenance_span(@bufs.up_entry_ranges[0u64..2u64], 11u64, 100u64);
     require_true(r_span.start == 0u64 && r_span.count == 1u64);
 
     bufs.up_entry_orders[0u64] = order_row;
-    let o_span: |oft|::TableIndexSpan = |oft|::entry_order_provenance_span(@bufs.up_entry_orders[0u64..1u64], 11u64, 200u64, 100u64);
+    let o_span: |oft|::TableIndexSpan = |ft_table|::entry_order_provenance_span(@bufs.up_entry_orders[0u64..1u64], 11u64, 200u64, 100u64);
     require_true(o_span.start == 0u64 && o_span.count == 1u64);
 
-    let clean_err: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let clean_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..2u64],
         @bufs.up_entry_orders[0u64..1u64],
@@ -288,7 +260,7 @@ public machine test_entry_range_and_order_provenance_and_tampering(
     tampered_range.proved_range = closed_range(0u64, 1024u64);
     require_true(!|oft|::entry_range_provenance_has_canonical_identity(@mutable bufs.encoder, tampered_range));
     bufs.up_entry_ranges[0u64] = tampered_range;
-    let tamp_r_err: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let tamp_r_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..1u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -305,7 +277,7 @@ public machine test_entry_range_and_order_provenance_and_tampering(
     tampered_order.proved_order = |vr|::value_order_equal();
     require_true(!|oft|::entry_order_provenance_has_canonical_identity(@mutable bufs.encoder, tampered_order));
     bufs.up_entry_orders[0u64] = tampered_order;
-    let tamp_o_err: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let tamp_o_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..1u64],
@@ -366,7 +338,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
         proof_offset: 1u32,
         proof_len: 1u32
     };
-    let merged: |oft|::CarrierMergeResult = |oft|::merge_carrier_origin_batches(
+    let merged: |oft|::CarrierMergeResult = |ft_table|::merge_carrier_origin_batches(
         @mutable bufs.pending_batches[..],
         2u64,
         @bufs.raw_subjects[0u64..2u64],
@@ -384,7 +356,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
     require_true(bufs.up_carrier_proofs[0u64].obligation_id == 1u64 && bufs.up_carrier_proofs[0u64].subject_index == 0u32);
     require_true(bufs.up_carrier_proofs[1u64].obligation_id == 2u64 && bufs.up_carrier_proofs[1u64].subject_index == 1u32);
 
-    let ok_err: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let ok_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -409,7 +381,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
     bufs.up_ranges.count = 0u64;
     bufs.down_ranges.count = 0u64;
     let boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_NATIVE_SELECT_05, |ft|::STAGE_NATIVE_OPTIMIZE_06);
-    let drop_res: |oft|::BoundaryVerificationResult = |oft|::verify_proved_value_ranges_boundary(
+    let drop_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_param_orders[0u64..0u64],
@@ -458,7 +430,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
         proof_offset: 0u32,
         proof_len: 1u32
     };
-    let oob_merged: |oft|::CarrierMergeResult = |oft|::merge_carrier_origin_batches(
+    let oob_merged: |oft|::CarrierMergeResult = |ft_table|::merge_carrier_origin_batches(
         @mutable bufs.pending_batches[..],
         1u64,
         @bufs.raw_subjects[0u64..1u64],
@@ -471,7 +443,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
     );
     require_true(oob_merged.ok);
     require_true(bufs.down_carrier_proofs[0u64].subject_index == |ft|::UNASSIGNED_CARRIER_ID - 1u32);
-    let oob_err: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let oob_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -543,7 +515,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs.down_sealed_sites[0u64] = bufs.up_sealed_sites[0u64];
 
     // 1. Identical upstream and downstream pass cleanly (5 facts in, 5 preserved).
-    let clean_res: |oft|::BoundaryVerificationResult = |oft|::verify_proved_value_ranges_boundary(
+    let clean_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_param_orders[0u64..0u64],
@@ -577,7 +549,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     require_true(clean_res.ledger_result.report.preserved == 5u64);
 
     // 2. Dropping SealedIndexOrder fails closed with ERR_UNEXPLAINED_FACT_LOSS.
-    let drop_res: |oft|::BoundaryVerificationResult = |oft|::verify_proved_value_ranges_boundary(
+    let drop_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_param_orders[0u64..0u64],
@@ -611,7 +583,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs.m_ranges_b.params[0u64].range = closed_range(0u64, 999u64);
     let widened_rows: [|vr|::MachineRangesRow; 1] = [|vr|::MachineRangesRow { machine_id: machine_id, ranges: bufs.m_ranges_b }];
     |vr|::proved_ranges_from_entries(@widened_rows[..], @mutable bufs.down_ranges);
-    let widen_res: |oft|::BoundaryVerificationResult = |oft|::verify_proved_value_ranges_boundary(
+    let widen_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_param_orders[0u64..0u64],
@@ -657,7 +629,7 @@ public machine test_integrity_error_modes(
     bufs.up_ranges.count = 2u64;
     bufs.up_ranges.rows[0u64] = |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
     bufs.up_ranges.rows[1u64] = |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
-    let dup_m: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+    let dup_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_sealed_orders[0u64..0u64],
@@ -673,7 +645,7 @@ public machine test_integrity_error_modes(
     // Unsorted machine IDs fail closed instead of hiding non-adjacent duplicates.
     bufs.up_ranges.rows[0u64].machine_id = 9u64;
     bufs.up_ranges.rows[1u64].machine_id = 5u64;
-    let unsort_m: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+    let unsort_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_sealed_orders[0u64..0u64],
@@ -688,7 +660,7 @@ public machine test_integrity_error_modes(
 
     // Oversized machine count and parameter count fail closed.
     bufs.up_ranges.count = |vr|::VR_MAX_MACHINES + 1u64;
-    let over_m: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+    let over_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_sealed_orders[0u64..0u64],
@@ -702,7 +674,7 @@ public machine test_integrity_error_modes(
     require_true(over_m.kind == |oft|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
     bufs.up_ranges.count = 1u64;
     bufs.up_ranges.rows[0u64].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
-    let over_p: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+    let over_p: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_sealed_orders[0u64..0u64],
@@ -725,7 +697,7 @@ public machine test_integrity_error_modes(
         index_value_id: 7u64,
         length_value_id: 7u64
     };
-    let self_sio: |oft|::FactTransportIntegrityError = |oft|::verify_proved_ranges_transport_integrity(
+    let self_sio: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_sealed_orders[0u64..1u64],
@@ -747,7 +719,7 @@ public machine test_integrity_error_modes(
         proof_offset: 0u32,
         proof_len: 0u32
     };
-    let empty_c: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let empty_c: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -769,7 +741,7 @@ public machine test_integrity_error_modes(
         proof_offset: 0u32,
         proof_len: 0u32
     };
-    let multi_no_prf: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let multi_no_prf: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -803,7 +775,7 @@ public machine test_integrity_error_modes(
         subject: |ft|::subject_ssa_value(1u64),
         validity_scope: |ft|::scope_machine_entry()
     };
-    let bad_owner_site: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let bad_owner_site: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -816,7 +788,7 @@ public machine test_integrity_error_modes(
 
     bufs.up_sealed_sites[0u64].owner = |oft|::sealed_owner_operation(1u64);
     bufs.up_sealed_sites[0u64].fact_family = 99u8;
-    let bad_family_site: |oft|::FactTransportIntegrityError = |oft|::verify_table_canonical_identities(
+    let bad_family_site: |oft|::FactTransportIntegrityError = |ft_table|::verify_table_canonical_identities(
         @mutable bufs.encoder,
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -845,7 +817,7 @@ public machine test_integrity_error_modes(
         proof_offset: 0u32,
         proof_len: 0u32
     };
-    let bad_merge: |oft|::CarrierMergeResult = |oft|::merge_carrier_origin_batches(
+    let bad_merge: |oft|::CarrierMergeResult = |ft_table|::merge_carrier_origin_batches(
         @mutable bufs.pending_batches[..],
         2u64,
         @bufs.raw_subjects[0u64..1u64],
@@ -869,7 +841,7 @@ public machine test_integrity_error_modes(
         proof_offset: 0u32,
         proof_len: 0u32
     };
-    let bad_acc: |oft|::BoundaryAccountingSummary = |oft|::account_proved_value_ranges_boundary(
+    let bad_acc: |oft|::BoundaryAccountingSummary = |ft_acct|::account_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
         @bufs.up_param_orders[0u64..0u64],

@@ -1,0 +1,2589 @@
+// Witness digests, downstream proof matching, and proved-value-range boundary accounting and verification.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/src/fact_transport/accounting.rs`.
+use fact_transport.omg as ft_core;
+use fact_transport/table.omg as ft_table;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/proofs/fact_transport.omg as ft;
+use value_ranges.omg as vr;
+
+machine parameter_range_witness_digest(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    machine_id: u64,
+    value_id: u64,
+    range: |vr|::ValueRange
+) -> [u8; 32] {
+    |ft_core|::dde_domain_nul(encoder, "omega.proved-param-range-witness.v1");
+    |dde|::dde_u64(encoder, machine_id);
+    |dde|::dde_u64(encoder, value_id);
+    |ft_core|::dde_i128(encoder, range.min);
+    |ft_core|::dde_i128(encoder, range.max);
+    |dde|::dde_finish(encoder)
+}
+
+machine return_range_witness_digest(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    machine_id: u64,
+    range: |vr|::ValueRange
+) -> [u8; 32] {
+    |ft_core|::dde_domain_nul(encoder, "omega.proved-return-range-witness.v1");
+    |dde|::dde_u64(encoder, machine_id);
+    |ft_core|::dde_i128(encoder, range.min);
+    |ft_core|::dde_i128(encoder, range.max);
+    |dde|::dde_finish(encoder)
+}
+
+machine parameter_order_witness_digest(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    machine_id: u64,
+    left_value_id: u64,
+    right_value_id: u64,
+    order: |vr|::ValueOrder
+) -> [u8; 32] {
+    |ft_core|::dde_domain_nul(encoder, "omega.proved-param-order-witness.v1");
+    |dde|::dde_u64(encoder, machine_id);
+    |dde|::dde_u64(encoder, left_value_id);
+    |dde|::dde_u64(encoder, right_value_id);
+    |dde|::dde_byte(encoder, order.bits);
+    |dde|::dde_finish(encoder)
+}
+
+machine distinct_nonzero_digest(
+    initial: [u8; 32],
+    avoid: [u8; 32]
+) -> [u8; 32] {
+    mutable out: [u8; 32] = initial;
+    match |ft_core|::digests_equal(@out[..], @avoid[..]) {
+        true -> {
+            out[0u64] = out[0u64] ^ 1u8;
+        },
+        false -> {}
+    };
+    match |ft_core|::digest_is_zero(@out[..]) {
+        true -> {
+            out[0u64] = 1u8;
+            match |ft_core|::digests_equal(@out[..], @avoid[..]) {
+                true -> {
+                    out[0u64] = 2u8;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    out
+}
+
+machine encode_validity_scope(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    scope: |ft|::FactValidityScope
+) {
+    |dde|::dde_byte(encoder, scope.kind);
+    match scope.kind != |ft|::SCOPE_MACHINE_ENTRY {
+        true -> |dde|::dde_u64(encoder, scope.site),
+        false -> {}
+    }
+}
+
+machine encode_subject_identity(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    subject: |ft|::FactSubjectIdentity
+) {
+    |dde|::dde_byte(encoder, subject.kind);
+    match subject.kind {
+        0u8 -> |dde|::dde_u64(encoder, subject.primary),
+        1u8 -> {
+            |dde|::dde_u64(encoder, subject.primary);
+            |dde|::dde_u64(encoder, subject.secondary);
+        },
+        2u8 -> {
+            |dde|::dde_u64(encoder, subject.primary);
+            |dde|::dde_u64(encoder, subject.secondary);
+        },
+        3u8 -> |dde|::dde_u64(encoder, subject.primary),
+        4u8 -> |dde|::dde_u64(encoder, subject.primary),
+        5u8 -> {
+            |dde|::dde_u32(encoder, subject.offset);
+            |dde|::dde_u32(encoder, subject.count);
+        },
+        _ -> |dde|::dde_byte(encoder, 255u8)
+    }
+}
+
+machine encode_boundary_disposition(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    disposition: |ft|::BoundaryDisposition
+) {
+    |dde|::dde_byte(encoder, disposition.kind);
+    match disposition.kind {
+        0u8 -> {},
+        1u8 -> {
+            encode_subject_identity(encoder, disposition.new_subject);
+            |dde|::dde_byte(encoder, disposition.proof_rule);
+        },
+        2u8 -> {
+            |dde|::dde_byte(encoder, disposition.reason);
+            |dde|::dde_u64(encoder, disposition.site);
+        },
+        3u8 -> {
+            |dde|::dde_byte(encoder, disposition.reason);
+            |dde|::dde_u64(encoder, disposition.site);
+        },
+        4u8 -> |dde|::dde_u32(encoder, disposition.physical_carrier),
+        5u8 -> {},
+        _ -> |dde|::dde_byte(encoder, 255u8)
+    }
+}
+
+machine mutated_sealed_site_witness_digest(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    candidate: |ft_core|::SealedSiteFact,
+    avoid: [u8; 32]
+) -> [u8; 32] {
+    |ft_core|::dde_domain_nul(encoder, "omega.sealed-site-mutation-witness.v1");
+    |dde|::dde_u64(encoder, candidate.machine_id);
+    |dde|::dde_u64(encoder, candidate.obligation_id);
+    |dde|::dde_raw(encoder, @candidate.accepted_fact[..]);
+    |dde|::dde_byte(encoder, candidate.fact_family);
+    encode_subject_identity(encoder, candidate.subject);
+    encode_validity_scope(encoder, candidate.validity_scope);
+    distinct_nonzero_digest(|dde|::dde_finish(encoder), avoid)
+}
+
+machine mutated_carrier_proof_disposition_digest(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    candidate: |ft_core|::RetainedProofIdentity,
+    avoid: [u8; 32]
+) -> [u8; 32] {
+    |ft_core|::dde_domain_nul(encoder, "omega.carrier-proof-disposition-witness.v1");
+    |dde|::dde_u64(encoder, candidate.obligation_id);
+    |dde|::dde_raw(encoder, @candidate.accepted_fact[..]);
+    |dde|::dde_u32(encoder, candidate.subject_index);
+    encode_boundary_disposition(encoder, candidate.disposition);
+    distinct_nonzero_digest(|dde|::dde_finish(encoder), avoid)
+}
+
+machine carrier_subject_witness_digest(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    machine_id: u64,
+    carrier: |ft_core|::PhysicalCarrier,
+    subject: |ft|::FactSubjectIdentity
+) -> [u8; 32] {
+    |ft_core|::dde_domain_nul(encoder, "omega.carrier-subject-witness.v1");
+    |dde|::dde_u64(encoder, machine_id);
+    |dde|::dde_u32(encoder, |ft_core|::physical_carrier_encoded_id(carrier));
+    encode_subject_identity(encoder, subject);
+    distinct_nonzero_digest(|dde|::dde_finish(encoder), |ft_core|::zero_digest())
+}
+
+machine non_matching_leaf_subject(
+    avoid: |ft|::FactSubjectIdentity
+) -> |ft|::FactSubjectIdentity {
+    let fallback: |ft|::FactSubjectIdentity = |ft|::subject_terminator_site(0u64);
+    match !|ft|::subject_eq(avoid, fallback) {
+        true -> fallback,
+        false -> |ft|::subject_terminator_site(1u64)
+    }
+}
+
+public machine sorted_subjects_is_subset(
+    required: @[|ft|::FactSubjectIdentity],
+    available: @[|ft|::FactSubjectIdentity]
+) -> bool8 {
+    match required.length > available.length {
+        true -> false,
+        false -> scan_subset(required, available, 0u64, 0u64)
+    }
+
+    machine advance_available(
+        avail: @[|ft|::FactSubjectIdentity],
+        target: |ft|::FactSubjectIdentity,
+        avail_index: u64
+    ) -> u64
+        requires avail_index <= avail.length
+        ensures result <= avail.length
+        terminates by avail.length - avail_index {
+        transition avail_index < avail.length && |ft_core|::compare_subject(avail[avail_index], target) < 0i8 {
+            true -> advance_available(avail, target, avail_index + 1u64),
+            false -> avail_index
+        }
+    }
+
+    machine scan_subset(
+        req: @[|ft|::FactSubjectIdentity],
+        avail: @[|ft|::FactSubjectIdentity],
+        req_index: u64,
+        avail_index: u64
+    ) -> bool8
+        requires req_index <= req.length && avail_index <= avail.length
+        terminates by req.length - req_index {
+        transition req_index < req.length {
+            true -> {
+                let next_avail: u64 = advance_available(avail, req[req_index], avail_index);
+                match next_avail < avail.length && |ft|::subject_eq(avail[next_avail], req[req_index]) {
+                    true -> scan_subset(req, avail, req_index + 1u64, next_avail + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine carrier_proof_matches_exact(
+    upstream_subjects: @[|ft|::FactSubjectIdentity],
+    upstream_proof: |ft_core|::RetainedProofIdentity,
+    downstream_subjects: @[|ft|::FactSubjectIdentity],
+    downstream_proof: |ft_core|::RetainedProofIdentity
+) -> bool8 {
+    let header_matches: bool8 = downstream_proof.obligation_id == upstream_proof.obligation_id && |ft_core|::digests_equal(
+        @downstream_proof.accepted_fact[..],
+        @upstream_proof.accepted_fact[..]
+    ) && |ft_core|::compare_optional_operation(
+        downstream_proof.has_operation,
+        downstream_proof.operation_id,
+        upstream_proof.has_operation,
+        upstream_proof.operation_id
+    ) == 0i8 && |ft_core|::disposition_eq(downstream_proof.disposition, upstream_proof.disposition);
+    match header_matches {
+        false -> false,
+        true -> {
+            let up_unbound: bool8 = upstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
+            let down_unbound: bool8 = downstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
+            match up_unbound && down_unbound {
+                true -> true,
+                false ->
+                    match !up_unbound && !down_unbound {
+                        true -> {
+                            let up_idx: u64 = upstream_proof.subject_index as u64;
+                            let down_idx: u64 = downstream_proof.subject_index as u64;
+                            match up_idx < upstream_subjects.length && down_idx < downstream_subjects.length {
+                                true -> |ft|::subject_eq(upstream_subjects[up_idx], downstream_subjects[down_idx]) == true,
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine find_downstream_carrier_proof(
+    upstream_subjects: @[|ft|::FactSubjectIdentity],
+    upstream_proof: |ft_core|::RetainedProofIdentity,
+    downstream_subjects: @[|ft|::FactSubjectIdentity],
+    downstream_proofs: @[|ft_core|::RetainedProofIdentity]
+) -> |ft_core|::DownstreamProofMatch {
+    let exact_start: u64 = lower_bound_exact(downstream_proofs, upstream_proof, 0u64, downstream_proofs.length);
+    let exact_match: |ft_core|::DownstreamProofMatch = scan_exact(upstream_subjects, upstream_proof, downstream_subjects, downstream_proofs, exact_start);
+    match exact_match.found {
+        true -> exact_match,
+        false -> {
+            let ob_start: u64 = lower_bound_obligation(downstream_proofs, upstream_proof.obligation_id, 0u64, downstream_proofs.length);
+            scan_obligation(upstream_proof, downstream_proofs, ob_start)
+        }
+    }
+
+    machine empty_proof(
+    ) -> |ft_core|::RetainedProofIdentity {
+        |ft_core|::RetainedProofIdentity {
+            obligation_id: 0u64,
+            accepted_fact: |ft_core|::zero_digest(),
+            has_operation: false,
+            operation_id: 0u64,
+            subject_index: |ft|::UNASSIGNED_CARRIER_ID,
+            disposition: |ft|::disposition_unexplained_loss()
+        }
+    }
+
+    machine compare_exact_prefix(
+        candidate: |ft_core|::RetainedProofIdentity,
+        target: |ft_core|::RetainedProofIdentity
+    ) -> i8 {
+        let ob_cmp: i8 = |ft_core|::compare_u64(candidate.obligation_id, target.obligation_id);
+        match ob_cmp != 0i8 {
+            true -> ob_cmp,
+            false -> {
+                let d_cmp: i8 = |ft_core|::compare_bytes(@candidate.accepted_fact[..], @target.accepted_fact[..]);
+                match d_cmp != 0i8 {
+                    true -> d_cmp,
+                    false -> |ft_core|::compare_optional_operation(candidate.has_operation, candidate.operation_id, target.has_operation, target.operation_id)
+                }
+            }
+        }
+    }
+
+    machine lower_bound_exact(
+        arr: @[|ft_core|::RetainedProofIdentity],
+        target: |ft_core|::RetainedProofIdentity,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match compare_exact_prefix(arr[mid], target) < 0i8 {
+                            true -> lower_bound_exact(arr, target, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_exact(arr, target, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+
+    machine scan_exact(
+        up_subjs: @[|ft|::FactSubjectIdentity],
+        up_proof: |ft_core|::RetainedProofIdentity,
+        down_subjs: @[|ft|::FactSubjectIdentity],
+        down_proofs: @[|ft_core|::RetainedProofIdentity],
+        pos: u64
+    ) -> |ft_core|::DownstreamProofMatch
+        requires pos <= down_proofs.length
+        terminates by down_proofs.length - pos {
+        transition pos < down_proofs.length && compare_exact_prefix(down_proofs[pos], up_proof) == 0i8 {
+            true ->
+                match carrier_proof_matches_exact(up_subjs, up_proof, down_subjs, down_proofs[pos]) {
+                    true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[pos] },
+                    false -> scan_exact(up_subjs, up_proof, down_subjs, down_proofs, pos + 1u64)
+                },
+            false -> |ft_core|::DownstreamProofMatch { found: false, proof: empty_proof() }
+        }
+    }
+
+    machine lower_bound_obligation(
+        arr: @[|ft_core|::RetainedProofIdentity],
+        obligation_id: u64,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match arr[mid].obligation_id < obligation_id {
+                            true -> lower_bound_obligation(arr, obligation_id, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_obligation(arr, obligation_id, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+
+    machine scan_obligation(
+        up_proof: |ft_core|::RetainedProofIdentity,
+        down_proofs: @[|ft_core|::RetainedProofIdentity],
+        pos: u64
+    ) -> |ft_core|::DownstreamProofMatch
+        requires pos <= down_proofs.length
+        terminates by down_proofs.length - pos {
+        transition pos < down_proofs.length && down_proofs[pos].obligation_id == up_proof.obligation_id {
+            true ->
+                match |ft_core|::compare_optional_operation(
+                        down_proofs[pos].has_operation,
+                        down_proofs[pos].operation_id,
+                        up_proof.has_operation,
+                        up_proof.operation_id
+                    ) == 0i8 {
+                    true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[pos] },
+                    false -> scan_obligation(up_proof, down_proofs, pos + 1u64)
+                },
+            false -> |ft_core|::DownstreamProofMatch { found: false, proof: empty_proof() }
+        }
+    }
+}
+
+machine ledger_push_fact(
+    facts_out: @mutable [|ft|::TrackedSemanticFact],
+    fact_count: @mutable u64,
+    overflowed: @mutable bool8,
+    origin_stage: u8,
+    fact_family: u8,
+    subject: |ft|::FactSubjectIdentity,
+    validity_scope: |ft|::FactValidityScope,
+    evidence_kind: |ft|::SupportingEvidenceKind,
+    disposition: |ft|::BoundaryDisposition
+) -> u32 {
+    let assigned_id: u32 = |ft_core|::saturating_u64_to_u32($fact_count);
+    match $fact_count < facts_out.length {
+        true -> {
+            facts_out[$fact_count] = |ft|::TrackedSemanticFact {
+                fact_id: assigned_id,
+                origin_stage: origin_stage,
+                fact_family: fact_family,
+                subject: subject,
+                validity_scope: validity_scope,
+                evidence_kind: evidence_kind,
+                transform_history: |ft|::empty_slice_span(),
+                disposition: disposition
+            };
+            $fact_count = $fact_count + 1u64;
+        },
+        false -> {
+            $overflowed = true;
+        }
+    };
+    assigned_id
+}
+
+machine ledger_push_consumer_use(
+    uses_out: @mutable [|ft|::FactConsumerUse],
+    use_count: @mutable u64,
+    overflowed: @mutable bool8,
+    consumer_use: |ft|::FactConsumerUse
+) {
+    match $use_count < uses_out.length {
+        true -> {
+            uses_out[$use_count] = consumer_use;
+            $use_count = $use_count + 1u64;
+        },
+        false -> {
+            $overflowed = true;
+        }
+    }
+}
+
+machine ledger_push_multi_subject(
+    members_out: @mutable [|ft|::FactSubjectIdentity],
+    member_count: @mutable u64,
+    overflowed: @mutable bool8,
+    subjects: @[|ft|::FactSubjectIdentity]
+) -> |ft|::MultiSubjectSet {
+    let start_offset: u32 = |ft_core|::saturating_u64_to_u32($member_count);
+    let added: u32 = |ft_core|::saturating_u64_to_u32(subjects.length);
+    match $member_count <= members_out.length && subjects.length <= members_out.length - $member_count {
+        true -> {
+            copy_members(subjects, 0u64, members_out, member_count);
+            |ft|::MultiSubjectSet { offset: start_offset, count: added }
+        },
+        false -> {
+            $overflowed = true;
+            |ft|::MultiSubjectSet { offset: start_offset, count: 0u32 }
+        }
+    }
+
+    machine copy_members(
+        src: @[|ft|::FactSubjectIdentity],
+        pos: u64,
+        dst: @mutable [|ft|::FactSubjectIdentity],
+        dst_cnt: @mutable u64
+    )
+        requires pos <= src.length
+        terminates by src.length - pos {
+        transition pos < src.length && $dst_cnt < dst.length {
+            true -> {
+                dst[$dst_cnt] = src[pos];
+                $dst_cnt = $dst_cnt + 1u64;
+                copy_members(src, pos + 1u64, dst, dst_cnt)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine lookup_parameter_range_opt(
+    ranges: @|vr|::ProvedValueRanges,
+    machine_id: u64,
+    value_id: u64
+) -> |vr|::OptValueRange {
+    let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_id);
+    match m_idx < |vr|::VR_MAX_MACHINES && m_idx < ranges.count {
+        true -> |vr|::machine_ranges_parameter(@ranges.rows[m_idx].ranges, value_id),
+        false -> |vr|::OptValueRange {
+                some: false,
+                value: |vr|::ValueRange {
+                    min: |vr|::i128_from_u64(0u64),
+                    max: |vr|::i128_from_u64(0u64)
+                }
+            }
+    }
+}
+
+machine lookup_return_range_opt(
+    ranges: @|vr|::ProvedValueRanges,
+    machine_id: u64
+) -> |vr|::OptValueRange {
+    let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_id);
+    match m_idx < |vr|::VR_MAX_MACHINES && m_idx < ranges.count && ranges.rows[m_idx].ranges.has_return_range {
+        true -> |vr|::OptValueRange { some: true, value: ranges.rows[m_idx].ranges.return_range },
+        false -> |vr|::OptValueRange {
+                some: false,
+                value: |vr|::ValueRange {
+                    min: |vr|::i128_from_u64(0u64),
+                    max: |vr|::i128_from_u64(0u64)
+                }
+            }
+    }
+}
+
+machine lookup_parameter_order(
+    orders: @[|vr|::ParameterOrder],
+    machine_id: u64,
+    left_value_id: u64,
+    right_value_id: u64
+) -> |vr|::ValueOrder {
+    let canonical_left: u64 = match left_value_id <= right_value_id {
+        true -> left_value_id,
+        false -> right_value_id
+    };
+    let canonical_right: u64 = match left_value_id <= right_value_id {
+        true -> right_value_id,
+        false -> left_value_id
+    };
+    let raw: |vr|::ValueOrder = scan(orders, machine_id, canonical_left, canonical_right, 0u64);
+    match raw.bits == 0u8 || left_value_id <= right_value_id {
+        true -> raw,
+        false -> |vr|::value_order_reversed(raw)
+    }
+
+    machine scan(
+        arr: @[|vr|::ParameterOrder],
+        m_id: u64,
+        l_id: u64,
+        r_id: u64,
+        pos: u64
+    ) -> |vr|::ValueOrder
+        requires pos <= arr.length
+        terminates by arr.length - pos {
+        transition pos < arr.length {
+            true -> {
+                let item: |vr|::ParameterOrder = arr[pos];
+                let item_l: u64 = match item.left_value_id <= item.right_value_id {
+                    true -> item.left_value_id,
+                    false -> item.right_value_id
+                };
+                let item_r: u64 = match item.left_value_id <= item.right_value_id {
+                    true -> item.right_value_id,
+                    false -> item.left_value_id
+                };
+                match item.machine_id == m_id && item_l == l_id && item_r == r_id {
+                    true ->
+                        match item.left_value_id <= item.right_value_id {
+                            true -> item.order,
+                            false -> |vr|::value_order_reversed(item.order)
+                        },
+                    false -> scan(arr, m_id, l_id, r_id, pos + 1u64)
+                }
+            },
+            false -> |vr|::ValueOrder { bits: |vr|::VALUE_ORDER_NONE }
+        }
+    }
+}
+
+machine find_downstream_sealed_index_order(
+    downstream_orders: @[|vr|::SealedIndexOrder],
+    target: |vr|::SealedIndexOrder
+) -> u64 {
+    let span: |ft_core|::TableIndexSpan = |ft_table|::sealed_index_orders_span(downstream_orders, target.machine_id);
+    match span.start <= downstream_orders.length && span.count <= downstream_orders.length - span.start {
+        true -> {
+            let exact: u64 = bsearch_exact(downstream_orders, target, span.start, span.count);
+            match exact < downstream_orders.length {
+                true -> exact,
+                false -> {
+                    let fb: u64 = lower_bound_op_ob(downstream_orders, target.operation_id, target.obligation_id, span.start, span.count);
+                    match fb < span.start + span.count && fb < downstream_orders.length && downstream_orders[fb].operation_id == target.operation_id
+                            && downstream_orders[fb].obligation_id == target.obligation_id {
+                        true -> fb,
+                        false -> downstream_orders.length
+                    }
+                }
+            }
+        },
+        false -> downstream_orders.length
+    }
+
+    machine bsearch_exact(
+        arr: @[|vr|::SealedIndexOrder],
+        key: |vr|::SealedIndexOrder,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = |ft_core|::compare_sealed_index_order(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(arr, key, low, half)
+                                }
+                        }
+                    }
+                }
+            },
+            false -> arr.length
+        }
+    }
+
+    machine lower_bound_op_ob(
+        arr: @[|vr|::SealedIndexOrder],
+        op_id: u64,
+        ob_id: u64,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let c: |vr|::SealedIndexOrder = arr[mid];
+                        let less: bool8 = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
+                        match less {
+                            true -> lower_bound_op_ob(arr, op_id, ob_id, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_op_ob(arr, op_id, ob_id, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+}
+
+machine find_downstream_entry_range(
+    downstream_rows: @[|ft_core|::EntryContractRangeProvenance],
+    row: |ft_core|::EntryContractRangeProvenance
+) -> u64 {
+    let span: |ft_core|::TableIndexSpan = |ft_table|::entry_range_provenance_span(downstream_rows, row.machine_id, row.value_id);
+    match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
+        true -> {
+            let end: u64 = span.start + span.count;
+            let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
+            match exact < downstream_rows.length {
+                true -> exact,
+                false -> {
+                    let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, span.count);
+                    match fb_digest < end && fb_digest < downstream_rows.length && downstream_rows[fb_digest].contract_id == row.contract_id && |ft_core|::clause_origin_eq(
+                            downstream_rows[fb_digest].clause_origin,
+                            row.clause_origin
+                        ) && |ft_core|::digests_equal(@downstream_rows[fb_digest].clause_digest[..], @row.clause_digest[..]) {
+                        true -> fb_digest,
+                        false -> {
+                            let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, span.count);
+                            match fb_origin < end && fb_origin < downstream_rows.length && downstream_rows[fb_origin].contract_id == row.contract_id
+                                    && |ft_core|::clause_origin_eq(downstream_rows[fb_origin].clause_origin, row.clause_origin) {
+                                true -> fb_origin,
+                                false -> downstream_rows.length
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> downstream_rows.length
+    }
+
+    machine bsearch_exact(
+        arr: @[|ft_core|::EntryContractRangeProvenance],
+        key: |ft_core|::EntryContractRangeProvenance,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = |ft_core|::compare_entry_range_provenance(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(arr, key, low, half)
+                                }
+                        }
+                    }
+                }
+            },
+            false -> arr.length
+        }
+    }
+
+    machine cmp_digest_key(
+        c: |ft_core|::EntryContractRangeProvenance,
+        t: |ft_core|::EntryContractRangeProvenance
+    ) -> i8 {
+        let c_cmp: i8 = |ft_core|::compare_u64(c.contract_id, t.contract_id);
+        match c_cmp != 0i8 {
+            true -> c_cmp,
+            false -> {
+                let o_cmp: i8 = |ft_core|::compare_clause_origin(c.clause_origin, t.clause_origin);
+                match o_cmp != 0i8 {
+                    true -> o_cmp,
+                    false -> |ft_core|::compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
+                }
+            }
+        }
+    }
+
+    machine lower_bound_digest(
+        arr: @[|ft_core|::EntryContractRangeProvenance],
+        key: |ft_core|::EntryContractRangeProvenance,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match cmp_digest_key(arr[mid], key) < 0i8 {
+                            true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_digest(arr, key, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+
+    machine lower_bound_origin(
+        arr: @[|ft_core|::EntryContractRangeProvenance],
+        key: |ft_core|::EntryContractRangeProvenance,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let c_cmp: i8 = |ft_core|::compare_u64(arr[mid].contract_id, key.contract_id);
+                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && |ft_core|::compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        match less {
+                            true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_origin(arr, key, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+}
+
+machine find_downstream_entry_order(
+    downstream_rows: @[|ft_core|::EntryContractOrderProvenance],
+    row: |ft_core|::EntryContractOrderProvenance
+) -> u64 {
+    let span: |ft_core|::TableIndexSpan = |ft_table|::entry_order_provenance_span(downstream_rows, row.machine_id, row.left_value_id, row.right_value_id);
+    match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
+        true -> {
+            let end: u64 = span.start + span.count;
+            let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
+            match exact < downstream_rows.length {
+                true -> exact,
+                false -> {
+                    let fb_digest: u64 = lower_bound_digest(downstream_rows, row, span.start, span.count);
+                    match fb_digest < end && fb_digest < downstream_rows.length && downstream_rows[fb_digest].contract_id == row.contract_id && |ft_core|::clause_origin_eq(
+                            downstream_rows[fb_digest].clause_origin,
+                            row.clause_origin
+                        ) && |ft_core|::digests_equal(@downstream_rows[fb_digest].clause_digest[..], @row.clause_digest[..]) {
+                        true -> fb_digest,
+                        false -> {
+                            let fb_origin: u64 = lower_bound_origin(downstream_rows, row, span.start, span.count);
+                            match fb_origin < end && fb_origin < downstream_rows.length && downstream_rows[fb_origin].contract_id == row.contract_id
+                                    && |ft_core|::clause_origin_eq(downstream_rows[fb_origin].clause_origin, row.clause_origin) {
+                                true -> fb_origin,
+                                false -> downstream_rows.length
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> downstream_rows.length
+    }
+
+    machine bsearch_exact(
+        arr: @[|ft_core|::EntryContractOrderProvenance],
+        key: |ft_core|::EntryContractOrderProvenance,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = |ft_core|::compare_entry_order_provenance(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(arr, key, low, half)
+                                }
+                        }
+                    }
+                }
+            },
+            false -> arr.length
+        }
+    }
+
+    machine cmp_digest_key(
+        c: |ft_core|::EntryContractOrderProvenance,
+        t: |ft_core|::EntryContractOrderProvenance
+    ) -> i8 {
+        let c_cmp: i8 = |ft_core|::compare_u64(c.contract_id, t.contract_id);
+        match c_cmp != 0i8 {
+            true -> c_cmp,
+            false -> {
+                let o_cmp: i8 = |ft_core|::compare_clause_origin(c.clause_origin, t.clause_origin);
+                match o_cmp != 0i8 {
+                    true -> o_cmp,
+                    false -> |ft_core|::compare_bytes(@c.clause_digest[..], @t.clause_digest[..])
+                }
+            }
+        }
+    }
+
+    machine lower_bound_digest(
+        arr: @[|ft_core|::EntryContractOrderProvenance],
+        key: |ft_core|::EntryContractOrderProvenance,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        match cmp_digest_key(arr[mid], key) < 0i8 {
+                            true -> lower_bound_digest(arr, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_digest(arr, key, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+
+    machine lower_bound_origin(
+        arr: @[|ft_core|::EntryContractOrderProvenance],
+        key: |ft_core|::EntryContractOrderProvenance,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let c_cmp: i8 = |ft_core|::compare_u64(arr[mid].contract_id, key.contract_id);
+                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && |ft_core|::compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        match less {
+                            true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_origin(arr, key, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+}
+
+machine find_downstream_sealed_site_fact(
+    downstream_facts: @[|ft_core|::SealedSiteFact],
+    site_fact: |ft_core|::SealedSiteFact
+) -> u64 {
+    let span: |ft_core|::TableIndexSpan = |ft_table|::sealed_site_facts_span(downstream_facts, site_fact.machine_id);
+    match span.start <= downstream_facts.length && span.count <= downstream_facts.length - span.start {
+        true -> {
+            let end: u64 = span.start + span.count;
+            let exact: u64 = bsearch_exact(downstream_facts, site_fact, span.start, span.count);
+            match exact < downstream_facts.length {
+                true -> exact,
+                false -> {
+                    let fb: u64 = lower_bound_owner_ob(downstream_facts, site_fact, span.start, span.count);
+                    match fb < end && fb < downstream_facts.length && |ft_core|::sealed_owner_eq(downstream_facts[fb].owner, site_fact.owner)
+                            && downstream_facts[fb].obligation_id == site_fact.obligation_id {
+                        true -> fb,
+                        false -> downstream_facts.length
+                    }
+                }
+            }
+        },
+        false -> downstream_facts.length
+    }
+
+    machine bsearch_exact(
+        arr: @[|ft_core|::SealedSiteFact],
+        key: |ft_core|::SealedSiteFact,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> arr.length,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let cmp: i8 = |ft_core|::compare_sealed_site_fact(arr[mid], key);
+                        match cmp == 0i8 {
+                            true -> mid,
+                            false ->
+                                match cmp < 0i8 {
+                                    true -> bsearch_exact(arr, key, mid + 1u64, span_m1 - half),
+                                    false -> bsearch_exact(arr, key, low, half)
+                                }
+                        }
+                    }
+                }
+            },
+            false -> arr.length
+        }
+    }
+
+    machine lower_bound_owner_ob(
+        arr: @[|ft_core|::SealedSiteFact],
+        key: |ft_core|::SealedSiteFact,
+        low: u64,
+        span: u64
+    ) -> u64
+        requires low <= arr.length && span <= arr.length - low
+        ensures result <= arr.length
+        terminates by span {
+        transition span > 0u64 {
+            true -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < arr.length - low {
+                    false -> low,
+                    true -> {
+                        let mid: u64 = low + half;
+                        let o_cmp: i8 = |ft_core|::compare_sealed_owner(arr[mid].owner, key.owner);
+                        let less: bool8 = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
+                        match less {
+                            true -> lower_bound_owner_ob(arr, key, mid + 1u64, span_m1 - half),
+                            false -> lower_bound_owner_ob(arr, key, low, half)
+                        }
+                    }
+                }
+            },
+            false -> low
+        }
+    }
+}
+
+// Accounts all semantic facts from upstream against downstream across `boundary`,
+// populating caller-owned ledger arenas (`facts_out`, `subject_members_out`,
+// `consumer_uses_out`).
+public machine account_proved_value_ranges_boundary(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    upstream_ranges: @|vr|::ProvedValueRanges,
+    upstream_param_orders: @[|vr|::ParameterOrder],
+    upstream_sealed_orders: @[|vr|::SealedIndexOrder],
+    upstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
+    upstream_entry_orders: @[|ft_core|::EntryContractOrderProvenance],
+    upstream_sealed_sites: @[|ft_core|::SealedSiteFact],
+    upstream_carrier_entries: @[|ft_core|::PhysicalCarrierEntry],
+    upstream_carrier_subjects: @[|ft|::FactSubjectIdentity],
+    upstream_carrier_proofs: @[|ft_core|::RetainedProofIdentity],
+    downstream_ranges: @|vr|::ProvedValueRanges,
+    downstream_param_orders: @[|vr|::ParameterOrder],
+    downstream_sealed_orders: @[|vr|::SealedIndexOrder],
+    downstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
+    downstream_entry_orders: @[|ft_core|::EntryContractOrderProvenance],
+    downstream_sealed_sites: @[|ft_core|::SealedSiteFact],
+    downstream_carrier_entries: @[|ft_core|::PhysicalCarrierEntry],
+    downstream_carrier_subjects: @[|ft|::FactSubjectIdentity],
+    downstream_carrier_proofs: @[|ft_core|::RetainedProofIdentity],
+    boundary: |ft|::StageBoundary,
+    facts_out: @mutable [|ft|::TrackedSemanticFact],
+    subject_members_out: @mutable [|ft|::FactSubjectIdentity],
+    consumer_uses_out: @mutable [|ft|::FactConsumerUse]
+) -> |ft_core|::BoundaryAccountingSummary {
+    let primary_machine: u64 = |ft_core|::first_accounted_machine_id(
+        upstream_ranges,
+        upstream_param_orders,
+        upstream_sealed_orders,
+        upstream_entry_ranges,
+        upstream_entry_orders,
+        upstream_sealed_sites,
+        upstream_carrier_entries
+    );
+    mutable observed_mask: u16 = 0u16;
+    mutable fact_count: u64 = 0u64;
+    mutable member_count: u64 = 0u64;
+    mutable use_count: u64 = 0u64;
+    mutable overflowed: bool8 = false;
+
+    let machine_limit: u64 = match upstream_ranges.count <= |vr|::VR_MAX_MACHINES {
+        true -> upstream_ranges.count,
+        false -> {
+            overflowed = true;
+            |vr|::VR_MAX_MACHINES
+        }
+    };
+    account_machines_loop(
+        encoder,
+        upstream_ranges,
+        machine_limit,
+        0u64,
+        downstream_ranges,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+    account_param_orders_loop(
+        encoder,
+        upstream_param_orders,
+        0u64,
+        downstream_param_orders,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        subject_members_out,
+        @mutable member_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+    account_sealed_index_orders_loop(
+        upstream_sealed_orders,
+        0u64,
+        downstream_sealed_orders,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+    account_entry_ranges_loop(
+        encoder,
+        upstream_entry_ranges,
+        0u64,
+        downstream_entry_ranges,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+    account_entry_orders_loop(
+        encoder,
+        upstream_entry_orders,
+        0u64,
+        downstream_entry_orders,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        subject_members_out,
+        @mutable member_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+    account_sealed_sites_loop(
+        encoder,
+        upstream_sealed_sites,
+        0u64,
+        downstream_sealed_sites,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+    account_carriers_loop(
+        encoder,
+        upstream_carrier_entries,
+        0u64,
+        upstream_carrier_subjects,
+        upstream_carrier_proofs,
+        downstream_carrier_entries,
+        downstream_carrier_subjects,
+        downstream_carrier_proofs,
+        boundary,
+        @mutable observed_mask,
+        facts_out,
+        @mutable fact_count,
+        subject_members_out,
+        @mutable member_count,
+        consumer_uses_out,
+        @mutable use_count,
+        @mutable overflowed
+    );
+
+    |ft_core|::BoundaryAccountingSummary {
+        ok: !overflowed,
+        overflowed: overflowed,
+        primary_machine_id: primary_machine,
+        inventoried_families_mask: observed_mask,
+        fact_count: fact_count,
+        subject_member_count: member_count,
+        consumer_use_count: use_count
+    }
+
+    machine account_one_param(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        machine_id: u64,
+        entry: |vr|::ParamRangeEntry,
+        down_ranges: @|vr|::ProvedValueRanges,
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        match entry.has_range {
+            true -> {
+                $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_ARITHMETIC_RANGE);
+                let subject: |ft|::FactSubjectIdentity = |ft|::subject_ssa_value(entry.value_id);
+                let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(parameter_range_witness_digest(
+                    enc,
+                    machine_id,
+                    entry.value_id,
+                    entry.range
+                ));
+                let down_opt: |vr|::OptValueRange = lookup_parameter_range_opt(down_ranges, machine_id, entry.value_id);
+                match down_opt.some {
+                    true -> {
+                        let fid: u32 = ledger_push_fact(
+                            f_out,
+                            f_cnt,
+                            ovf,
+                            b.from_stage,
+                            |ft|::FAMILY_ARITHMETIC_RANGE,
+                            subject,
+                            |ft|::scope_machine_entry(),
+                            up_ev,
+                            |ft|::disposition_preserved()
+                        );
+                        let obs_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(parameter_range_witness_digest(
+                            enc,
+                            machine_id,
+                            entry.value_id,
+                            down_opt.value
+                        ));
+                        ledger_push_consumer_use(
+                            u_out,
+                            u_cnt,
+                            ovf,
+                            |ft|::FactConsumerUse {
+                                fact_id: fid,
+                                use_site: entry.value_id,
+                                use_scope: |ft|::scope_machine_entry(),
+                                crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                                observed_subject: subject,
+                                observed_evidence: obs_ev
+                            }
+                        );
+                    },
+                    false -> {
+                        _ = ledger_push_fact(
+                            f_out,
+                            f_cnt,
+                            ovf,
+                            b.from_stage,
+                            |ft|::FAMILY_ARITHMETIC_RANGE,
+                            subject,
+                            |ft|::scope_machine_entry(),
+                            up_ev,
+                            |ft|::disposition_unexplained_loss()
+                        );
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine account_params_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        machine_id: u64,
+        m_ranges: |vr|::MachineValueRanges,
+        p_limit: u64,
+        p_idx: u64,
+        down_ranges: @|vr|::ProvedValueRanges,
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires p_limit <= |vr|::VR_MAX_PARAMS && p_idx <= p_limit
+        terminates by p_limit - p_idx {
+        transition p_idx < p_limit {
+            true -> {
+                account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_machine_return(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        row: |vr|::MachineRangesRow,
+        down_ranges: @|vr|::ProvedValueRanges,
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        match row.ranges.has_return_range {
+            true -> {
+                $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_ARITHMETIC_RANGE);
+                let subject: |ft|::FactSubjectIdentity = |ft|::subject_terminator_site(row.machine_id);
+                let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(return_range_witness_digest(
+                    enc,
+                    row.machine_id,
+                    row.ranges.return_range
+                ));
+                let down_opt: |vr|::OptValueRange = lookup_return_range_opt(down_ranges, row.machine_id);
+                match down_opt.some {
+                    true -> {
+                        let fid: u32 = ledger_push_fact(
+                            f_out,
+                            f_cnt,
+                            ovf,
+                            b.from_stage,
+                            |ft|::FAMILY_ARITHMETIC_RANGE,
+                            subject,
+                            |ft|::scope_machine_entry(),
+                            up_ev,
+                            |ft|::disposition_preserved()
+                        );
+                        let obs_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(return_range_witness_digest(
+                            enc,
+                            row.machine_id,
+                            down_opt.value
+                        ));
+                        ledger_push_consumer_use(
+                            u_out,
+                            u_cnt,
+                            ovf,
+                            |ft|::FactConsumerUse {
+                                fact_id: fid,
+                                use_site: row.machine_id,
+                                use_scope: |ft|::scope_machine_entry(),
+                                crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                                observed_subject: subject,
+                                observed_evidence: obs_ev
+                            }
+                        );
+                    },
+                    false -> {
+                        _ = ledger_push_fact(
+                            f_out,
+                            f_cnt,
+                            ovf,
+                            b.from_stage,
+                            |ft|::FAMILY_ARITHMETIC_RANGE,
+                            subject,
+                            |ft|::scope_machine_entry(),
+                            up_ev,
+                            |ft|::disposition_unexplained_loss()
+                        );
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine account_machines_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        up_ranges: @|vr|::ProvedValueRanges,
+        m_limit: u64,
+        m_idx: u64,
+        down_ranges: @|vr|::ProvedValueRanges,
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires m_limit <= |vr|::VR_MAX_MACHINES && m_idx <= m_limit
+        terminates by m_limit - m_idx {
+        transition m_idx < m_limit {
+            true -> {
+                let row: |vr|::MachineRangesRow = up_ranges.rows[m_idx];
+                let p_limit: u64 = match row.ranges.param_count <= |vr|::VR_MAX_PARAMS {
+                    true -> row.ranges.param_count,
+                    false -> {
+                        $ovf = true;
+                        |vr|::VR_MAX_PARAMS
+                    }
+                };
+                account_params_loop(enc, row.machine_id, row.ranges, p_limit, 0u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_one_machine_return(enc, row, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_machines_loop(enc, up_ranges, m_limit, m_idx + 1u64, down_ranges, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_param_order(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        item: |vr|::ParameterOrder,
+        down_orders: @[|vr|::ParameterOrder],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
+        let subject: |ft|::FactSubjectIdentity = match item.left_value_id == item.right_value_id {
+            true -> |ft|::subject_ssa_value(item.left_value_id),
+            false -> {
+                let pair: [|ft|::FactSubjectIdentity; 2] = [
+                    |ft|::subject_ssa_value(item.left_value_id),
+                    |ft|::subject_ssa_value(item.right_value_id)
+                ];
+                |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, @pair[..]))
+            }
+        };
+        let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(parameter_order_witness_digest(
+            enc,
+            item.machine_id,
+            item.left_value_id,
+            item.right_value_id,
+            item.order
+        ));
+        let down_order: |vr|::ValueOrder = lookup_parameter_order(down_orders, item.machine_id, item.left_value_id, item.right_value_id);
+        match down_order.bits != |vr|::VALUE_ORDER_NONE {
+            true -> {
+                let fid: u32 = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+                    subject,
+                    |ft|::scope_machine_entry(),
+                    up_ev,
+                    |ft|::disposition_preserved()
+                );
+                let obs_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(parameter_order_witness_digest(
+                    enc,
+                    item.machine_id,
+                    item.left_value_id,
+                    item.right_value_id,
+                    down_order
+                ));
+                ledger_push_consumer_use(
+                    u_out,
+                    u_cnt,
+                    ovf,
+                    |ft|::FactConsumerUse {
+                        fact_id: fid,
+                        use_site: item.left_value_id,
+                        use_scope: |ft|::scope_machine_entry(),
+                        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                        observed_subject: subject,
+                        observed_evidence: obs_ev
+                    }
+                );
+            },
+            false -> {
+                _ = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+                    subject,
+                    |ft|::scope_machine_entry(),
+                    up_ev,
+                    |ft|::disposition_unexplained_loss()
+                );
+            }
+        }
+    }
+
+    machine account_param_orders_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        up_orders: @[|vr|::ParameterOrder],
+        order_index: u64,
+        down_orders: @[|vr|::ParameterOrder],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires order_index <= up_orders.length
+        terminates by up_orders.length - order_index {
+        transition order_index < up_orders.length {
+            true -> {
+                account_one_param_order(enc, up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
+                account_param_orders_loop(enc, up_orders, order_index + 1u64, down_orders, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_sealed_index_order(
+        order: |vr|::SealedIndexOrder,
+        down_orders: @[|vr|::SealedIndexOrder],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
+        let subject: |ft|::FactSubjectIdentity = |ft|::subject_operation_site(order.machine_id, order.operation_id);
+        let scope: |ft|::FactValidityScope = |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, order.operation_id);
+        let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(order.accepted_fact);
+        let found_idx: u64 = find_downstream_sealed_index_order(down_orders, order);
+        match found_idx < down_orders.length {
+            true -> {
+                let candidate: |vr|::SealedIndexOrder = down_orders[found_idx];
+                let fid: u32 = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+                    subject,
+                    scope,
+                    up_ev,
+                    |ft|::disposition_preserved()
+                );
+                let obs_subject: |ft|::FactSubjectIdentity = match candidate.index_value_id == order.index_value_id && candidate.length_value_id == order.length_value_id {
+                    true -> subject,
+                    false -> |ft|::subject_exact_storage_version(candidate.index_value_id, candidate.length_value_id)
+                };
+                ledger_push_consumer_use(
+                    u_out,
+                    u_cnt,
+                    ovf,
+                    |ft|::FactConsumerUse {
+                        fact_id: fid,
+                        use_site: order.operation_id,
+                        use_scope: scope,
+                        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                        observed_subject: obs_subject,
+                        observed_evidence: |ft|::evidence_sealed_obligation(candidate.accepted_fact)
+                    }
+                );
+            },
+            false -> {
+                _ = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+                    subject,
+                    scope,
+                    up_ev,
+                    |ft|::disposition_unexplained_loss()
+                );
+            }
+        }
+    }
+
+    machine account_sealed_index_orders_loop(
+        up_orders: @[|vr|::SealedIndexOrder],
+        order_index: u64,
+        down_orders: @[|vr|::SealedIndexOrder],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires order_index <= up_orders.length
+        terminates by up_orders.length - order_index {
+        transition order_index < up_orders.length {
+            true -> {
+                account_one_sealed_index_order(up_orders[order_index], down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_sealed_index_orders_loop(up_orders, order_index + 1u64, down_orders, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_entry_range(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        row: |ft_core|::EntryContractRangeProvenance,
+        down_rows: @[|ft_core|::EntryContractRangeProvenance],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_ARITHMETIC_RANGE);
+        let subject: |ft|::FactSubjectIdentity = |ft|::subject_ssa_value(row.value_id);
+        let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(row.provenance_identity);
+        let found_idx: u64 = find_downstream_entry_range(down_rows, row);
+        match found_idx < down_rows.length {
+            true -> {
+                let candidate: |ft_core|::EntryContractRangeProvenance = down_rows[found_idx];
+                let fid: u32 = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_ARITHMETIC_RANGE,
+                    subject,
+                    |ft|::scope_machine_entry(),
+                    up_ev,
+                    |ft|::disposition_preserved()
+                );
+                let obs_ev: |ft|::SupportingEvidenceKind = match |ft_core|::compare_entry_range_provenance(candidate, row) == 0i8 {
+                    true -> up_ev,
+                    false -> {
+                        let recomputed: [u8; 32] = |ft_core|::compute_entry_range_provenance_identity(
+                            enc,
+                            candidate.machine_id,
+                            candidate.contract_id,
+                            candidate.value_id,
+                            candidate.clause_origin,
+                            @candidate.clause_digest[..],
+                            candidate.proved_range
+                        );
+                        let digest: [u8; 32] = match !|ft_core|::digests_equal(@candidate.provenance_identity[..], @row.provenance_identity[..]) {
+                            true -> candidate.provenance_identity,
+                            false -> distinct_nonzero_digest(recomputed, row.provenance_identity)
+                        };
+                        |ft|::evidence_sealed_obligation(digest)
+                    }
+                };
+                ledger_push_consumer_use(
+                    u_out,
+                    u_cnt,
+                    ovf,
+                    |ft|::FactConsumerUse {
+                        fact_id: fid,
+                        use_site: row.value_id,
+                        use_scope: |ft|::scope_machine_entry(),
+                        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                        observed_subject: subject,
+                        observed_evidence: obs_ev
+                    }
+                );
+            },
+            false -> {
+                _ = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_ARITHMETIC_RANGE,
+                    subject,
+                    |ft|::scope_machine_entry(),
+                    up_ev,
+                    |ft|::disposition_unexplained_loss()
+                );
+            }
+        }
+    }
+
+    machine account_entry_ranges_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        up_rows: @[|ft_core|::EntryContractRangeProvenance],
+        row_index: u64,
+        down_rows: @[|ft_core|::EntryContractRangeProvenance],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires row_index <= up_rows.length
+        terminates by up_rows.length - row_index {
+        transition row_index < up_rows.length {
+            true -> {
+                account_one_entry_range(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_entry_ranges_loop(enc, up_rows, row_index + 1u64, down_rows, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_entry_order(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        row: |ft_core|::EntryContractOrderProvenance,
+        down_rows: @[|ft_core|::EntryContractOrderProvenance],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
+        let subject: |ft|::FactSubjectIdentity = match row.left_value_id == row.right_value_id {
+            true -> |ft|::subject_ssa_value(row.left_value_id),
+            false -> {
+                let pair: [|ft|::FactSubjectIdentity; 2] = [
+                    |ft|::subject_ssa_value(row.left_value_id),
+                    |ft|::subject_ssa_value(row.right_value_id)
+                ];
+                |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, @pair[..]))
+            }
+        };
+        let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(row.provenance_identity);
+        let found_idx: u64 = find_downstream_entry_order(down_rows, row);
+        match found_idx < down_rows.length {
+            true -> {
+                let candidate: |ft_core|::EntryContractOrderProvenance = down_rows[found_idx];
+                let fid: u32 = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+                    subject,
+                    |ft|::scope_machine_entry(),
+                    up_ev,
+                    |ft|::disposition_preserved()
+                );
+                let obs_ev: |ft|::SupportingEvidenceKind = match |ft_core|::compare_entry_order_provenance(candidate, row) == 0i8 {
+                    true -> up_ev,
+                    false -> {
+                        let recomputed: [u8; 32] = |ft_core|::compute_entry_order_provenance_identity(
+                            enc,
+                            candidate.machine_id,
+                            candidate.contract_id,
+                            candidate.left_value_id,
+                            candidate.right_value_id,
+                            candidate.clause_origin,
+                            @candidate.clause_digest[..],
+                            candidate.proved_order
+                        );
+                        let digest: [u8; 32] = match !|ft_core|::digests_equal(@candidate.provenance_identity[..], @row.provenance_identity[..]) {
+                            true -> candidate.provenance_identity,
+                            false -> distinct_nonzero_digest(recomputed, row.provenance_identity)
+                        };
+                        |ft|::evidence_sealed_obligation(digest)
+                    }
+                };
+                ledger_push_consumer_use(
+                    u_out,
+                    u_cnt,
+                    ovf,
+                    |ft|::FactConsumerUse {
+                        fact_id: fid,
+                        use_site: row.left_value_id,
+                        use_scope: |ft|::scope_machine_entry(),
+                        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                        observed_subject: subject,
+                        observed_evidence: obs_ev
+                    }
+                );
+            },
+            false -> {
+                _ = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_RELATIONAL_ORDER_EQUALITY,
+                    subject,
+                    |ft|::scope_machine_entry(),
+                    up_ev,
+                    |ft|::disposition_unexplained_loss()
+                );
+            }
+        }
+    }
+
+    machine account_entry_orders_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        up_rows: @[|ft_core|::EntryContractOrderProvenance],
+        row_index: u64,
+        down_rows: @[|ft_core|::EntryContractOrderProvenance],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires row_index <= up_rows.length
+        terminates by up_rows.length - row_index {
+        transition row_index < up_rows.length {
+            true -> {
+                account_one_entry_order(enc, up_rows[row_index], down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
+                account_entry_orders_loop(enc, up_rows, row_index + 1u64, down_rows, b, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_sealed_site(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        site_fact: |ft_core|::SealedSiteFact,
+        down_facts: @[|ft_core|::SealedSiteFact],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(site_fact.fact_family);
+        let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(site_fact.accepted_fact);
+        let found_idx: u64 = find_downstream_sealed_site_fact(down_facts, site_fact);
+        match found_idx < down_facts.length {
+            true -> {
+                let candidate: |ft_core|::SealedSiteFact = down_facts[found_idx];
+                let fid: u32 = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    site_fact.fact_family,
+                    site_fact.subject,
+                    site_fact.validity_scope,
+                    up_ev,
+                    |ft|::disposition_preserved()
+                );
+                let obs_ev: |ft|::SupportingEvidenceKind = match !|ft_core|::digests_equal(@candidate.accepted_fact[..], @site_fact.accepted_fact[..]) {
+                    true -> |ft|::evidence_sealed_obligation(candidate.accepted_fact),
+                    false ->
+                        match candidate.fact_family != site_fact.fact_family || !|ft|::scope_eq(candidate.validity_scope, site_fact.validity_scope) {
+                            true -> |ft|::evidence_sealed_obligation(mutated_sealed_site_witness_digest(enc, candidate, site_fact.accepted_fact)),
+                            false -> up_ev
+                        }
+                };
+                ledger_push_consumer_use(
+                    u_out,
+                    u_cnt,
+                    ovf,
+                    |ft|::FactConsumerUse {
+                        fact_id: fid,
+                        use_site: site_fact.owner.site_id,
+                        use_scope: candidate.validity_scope,
+                        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                        observed_subject: candidate.subject,
+                        observed_evidence: obs_ev
+                    }
+                );
+            },
+            false -> {
+                _ = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    site_fact.fact_family,
+                    site_fact.subject,
+                    site_fact.validity_scope,
+                    up_ev,
+                    |ft|::disposition_unexplained_loss()
+                );
+            }
+        }
+    }
+
+    machine account_sealed_sites_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        up_facts: @[|ft_core|::SealedSiteFact],
+        site_index: u64,
+        down_facts: @[|ft_core|::SealedSiteFact],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires site_index <= up_facts.length
+        terminates by up_facts.length - site_index {
+        transition site_index < up_facts.length {
+            true -> {
+                account_one_sealed_site(enc, up_facts[site_index], down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_sealed_sites_loop(enc, up_facts, site_index + 1u64, down_facts, b, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+            },
+            false -> {}
+        }
+    }
+
+    machine account_zero_proof_subjects(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        entry: |ft_core|::PhysicalCarrierEntry,
+        carrier_id: u32,
+        up_subjects: @[|ft|::FactSubjectIdentity],
+        subj_index: u64,
+        has_down: bool8,
+        down_subjects: @[|ft|::FactSubjectIdentity],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires subj_index <= up_subjects.length
+        terminates by up_subjects.length - subj_index {
+        transition subj_index < up_subjects.length {
+            true -> {
+                let subj: |ft|::FactSubjectIdentity = up_subjects[subj_index];
+                $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_OPERATION_SAFETY_OBLIGATION);
+                let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(carrier_subject_witness_digest(
+                    enc,
+                    entry.machine_id,
+                    entry.carrier,
+                    subj
+                ));
+                match has_down {
+                    true -> {
+                        let fid: u32 = ledger_push_fact(
+                            f_out,
+                            f_cnt,
+                            ovf,
+                            b.from_stage,
+                            |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
+                            subj,
+                            |ft|::scope_machine_entry(),
+                            up_ev,
+                            |ft|::disposition_retained_as_provenance(carrier_id)
+                        );
+                        let obs_subj: |ft|::FactSubjectIdentity = match |ft_table|::find_sorted_subject(down_subjects, subj) < down_subjects.length {
+                            true -> subj,
+                            false ->
+                                match down_subjects.length > 0u64 && !|ft|::subject_eq(down_subjects[0u64], subj) {
+                                    true -> down_subjects[0u64],
+                                    false -> non_matching_leaf_subject(subj)
+                                }
+                        };
+                        ledger_push_consumer_use(
+                            u_out,
+                            u_cnt,
+                            ovf,
+                            |ft|::FactConsumerUse {
+                                fact_id: fid,
+                                use_site: entry.machine_id,
+                                use_scope: |ft|::scope_machine_entry(),
+                                crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                                observed_subject: obs_subj,
+                                observed_evidence: up_ev
+                            }
+                        );
+                    },
+                    false -> {
+                        _ = ledger_push_fact(
+                            f_out,
+                            f_cnt,
+                            ovf,
+                            b.from_stage,
+                            |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
+                            subj,
+                            |ft|::scope_machine_entry(),
+                            up_ev,
+                            |ft|::disposition_unexplained_loss()
+                        );
+                    }
+                };
+                account_zero_proof_subjects(
+                    enc,
+                    entry,
+                    carrier_id,
+                    up_subjects,
+                    subj_index + 1u64,
+                    has_down,
+                    down_subjects,
+                    b,
+                    obs_mask,
+                    f_out,
+                    f_cnt,
+                    u_out,
+                    u_cnt,
+                    ovf
+                )
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_carrier_proof(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        entry: |ft_core|::PhysicalCarrierEntry,
+        carrier_id: u32,
+        up_subjects: @[|ft|::FactSubjectIdentity],
+        proof: |ft_core|::RetainedProofIdentity,
+        has_down: bool8,
+        down_subjects: @[|ft|::FactSubjectIdentity],
+        down_proofs: @[|ft_core|::RetainedProofIdentity],
+        preserves_all_subjects: bool8,
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_OPERATION_SAFETY_OBLIGATION);
+        let has_bound_up: bool8 = proof.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (proof.subject_index as u64) < up_subjects.length;
+        let bound_up: |ft|::FactSubjectIdentity = match has_bound_up {
+            true -> up_subjects[proof.subject_index as u64],
+            false -> |ft|::subject_ssa_value(0u64)
+        };
+        let use_site_id: u64 = match
+        proof.has_operation {
+            true -> proof.operation_id, _ -> proof.obligation_id
+        }
+        ;
+        let subject: |ft|::FactSubjectIdentity = match has_bound_up {
+            true -> bound_up,
+            false ->
+                match up_subjects.length == 1u64 {
+                    true -> up_subjects[0u64],
+                    false ->
+                        match up_subjects.length > 1u64 {
+                            true -> |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, up_subjects)),
+                            false -> |ft|::subject_operation_site(entry.machine_id, use_site_id)
+                        }
+                }
+        };
+        let scope: |ft|::FactValidityScope = match
+        proof.has_operation {
+            true -> |ft|::scope_at(|ft|::SCOPE_POST_OPERATION, proof.operation_id), _ -> |ft|::scope_machine_entry()
+        }
+        ;
+        let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(proof.accepted_fact);
+        let found: |ft_core|::DownstreamProofMatch = match has_down {
+            true -> find_downstream_carrier_proof(up_subjects, proof, down_subjects, down_proofs),
+            false -> |ft_core|::DownstreamProofMatch { found: false, proof: proof }
+        };
+        match found.found {
+            true -> {
+                let candidate: |ft_core|::RetainedProofIdentity = found.proof;
+                let fid: u32 = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
+                    subject,
+                    scope,
+                    up_ev,
+                    |ft|::disposition_retained_as_provenance(carrier_id)
+                );
+                let obs_subj: |ft|::FactSubjectIdentity = compute_observed_carrier_subject(
+                    entry.machine_id,
+                    up_subjects,
+                    has_bound_up,
+                    bound_up,
+                    subject,
+                    down_subjects,
+                    candidate,
+                    preserves_all_subjects,
+                    m_out,
+                    m_cnt,
+                    ovf
+                );
+                let obs_ev: |ft|::SupportingEvidenceKind = match !|ft_core|::digests_equal(@candidate.accepted_fact[..], @proof.accepted_fact[..]) {
+                    true -> |ft|::evidence_sealed_obligation(candidate.accepted_fact),
+                    false ->
+                        match !|ft_core|::disposition_eq(candidate.disposition, proof.disposition) {
+                            true -> |ft|::evidence_sealed_obligation(mutated_carrier_proof_disposition_digest(enc, candidate, proof.accepted_fact)),
+                            false -> up_ev
+                        }
+                };
+                ledger_push_consumer_use(
+                    u_out,
+                    u_cnt,
+                    ovf,
+                    |ft|::FactConsumerUse {
+                        fact_id: fid,
+                        use_site: use_site_id,
+                        use_scope: scope,
+                        crossed_barrier_site: |ft|::UNASSIGNED_SITE_ID,
+                        observed_subject: obs_subj,
+                        observed_evidence: obs_ev
+                    }
+                );
+            },
+            false -> {
+                _ = ledger_push_fact(
+                    f_out,
+                    f_cnt,
+                    ovf,
+                    b.from_stage,
+                    |ft|::FAMILY_OPERATION_SAFETY_OBLIGATION,
+                    subject,
+                    scope,
+                    up_ev,
+                    |ft|::disposition_unexplained_loss()
+                );
+            }
+        }
+    }
+
+    machine compute_observed_carrier_subject(
+        machine_id: u64,
+        up_subjects: @[|ft|::FactSubjectIdentity],
+        has_bound_up: bool8,
+        bound_up: |ft|::FactSubjectIdentity,
+        subject: |ft|::FactSubjectIdentity,
+        down_subjects: @[|ft|::FactSubjectIdentity],
+        candidate: |ft_core|::RetainedProofIdentity,
+        preserves_all_subjects: bool8,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) -> |ft|::FactSubjectIdentity {
+        let has_cand_bound: bool8 = candidate.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (candidate.subject_index as u64) < down_subjects.length;
+        match has_bound_up {
+            true ->
+                match has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], bound_up) && preserves_all_subjects {
+                    true -> bound_up,
+                    false ->
+                        match has_cand_bound && !|ft|::subject_eq(down_subjects[candidate.subject_index as u64], bound_up) {
+                            true -> down_subjects[candidate.subject_index as u64],
+                            false -> non_matching_leaf_subject(bound_up)
+                        }
+                },
+            false ->
+                match up_subjects.length > 1u64 {
+                    true ->
+                        match candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID && preserves_all_subjects {
+                            true -> subject,
+                            false ->
+                                match down_subjects.length > 0u64 {
+                                    true -> |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, down_subjects)),
+                                    false -> {
+                                        let fb_arr: [|ft|::FactSubjectIdentity; 1] = [|ft|::subject_terminator_site(machine_id)];
+                                        |ft|::subject_multi(ledger_push_multi_subject(m_out, m_cnt, ovf, @fb_arr[..]))
+                                    }
+                                }
+                        },
+                    false ->
+                        match up_subjects.length == 1u64 {
+                            true -> {
+                                let single_subj: |ft|::FactSubjectIdentity = up_subjects[0u64];
+                                let matches_single: bool8 = preserves_all_subjects && (candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID
+                                    || (has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], single_subj)));
+                                match matches_single {
+                                    true -> single_subj,
+                                    false ->
+                                        match down_subjects.length > 0u64 && !|ft|::subject_eq(down_subjects[0u64], single_subj) {
+                                            true -> down_subjects[0u64],
+                                            false -> non_matching_leaf_subject(single_subj)
+                                        }
+                                }
+                            },
+                            false ->
+                                match candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID && down_subjects.length == 0u64 {
+                                    true -> subject,
+                                    false ->
+                                        match down_subjects.length > 0u64 && !|ft|::subject_eq(down_subjects[0u64], subject) {
+                                            true -> down_subjects[0u64],
+                                            false -> non_matching_leaf_subject(subject)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine account_carrier_proofs_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        entry: |ft_core|::PhysicalCarrierEntry,
+        carrier_id: u32,
+        up_subjects: @[|ft|::FactSubjectIdentity],
+        up_proofs: @[|ft_core|::RetainedProofIdentity],
+        proof_index: u64,
+        has_down: bool8,
+        down_subjects: @[|ft|::FactSubjectIdentity],
+        down_proofs: @[|ft_core|::RetainedProofIdentity],
+        preserves_all_subjects: bool8,
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires proof_index <= up_proofs.length
+        terminates by up_proofs.length - proof_index {
+        transition proof_index < up_proofs.length {
+            true -> {
+                account_one_carrier_proof(
+                    enc,
+                    entry,
+                    carrier_id,
+                    up_subjects,
+                    up_proofs[proof_index],
+                    has_down,
+                    down_subjects,
+                    down_proofs,
+                    preserves_all_subjects,
+                    b,
+                    obs_mask,
+                    f_out,
+                    f_cnt,
+                    m_out,
+                    m_cnt,
+                    u_out,
+                    u_cnt,
+                    ovf
+                );
+                account_carrier_proofs_loop(
+                    enc,
+                    entry,
+                    carrier_id,
+                    up_subjects,
+                    up_proofs,
+                    proof_index + 1u64,
+                    has_down,
+                    down_subjects,
+                    down_proofs,
+                    preserves_all_subjects,
+                    b,
+                    obs_mask,
+                    f_out,
+                    f_cnt,
+                    m_out,
+                    m_cnt,
+                    u_out,
+                    u_cnt,
+                    ovf
+                )
+            },
+            false -> {}
+        }
+    }
+
+    machine account_one_carrier_entry(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        entry: |ft_core|::PhysicalCarrierEntry,
+        up_all_subjects: @[|ft|::FactSubjectIdentity],
+        up_all_proofs: @[|ft_core|::RetainedProofIdentity],
+        down_entries: @[|ft_core|::PhysicalCarrierEntry],
+        down_all_subjects: @[|ft|::FactSubjectIdentity],
+        down_all_proofs: @[|ft_core|::RetainedProofIdentity],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    ) {
+        let up_s_span: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
+            |ft|::SliceSpan { offset: entry.subject_offset, count: entry.subject_len },
+            up_all_subjects.length
+        );
+        let up_p_span: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
+            |ft|::SliceSpan { offset: entry.proof_offset, count: entry.proof_len },
+            up_all_proofs.length
+        );
+        match up_s_span.ok && up_p_span.ok && up_s_span.start <= up_s_span.end && up_s_span.end <= up_all_subjects.length && up_p_span.start <= up_p_span.end
+                && up_p_span.end <= up_all_proofs.length {
+            true -> {
+                let carrier_id: u32 = |ft_core|::physical_carrier_encoded_id(entry.carrier);
+                let up_subjects: @[|ft|::FactSubjectIdentity] = @up_all_subjects[up_s_span.start..up_s_span.end];
+                let up_proofs: @[|ft_core|::RetainedProofIdentity] = @up_all_proofs[up_p_span.start..up_p_span.end];
+                let lookup: |ft_core|::CarrierEntryLookup = |ft_table|::find_carrier_entry(down_entries, entry.machine_id, entry.carrier);
+                let has_down_entry: bool8 = lookup.found && lookup.entry_index < down_entries.length;
+                let ds_span: |ft|::CheckedSpanRange = match has_down_entry {
+                    true ->
+                        |ft|::slice_span_range_checked(
+                            |ft|::SliceSpan {
+                                offset: down_entries[lookup.entry_index].subject_offset,
+                                count: down_entries[lookup.entry_index].subject_len
+                            },
+                            down_all_subjects.length
+                        ),
+                    false -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
+                };
+                let dp_span: |ft|::CheckedSpanRange = match has_down_entry {
+                    true ->
+                        |ft|::slice_span_range_checked(
+                            |ft|::SliceSpan {
+                                offset: down_entries[lookup.entry_index].proof_offset,
+                                count: down_entries[lookup.entry_index].proof_len
+                            },
+                            down_all_proofs.length
+                        ),
+                    false -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
+                };
+                let has_down: bool8 = ds_span.ok && dp_span.ok && ds_span.start <= ds_span.end && ds_span.end <= down_all_subjects.length && dp_span.start <= dp_span.end
+                    && dp_span.end <= down_all_proofs.length;
+                let ds_start: u64 = match has_down {
+                    true -> ds_span.start,
+                    false -> 0u64
+                };
+                let ds_end: u64 = match has_down {
+                    true -> ds_span.end,
+                    false -> 0u64
+                };
+                let dp_start: u64 = match has_down {
+                    true -> dp_span.start,
+                    false -> 0u64
+                };
+                let dp_end: u64 = match has_down {
+                    true -> dp_span.end,
+                    false -> 0u64
+                };
+                let down_subjects: @[|ft|::FactSubjectIdentity] = @down_all_subjects[ds_start..ds_end];
+                let down_proofs: @[|ft_core|::RetainedProofIdentity] = @down_all_proofs[dp_start..dp_end];
+                match up_proofs.length == 0u64 {
+                    true ->
+                        account_zero_proof_subjects(
+                            enc,
+                            entry,
+                            carrier_id,
+                            up_subjects,
+                            0u64,
+                            has_down,
+                            down_subjects,
+                            b,
+                            obs_mask,
+                            f_out,
+                            f_cnt,
+                            u_out,
+                            u_cnt,
+                            ovf
+                        ),
+                    false -> {
+                        let preserves_all: bool8 = has_down && sorted_subjects_is_subset(up_subjects, down_subjects);
+                        account_carrier_proofs_loop(
+                            enc,
+                            entry,
+                            carrier_id,
+                            up_subjects,
+                            up_proofs,
+                            0u64,
+                            has_down,
+                            down_subjects,
+                            down_proofs,
+                            preserves_all,
+                            b,
+                            obs_mask,
+                            f_out,
+                            f_cnt,
+                            m_out,
+                            m_cnt,
+                            u_out,
+                            u_cnt,
+                            ovf
+                        );
+                    }
+                }
+            },
+            false -> {
+                $ovf = true;
+            }
+        }
+    }
+
+    machine account_carriers_loop(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        up_entries: @[|ft_core|::PhysicalCarrierEntry],
+        entry_index: u64,
+        up_all_subjects: @[|ft|::FactSubjectIdentity],
+        up_all_proofs: @[|ft_core|::RetainedProofIdentity],
+        down_entries: @[|ft_core|::PhysicalCarrierEntry],
+        down_all_subjects: @[|ft|::FactSubjectIdentity],
+        down_all_proofs: @[|ft_core|::RetainedProofIdentity],
+        b: |ft|::StageBoundary,
+        obs_mask: @mutable u16,
+        f_out: @mutable [|ft|::TrackedSemanticFact],
+        f_cnt: @mutable u64,
+        m_out: @mutable [|ft|::FactSubjectIdentity],
+        m_cnt: @mutable u64,
+        u_out: @mutable [|ft|::FactConsumerUse],
+        u_cnt: @mutable u64,
+        ovf: @mutable bool8
+    )
+        requires entry_index <= up_entries.length
+        terminates by up_entries.length - entry_index {
+        transition entry_index < up_entries.length {
+            true -> {
+                account_one_carrier_entry(
+                    enc,
+                    up_entries[entry_index],
+                    up_all_subjects,
+                    up_all_proofs,
+                    down_entries,
+                    down_all_subjects,
+                    down_all_proofs,
+                    b,
+                    obs_mask,
+                    f_out,
+                    f_cnt,
+                    m_out,
+                    m_cnt,
+                    u_out,
+                    u_cnt,
+                    ovf
+                );
+                account_carriers_loop(
+                    enc,
+                    up_entries,
+                    entry_index + 1u64,
+                    up_all_subjects,
+                    up_all_proofs,
+                    down_entries,
+                    down_all_subjects,
+                    down_all_proofs,
+                    b,
+                    obs_mask,
+                    f_out,
+                    f_cnt,
+                    m_out,
+                    m_cnt,
+                    u_out,
+                    u_cnt,
+                    ovf
+                )
+            },
+            false -> {}
+        }
+    }
+}
+
+// Verifies upstream & downstream canonical transport integrity, accounts all
+// facts across `boundary`, and runs the foundation anti-escape-hatch validator.
+public machine verify_proved_value_ranges_boundary(
+    encoder: @mutable |dde|::DomainDigestEncoder,
+    upstream_ranges: @|vr|::ProvedValueRanges,
+    upstream_param_orders: @[|vr|::ParameterOrder],
+    upstream_sealed_orders: @[|vr|::SealedIndexOrder],
+    upstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
+    upstream_entry_orders: @[|ft_core|::EntryContractOrderProvenance],
+    upstream_sealed_sites: @[|ft_core|::SealedSiteFact],
+    upstream_carrier_entries: @[|ft_core|::PhysicalCarrierEntry],
+    upstream_carrier_subjects: @[|ft|::FactSubjectIdentity],
+    upstream_carrier_proofs: @[|ft_core|::RetainedProofIdentity],
+    downstream_ranges: @|vr|::ProvedValueRanges,
+    downstream_param_orders: @[|vr|::ParameterOrder],
+    downstream_sealed_orders: @[|vr|::SealedIndexOrder],
+    downstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
+    downstream_entry_orders: @[|ft_core|::EntryContractOrderProvenance],
+    downstream_sealed_sites: @[|ft_core|::SealedSiteFact],
+    downstream_carrier_entries: @[|ft_core|::PhysicalCarrierEntry],
+    downstream_carrier_subjects: @[|ft|::FactSubjectIdentity],
+    downstream_carrier_proofs: @[|ft_core|::RetainedProofIdentity],
+    boundary: |ft|::StageBoundary,
+    facts_buf: @mutable [|ft|::TrackedSemanticFact],
+    subject_members_buf: @mutable [|ft|::FactSubjectIdentity],
+    consumer_uses_buf: @mutable [|ft|::FactConsumerUse],
+    errors_out: @mutable [|ft|::FactTransportValidationError]
+) -> |ft_core|::BoundaryVerificationResult {
+    let up_err: |ft_core|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
+        encoder,
+        upstream_ranges,
+        upstream_sealed_orders,
+        upstream_entry_ranges,
+        upstream_entry_orders,
+        upstream_sealed_sites,
+        upstream_carrier_entries,
+        upstream_carrier_subjects,
+        upstream_carrier_proofs
+    );
+    let down_err: |ft_core|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
+        encoder,
+        downstream_ranges,
+        downstream_sealed_orders,
+        downstream_entry_ranges,
+        downstream_entry_orders,
+        downstream_sealed_sites,
+        downstream_carrier_entries,
+        downstream_carrier_subjects,
+        downstream_carrier_proofs
+    );
+    let summary: |ft_core|::BoundaryAccountingSummary = account_proved_value_ranges_boundary(
+        encoder,
+        upstream_ranges,
+        upstream_param_orders,
+        upstream_sealed_orders,
+        upstream_entry_ranges,
+        upstream_entry_orders,
+        upstream_sealed_sites,
+        upstream_carrier_entries,
+        upstream_carrier_subjects,
+        upstream_carrier_proofs,
+        downstream_ranges,
+        downstream_param_orders,
+        downstream_sealed_orders,
+        downstream_entry_ranges,
+        downstream_entry_orders,
+        downstream_sealed_sites,
+        downstream_carrier_entries,
+        downstream_carrier_subjects,
+        downstream_carrier_proofs,
+        boundary,
+        facts_buf,
+        subject_members_buf,
+        consumer_uses_buf
+    );
+    let fact_len: u64 = match summary.fact_count <= facts_buf.length {
+        true -> summary.fact_count,
+        false -> facts_buf.length
+    };
+    let member_len: u64 = match summary.subject_member_count <= subject_members_buf.length {
+        true -> summary.subject_member_count,
+        false -> subject_members_buf.length
+    };
+    let use_len: u64 = match summary.consumer_use_count <= consumer_uses_buf.length {
+        true -> summary.consumer_use_count,
+        false -> consumer_uses_buf.length
+    };
+    let empty_steps: [|ft|::FactTransformStep; 1] = [|ft|::FactTransformStep { boundary: boundary, translation_basis: |ft|::BASIS_IDENTITY_REMAP, rule_identifier: 0u32, prior_subject: |ft|::subject_ssa_value(0u64), prior_scope: |ft|::scope_machine_entry(), prior_evidence: |ft|::evidence_contract_clause(0u32) }];
+    let empty_rule_bytes: [u8; 1] = [0u8];
+    let empty_rule_spans: [|ft|::SliceSpan; 1] = [|ft|::empty_slice_span()];
+    let denominators: |ft|::AccountingDenominators = |ft|::AccountingDenominators {
+        supported_cases: fact_len,
+        unsupported_cases: 0u64,
+        unresolved_cases: 0u64,
+        inapplicable_cases: 0u64
+    };
+    let ledger_res: |ft|::LedgerValidationResult = |ft|::analyze_boundary_ledger(
+        |ft|::COMPILER_OMEGA,
+        boundary,
+        summary.primary_machine_id,
+        summary.inventoried_families_mask,
+        @facts_buf[0u64..fact_len],
+        @subject_members_buf[0u64..member_len],
+        @empty_steps[0u64..0u64],
+        @empty_rule_bytes[0u64..0u64],
+        @empty_rule_spans[0u64..0u64],
+        @consumer_uses_buf[0u64..use_len],
+        0u64,
+        denominators,
+        |ft|::empty_telemetry(),
+        errors_out
+    );
+    |ft_core|::BoundaryVerificationResult {
+        upstream_integrity: up_err,
+        downstream_integrity: down_err,
+        accounting: summary,
+        ledger_result: ledger_res
+    }
+}
