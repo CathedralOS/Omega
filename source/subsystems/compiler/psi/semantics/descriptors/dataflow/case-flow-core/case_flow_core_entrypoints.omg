@@ -4,34 +4,6 @@
 use case_set_and_survival.omg as cs;
 use destination_overlap_index.omg as doi;
 
-public machine case_set_empty(
-) -> |cs|::CaseSet8
-    ensures result.len == 0u64 {
-    |cs|::case_set_empty()
-}
-
-public machine case_set_singleton(
-    id: u64
-) -> |cs|::CaseSet8
-    ensures result.len == 1u64 {
-    |cs|::case_set_singleton(id)
-}
-
-public machine case_set_contains(
-    set: |cs|::CaseSet8,
-    target: u64
-) -> bool8
-    requires set.len <= 8u64 {
-    |cs|::case_set_contains(set, target)
-}
-
-public machine case_set_unique(
-    set: |cs|::CaseSet8
-) -> |cs|::UniqueCase
-    requires set.len <= 8u64 {
-    |cs|::case_set_unique(set)
-}
-
 public machine classify_survival(
     writes_known: bool8,
     writes_count: u64,
@@ -52,39 +24,6 @@ public machine seg_field(
     id: u64
 ) -> |doi|::PathSeg {
     |doi|::seg_field(id)
-}
-
-public machine loc_empty(
-    root: u64
-) -> |doi|::Loc4
-    ensures result.len == 0u64 {
-    |doi|::loc_empty(root)
-}
-
-public machine loc_1(
-    root: u64,
-    s0: |doi|::PathSeg
-) -> |doi|::Loc4
-    ensures result.len == 1u64 {
-    |doi|::loc_1(root, s0)
-}
-
-public machine loc_equal(
-    a: |doi|::Loc4,
-    b: |doi|::Loc4
-) -> bool8
-    requires a.len <= 4u64
-    requires b.len <= 4u64 {
-    |doi|::loc_equal(a, b)
-}
-
-public machine loc_overlaps(
-    a: |doi|::Loc4,
-    b: |doi|::Loc4
-) -> bool8
-    requires a.len <= 4u64
-    requires b.len <= 4u64 {
-    |doi|::loc_overlaps(a, b)
 }
 
 public machine case_set_contains_slice(
@@ -151,16 +90,6 @@ public machine loc_overlaps_slices(
     requires a_len <= a_segs.length
     requires b_len <= b_segs.length {
     |doi|::loc_overlaps_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
-}
-
-public machine derivation_is_disjoint_slice(
-    pairs: @[|doi|::DerivationPair],
-    len: u64,
-    index: u64
-) -> bool8
-    requires len <= pairs.length
-    requires index < len {
-    |doi|::derivation_is_disjoint_slice(pairs, len, index)
 }
 
 public machine derivation_is_disjoint_csr(

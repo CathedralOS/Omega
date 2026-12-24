@@ -22,23 +22,26 @@ machine assert_true(
 public machine test_case_set_union_and_unique()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
     crashes? Trap {
-    let s1: |cs|::CaseSet8 = |cs|::case_set_singleton(5u64);
-    let s2: |cs|::CaseSet8 = |cs|::case_set_singleton(2u64);
-    let u_same: |cs|::CaseSet8 = |cs|::case_set_union(s1, s1);
-    assert_true(u_same.len == 1u64 && |cs|::case_set_contains(u_same, 5u64));
-    let uq1: |cs|::UniqueCase = |cs|::case_set_unique(u_same);
+    let s1: [u64; 1] = [5u64];
+    let s2: [u64; 1] = [2u64];
+    mutable u_same: [u64; 4];
+    let u_same_res: |cs|::CaseSetUnionResult = |cs|::case_set_union_slices(@s1[..], 1u64, @s1[..], 1u64, @mutable u_same[..]);
+    assert_true(!u_same_res.overflowed && u_same_res.len == 1u64 && |cs|::case_set_contains_slice(@u_same[..], u_same_res.len, 5u64));
+    let uq1: |cs|::UniqueCase = |cs|::case_set_unique_slice(@u_same[..], u_same_res.len);
     assert_true(uq1.has_unique && uq1.case_id == 5u64);
 
-    let u12: |cs|::CaseSet8 = |cs|::case_set_union(s1, s2);
-    assert_true(u12.len == 2u64 && u12.items[0u64] == 2u64 && u12.items[1u64] == 5u64);
-    let uq12: |cs|::UniqueCase = |cs|::case_set_unique(u12);
+    mutable u12: [u64; 4];
+    let u12_res: |cs|::CaseSetUnionResult = |cs|::case_set_union_slices(@s1[..], 1u64, @s2[..], 1u64, @mutable u12[..]);
+    assert_true(!u12_res.overflowed && u12_res.len == 2u64 && u12[0u64] == 2u64 && u12[1u64] == 5u64);
+    let uq12: |cs|::UniqueCase = |cs|::case_set_unique_slice(@u12[..], u12_res.len);
     assert_true(!uq12.has_unique);
 
-    let s3: |cs|::CaseSet8 = |cs|::case_set_singleton(4u64);
-    let u123: |cs|::CaseSet8 = |cs|::case_set_union(u12, s3);
-    assert_true(u123.len == 3u64 && u123.items[0u64] == 2u64 && u123.items[1u64] == 4u64 && u123.items[2u64] == 5u64);
-    assert_true(|cs|::case_set_contains(u123, 4u64));
-    assert_true(!|cs|::case_set_contains(u123, 9u64));
+    let s3: [u64; 1] = [4u64];
+    mutable u123: [u64; 4];
+    let u123_res: |cs|::CaseSetUnionResult = |cs|::case_set_union_slices(@u12[..], u12_res.len, @s3[..], 1u64, @mutable u123[..]);
+    assert_true(!u123_res.overflowed && u123_res.len == 3u64 && u123[0u64] == 2u64 && u123[1u64] == 4u64 && u123[2u64] == 5u64);
+    assert_true(|cs|::case_set_contains_slice(@u123[..], u123_res.len, 4u64));
+    assert_true(!|cs|::case_set_contains_slice(@u123[..], u123_res.len, 9u64));
 }
 
 public machine test_survival_feasibility_and_join_unowned()
@@ -55,10 +58,10 @@ public machine test_survival_feasibility_and_join_unowned()
     assert_true(!|cs|::survival_keeps_subject(2u64, false, false));
     assert_true(!|cs|::survival_keeps_subject(2u64, true, true));
 
-    let s: |cs|::CaseSet8 = |cs|::case_set_singleton(3u64);
-    assert_true(|cs|::membership_feasibility(false, s, 3u64) == 0u64);
-    assert_true(|cs|::membership_feasibility(true, s, 3u64) == 1u64);
-    assert_true(|cs|::membership_feasibility(true, s, 7u64) == 2u64);
+    let s: [u64; 1] = [3u64];
+    assert_true(|cs|::membership_feasibility_slice(false, @s[..], 1u64, 3u64) == 0u64);
+    assert_true(|cs|::membership_feasibility_slice(true, @s[..], 1u64, 3u64) == 1u64);
+    assert_true(|cs|::membership_feasibility_slice(true, @s[..], 1u64, 7u64) == 2u64);
 
     assert_true(!|cs|::join_may_have_unowned(true, false, false, false));
     assert_true(|cs|::join_may_have_unowned(true, true, false, false));
@@ -69,80 +72,127 @@ public machine test_survival_feasibility_and_join_unowned()
 public machine test_destination_overlap_index_rules()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
     crashes? Trap {
-    let e: |doi|::DerivationPair = |doi|::empty_derivation();
-
     // Exact duplicate (source, dest) is disjoint; conflicting source on same dest overlaps;
     // distinct cases overlap; FixedRange(1..4) overlaps FixedIndex(2) but not FixedIndex(5);
     // Extent is disjoint from RuntimeIndex.
-    let p0: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(1u64),
-        dest: |doi|::loc_1(2u64, |doi|::seg_field(1u64))
+    let segs: [|doi|::PathSeg; 11] = [
+        |doi|::seg_field(1u64),
+        |doi|::seg_case(1u64),
+        |doi|::seg_field(1u64),
+        |doi|::seg_case(2u64),
+        |doi|::seg_field(1u64),
+        |doi|::seg_fixed_range(1u64, 4u64),
+        |doi|::seg_fixed_index(2u64),
+        |doi|::seg_fixed_index(5u64),
+        |doi|::seg_extent(),
+        |doi|::seg_runtime_index(1u64),
+        |doi|::seg_field(0u64)
+    ];
+    let p0: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 1u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 2u64,
+        dest_start: 0u64,
+        dest_len: 1u64
     };
-    let p1: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(1u64),
-        dest: |doi|::loc_1(2u64, |doi|::seg_field(1u64))
+    let p1: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 1u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 2u64,
+        dest_start: 0u64,
+        dest_len: 1u64
     };
-    let p2: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(1u64),
-        dest: |doi|::loc_2(6u64, |doi|::seg_case(1u64), |doi|::seg_field(1u64))
+    let p2: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 1u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 6u64,
+        dest_start: 1u64,
+        dest_len: 2u64
     };
-    let p3: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(2u64),
-        dest: |doi|::loc_2(6u64, |doi|::seg_case(2u64), |doi|::seg_field(1u64))
+    let p3: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 2u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 6u64,
+        dest_start: 3u64,
+        dest_len: 2u64
     };
-    let p4: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(3u64),
-        dest: |doi|::loc_1(7u64, |doi|::seg_fixed_range(1u64, 4u64))
+    let p4: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 3u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 7u64,
+        dest_start: 5u64,
+        dest_len: 1u64
     };
-    let p5: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(4u64),
-        dest: |doi|::loc_1(7u64, |doi|::seg_fixed_index(2u64))
+    let p5: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 4u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 7u64,
+        dest_start: 6u64,
+        dest_len: 1u64
     };
-    let p6: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(5u64),
-        dest: |doi|::loc_1(7u64, |doi|::seg_fixed_index(5u64))
+    let p6: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 5u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 7u64,
+        dest_start: 7u64,
+        dest_len: 1u64
     };
-    let p7: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(6u64),
-        dest: |doi|::loc_1(8u64, |doi|::seg_extent())
+    let p7: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 6u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 8u64,
+        dest_start: 8u64,
+        dest_len: 1u64
     };
-    let batch: [|doi|::DerivationPair; 8] = [p0, p1, p2, p3, p4, p5, p6, p7];
+    let batch: [|doi|::DerivationSpan; 8] = [p0, p1, p2, p3, p4, p5, p6, p7];
 
     // Exact duplicate (p0, p1) is disjoint
-    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 0u64));
-    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 1u64));
+    assert_true(|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 0u64));
+    assert_true(|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 1u64));
     // Distinct cases on same root overlap
-    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 2u64));
-    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 3u64));
+    assert_true(!|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 2u64));
+    assert_true(!|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 3u64));
     // FixedRange(1..4) overlaps FixedIndex(2)
-    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 4u64));
-    assert_true(!|doi|::derivation_is_disjoint(batch, 8u64, 5u64));
+    assert_true(!|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 4u64));
+    assert_true(!|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 5u64));
     // FixedIndex(5) is outside FixedRange(1..4) => disjoint
-    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 6u64));
+    assert_true(|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 6u64));
     // Extent on root 8 is disjoint
-    assert_true(|doi|::derivation_is_disjoint(batch, 8u64, 7u64));
+    assert_true(|doi|::derivation_is_disjoint_csr(@batch[..], 8u64, @segs[..], 7u64));
 
     // Extent vs RuntimeIndex on same root remain disjoint
-    let p_rt: |doi|::DerivationPair = |doi|::DerivationPair {
-        source: |doi|::loc_empty(7u64),
-        dest: |doi|::loc_1(8u64, |doi|::seg_runtime_index(1u64))
+    let p_rt: |doi|::DerivationSpan = |doi|::DerivationSpan {
+        source_root: 7u64,
+        source_start: 0u64,
+        source_len: 0u64,
+        dest_root: 8u64,
+        dest_start: 9u64,
+        dest_len: 1u64
     };
-    let ext_rt: [|doi|::DerivationPair; 8] = [p7, p_rt, e, e, e, e, e, e];
-    assert_true(|doi|::derivation_is_disjoint(ext_rt, 2u64, 0u64));
-    assert_true(|doi|::derivation_is_disjoint(ext_rt, 2u64, 1u64));
+    let ext_rt: [|doi|::DerivationSpan; 2] = [p7, p_rt];
+    assert_true(|doi|::derivation_is_disjoint_csr(@ext_rt[..], 2u64, @segs[..], 0u64));
+    assert_true(|doi|::derivation_is_disjoint_csr(@ext_rt[..], 2u64, @segs[..], 1u64));
 }
 
 public machine test_wired_all_case_flow_core_entrypoints()
     satisfies DescriptorDataflowCaseFlowCoreTests::run
     crashes? Trap {
     // case_set_and_survival through facade
-    let empty: |cs|::CaseSet8 = |ep|::case_set_empty();
-    let single: |cs|::CaseSet8 = |ep|::case_set_singleton(7u64);
-    assert_true(!|ep|::case_set_contains(empty, 7u64));
-    assert_true(|ep|::case_set_contains(single, 7u64));
-    assert_true(!|ep|::case_set_contains(single, 8u64));
-    let u_ok: |cs|::UniqueCase = |ep|::case_set_unique(single);
-    let u_empty: |cs|::UniqueCase = |ep|::case_set_unique(empty);
+    let empty: [u64; 0] = [];
+    let single: [u64; 1] = [7u64];
+    assert_true(!|ep|::case_set_contains_slice(@empty[..], 0u64, 7u64));
+    assert_true(|ep|::case_set_contains_slice(@single[..], 1u64, 7u64));
+    assert_true(!|ep|::case_set_contains_slice(@single[..], 1u64, 8u64));
+    let u_ok: |cs|::UniqueCase = |ep|::case_set_unique_slice(@single[..], 1u64);
+    let u_empty: |cs|::UniqueCase = |ep|::case_set_unique_slice(@empty[..], 0u64);
     assert_true(u_ok.has_unique && u_ok.case_id == 7u64);
     assert_true(!u_empty.has_unique);
 
@@ -151,13 +201,13 @@ public machine test_wired_all_case_flow_core_entrypoints()
     assert_true(!|ep|::survival_keeps_subject(mode_owned, false, true));
 
     // destination_overlap_index through facade
-    let l0: |doi|::Loc4 = |ep|::loc_empty(5u64);
-    let l1: |doi|::Loc4 = |ep|::loc_1(5u64, |ep|::seg_field(2u64));
-    let l2: |doi|::Loc4 = |ep|::loc_1(5u64, |ep|::seg_field(3u64));
-    assert_true(|ep|::loc_equal(l1, l1));
-    assert_true(!|ep|::loc_equal(l1, l2));
-    assert_true(|ep|::loc_overlaps(l0, l1));
-    assert_true(!|ep|::loc_overlaps(l1, l2));
+    let s0: [|doi|::PathSeg; 0] = [];
+    let s1: [|doi|::PathSeg; 1] = [|ep|::seg_field(2u64)];
+    let s2: [|doi|::PathSeg; 1] = [|ep|::seg_field(3u64)];
+    assert_true(|ep|::loc_equal_slices(5u64, @s1[..], 1u64, 5u64, @s1[..], 1u64));
+    assert_true(!|ep|::loc_equal_slices(5u64, @s1[..], 1u64, 5u64, @s2[..], 1u64));
+    assert_true(|ep|::loc_overlaps_slices(5u64, @s0[..], 0u64, 5u64, @s1[..], 1u64));
+    assert_true(!|ep|::loc_overlaps_slices(5u64, @s1[..], 1u64, 5u64, @s2[..], 1u64));
 }
 
 public machine test_unbounded_case_set_and_destination_overlap_csr()
