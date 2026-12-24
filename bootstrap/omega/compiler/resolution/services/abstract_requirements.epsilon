@@ -299,3 +299,41 @@ machine OmegaScalarCompiler::abstract_result_test(@mutable self, source: @[u8], 
         transition operand.kind { OmegaExpressionKind::Integer -> self.eval_const_expr(source, value, kind) _ -> 0 }
     }
 }
+
+// Return the base name's member index for `<param>.length`.
+machine OmegaScalarCompiler::length_parameter_name(@mutable self, source: @[u8], expr: i32) -> i32 {
+    let node: OmegaExpressionSyntax = self.parser.expressions[expr];
+    transition node.kind {
+        OmegaExpressionKind::Path -> path_kind(node)
+        _ -> -1
+    }
+    machine path_kind(item: OmegaExpressionSyntax) {
+        transition item.path_kind {
+            OmegaPathExpressionKind::Member -> check_members(item)
+            _ -> -1
+        }
+    }
+    machine check_members(item: OmegaExpressionSyntax) {
+        transition (item.payload1 == 2) && (item.payload2 == 0) && (item.payload3 == 1) {
+            true -> field(item.payload0, self.parser.members[item.payload0 + 1])
+            _ -> -1
+        }
+    }
+    machine field(base: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "length") { 1 -> base _ -> -1 }
+    }
+}
+
+machine OmegaScalarCompiler::is_result_binding(@mutable self, source: @[u8], expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind { OmegaExpressionKind::Path -> path(row) _ -> 0 }
+    machine path(row: OmegaExpressionSyntax) {
+        transition row.path_kind { OmegaPathExpressionKind::Name -> parts(row) _ -> 0 }
+    }
+    machine parts(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(self.parser.members[row.payload0]) _ -> 0
+        }
+    }
+    machine name(span: OmegaRelativeSpan) { return self.span_equals(source, span.start, span.end, "result"); }
+}

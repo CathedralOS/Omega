@@ -26,63 +26,26 @@ machine OmegaScalarCompiler::check_ordinary_call(
     machine terminal_arguments() {
         transition self.check_transfer_arguments(source, self.state_owners[caller], caller, before,
             first, count, OmegaArgumentProfile::State(target, element), 1) {
-            1 -> contract()
+            1 -> edge()
             _ -> 0
         }
     }
     machine ordinary_arguments() {
         transition self.check_argument_list(source, self.state_owners[caller], caller, before,
             first, count, OmegaArgumentProfile::State(target, element), 1) {
-            1 -> contract()
+            1 -> edge()
             _ -> 0
         }
     }
-    machine contract() {
-        transition (self.non_mutating_arguments(first, count) == 1) ||
-            (self.stable_predicate(caller, self.value_guard.condition) == 1) {
-            true -> obligation(self.value_guard.condition, self.value_guard.truth)
-            _ -> stable_conjuncts()
-        }
-    }
-    machine stable_conjuncts() {
-        let outer: OmegaBranchFact = self.value_guard;
-        let prev_first: i32 = self.first_operand_fact;
-        let prev_count: i32 = self.operand_fact_count;
-        self.expire_volatile_facts(caller);
-        let cond: i32 = self.value_guard.condition;
-        let truth: i32 = self.value_guard.truth;
-        let ok: i32 = self.check_call_bounds(source, caller, before, first, count, target, cond, truth, coordinate);
-        self.restore_branch_scope(outer, prev_first, prev_count);
-        transition ok {
-            1 -> edge(cond, truth)
-            _ -> 0
-        }
-    }
-    machine obligation(condition: i32, truth: i32) {
-        transition self.check_call_bounds(source, caller, before, first, count, target, condition, truth, coordinate) {
-            1 -> edge(condition, truth)
-            _ -> 0
-        }
-    }
-    machine edge(condition: i32, truth: i32) {
+    machine edge() {
         transition self.retain_state_invocation(caller, target, coordinate, acknowledgements, selected) {
-            1 -> recorded(condition, truth)
+            1 -> recorded()
             _ -> 0
         }
     }
-    machine recorded(condition: i32, truth: i32) {
+    machine recorded() {
         let edge: i32 = self.state_invocation_count - 1;
         self.state_invocations[edge].ordinary_call = 1;
-        transition target == self.parser.machine_items[self.state_owners[target]].first_state {
-            true -> effects()
-            _ -> arrival(condition, truth)
-        }
-    }
-    machine arrival(condition: i32, truth: i32) {
-        self.retain_arrival_context(before, first, count, condition, truth);
-        transition true { true -> effects() }
-    }
-    machine effects() {
         return self.retain_call_effects(caller, before, first, count, self.state_first_parameter(target));
     }
 }

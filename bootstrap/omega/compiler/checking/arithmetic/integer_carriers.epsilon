@@ -81,3 +81,298 @@ machine OmegaScalarCompiler::integer_carrier(@mutable self, source: @[u8], start
         transition bits <= 31 { true -> 1024 + bits _ -> 0 }
     }
 }
+
+// 64-bit unsigned value (two 32-bit limbs stored in host i32) used by const evaluation.
+data OmegaWordUpper {
+    case Unbounded;
+    case AtMost(low: i32, high: i32);
+}
+
+machine OmegaScalarCompiler::literal_upper_word(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::WideLiteral -> self.wide_literal_highs[expression]
+        _ -> 0
+    }
+}
+
+machine omega_word_at_most(low: i32, high: i32, maximum: i32, cap_high: i32) -> i32 {
+    transition high == cap_high {
+        true -> (low ^ -2147483648) <= (maximum ^ -2147483648)
+        _ -> (high ^ -2147483648) < (cap_high ^ -2147483648)
+    }
+}
+
+machine omega_negate_limb(word: i32) -> i32 {
+    transition word == -2147483648 { true -> -2147483648 _ -> 0 - word }
+}
+
+machine omega_negate_high(low: i32, high: i32) -> i32 {
+    transition low == 0 { true -> 0 - high _ -> -1 - high }
+}
+
+machine OmegaScalarCompiler::signed_i32_literal_ok(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> self.value_payloads[expression] >= 0
+        OmegaCheckedValueKind::NegativeI32Literal -> self.value_payloads[expression] > -2147483648
+        OmegaCheckedValueKind::WideLiteral -> wide(self.value_payloads[expression], self.wide_literal_highs[expression])
+        _ -> 0
+    }
+    machine wide(low: i32, high: i32) {
+        return ((high == 0) && (low >= 0)) ||
+            ((self.cell_types[294912 + expression] == 65) && (high == -1) && (low < 0) && (low > -2147483648));
+    }
+}
+
+machine OmegaScalarCompiler::signed_i32_literal_value(@mutable self, expression: i32) -> i32 {
+    return self.value_payloads[expression];
+}
+
+machine omega_u32_shr(word: i32, shift: i32) -> i32 {
+    transition shift == 0 {
+        true -> word
+        _ -> ((word >> 1) & 2147483647) >> (shift - 1)
+    }
+}
+
+machine omega_word_upper_fits(value: OmegaWordUpper, width: i32) -> i32 {
+    transition value {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        _ -> 0
+    }
+    machine check(low: i32, high: i32) {
+        transition width {
+            64 -> 1
+            32 -> high == 0
+            _ -> (width > 0) && (width <= 31) && (high == 0) &&
+                (omega_word_at_most(low, 0, omega_subword_ceiling(width), 0) == 1)
+        }
+    }
+}
+
+machine omega_u64_add_upper(a: OmegaWordUpper, b: OmegaWordUpper) -> OmegaWordUpper {
+    transition a {
+        OmegaWordUpper::AtMost{a_low, a_high} -> with_b(a_low, a_high)
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine with_b(a_low: i32, a_high: i32) {
+        transition b {
+            OmegaWordUpper::AtMost{b_low, b_high} -> sum(a_low, a_high, b_low, b_high)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine sum(a_low: i32, a_high: i32, b_low: i32, b_high: i32) {
+        let l0: i32 = (a_low & 65535) + (b_low & 65535);
+        let l1: i32 = ((a_low >> 16) & 65535) + ((b_low >> 16) & 65535) + (l0 >> 16);
+        let h0: i32 = (a_high & 65535) + (b_high & 65535) + (l1 >> 16);
+        let h1: i32 = ((a_high >> 16) & 65535) + ((b_high >> 16) & 65535) + (h0 >> 16);
+        transition (h1 >> 16) != 0 {
+            true -> OmegaWordUpper::Unbounded
+            _ -> OmegaWordUpper::AtMost(
+                ((l1 & 65535) << 16) | (l0 & 65535),
+                ((h1 & 65535) << 16) | (h0 & 65535))
+        }
+    }
+}
+
+machine omega_u64_shr_upper(value: OmegaWordUpper, shift: i32) -> OmegaWordUpper {
+    transition value {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine check(low: i32, high: i32) {
+        transition shift < 0 {
+            true -> OmegaWordUpper::Unbounded
+            _ -> zero(low, high)
+        }
+    }
+    machine zero(low: i32, high: i32) {
+        transition shift == 0 {
+            true -> OmegaWordUpper::AtMost(low, high)
+            _ -> narrow(low, high)
+        }
+    }
+    machine narrow(low: i32, high: i32) {
+        transition shift < 32 {
+            true -> OmegaWordUpper::AtMost(
+                omega_u32_shr(low, shift) | (high << (32 - shift)),
+                omega_u32_shr(high, shift))
+            _ -> wide(high)
+        }
+    }
+    machine wide(high: i32) {
+        transition shift < 64 {
+            true -> OmegaWordUpper::AtMost(omega_u32_shr(high, shift - 32), 0)
+            _ -> OmegaWordUpper::AtMost(0, 0)
+        }
+    }
+}
+
+machine omega_u64_shl_upper(value: OmegaWordUpper, shift: i32) -> OmegaWordUpper {
+    transition value {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine check(low: i32, high: i32) {
+        transition shift < 0 {
+            true -> OmegaWordUpper::Unbounded
+            _ -> zero(low, high)
+        }
+    }
+    machine zero(low: i32, high: i32) {
+        transition shift == 0 {
+            true -> OmegaWordUpper::AtMost(low, high)
+            _ -> narrow(low, high)
+        }
+    }
+    machine narrow(low: i32, high: i32) {
+        transition shift < 32 {
+            true -> narrow_check(low, high)
+            _ -> wide(low, high)
+        }
+    }
+    machine narrow_check(low: i32, high: i32) {
+        transition omega_u32_shr(high, 32 - shift) != 0 {
+            true -> OmegaWordUpper::Unbounded
+            _ -> OmegaWordUpper::AtMost(
+                low << shift,
+                (high << shift) | omega_u32_shr(low, 32 - shift))
+        }
+    }
+    machine wide(low: i32, high: i32) {
+        transition shift < 64 {
+            true -> wide_check(low, high)
+            _ -> huge(low, high)
+        }
+    }
+    machine wide_check(low: i32, high: i32) {
+        transition (high != 0) || ((shift > 32) && (omega_u32_shr(low, 64 - shift) != 0)) {
+            true -> OmegaWordUpper::Unbounded
+            _ -> OmegaWordUpper::AtMost(0, low << (shift - 32))
+        }
+    }
+    machine huge(low: i32, high: i32) {
+        transition (low == 0) && (high == 0) {
+            true -> OmegaWordUpper::AtMost(0, 0)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+}
+
+machine omega_u64_mul_upper(a: OmegaWordUpper, b: OmegaWordUpper) -> OmegaWordUpper {
+    transition a {
+        OmegaWordUpper::AtMost{a_low, a_high} -> with_b(a_low, a_high)
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine with_b(a_low: i32, a_high: i32) {
+        transition b {
+            OmegaWordUpper::AtMost{b_low, b_high} -> start(a_low, a_high, b_low, b_high)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine start(a_low: i32, a_high: i32, b_low: i32, b_high: i32) {
+        transition ((a_low == 0) && (a_high == 0)) || ((b_low == 0) && (b_high == 0)) {
+            true -> OmegaWordUpper::AtMost(0, 0)
+            _ -> step(0, 0, a_low, a_high, b_low, b_high)
+        }
+    }
+    machine step(acc_low: i32, acc_high: i32, cur_low: i32, cur_high: i32, m_low: i32, m_high: i32) {
+        transition (m_low & 1) != 0 {
+            true -> add_cur(acc_low, acc_high, cur_low, cur_high, m_low, m_high)
+            _ -> shift_m(acc_low, acc_high, cur_low, cur_high, m_low, m_high)
+        }
+    }
+    machine add_cur(acc_low: i32, acc_high: i32, cur_low: i32, cur_high: i32, m_low: i32, m_high: i32) {
+        transition omega_u64_add_upper(
+            OmegaWordUpper::AtMost(acc_low, acc_high),
+            OmegaWordUpper::AtMost(cur_low, cur_high)) {
+            OmegaWordUpper::AtMost{low, high} -> shift_m(low, high, cur_low, cur_high, m_low, m_high)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine shift_m(acc_low: i32, acc_high: i32, cur_low: i32, cur_high: i32, m_low: i32, m_high: i32) {
+        let next_low: i32 = omega_u32_shr(m_low, 1) | (m_high << 31);
+        let next_high: i32 = omega_u32_shr(m_high, 1);
+        transition (next_low == 0) && (next_high == 0) {
+            true -> OmegaWordUpper::AtMost(acc_low, acc_high)
+            _ -> double_cur(acc_low, acc_high, cur_low, cur_high, next_low, next_high)
+        }
+    }
+    machine double_cur(acc_low: i32, acc_high: i32, cur_low: i32, cur_high: i32, next_low: i32, next_high: i32) {
+        transition omega_u64_add_upper(
+            OmegaWordUpper::AtMost(cur_low, cur_high),
+            OmegaWordUpper::AtMost(cur_low, cur_high)) {
+            OmegaWordUpper::AtMost{low, high} -> step(acc_low, acc_high, low, high, next_low, next_high)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+}
+
+machine omega_u64_sub_wide(value: OmegaWordUpper, sub_low: i32, sub_high: i32) -> OmegaWordUpper {
+    transition value {
+        OmegaWordUpper::AtMost{low, high} -> check(low, high)
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine check(low: i32, high: i32) {
+        transition omega_word_at_most(sub_low, sub_high, low, high) == 1 {
+            true -> sub(low, high)
+            _ -> OmegaWordUpper::AtMost(low, high)
+        }
+    }
+    machine sub(low: i32, high: i32) {
+        let d0: i32 = (low & 65535) - (sub_low & 65535);
+        let b0: i32 = d0 < 0;
+        let r0: i32 = d0 + (b0 << 16);
+        let d1: i32 = ((low >> 16) & 65535) - ((sub_low >> 16) & 65535) - b0;
+        let b1: i32 = d1 < 0;
+        let r1: i32 = d1 + (b1 << 16);
+        let d2: i32 = (high & 65535) - (sub_high & 65535) - b1;
+        let b2: i32 = d2 < 0;
+        let r2: i32 = d2 + (b2 << 16);
+        let d3: i32 = ((high >> 16) & 65535) - ((sub_high >> 16) & 65535) - b2;
+        let r3: i32 = d3 & 65535;
+        return OmegaWordUpper::AtMost((r1 << 16) | r0, (r3 << 16) | r2);
+    }
+}
+
+machine omega_unsigned_div_rem(
+    modulo: i32, dividend_lo: i32, dividend_hi: i32,
+    divisor_lo: i32, divisor_hi: i32
+) -> OmegaWordUpper {
+    transition (divisor_lo == 0) && (divisor_hi == 0) {
+        true -> OmegaWordUpper::Unbounded
+        _ -> step(64, dividend_lo, dividend_hi, 0, 0)
+    }
+    machine step(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition bits > 0 {
+            true -> bring_down(bits - 1, qlo << 1, (qhi << 1) | (qlo < 0),
+                (rlo << 1) | (qhi < 0), (rhi << 1) | (rlo < 0))
+            _ -> finish(qlo, qhi, rlo, rhi)
+        }
+    }
+    machine bring_down(bits: i32, qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition omega_word_at_most(divisor_lo, divisor_hi, rlo, rhi) {
+            1 -> subtract(bits, qlo, qhi, omega_u64_sub_wide(OmegaWordUpper::AtMost(rlo, rhi), divisor_lo, divisor_hi))
+            _ -> step(bits, qlo, qhi, rlo, rhi)
+        }
+    }
+    machine subtract(bits: i32, qlo: i32, qhi: i32, difference: OmegaWordUpper) {
+        transition difference {
+            OmegaWordUpper::AtMost{low, high} -> step(bits, qlo | 1, qhi, low, high)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine finish(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition modulo {
+            1 -> OmegaWordUpper::AtMost(rlo, rhi)
+            0 -> OmegaWordUpper::AtMost(qlo, qhi)
+            2 -> integral(qlo, qhi, rlo, rhi)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine integral(qlo: i32, qhi: i32, rlo: i32, rhi: i32) {
+        transition (rlo == 0) && (rhi == 0) {
+            true -> OmegaWordUpper::AtMost(qlo, qhi)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+}
