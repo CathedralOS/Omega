@@ -186,7 +186,6 @@
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfers/addresses_and_refs/edge_transfer_addresses_and_refs.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfers/construction/edge_transfer_construction.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/aggregate_array_and_zeroed/aggregate_array_and_zeroed_inputs.omg
-116 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/byte_concat_and_owner/established_view_input.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/reference_and_record/address_join_input.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/storage_and_arrival/primitive_local_input.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/passes/block_order_and_shared_params.omg
