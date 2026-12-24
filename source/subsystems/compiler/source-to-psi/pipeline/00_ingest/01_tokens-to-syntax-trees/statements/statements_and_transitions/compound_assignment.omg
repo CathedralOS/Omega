@@ -20,14 +20,6 @@ data Step [copy] {
     case Stop(result: CopyResult);
 }
 
-public machine copy_target(
-    table: @mutable |values|::ExpressionTable,
-    target: |rel|::PageHandle
-) -> CopyResult {
-    mutable stack: [Frame; 128];
-    copy_target_with_scratch(table, target, @mutable stack[..])
-}
-
 public machine copy_target_with_scratch(
     table: @mutable |values|::ExpressionTable,
     target: |rel|::PageHandle,

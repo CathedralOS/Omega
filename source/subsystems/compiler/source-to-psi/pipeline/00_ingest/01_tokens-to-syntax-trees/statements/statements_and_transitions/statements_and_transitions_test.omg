@@ -702,19 +702,20 @@ public machine test_target_copy_rejects_stale_cyclic_and_new_handles()
     table.nodes[1] = |values|::ExpressionNode::Indexed {
         expression: |values|::TableIndexedExpression { collection: first, index: third }
     };
-    assert_true(|compound|::copy_target(@mutable table, second) in |compound|::CopyResult::NotPlace);
+    mutable stack: [|compound|::Frame; 8];
+    assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
     assert_true(table.count == 2);
     table.nodes[1] = |values|::ExpressionNode::Member {
         value: |values|::TableMemberExpression { receiver: second, .. }
     };
-    assert_true(|compound|::copy_target(@mutable table, second) in |compound|::CopyResult::NotPlace);
+    assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
     let stale: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1, generation: 6 };
     table.nodes[1] = |values|::ExpressionNode::Member {
         value: |values|::TableMemberExpression { receiver: stale, .. }
     };
-    assert_true(|compound|::copy_target(@mutable table, second) in |compound|::CopyResult::NotPlace);
+    assert_true(|compound|::copy_target_with_scratch(@mutable table, second, @mutable stack[..]) in |compound|::CopyResult::NotPlace);
     table.count = table.nodes.length;
-    assert_true(|compound|::copy_target(@mutable table, first) in |compound|::CopyResult::Full);
+    assert_true(|compound|::copy_target_with_scratch(@mutable table, first, @mutable stack[..]) in |compound|::CopyResult::Full);
     assert_true(table.count == table.nodes.length);
 }
 
@@ -837,7 +838,8 @@ public machine test_statements_and_transitions_entrypoints_wiring()
     };
 
     // compound_assignment: empty handle is not a copyable place.
-    assert_true(|entry|::copy_compound_assignment_target(@mutable tables.expressions, |relocation|::PageHandle { .. }) in |compound|::CopyResult::NotPlace);
+    mutable compound_stack: [|compound|::Frame; 4];
+    assert_true(|entry|::copy_compound_assignment_target(@mutable tables.expressions, |relocation|::PageHandle { .. }, @mutable compound_stack[..]) in |compound|::CopyResult::NotPlace);
 
     // pattern_fields: named pattern starting at '}' fails closed with MissingBrace; positional at '}' fails closed.
     let close_cursor: |input|::ParserCursor = |input|::cursor_advance(@stream, cursor);
@@ -896,12 +898,10 @@ public machine test_copy_target_with_scratch_above_128_depth()
     exprs.count = 136u64;
     let target: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 136u32, generation: 1u32 };
 
-    // Legacy 128-frame wrapper fails closed and rolls back table.count on a 135-deep member chain.
-    assert_true(|compound|::copy_target(@mutable exprs, target) in |compound|::CopyResult::NotPlace);
-    assert_true(exprs.count == 136u64);
-
-    // Empty stack fails closed and rolls back table.count.
+    // Empty and undersized 128-frame stacks fail closed and roll back table.count on a 135-deep chain.
     mutable stack: [|compound|::Frame; 140];
+    assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[0u64..128u64]) in |compound|::CopyResult::NotPlace);
+    assert_true(exprs.count == 136u64);
     assert_true(|compound|::copy_target_with_scratch(@mutable exprs, target, @mutable stack[0u64..0u64]) in |compound|::CopyResult::NotPlace);
     assert_true(exprs.count == 136u64);
 

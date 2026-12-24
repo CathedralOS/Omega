@@ -63,9 +63,10 @@ public machine parse_assembly_machine_body(
 
 public machine copy_compound_assignment_target(
     table: @mutable |values|::ExpressionTable,
-    target: |spans|::PageHandle
+    target: |spans|::PageHandle,
+    stack: @mutable [|compound|::Frame]
 ) -> |compound|::CopyResult {
-    |compound|::copy_target(table, target)
+    |compound|::copy_target_with_scratch(table, target, stack)
 }
 
 public machine parse_positional_pattern_fields(

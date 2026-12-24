@@ -18,6 +18,7 @@ use {source_parser_expressions}/parse.omg as expressions;
 use clauses/facts.omg;
 use clauses/effects.omg as services;
 use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
 use clauses/ranking.omg;
 use clauses/conformance.omg;
 
@@ -239,7 +240,7 @@ machine parse_machine_clauses_with_pending(
 
 // Allocate the 57 KiB service-reach staging buffer lazily only if a machine
 // actually declares `reaches` or `invokes`.
-// Keep `effects::Pending` (`57 KiB`) out of `scan_without_services`. The `enter`
+// Keep `args::HandleList` (`57 KiB`) out of `scan_without_services`. The `enter`
 // guard makes this fallback self-recursive so acyclic call inlining cannot hoist it.
 machine continue_with_services(
     source: @[u8],
@@ -300,13 +301,9 @@ machine continue_with_services_wide(
             transition !stream.finished {
                 true -> continue_with_services_wide(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
-                    mutable pending: |services|::Pending;
-                    pending.explicit = false;
-                    pending.bound = false;
-                    pending.handles.argument_count = 0;
-                    pending.invoke_count = 0;
+                    mutable handles: |args|::HandleList;
                     mutable state: |services|::ServiceState;
-                    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable pending.handles.arguments[..], @mutable state)
+                    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable handles.arguments[..], @mutable state)
                 }
             }
         }
