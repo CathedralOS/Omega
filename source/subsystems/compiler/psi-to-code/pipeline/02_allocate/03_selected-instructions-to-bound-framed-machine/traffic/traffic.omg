@@ -234,20 +234,6 @@ public machine measure_block_traffic_with_scratch(
     }
 }
 
-// 1:1 port of `traffic::measure_block`.
-public machine measure_block_traffic(
-    rows: @[|sc|::TrafficInstructionRow],
-    row_count: u64,
-    totals: @mutable TrafficTotals
-)
-    requires row_count <= rows.length {
-    mutable requests: [|sch|::SpillRequest; 256];
-    mutable slots: [u32; 256];
-    mutable dp_a: [|sch|::StateEntry; 513];
-    mutable dp_b: [|sch|::StateEntry; 513];
-    measure_block_traffic_with_scratch(rows, row_count, @mutable requests[..], @mutable slots[..], @mutable dp_a[..], @mutable dp_b[..], totals)
-}
-
 // 1:1 port of `traffic.rs::InitialCopies` flat u32 CSR, `capture` copy/coalesce/inserted
 // accounting, spill-slot byte summation, and post-allocation recovery rewrite counts.
 

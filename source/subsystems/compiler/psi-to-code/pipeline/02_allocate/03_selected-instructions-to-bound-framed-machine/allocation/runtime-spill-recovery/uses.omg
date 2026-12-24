@@ -498,19 +498,6 @@ public machine collect_established_stores_with_scratch(
     }
 }
 
-// Collects sorted, deduplicated `established_stores` instruction IDs for a
-// `FrameAddress` definition into `out_stores`, using a 32-entry local scratch table.
-public machine collect_established_stores(
-    accesses: @[MemoryAccessRow],
-    access_count: u64,
-    definition_inst: u32,
-    out_stores: @mutable [u32]
-) -> |cb|::OptU64
-    requires access_count <= accesses.length {
-    mutable establishing: [OpPlace; 32];
-    collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, @mutable establishing[..])
-}
-
 public machine contains_u32(
     sorted: @[u32],
     count: u64,
