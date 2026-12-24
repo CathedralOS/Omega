@@ -258,7 +258,7 @@ pub struct TerminalRuntimeSupplies {
     pub(crate) entry: Option<terminal_psi::TargetMachineCallable>,
     pub(crate) code_identity: terminal_codec::TerminalExecutionIdentity, // Custody identity the supplies were admitted for; mismatches reject.
     pub(crate) supplies: crate::SortedIdMap<BoundaryMachineId, AdmittedBoundarySupply>,
-    pub(crate) folded_constant_target: Option<String>,
+    pub(crate) folded_constant_target: Option<std::sync::Arc<str>>,
     pub(crate) target_machines: Option<TerminalTargetContext>,
     pub(crate) target_layouts: Option<std::sync::Arc<AdmittedTargetLayouts>>,
 }
@@ -306,7 +306,7 @@ impl From<&psi_provider_selections::AdmittedProviderSelections> for TerminalRunt
                     (boundary, AdmittedBoundarySupply::CheckedProvider(machine))
                 })
                 .collect(),
-            folded_constant_target: selected.folded_constant_target().map(str::to_owned),
+            folded_constant_target: selected.folded_constant_target().map(std::sync::Arc::from),
             target_machines: None,
             target_layouts: None,
             native_code_layouts: None,

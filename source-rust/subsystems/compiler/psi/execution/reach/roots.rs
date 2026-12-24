@@ -25,7 +25,7 @@ impl std::error::Error for NominalRootError {}
 pub struct PreparedNominalRoot {
     identities: TerminalIdentityTable, // Interns `declaration` so it can be compared across identity tables.
     declaration: crate::NominalDeclarationIdentity,
-    source_machine_name: String,
+    source_machine_name: Arc<str>,
     span: Option<SourceSpan>,
 }
 
@@ -43,7 +43,7 @@ impl PreparedNominalRoot {
         Ok(Self {
             identities: identities.build(),
             declaration,
-            source_machine_name: source_machine_name.to_owned(),
+            source_machine_name: Arc::from(source_machine_name),
             span,
         })
     }

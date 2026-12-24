@@ -52,9 +52,9 @@ pub enum TerminalActivationStorage {
 
 struct CachedActivationStorage {
     canonical_value: Option<application_identity::const_value::CanonicalConstValue>,
-    application_key: Option<String>,
-    index_key: Option<String>,
-    const_name_operand: String,
+    application_key: Option<std::sync::Arc<str>>,
+    index_key: Option<std::sync::Arc<str>>,
+    const_name_operand: std::sync::Arc<str>,
 }
 
 impl TerminalActivationStorage {
@@ -85,12 +85,14 @@ impl TerminalActivationStorage {
             let canonical_value = CanonicalConstValue::from_decoded_in_type(&carrier, &value, "");
             let application_key = canonical_value
                 .as_ref()
-                .and_then(|value| value.application_identity());
+                .and_then(|value| value.application_identity())
+                .map(std::sync::Arc::from);
             let index_key = canonical_value
                 .as_ref()
-                .and_then(|value| value.index_identity());
+                .and_then(|value| value.index_identity())
+                .map(std::sync::Arc::from);
             let case = Self::core_name(&format!("ActivationStorage::{}", self.case_name()));
-            let const_name_operand = atom(IndexForm::ConstName, &case);
+            let const_name_operand = std::sync::Arc::from(atom(IndexForm::ConstName, &case));
             CachedActivationStorage {
                 canonical_value,
                 application_key,
@@ -141,7 +143,8 @@ impl TerminalActivationStorage {
     /// value after constant substitution. Both must designate this exact case.
     pub fn matches_type_operand(self, operand: &str) -> bool {
         let cached = self.cached();
-        operand == cached.const_name_operand || cached.index_key.as_deref() == Some(operand)
+        operand == cached.const_name_operand.as_ref()
+            || cached.index_key.as_deref() == Some(operand)
     }
 
     /// The storage binder is a typed enum constant. A commitment to a machine
