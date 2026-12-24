@@ -27,9 +27,6 @@ public const INVOCATION_STATUS_UNREACHED: u8 = 2u8;
 public const INVOCATION_STATUS_SOURCE_LOST: u8 = 3u8;
 public const INVOCATION_STATUS_MACHINE_MISSING: u8 = 4u8;
 
-public const MAX_ROOT_SLOTS: u64 = 8u64;
-public const MAX_LAYOUT_ORIGINS: u64 = 16u64;
-
 public data EntrySymbolKey [copy] {
     arena_index: u64;
     generation: u64;
@@ -54,30 +51,10 @@ public data CohortSlotRecord [copy] {
     application: EntryApplicationRecord;
 }
 
-public data ProductRootsRecord [copy] {
-    mode: u8;
-    direct_count: u64;
-    direct_bindings: [EntryRootBinding; 8];
-    applied_test: EntryRootBinding;
-    applied_application: EntryApplicationRecord;
-    cohort_count: u64;
-    cohort_slots: [CohortSlotRecord; 8];
-}
-
 public data AppliedCheckRecord [copy] {
     test_binding: EntryRootBinding;
     application_id: u64;
     specialized_entry_symbol: EntrySymbolKey;
-}
-
-public data SpecializedEntriesResult [copy] {
-    status: u8;
-    has_specialization: bool8;
-    primary_binding: EntryRootBinding;
-    applied_check_count: u64;
-    applied_checks: [AppliedCheckRecord; 8];
-    cohort_entry_count: u64;
-    cohort_entries: [EntrySymbolKey; 8];
 }
 
 public data TestInvocationOutcome [copy] {
@@ -516,28 +493,6 @@ public machine specialized_entries_into(
             }
         }
     }
-}
-
-public machine specialized_entries(
-    roots: ProductRootsRecord,
-    output: @mutable SpecializedEntriesResult
-) -> u8
-    reaches none
-    requires roots.cohort_count <= MAX_ROOT_SLOTS {
-    let outcome: SpecializedEntriesOutcome = specialized_entries_into(
-        roots.mode,
-        roots.applied_test,
-        roots.applied_application,
-        @roots.cohort_slots[0u64..roots.cohort_count],
-        @mutable output.applied_checks[..],
-        @mutable output.cohort_entries[..]
-    );
-    output.status = outcome.status;
-    output.has_specialization = outcome.has_specialization;
-    output.primary_binding = outcome.primary_binding;
-    output.applied_check_count = outcome.applied_check_count;
-    output.cohort_entry_count = outcome.cohort_entry_count;
-    outcome.status
 }
 
 public machine verify_test_invocation_at_entry(

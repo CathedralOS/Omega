@@ -338,15 +338,3 @@ public machine collect_root_bindings_into(
         }
     }
 }
-
-public machine collect_root_bindings(
-    requests: @[RootBindingRequest],
-    candidates: @[MachineBindingCandidate],
-    output: @mutable AdmittedRootBindingTable
-) -> u8
-    reaches none {
-    let outcome: RootBindingsOutcome = collect_root_bindings_into(requests, candidates, @mutable output.rows[..]);
-    output.status = outcome.status;
-    output.count = outcome.count;
-    outcome.status
-}

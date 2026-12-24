@@ -61,7 +61,15 @@ public machine collect_local(
         _ -> {
             let prepared: u8 = prepare(roots, build_file, source, pages, product, missing, @mutable requests[..], @mutable rows[..], 0);
             match prepared == |bindings|::ROOT_BIND_OK {
-                true -> |bindings|::collect_root_bindings(@requests[..count], @rows[..], output),
+                true -> {
+                    let outcome: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(
+                        @requests[..count],
+                        @rows[..],
+                        @mutable output.rows[..]
+                    );
+                    output.count = outcome.count;
+                    outcome.status
+                },
                 false -> prepared
             }
         }

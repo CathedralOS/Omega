@@ -80,21 +80,21 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
             probe_id: 0u64
         }
     ];
-    mutable table: |bindings|::AdmittedRootBindingTable;
-    let status: u8 = |bindings|::collect_root_bindings(reqs_ok[0u64..2u64], candidates[0u64..3u64], @mutable table);
-    require_true(status == |bindings|::ROOT_BIND_OK && table.count == 2u64);
-    require_true(table.rows[0u64].implementation_symbol_id == 20u64);
-    require_true(table.rows[1u64].implementation_symbol_id == 10u64);
+    mutable rows_ok: [|bindings|::AdmittedRootBindingRow; 16];
+    let out_ok: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(reqs_ok[0u64..2u64], candidates[0u64..3u64], @mutable rows_ok[..]);
+    require_true(out_ok.status == |bindings|::ROOT_BIND_OK && out_ok.count == 2u64);
+    require_true(rows_ok[0u64].implementation_symbol_id == 20u64);
+    require_true(rows_ok[1u64].implementation_symbol_id == 10u64);
 
     // Negative twin 1: duplicate root slot refuses
     let dup_reqs: [|bindings|::RootBindingRequest; 2] = [reqs_ok[0u64], reqs_ok[0u64]];
-    mutable dup_table: |bindings|::AdmittedRootBindingTable;
-    require_true(|bindings|::collect_root_bindings(dup_reqs[0u64..2u64], candidates[0u64..3u64], @mutable dup_table) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
+    mutable dup_rows: [|bindings|::AdmittedRootBindingRow; 16];
+    require_true(|bindings|::collect_root_bindings_into(dup_reqs[0u64..2u64], candidates[0u64..3u64], @mutable dup_rows[..]).status == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
 
     // Negative twin 2: out-of-scope existing machine yields package-visibility error
     let invisible_req: [|bindings|::RootBindingRequest; 1] = [|bindings|::RootBindingRequest { candidate_start: 0, candidate_count: 1, slot_id: 3u64, mode: |bindings|::BINDING_MODE_AUTHORED_PATH, described_slot_id: 0u64, described_rejoin_ok: false, described_symbol_id: 0u64, has_non_empty_span: true, occurrence_source_selected: true, scope_path_id: 300u64, probe_id: 60u64 }];
-    mutable inv_table: |bindings|::AdmittedRootBindingTable;
-    require_true(|bindings|::collect_root_bindings(invisible_req[0u64..1u64], candidates[2u64..3u64], @mutable inv_table) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
+    mutable inv_rows: [|bindings|::AdmittedRootBindingRow; 16];
+    require_true(|bindings|::collect_root_bindings_into(invisible_req[0u64..1u64], candidates[2u64..3u64], @mutable inv_rows[..]).status == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
 }
 
 public machine test_authored_default_checks_the_formed_selection_before_append()
@@ -200,24 +200,24 @@ public machine test_authored_bindings_use_their_own_visibility()
     requests[1] = requests[0];
     requests[1].slot_id = 2;
     requests[1].candidate_start = 1;
-    mutable admitted: |bindings|::AdmittedRootBindingTable;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_OK);
-    require_true(admitted.count == 2 && admitted.rows[0].implementation_symbol_id == 11 && admitted.rows[1].implementation_symbol_id == 22);
+    mutable admitted_rows: [|bindings|::AdmittedRootBindingRow; 16];
+    let ok_out: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]);
+    require_true(ok_out.status == |bindings|::ROOT_BIND_OK && ok_out.count == 2 && admitted_rows[0].implementation_symbol_id == 11 && admitted_rows[1].implementation_symbol_id == 22);
     requests[1].candidate_start = 2;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
-    require_true(admitted.count == 0);
+    let vis_out: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]);
+    require_true(vis_out.status == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE && vis_out.count == 0);
     requests[1].candidate_start = 3;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_INVALID_RANGE);
+    require_true(|bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]).status == |bindings|::ROOT_BIND_INVALID_RANGE);
     requests[1].candidate_count = 0;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
+    require_true(|bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]).status == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     requests[1].candidate_start = 0;
     requests[1].candidate_count = 2;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_TARGET_AMBIGUOUS);
+    require_true(|bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]).status == |bindings|::ROOT_BIND_TARGET_AMBIGUOUS);
     requests[1].candidate_count = 1;
     requests[1].occurrence_source_selected = false;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_SOURCE_UNSELECTED);
+    require_true(|bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]).status == |bindings|::ROOT_BIND_SOURCE_UNSELECTED);
     requests[1].mode = 255u8;
-    require_true(|bindings|::collect_root_bindings(@requests[..], @rows[..], @mutable admitted) == |bindings|::ROOT_BIND_INVALID_MODE);
+    require_true(|bindings|::collect_root_bindings_into(@requests[..], @rows[..], @mutable admitted_rows[..]).status == |bindings|::ROOT_BIND_INVALID_MODE);
 }
 
 public machine test_empty_product_and_invalid_binding_mode()
@@ -247,16 +247,13 @@ public machine test_root_binding_capacity_and_late_duplicate()
     require_true(binding_rows[0u64].slot_id == 100u64 && binding_rows[0u64].implementation_symbol_id == 1000u64);
     require_true(binding_rows[23u64].slot_id == 123u64 && binding_rows[23u64].implementation_symbol_id == 1023u64);
 
-    // Negative twin 1: undersized 23-row slice and legacy fixed-16 wrapper both fail closed.
+    // Negative twin 1: undersized 23-row slice fails closed.
     let bind_short: |bindings|::RootBindingsOutcome = |bindings|::collect_root_bindings_into(
         @binding_reqs[..],
         @empty_candidates[..],
         @mutable binding_rows[0u64..23u64]
     );
     require_true(bind_short.status == |bindings|::ROOT_BIND_CAPACITY_EXCEEDED && bind_short.count == 0u64);
-    mutable legacy_bindings: |bindings|::AdmittedRootBindingTable;
-    require_true(|bindings|::collect_root_bindings(@binding_reqs[..], @empty_candidates[..], @mutable legacy_bindings) == |bindings|::ROOT_BIND_CAPACITY_EXCEEDED);
-    require_true(legacy_bindings.count == 0u64);
 
     // Negative twin 2: duplicate slot at index 23 (> 16 away from slot at index 0) refuses.
     binding_reqs[23u64].slot_id = 100u64;
