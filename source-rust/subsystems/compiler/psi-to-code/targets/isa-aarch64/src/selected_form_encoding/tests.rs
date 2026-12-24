@@ -6721,3 +6721,303 @@ fn packed_clmul_step_and_xor_avoid_clobbering_live_operands() {
     )
     .unwrap();
 }
+
+#[test]
+fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers() {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RegisterProvenance {
+        Unassigned,
+        InputMask(u8),
+        Computed,
+    }
+
+    fn decode_neon_word_reads_and_write(word: u32) -> (Vec<u8>, u8, bool) {
+        let rd = (word & 31) as u8;
+        let rn = ((word >> 5) & 31) as u8;
+        let rm = ((word >> 16) & 31) as u8;
+        let ra = ((word >> 10) & 31) as u8;
+
+        // `mov.16b vd, vn` encoded as `orr vd.16b, vn.16b, vn.16b`
+        if (word & 0xffff_fc00) == 0x4ea0_1c00 && rn == rm {
+            return (vec![rn], rd, true);
+        }
+        // `movi` immediate (no vector source registers)
+        if (word & 0x9ff8_fc00) == 0x0f00_e400 || (word & 0xffff_ffe0) == 0x4f04_e5e0 {
+            return (vec![], rd, false);
+        }
+        // `eor3.16b vd, vn, vm, va`
+        if (word & 0xff00_8000) == 0xce00_0000 {
+            return (vec![rn, rm, ra], rd, false);
+        }
+        // 2-register `tbl.16b vd, {vn, vn+1}, vm`
+        if (word & 0xffe0_fc00) == 0x4e00_2000 {
+            return (vec![rn, (rn + 1) & 31, rm], rd, false);
+        }
+        // 1-register `tbl.16b vd, {vn}, vm`
+        if (word & 0xffe0_fc00) == 0x4e00_0000 {
+            return (vec![rn, rm], rd, false);
+        }
+        // Accumulating ops that read `rd` in addition to `rn` and `rm`:
+        // mla/mls/fmla/udot/sdot/smlal/smlal2/umlal/umlal2
+        let base_rrr = word & 0xffe0_fc00;
+        if matches!(
+            base_rrr,
+            0x4ea0_9400
+                | 0x4e60_9400
+                | 0x6e60_9400
+                | 0x0e60_8000
+                | 0x4e60_8000
+                | 0x2e20_8000
+                | 0x6e20_8000
+                | 0x4e20_cc00
+                | 0x4e60_cc00
+                | 0x4e80_9400
+                | 0x6e80_9400
+        ) {
+            return (vec![rn, rm, rd], rd, false);
+        }
+        // High-half narrowing instructions read the low 64 bits of `rd` + `rn`
+        let base_rr = word & 0xffff_fc00;
+        let base_shift = word & 0xff80_fc00;
+        if matches!(base_rr, 0x4e61_4800 | 0x4e21_4800)
+            || matches!(base_shift, 0x4f00_9c00 | 0x4f00_8400)
+        {
+            return (vec![rn, rd], rd, false);
+        }
+        // 1-source NEON ops (`uxtl`/`sxtl`/`uxtl2`/`sxtl2`/`addlp`/`dup`/low narrow)
+        if matches!(
+            base_rr,
+            0x2f08_a400
+                | 0x0f08_a400
+                | 0x6f08_a400
+                | 0x4f08_a400
+                | 0x4e60_2800
+                | 0x6e60_2800
+                | 0x4e08_0400
+                | 0x0e61_4800
+                | 0x0e21_4800
+        ) || matches!(base_shift, 0x0f00_9c00 | 0x0f00_8400)
+        {
+            return (vec![rn], rd, false);
+        }
+        // `ext.16b vd, vn, vm, #imm`
+        if (word & 0xffe0_8400) == 0x6e00_0000 {
+            return (vec![rn, rm], rd, false);
+        }
+        // Default 2-source NEON RRR (`pmull`, `pmull2`, `eor`, `and`, `add`, `mul`, `smull`, `umull`, `uzp`, `addp`, `sqadd`)
+        (vec![rn, rm], rd, false)
+    }
+
+    fn verify_no_input_clobber(
+        physical: &ValidatedPhysicalRegisterModel,
+        kind: Kind,
+        alternative: MachineAlternativeKey,
+        input_regs: &[u8],
+        destination_reg: u8,
+        declared_scratch_start: u8,
+        declared_scratch_count: u8,
+    ) {
+        let mut operand_names: Vec<String> = input_regs.iter().map(|r| format!("q{r}")).collect();
+        operand_names.push(format!("q{destination_reg}"));
+        let operand_refs: Vec<&str> = operand_names.iter().map(String::as_str).collect();
+        let operand_views = vs(physical, &operand_refs);
+        let encoded = encode_aarch64_selected_form(physical, kind, alternative, &operand_views)
+            .unwrap_or_else(|error| {
+                panic!(
+                    "failed to encode {kind:?} (variant {}) with inputs={input_regs:?} dst={destination_reg}: {error:?}",
+                    alternative.variant
+                )
+            });
+        validate_aarch64_selected_form_encoding(
+            physical,
+            kind,
+            alternative,
+            &operand_views,
+            encoded.bytes(),
+        )
+        .unwrap();
+
+        let mut provenance = [RegisterProvenance::Unassigned; 32];
+        for (input_index, &register) in input_regs.iter().enumerate() {
+            let bit = 1_u8 << input_index;
+            provenance[usize::from(register)] = match provenance[usize::from(register)] {
+                RegisterProvenance::InputMask(existing) => {
+                    RegisterProvenance::InputMask(existing | bit)
+                }
+                RegisterProvenance::Unassigned | RegisterProvenance::Computed => {
+                    RegisterProvenance::InputMask(bit)
+                }
+            };
+        }
+        let mut inputs_seen_mask = 0_u8;
+        let expected_inputs_mask = (1_u8 << input_regs.len()) - 1;
+        let scratch_end = declared_scratch_start + declared_scratch_count;
+
+        for (word_index, chunk) in encoded.bytes().as_chunks::<4>().0.iter().enumerate() {
+            let word = u32::from_le_bytes(*chunk);
+            let (reads, write_reg, is_move) = decode_neon_word_reads_and_write(word);
+            let mut moved_value = RegisterProvenance::Computed;
+            for read_reg in reads {
+                match provenance[usize::from(read_reg)] {
+                    RegisterProvenance::Unassigned => {
+                        panic!(
+                            "{kind:?} (inputs={input_regs:?} dst={destination_reg}) word {word_index} (0x{word:08x}) reads unassigned v{read_reg}"
+                        );
+                    }
+                    RegisterProvenance::InputMask(mask) => {
+                        if is_move {
+                            moved_value = RegisterProvenance::InputMask(mask);
+                        } else {
+                            inputs_seen_mask |= mask;
+                        }
+                    }
+                    RegisterProvenance::Computed => {}
+                }
+            }
+            let in_scratch = write_reg >= declared_scratch_start && write_reg < scratch_end;
+            assert!(
+                write_reg == destination_reg || in_scratch,
+                "{kind:?} (inputs={input_regs:?} dst={destination_reg}) word {word_index} (0x{word:08x}) writes undeclared v{write_reg}"
+            );
+            provenance[usize::from(write_reg)] = if is_move {
+                moved_value
+            } else {
+                RegisterProvenance::Computed
+            };
+        }
+        assert_eq!(
+            inputs_seen_mask, expected_inputs_mask,
+            "{kind:?} (inputs={input_regs:?} dst={destination_reg}) clobbered an input before reading it (seen=0b{inputs_seen_mask:b}, expected=0b{expected_inputs_mask:b})"
+        );
+    }
+
+    let physical = phys();
+    let clmul_pool = [0_u8, 16, 17, 18, 23];
+    for &left in &clmul_pool {
+        for &right in &clmul_pool {
+            for &dst in &clmul_pool {
+                verify_no_input_clobber(
+                    physical,
+                    Kind::PackedClmulStepU64x2Reg,
+                    key(Fam::PackedClmulStepU64x2Reg),
+                    &[left, right],
+                    dst,
+                    16,
+                    8,
+                );
+            }
+        }
+    }
+    let clmul_xor_pool = [0_u8, 16, 17, 23];
+    for &left in &clmul_xor_pool {
+        for &right in &clmul_xor_pool {
+            for &xor in &clmul_xor_pool {
+                for &dst in &clmul_xor_pool {
+                    verify_no_input_clobber(
+                        physical,
+                        Kind::PackedClmulXorU64x2Reg,
+                        key(Fam::PackedClmulXorU64x2Reg),
+                        &[left, right, xor],
+                        dst,
+                        16,
+                        8,
+                    );
+                }
+            }
+        }
+    }
+    let high_scratch_pool = [0_u8, 28, 29, 30, 31];
+    for &left in &high_scratch_pool {
+        for &right in &high_scratch_pool {
+            for &dst in &high_scratch_pool {
+                for (kind, family, scratch_start, scratch_count) in [
+                    (
+                        Kind::PackedTblU8x16RawReg,
+                        Fam::PackedTblU8x16RawReg,
+                        29_u8,
+                        3_u8,
+                    ),
+                    (
+                        Kind::PackedMulHighI16x8Reg,
+                        Fam::PackedMulHighI16x8Reg,
+                        28,
+                        4,
+                    ),
+                    (
+                        Kind::PackedMulAddWordsToI32x4Reg,
+                        Fam::PackedMulAddWordsToI32x4Reg,
+                        28,
+                        4,
+                    ),
+                    (
+                        Kind::PackedMulAddBytesU8I8SatToI16x8Reg,
+                        Fam::PackedMulAddBytesU8I8SatToI16x8Reg,
+                        28,
+                        4,
+                    ),
+                    (
+                        Kind::PackedPackI32x4PairToI16x8SaturatingReg,
+                        Fam::PackedPackI32x4PairToI16x8SaturatingReg,
+                        30,
+                        2,
+                    ),
+                    (
+                        Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: 16 },
+                        Fam::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
+                        30,
+                        2,
+                    ),
+                ] {
+                    verify_no_input_clobber(
+                        physical,
+                        kind,
+                        key(family),
+                        &[left, right],
+                        dst,
+                        scratch_start,
+                        scratch_count,
+                    );
+                }
+            }
+        }
+    }
+    let ternary_pool = [0_u8, 27, 28, 30, 31];
+    for &first in &ternary_pool {
+        for &second in &ternary_pool {
+            for &third in &ternary_pool {
+                for &dst in &ternary_pool {
+                    verify_no_input_clobber(
+                        physical,
+                        Kind::PackedMulAddI32x4Reg,
+                        key(Fam::PackedMulAddI32x4Reg),
+                        &[first, second, third],
+                        dst,
+                        28,
+                        4,
+                    );
+                    verify_no_input_clobber(
+                        physical,
+                        Kind::PackedUdotAddU8x16ToU32x4Reg,
+                        MachineAlternativeKey {
+                            family: Fam::PackedUdotAddU8x16ToU32x4Reg,
+                            variant: 1,
+                        },
+                        &[first, second, third],
+                        dst,
+                        27,
+                        5,
+                    );
+                    verify_no_input_clobber(
+                        physical,
+                        Kind::PackedTableLookup2U8x16Reg,
+                        key(Fam::PackedTableLookup2U8x16Reg),
+                        &[first, second, third],
+                        dst,
+                        28,
+                        4,
+                    );
+                }
+            }
+        }
+    }
+}
