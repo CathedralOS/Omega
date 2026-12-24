@@ -963,7 +963,7 @@ machine validate_ensures_slice(
                 true -> {
                     let prop: |evidence|::ScalarContractProp = input.contract_ensures[slot];
                     transition prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, scratch, m_idx, spec, prop)
-                            || |structural_checks|::prove_unsigned_return_paths(input, spec, prop)) {
+                            || |structural_checks|::prove_unsigned_return_paths(input, spec, prop, @mutable scratch.bfs_queue[..])) {
                         true -> validate_ensures_slice(input, scratch, m_idx, spec, count, offset + 1u64),
                         false -> false
                     }
