@@ -71,8 +71,13 @@ machine plain_integer_at_depth(
                 |exprs|::ExpressionNode::Indexed { expression } ->
                     plain_integer_at_depth(tables, resolved, parameters, expression.collection, typed, address_operation, index_depth + 1, remaining - 1),
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
-                    index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && !|semantics|::cast_form_has_entry(tables.expressions.cast_expressions[cast_slot as u64].form)
-                        && plain_type_at_depth(tables, resolved, tables.expressions.cast_expressions[cast_slot as u64].target_type, 0u64, 16u64),
+                    index_depth == 0 && (cast_slot as u64) < tables.expressions.cast_expressions.length && ((!|semantics|::cast_form_has_entry(tables.expressions.cast_expressions[cast_slot as u64].form)
+                        && plain_type_at_depth(tables, resolved, tables.expressions.cast_expressions[cast_slot as u64].target_type, 0u64, 16u64))
+                        || (tables.expressions.cast_expressions[cast_slot as u64].form.entry.kind == |semantics|::CAST_ENTRY_REMOVE && index <= typed.expr_types.length
+                        && |tside|::type_kind(@typed.pool, typed.expr_types[index - 1]) == |tside|::TY_KIND_INT && |tside|::type_data_b(
+                        @typed.pool,
+                        typed.expr_types[index - 1]
+                    ) != 0)),
                 |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                     let direct_sym: u32 = match index <= typed.call_targets.length && typed.call_targets[index - 1] != |rside|::SYMBOL_NONE {
                         true -> typed.call_targets[index - 1],

@@ -167,8 +167,28 @@ machine expand_expression(
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.target, referent_expected, 0u32, typed)
                 },
                 |exprs|::ExpressionNode::Binary { expression } -> {
-                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, 0u32, item.index, typed);
-                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, 0u32, item.index, typed);
+                    let propagate_both: bool8 = match expression.operator {
+                        |exprs|::BinaryOperator::Add -> true,
+                        |exprs|::BinaryOperator::Subtract -> true,
+                        |exprs|::BinaryOperator::Multiply -> true,
+                        |exprs|::BinaryOperator::Divide -> true,
+                        |exprs|::BinaryOperator::Modulo -> true,
+                        |exprs|::BinaryOperator::BitwiseAnd -> true,
+                        |exprs|::BinaryOperator::BitwiseOr -> true,
+                        |exprs|::BinaryOperator::BitwiseXor -> true,
+                        _ -> false
+                    };
+                    let propagate_left: bool8 = propagate_both || expression.operator in |exprs|::BinaryOperator::ShiftLeft || expression.operator in |exprs|::BinaryOperator::ShiftRight;
+                    let left_expected: u32 = match propagate_left {
+                        true -> expected,
+                        false -> 0u32
+                    };
+                    let right_expected: u32 = match propagate_both {
+                        true -> expected,
+                        false -> 0u32
+                    };
+                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, right_expected, item.index, typed);
+                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, left_expected, item.index, typed);
                 },
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
                     match ((cast_slot as u64) < tables.expressions.cast_expressions.length) {

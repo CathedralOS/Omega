@@ -624,11 +624,19 @@ machine resolve_cast_domain_symbol(
                         false -> |rside|::SYMBOL_NONE,
                         true -> {
                             let leaf_id: u32 = |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, span.start as u64, span.end as u64));
-                            let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) {
+                            let local_slice: bool8 = name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && |tside|::type_kind(
+                                @typed.pool,
+                                |tside|::reference_carrier(@typed.pool, carrier_ty)
+                            ) == |tside|::TY_KIND_SLICE;
+                            let scope: u32 = match local_array_domain(name, @typed.pool, carrier_ty) || local_slice {
                                 true -> resolved.active_module,
                                 false -> |rside|::SYMBOL_NONE
                             };
-                            select_domain(resolved, leaf_id, carrier_ty, scope, typed, resolved.domain_count, |rside|::SYMBOL_NONE)
+                            let found: u32 = select_domain(resolved, leaf_id, carrier_ty, scope, typed, resolved.domain_count, |rside|::SYMBOL_NONE);
+                            match found == |rside|::SYMBOL_NONE && local_slice {
+                                true -> select_domain(resolved, leaf_id, carrier_ty, |rside|::SYMBOL_NONE, typed, resolved.domain_count, |rside|::SYMBOL_NONE),
+                                false -> found
+                            }
                         }
                     }
                 }
@@ -845,7 +853,8 @@ machine account_domain_entry_cast(
             let resolved_sym: u32 = resolved.expr_syms[slot];
             // A quoted operand may already have a slice symbol from name
             // resolution. The destination determines its actual carrier.
-            let local_array: bool8 = local_array_domain(cast.semantic_domain.name, @typed.pool, base_produced);
+            let local_array: bool8 = local_array_domain(cast.semantic_domain.name, @typed.pool, base_produced) || (cast.semantic_domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING
+                && cast.semantic_domain.name.path.count == 1 && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, base_produced)) == |tside|::TY_KIND_SLICE);
             let domain_sym: u32 = match resolved_sym != |rside|::SYMBOL_NONE && !local_array {
                 true -> resolved_sym,
                 false -> resolve_cast_domain_symbol(source, @tables.type_references, resolved, cast.semantic_domain, base_produced, typed)
