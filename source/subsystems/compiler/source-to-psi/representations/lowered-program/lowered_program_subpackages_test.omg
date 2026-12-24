@@ -94,10 +94,15 @@ public machine test_wired_all_lowered_program_modules()
     satisfies LoweredProgramSubpackagesTests::run
     crashes? Trap {
     // 1. control_flow/edges.omg
-    mutable erow: |lp_edges|::EdgeRow = zero_value::<|lp_edges|::EdgeRow>();
+    mutable disps: [|lp_edges|::Disposition; 2];
     let dest: |lp_edges|::Destination = |lp_edges|::Destination { kind: 0u8, block_id: 2u64 };
-    |sub|::lp_edge_row_init(@mutable erow, 1u64, dest);
-    assert_true(erow.source == 1u64 && erow.destination.block_id == 2u64 && erow.disposition_len == 0u64);
+    let pushed: |lp_edges|::PushSliceOutcome = |sub|::lp_edge_push_disposition_slice(
+        @mutable disps[..],
+        0u64,
+        10u64,
+        |lp_edges|::Fate { kind: |lp_edges|::FATE_CLEANED_UP, home: 0u64 }
+    );
+    assert_true(pushed.ok && pushed.next_len == 1u64 && |sub|::lp_edge_dispositions_match_destination_slice(dest, @disps[..], 1u64));
 
     // 2. control_flow/refusals.omg
     assert_true(!|sub|::lp_unproved_cause_is_incomplete(255u8));

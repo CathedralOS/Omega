@@ -73,14 +73,6 @@ public machine lp_select_unique_static_record_instance(
 
 // Direct module entrypoints across control_flow, proofs, and values:
 
-public machine lp_edge_row_init(
-    row: @mutable |lp_edges|::EdgeRow,
-    source: u64,
-    destination: |lp_edges|::Destination
-) {
-    |lp_edges|::edge_row_init(row, source, destination);
-}
-
 public machine lp_edge_push_disposition_slice(
     dispositions: @mutable [|lp_edges|::Disposition],
     disposition_len: u64,

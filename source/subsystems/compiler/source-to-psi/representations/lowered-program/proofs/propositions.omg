@@ -2,10 +2,6 @@
 // ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/propositions.rs`.
 
-public const MP_MAX_NODES: u64 = 64u64;
-public const MP_MAX_MEMBERS: u64 = 128u64;
-public const MP_MAX_INPUTS: u64 = 128u64;
-public const MP_MAX_SCRATCH: u64 = 32u64;
 public const MP_INVALID_FACT: u64 = 18446744073709551615u64;
 public const MP_CONJUNCT_TRAVERSAL_STRIDE: u64 = 268435456u64;
 
@@ -44,18 +40,6 @@ public data MachinePropositionsHeader [copy] {
     node_len: u64;
     body_shared: bool8;
     member_len: u64;
-    input_value_len: u64;
-}
-
-public data MachinePropositions {
-    nodes: [PropNode; 64];
-    inputs: [PropInputs; 64];
-    body_node_len: u64;
-    node_len: u64;
-    body_shared: bool8;
-    members: [u64; 128];
-    member_len: u64;
-    input_values: [u64; 128];
     input_value_len: u64;
 }
 
@@ -121,43 +105,6 @@ public machine mp_share_body_header(
         },
         _ -> {}
     }
-}
-
-machine mp_header_from(
-    mp: @MachinePropositions
-) -> MachinePropositionsHeader {
-    MachinePropositionsHeader {
-        body_node_len: mp.body_node_len,
-        node_len: mp.node_len,
-        body_shared: mp.body_shared,
-        member_len: mp.member_len,
-        input_value_len: mp.input_value_len
-    }
-}
-
-machine mp_header_store(
-    mp: @mutable MachinePropositions,
-    header: MachinePropositionsHeader
-) {
-    mp.body_node_len = header.body_node_len;
-    mp.node_len = header.node_len;
-    mp.body_shared = header.body_shared;
-    mp.member_len = header.member_len;
-    mp.input_value_len = header.input_value_len;
-}
-
-public machine mp_init(
-    mp: @mutable MachinePropositions
-) {
-    mp_header_store(mp, mp_header_init());
-}
-
-public machine mp_share_body(
-    mp: @mutable MachinePropositions
-) {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    mp_share_body_header(@mutable header);
-    mp_header_store(mp, header);
 }
 
 machine mp_slice_eq_u64(
@@ -395,13 +342,6 @@ public machine mp_find_node_slice(
     }
 }
 
-public machine mp_find_node(
-    mp: @MachinePropositions,
-    node: PropNode
-) -> u64 {
-    mp_find_node_slice(@mp.nodes[..], mp.node_len, node)
-}
-
 machine mp_intern_node_with_inputs_slice(
     header: @mutable MachinePropositionsHeader,
     nodes: @mutable [PropNode],
@@ -440,15 +380,6 @@ public machine mp_intern_truth_slice(
     )
 }
 
-public machine mp_intern_truth(
-    mp: @mutable MachinePropositions
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    let id: u64 = mp_intern_truth_slice(@mutable header, @mutable mp.nodes[..], @mutable mp.inputs[..]);
-    mp_header_store(mp, header);
-    id
-}
-
 public machine mp_intern_falsehood_slice(
     header: @mutable MachinePropositionsHeader,
     nodes: @mutable [PropNode],
@@ -461,15 +392,6 @@ public machine mp_intern_falsehood_slice(
         PropNode { kind: NODE_FALSEHOOD, a: 0u64, b: 0u64 },
         PropInputs { span: prop_span_empty(), complete: true }
     )
-}
-
-public machine mp_intern_falsehood(
-    mp: @mutable MachinePropositions
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    let id: u64 = mp_intern_falsehood_slice(@mutable header, @mutable mp.nodes[..], @mutable mp.inputs[..]);
-    mp_header_store(mp, header);
-    id
 }
 
 public machine mp_intern_atom_slice(
@@ -487,16 +409,6 @@ public machine mp_intern_atom_slice(
     )
 }
 
-public machine mp_intern_atom(
-    mp: @mutable MachinePropositions,
-    prop_id: u64
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    let id: u64 = mp_intern_atom_slice(@mutable header, @mutable mp.nodes[..], @mutable mp.inputs[..], prop_id);
-    mp_header_store(mp, header);
-    id
-}
-
 public machine mp_intern_decl_identity_slice(
     header: @mutable MachinePropositionsHeader,
     nodes: @mutable [PropNode],
@@ -510,16 +422,6 @@ public machine mp_intern_decl_identity_slice(
         PropNode { kind: NODE_DECLARATION_IDENTITY, a: decl_id, b: 0u64 },
         PropInputs { span: prop_span_empty(), complete: false }
     )
-}
-
-public machine mp_intern_decl_identity(
-    mp: @mutable MachinePropositions,
-    decl_id: u64
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    let id: u64 = mp_intern_decl_identity_slice(@mutable header, @mutable mp.nodes[..], @mutable mp.inputs[..], decl_id);
-    mp_header_store(mp, header);
-    id
 }
 
 public machine mp_intern_binary_values_slice(
@@ -561,26 +463,6 @@ public machine mp_intern_binary_values_slice(
             }
         }
     }
-}
-
-public machine mp_intern_binary_values(
-    mp: @mutable MachinePropositions,
-    kind: u8,
-    left_val: u64,
-    right_val: u64
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    let id: u64 = mp_intern_binary_values_slice(
-        @mutable header,
-        @mutable mp.nodes[..],
-        @mutable mp.inputs[..],
-        @mutable mp.input_values[..],
-        kind,
-        left_val,
-        right_val
-    );
-    mp_header_store(mp, header);
-    id
 }
 
 machine mp_combine_child_inputs_slice(
@@ -812,27 +694,6 @@ public machine mp_intern_conjunction_slice(
     }
 }
 
-public machine mp_intern_conjunction(
-    mp: @mutable MachinePropositions,
-    parts: @[u64],
-    part_len: u64
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    mutable scratch: [u64; 32];
-    let id: u64 = mp_intern_conjunction_slice(
-        @mutable header,
-        @mutable mp.nodes[..],
-        @mutable mp.inputs[..],
-        @mutable mp.members[..],
-        @mutable mp.input_values[..],
-        parts,
-        part_len,
-        @mutable scratch[..]
-    );
-    mp_header_store(mp, header);
-    id
-}
-
 public machine mp_intern_implication_slice(
     header: @mutable MachinePropositionsHeader,
     nodes: @mutable [PropNode],
@@ -857,26 +718,6 @@ public machine mp_intern_implication_slice(
     }
 }
 
-public machine mp_intern_implication(
-    mp: @mutable MachinePropositions,
-    premise: u64,
-    conclusion: u64
-) -> u64 {
-    mutable header: MachinePropositionsHeader = mp_header_from(mp);
-    mutable scratch: [u64; 32];
-    let id: u64 = mp_intern_implication_slice(
-        @mutable header,
-        @mutable mp.nodes[..],
-        @mutable mp.inputs[..],
-        @mutable mp.input_values[..],
-        premise,
-        conclusion,
-        @mutable scratch[..]
-    );
-    mp_header_store(mp, header);
-    id
-}
-
 public machine mp_inputs_of_slice(
     inputs: @[PropInputs],
     node_len: u64,
@@ -892,13 +733,6 @@ public machine mp_inputs_of_slice(
     }
 }
 
-public machine mp_inputs_of(
-    mp: @MachinePropositions,
-    fact_id: u64
-) -> PropInputs {
-    mp_inputs_of_slice(@mp.inputs[..], mp.node_len, fact_id)
-}
-
 public machine mp_input_value_at_slice(
     input_values: @[u64],
     span: PropSpan,
@@ -908,14 +742,6 @@ public machine mp_input_value_at_slice(
         true -> input_values[span.start + index],
         _ -> 0u64
     }
-}
-
-public machine mp_input_value_at(
-    mp: @MachinePropositions,
-    span: PropSpan,
-    index: u64
-) -> u64 {
-    mp_input_value_at_slice(@mp.input_values[..], span, index)
 }
 
 public machine mp_is_declaration_identity_slice(
@@ -931,13 +757,6 @@ public machine mp_is_declaration_identity_slice(
         false -> false,
         _ -> nodes[fact_id].kind == NODE_DECLARATION_IDENTITY
     }
-}
-
-public machine mp_is_declaration_identity(
-    mp: @MachinePropositions,
-    fact_id: u64
-) -> bool8 {
-    mp_is_declaration_identity_slice(@mp.nodes[..], mp.node_len, fact_id)
 }
 
 // Flatten nested conjunctions in left-to-right order without recursion.
@@ -1095,15 +914,4 @@ public machine mp_conjuncts_slice(
             _ -> true
         }
     }
-}
-
-public machine mp_conjuncts(
-    mp: @MachinePropositions,
-    root: u64,
-    out: @mutable [u64],
-    out_len: @mutable u64
-) -> bool8 {
-    mutable stack: [u64; 32];
-    mutable visited: [u8; 64];
-    mp_conjuncts_slice(@mp.nodes[..], mp.node_len, @mp.members[..], root, out, out_len, @mutable stack[..], @mutable visited[..])
 }
