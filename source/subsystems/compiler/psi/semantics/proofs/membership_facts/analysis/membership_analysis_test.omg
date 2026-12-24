@@ -31,8 +31,9 @@ public machine test_joins_case_roots_and_capture_return()
     // Block 2 has 2 arrivals -> join!
     let targets: [u64; 4] = [1u64, 2u64, 2u64, 0u64];
     mutable is_join: [bool8; 4] = [false, false, false, false];
-    let jcount: u64 = |ma|::identify_join_blocks(0u64, @targets[..], @mutable is_join[..]);
-    require_true(jcount == 2u64 && is_join[0u64] && !is_join[1u64] && is_join[2u64] && !is_join[3u64]);
+    mutable counts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let jres: |ma|::JoinCountResult = |ma|::identify_join_blocks_into(0u64, @targets[..], @mutable is_join[..], @mutable counts[..]);
+    require_true(jres.ok && jres.count == 2u64 && is_join[0u64] && !is_join[1u64] && is_join[2u64] && !is_join[3u64]);
 
     // Filter Case-projected declared roots and sort by root_place
     let facts: [|ma|::DeclaredFact; 4] = [
@@ -188,52 +189,113 @@ public machine test_membership_dataflow_fixpoint_and_checks()
     ];
 
     mutable before: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable visited: [bool8; 5] = zero_value::<[bool8; 5]>();
+    mutable in_wl: [bool8; 5] = zero_value::<[bool8; 5]>();
+    mutable is_join: [bool8; 5] = zero_value::<[bool8; 5]>();
+    mutable arrivals: [u64; 5] = zero_value::<[u64; 5]>();
+    mutable c_failed: [bool8; 5] = zero_value::<[bool8; 5]>();
+    mutable c_fail: [u64; 5] = zero_value::<[u64; 5]>();
+    mutable r_vis: [bool8; 5] = zero_value::<[bool8; 5]>();
+    mutable r_ok: [bool8; 5] = zero_value::<[bool8; 5]>();
     // Non-terminating machine ignores premise_mask (bit2) -> STATUS_OK, straight-line carry used for 3 -> 4!
-    let res_ok: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 18u64, false, @mutable before[..]);
+    let res_ok: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        1u64,
+        18u64,
+        false,
+        @mutable before[..],
+        @mutable visited[..],
+        @mutable in_wl[..],
+        @mutable is_join[..],
+        @mutable arrivals[..],
+        @mutable c_failed[..],
+        @mutable c_fail[..],
+        @mutable r_vis[..],
+        @mutable r_ok[..]
+    );
     require_true(res_ok.status == |ma|::STATUS_OK && res_ok.straight_line_steps >= 1u64);
     require_true(before[3u64] == 3u64 && before[4u64] == 3u64);
 
     // Terminating machine requires premise bit2 (dropped at join!) -> STATUS_UNCOVERED_PREMISE at site 88!
-    let res_prem: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 18u64, true, @mutable before[..]);
+    let res_prem: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        1u64,
+        18u64,
+        true,
+        @mutable before[..],
+        @mutable visited[..],
+        @mutable in_wl[..],
+        @mutable is_join[..],
+        @mutable arrivals[..],
+        @mutable c_failed[..],
+        @mutable c_fail[..],
+        @mutable r_vis[..],
+        @mutable r_ok[..]
+    );
     require_true(res_prem.status == |ma|::STATUS_UNCOVERED_PREMISE && res_prem.blamed_site == 88u64);
 
     // Promising invalidated bit0 on return -> STATUS_UNMET_RESULT!
-    let res_ret: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 1u64, false, @mutable before[..]);
+    let res_ret: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+        @nodes[..],
+        @edges[..],
+        0u64,
+        1u64,
+        1u64,
+        false,
+        @mutable before[..],
+        @mutable visited[..],
+        @mutable in_wl[..],
+        @mutable is_join[..],
+        @mutable arrivals[..],
+        @mutable c_failed[..],
+        @mutable c_fail[..],
+        @mutable r_vis[..],
+        @mutable r_ok[..]
+    );
     require_true(res_ret.status == |ma|::STATUS_UNMET_RESULT);
 }
 
 public machine test_pending_position_queue_and_min_unsatisfied_call_site()
     satisfies MembershipAnalysisTests::run
     crashes? Trap {
-    mutable queue: |ma|::PendingPositionQueue = zero_value::<|ma|::PendingPositionQueue>();
+    mutable heap: [|ma|::PositionKey; 8] = zero_value::<[|ma|::PositionKey; 8]>();
     let p_2_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 2u32, op_index: 1u32 };
     let p_0_3: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 3u32 };
     let p_0_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 1u32 };
     let p_1_0: |ma|::PositionKey = |ma|::PositionKey { block_id: 1u32, op_index: 0u32 };
 
     // Out-of-order inserts deduplicate and pop in strict ascending (block_id, op_index) order.
-    require_true(|ma|::pending_queue_insert(@mutable queue, p_2_1));
-    require_true(|ma|::pending_queue_insert(@mutable queue, p_0_3));
-    require_true(|ma|::pending_queue_insert(@mutable queue, p_0_1));
-    require_true(!|ma|::pending_queue_insert(@mutable queue, p_0_3));
-    require_true(|ma|::pending_queue_insert(@mutable queue, p_1_0));
-    require_true(queue.len == 4u64);
+    let i1: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], 0u64, p_2_1);
+    require_true(i1.ok && i1.inserted && i1.new_len == 1u64);
+    let i2: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i1.new_len, p_0_3);
+    require_true(i2.ok && i2.inserted && i2.new_len == 2u64);
+    let i3: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i2.new_len, p_0_1);
+    require_true(i3.ok && i3.inserted && i3.new_len == 3u64);
+    let i_dup: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i3.new_len, p_0_3);
+    require_true(i_dup.ok && !i_dup.inserted && i_dup.new_len == 3u64);
+    let i4: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], i_dup.new_len, p_1_0);
+    require_true(i4.ok && i4.inserted && i4.new_len == 4u64);
 
-    let r0: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
-    require_true(r0.found && r0.position.block_id == 0u32 && r0.position.op_index == 1u32);
+    let r0: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i4.new_len);
+    require_true(r0.found && r0.position.block_id == 0u32 && r0.position.op_index == 1u32 && r0.new_len == 3u64);
     // Re-inserting a popped position succeeds.
-    require_true(|ma|::pending_queue_insert(@mutable queue, p_0_1));
-    let r0_again: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
-    require_true(r0_again.found && r0_again.position.block_id == 0u32 && r0_again.position.op_index == 1u32);
+    let i_re: |ma|::PendingSliceInsertResult = |ma|::pending_slice_insert(@mutable heap[..], r0.new_len, p_0_1);
+    require_true(i_re.ok && i_re.inserted && i_re.new_len == 4u64);
+    let r0_again: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], i_re.new_len);
+    require_true(r0_again.found && r0_again.position.block_id == 0u32 && r0_again.position.op_index == 1u32 && r0_again.new_len == 3u64);
 
-    let r1: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
-    require_true(r1.found && r1.position.block_id == 0u32 && r1.position.op_index == 3u32);
-    let r2: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
-    require_true(r2.found && r2.position.block_id == 1u32 && r2.position.op_index == 0u32);
-    let r3: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
-    require_true(r3.found && r3.position.block_id == 2u32 && r3.position.op_index == 1u32);
-    let r_empty: |ma|::PendingPopResult = |ma|::pending_queue_pop_first(@mutable queue);
-    require_true(!r_empty.found);
+    let r1: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r0_again.new_len);
+    require_true(r1.found && r1.position.block_id == 0u32 && r1.position.op_index == 3u32 && r1.new_len == 2u64);
+    let r2: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r1.new_len);
+    require_true(r2.found && r2.position.block_id == 1u32 && r2.position.op_index == 0u32 && r2.new_len == 1u64);
+    let r3: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r2.new_len);
+    require_true(r3.found && r3.position.block_id == 2u32 && r3.position.op_index == 1u32 && r3.new_len == 0u64);
+    let r_empty: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(@mutable heap[..], r3.new_len);
+    require_true(!r_empty.found && r_empty.new_len == 0u64);
 
     // Lexicographically smallest failing position wins; cleared entries are ignored.
     let entries: [|ma|::UnsatisfiedCallEntry; 3] = [
@@ -304,129 +366,176 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
     let no_edges: [|ma|::FlowEdge; 0] = [];
     let no_nodes: [|ma|::FlowNode; 0] = [];
     mutable small_before: [u64; 1] = [0u64];
+    mutable visited1: [bool8; 1] = zero_value::<[bool8; 1]>();
+    mutable in_wl1: [bool8; 1] = zero_value::<[bool8; 1]>();
+    mutable is_join1: [bool8; 1] = zero_value::<[bool8; 1]>();
+    mutable arrivals1: [u64; 1] = zero_value::<[u64; 1]>();
+    mutable c_failed1: [bool8; 1] = zero_value::<[bool8; 1]>();
+    mutable c_fail1: [u64; 1] = zero_value::<[u64; 1]>();
+    mutable r_vis1: [bool8; 1] = zero_value::<[bool8; 1]>();
+    mutable r_ok1: [bool8; 1] = zero_value::<[bool8; 1]>();
 
-    // Empty graph, invalid entry, undersized output, and > MAX_NODES must fail closed.
-    let empty_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(@no_nodes[..], @no_edges[..], 0u64, 0u64, 0u64, false, @mutable small_before[..]);
-    require_true(empty_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
-
-    let single_node: [|ma|::FlowNode; 1] = [base_node];
-    let bad_entry: |ma|::DataflowResult = |ma|::run_membership_dataflow(@single_node[..], @no_edges[..], 1u64, 0u64, 0u64, false, @mutable small_before[..]);
-    require_true(bad_entry.status == |ma|::STATUS_CAPACITY_OR_INVALID);
-
-    mutable zero_before: [u64; 0] = [];
-    let short_before: |ma|::DataflowResult = |ma|::run_membership_dataflow(@single_node[..], @no_edges[..], 0u64, 0u64, 0u64, false, @mutable zero_before[..]);
-    require_true(short_before.status == |ma|::STATUS_CAPACITY_OR_INVALID);
-
-    let oversized_nodes: [|ma|::FlowNode; 17] = [
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node,
-        base_node
-    ];
-    mutable oversized_before: [u64; 17] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let oversized_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
-        @oversized_nodes[..],
+    // Empty graph, invalid entry, and undersized output/scratch must fail closed.
+    let empty_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+        @no_nodes[..],
         @no_edges[..],
         0u64,
         0u64,
         0u64,
         false,
-        @mutable oversized_before[..]
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
     );
-    require_true(oversized_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+    require_true(empty_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    let single_node: [|ma|::FlowNode; 1] = [base_node];
+    let bad_entry: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+        @single_node[..],
+        @no_edges[..],
+        1u64,
+        0u64,
+        0u64,
+        false,
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
+    );
+    require_true(bad_entry.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    mutable zero_before: [u64; 0] = [];
+    let short_before: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
+        @single_node[..],
+        @no_edges[..],
+        0u64,
+        0u64,
+        0u64,
+        false,
+        @mutable zero_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
+    );
+    require_true(short_before.status == |ma|::STATUS_CAPACITY_OR_INVALID);
 
     // Out-of-bounds edge range and out-of-bounds target must fail closed.
     let bad_edge_range_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 18446744073709551615u64, succ_len: 1u64 }];
-    let bad_range_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+    let bad_range_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @bad_edge_range_node[..],
         @no_edges[..],
         0u64,
         0u64,
         0u64,
         false,
-        @mutable small_before[..]
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
     );
     require_true(bad_range_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
 
     let one_bad_target_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 1u64 }];
     let bad_target_edge: [|ma|::FlowEdge; 1] = [|ma|::FlowEdge { target: 5u64, kill_mask: 0u64, gen_mask: 0u64 }];
-    let bad_target_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+    let bad_target_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @one_bad_target_node[..],
         @bad_target_edge[..],
         0u64,
         0u64,
         0u64,
         false,
-        @mutable small_before[..]
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
     );
     require_true(bad_target_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
 
     // Invalid transfer bit index (>= 64) must fail closed.
     let bad_transfer_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 64u64, transfer_dst_bit: 0u64, has_transfer: true, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
-    let bad_transfer_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+    let bad_transfer_result: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @bad_transfer_node[..],
         @no_edges[..],
         0u64,
         0u64,
         0u64,
         false,
-        @mutable small_before[..]
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
     );
     require_true(bad_transfer_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
 
     // Unmet required_mask or premise_mask at site 0 must still fail (never masked by 0 sentinel).
     let site_zero_call_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 1u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
-    let site_zero_call: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+    let site_zero_call: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @site_zero_call_node[..],
         @no_edges[..],
         0u64,
         0u64,
         0u64,
         false,
-        @mutable small_before[..]
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
     );
     require_true(site_zero_call.status == |ma|::STATUS_UNMET_INPUT && site_zero_call.blamed_site == 0u64);
 
     let site_zero_premise_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 2u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
-    let site_zero_premise: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+    let site_zero_premise: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @site_zero_premise_node[..],
         @no_edges[..],
         0u64,
         0u64,
         0u64,
         true,
-        @mutable small_before[..]
+        @mutable small_before[..],
+        @mutable visited1[..],
+        @mutable in_wl1[..],
+        @mutable is_join1[..],
+        @mutable arrivals1[..],
+        @mutable c_failed1[..],
+        @mutable c_fail1[..],
+        @mutable r_vis1[..],
+        @mutable r_ok1[..]
     );
     require_true(site_zero_premise.status == |ma|::STATUS_UNCOVERED_PREMISE && site_zero_premise.blamed_site == 0u64);
 }
@@ -459,10 +568,6 @@ public machine test_membership_analysis_unbounded_slices()
     mutable c_fail: [u64; 40] = zero_value::<[u64; 40]>();
     mutable r_vis: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable r_ok: [bool8; 40] = zero_value::<[bool8; 40]>();
-
-    // Legacy 16-node wrapper rejects 40-node CFG.
-    let legacy_df: |ma|::DataflowResult = |ma|::run_membership_dataflow(@nodes[..], @edges[..], 0u64, 1u64, 1u64, false, @mutable before[..]);
-    require_true(legacy_df.status == |ma|::STATUS_CAPACITY_OR_INVALID);
 
     let df_ok: |ma|::DataflowResult = |ma|::run_membership_dataflow_into(
         @nodes[..],

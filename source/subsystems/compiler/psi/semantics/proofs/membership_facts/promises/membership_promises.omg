@@ -26,9 +26,6 @@ public const PROMISE_INPUT: u8 = 1u8;
 public const ACCESS_BORROWED: u8 = 0u8;
 public const ACCESS_OWNED: u8 = 1u8;
 
-public const MAX_PROMISES: u64 = 64u64;
-public const MAX_PATH: u64 = 8u64;
-
 public data DomainDecl [copy] {
     kind: u8;
     id: u64;
@@ -264,27 +261,6 @@ public machine collect_and_dedup_promises_into(
     }
 }
 
-/// Collects, filters, sorts, and deduplicates `ReturnPromise` entries from a
-/// stream of candidate promise rows.
-public machine collect_and_dedup_promises(
-    domains: @[DomainDecl],
-    result_spec: MachineResultSpec,
-    params: @[StructuralParamSpec],
-    laws: @[ConservationLaw],
-    terms: @[ConservationSideTerm],
-    candidates: @[CandidatePromiseRow],
-    out: @mutable [ReturnPromise]
-) -> u64 {
-    let raw_count: u64 = collect_loop(domains, result_spec, params, laws, terms, candidates, out, 0u64, 0u64);
-    match raw_count <= 1u64 || raw_count > out.length {
-        true -> raw_count,
-        false -> {
-            promise_heapsort(out, raw_count);
-            dedup_promises(out, raw_count)
-        }
-    }
-}
-
 /// 1:1 port of `bind_return_fact`: transports a scalar value or whole/projected
 /// Current structural location from formal to actual.
 public machine bind_return_fact(
@@ -356,21 +332,6 @@ public machine check_normal_membership_refinement_into(
     check_required_loop_into(required, selected_explicit, selected_declared_result, edges, visited, 0u64)
 }
 
-/// 1:1 port of `normal_membership_refinement` (both input and result ensures):
-/// checks that every required non-result input promise is proved by selected
-/// explicit guarantees, and every required result promise is proved by selected
-/// explicit guarantees or non-case-projected declared result facts.
-public machine check_normal_membership_refinement(
-    required: @[RefinementFact],
-    selected_explicit: @[RefinementFact],
-    selected_declared_result: @[RefinementFact],
-    edges: @[DomainEdge]
-) -> bool8 {
-    mutable visited: [u64; 16] = zero_value::<[u64; 16]>();
-    let res: RefinementCheckResult = check_normal_membership_refinement_into(required, selected_explicit, selected_declared_result, edges, @mutable visited[..]);
-    res.ok && res.holds
-}
-
 public data EdgeScanRes [copy] {
     found: bool8;
     overflow: bool8;
@@ -398,18 +359,6 @@ public machine domain_supplies_into(
                 }
             }
     }
-}
-
-/// Domain supply check with transitive prerequisite closure (BFS over domain edges).
-public machine domain_supplies(
-    edges: @[DomainEdge],
-    kind: u8,
-    actual: u64,
-    required: u64
-) -> bool8 {
-    mutable visited: [u64; 16] = zero_value::<[u64; 16]>();
-    let res: DomainSupplyResult = domain_supplies_into(edges, kind, actual, required, @mutable visited[..]);
-    res.ok && res.supplies
 }
 
 machine bfs_domains_into(
@@ -757,54 +706,6 @@ machine collect_loop_checked(
                             collect_loop_checked(domains, result_spec, params, laws, terms, candidates, out, idx + 1u64, count + 1u64)
                         }
                     }
-            }
-        }
-    }
-}
-
-machine collect_loop(
-    domains: @[DomainDecl],
-    result_spec: MachineResultSpec,
-    params: @[StructuralParamSpec],
-    laws: @[ConservationLaw],
-    terms: @[ConservationSideTerm],
-    candidates: @[CandidatePromiseRow],
-    out: @mutable [ReturnPromise],
-    idx: u64,
-    count: u64
-) -> u64
-    requires idx <= candidates.length && count <= out.length
-    terminates by candidates.length - idx {
-    match idx >= candidates.length {
-        true -> count,
-        false -> {
-            let row: CandidatePromiseRow = candidates[idx];
-            let skip_boundary: bool8 = boundary_establishes_row(domains, row);
-            let skip_result: bool8 = row.is_result && (conserved_into_result(domains, result_spec, params, laws, terms, row) || exact_issuer_establishes_result(
-                domains,
-                row.machine_id,
-                result_spec,
-                row
-            ));
-            let skip_pure: bool8 = !row.needs_projection_evidence && is_pure_predicate(domains, row.domain_kind, row.domain_id);
-            let keep: bool8 = !skip_boundary && !skip_result && !skip_pure;
-            match keep && count < out.length {
-                true -> {
-                    let pkind: u8 = match row.is_result {
-                        true -> PROMISE_RESULT,
-                        false -> PROMISE_INPUT
-                    };
-                    out[count] = ReturnPromise {
-                        machine_id: row.machine_id,
-                        promise_kind: pkind,
-                        subject_kind: row.subject_kind,
-                        subject_id: row.subject_id,
-                        domain_kind: row.domain_kind,
-                        domain_id: row.domain_id
-                    };
-                    collect_loop(domains, result_spec, params, laws, terms, candidates, out, idx + 1u64, count + 1u64)
-                },
-                false -> collect_loop(domains, result_spec, params, laws, terms, candidates, out, idx + 1u64, count)
             }
         }
     }
