@@ -106,7 +106,7 @@ machine copy_slice_into(
             backing[destination + byte_index] = src[byte_index];
             copy_slice_into(backing, destination, src, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -127,7 +127,7 @@ machine copy_internal_bytes(
             backing[destination + byte_index] = value;
             copy_internal_bytes(backing, source_start, destination, byte_count, byte_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

@@ -164,7 +164,7 @@ public machine declaration_identity_is_portable(
                     true -> check(values, idx + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -234,7 +234,7 @@ public machine withhold_unpublishable_guarantees(
                 visits[n - 1u64] = PropositionVisit { state: UNSEEN, parent: n - 1u64, cursor: 0u64 };
                 reset(visits, n - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -257,7 +257,7 @@ public machine withhold_unpublishable_guarantees(
                 let root: u64 = roots[read];
                 match root < table.length && table[root].state == UNSEEN {
                     true -> walk(nodes, edges, clauses, table, root, saturating_add_u64(nodes.length, nodes.length)),
-                    _ -> {}
+                    false -> {}
                 };
                 match root < table.length && table[root].state == PORTABLE {
                     true -> {
@@ -300,7 +300,7 @@ machine walk(
                     table[current].state = step.state;
                     transition parent != current && parent < nodes.length {
                         true -> walk(nodes, edges, clauses, table, parent, steps - 1u64),
-                        _ -> {}
+                        false -> {}
                     }
                 }
             }

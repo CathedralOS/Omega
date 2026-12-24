@@ -157,7 +157,7 @@ machine si_remap_overflow_after_insert_slice(
                 _ -> si_remap_overflow_after_insert_slice(overflow, pos, i + 1u64, n)
             }
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -174,7 +174,7 @@ machine si_shift_right_slice(
             entries[cur] = entries[cur - 1u64];
             si_shift_right_slice(entries, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -440,7 +440,7 @@ machine si_copy_pairs(
             dst[i] = src[i];
             si_copy_pairs(src, dst, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

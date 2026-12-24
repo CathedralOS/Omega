@@ -129,7 +129,7 @@ public machine prepared_new_into(
                 out_entries[entry_index] = source_entries[entry_index];
                 copy_entries(out_entries, source_entries, entry_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -145,7 +145,7 @@ public machine prepared_new_into(
                 out_domain_schemas[schema_index] = source_schemas[schema_index];
                 copy_schemas(out_domain_schemas, source_schemas, schema_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

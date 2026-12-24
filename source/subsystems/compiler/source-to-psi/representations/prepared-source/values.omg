@@ -219,7 +219,7 @@ machine insert_wanted_sorted_into(
                 wanted[position] = wanted[position - 1u64];
                 shift_right(wanted, slot_index, position - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -393,7 +393,7 @@ public machine resolve_constant_inputs_into(
                 found[slot_index] = false;
                 init_found(found, slot_index + 1u64, slot_count)
             },
-            _ -> {}
+            false -> {}
         }
     }
 

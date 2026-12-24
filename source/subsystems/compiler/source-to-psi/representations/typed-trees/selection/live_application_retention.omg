@@ -547,7 +547,7 @@ machine lr_retain_trait_slice_loop(
                 true ->
                     match row.has_scope {
                         true -> lr_matches_applied_root_slice(applied_roots, 0u64, row.scope_arg_owner, row.scope_app_sig),
-                        _ -> true
+                        false -> true
                     },
                 _ -> false
             };

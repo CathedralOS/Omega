@@ -71,7 +71,7 @@ machine da_clear_visited_slice(
             visited[i] = DA_VISIT_UNSEEN;
             da_clear_visited_slice(visited, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -148,7 +148,7 @@ machine da_push_members_rev_slice(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

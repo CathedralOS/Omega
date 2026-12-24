@@ -200,7 +200,7 @@ machine pc_clear_occupied_slice(
             slot_occupied[i] = false;
             pc_clear_occupied_slice(slot_occupied, i + 1u64, n)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -216,7 +216,7 @@ machine pc_is_leaf_source_slice(
         _ -> {
             transition s.kind == EXPR_NAME_LOCAL {
                 true -> s.direct_component == PC_CASE,
-                _ -> true
+                false -> true
             }
         }
     }

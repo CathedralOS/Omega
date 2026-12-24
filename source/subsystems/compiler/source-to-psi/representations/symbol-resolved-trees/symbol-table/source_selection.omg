@@ -173,7 +173,7 @@ public machine source_map_retains_prefix_slices(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

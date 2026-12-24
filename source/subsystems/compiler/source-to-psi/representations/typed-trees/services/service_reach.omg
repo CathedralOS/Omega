@@ -75,7 +75,7 @@ machine sr_clear_completed_slice(
             completed[i] = false;
             sr_clear_completed_slice(completed, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -172,7 +172,7 @@ machine sr_known_shift_right_slice(
             known[cur] = known[cur - 1u64];
             sr_known_shift_right_slice(known, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -323,7 +323,7 @@ machine sr_seed_pending_slice(
                 _ -> sr_seed_pending_slice(rows, pending, pending_tail, i + 1u64, n)
             }
         },
-        _ -> SR_OK
+        false -> SR_OK
     }
 }
 
@@ -380,7 +380,7 @@ machine sr_collect_parents_slice(
                 _ -> sr_collect_parents_slice(rows, rows_len, parents, parents_len, pending, pending_tail, parent_specs, child_sym, child_ident, spec_i + 1u64)
             }
         },
-        _ -> SR_OK
+        false -> SR_OK
     }
 }
 
@@ -491,7 +491,7 @@ machine sr_drain_pending_slice(
                 _ -> SR_ERR_OVERFLOW
             }
         },
-        _ -> SR_OK
+        false -> SR_OK
     }
 }
 
@@ -678,7 +678,7 @@ machine canonical_service_clear_slots_slice(
             slots[i] = 0u32;
             canonical_service_clear_slots_slice(slots, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

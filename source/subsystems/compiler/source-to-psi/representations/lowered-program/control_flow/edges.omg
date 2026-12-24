@@ -250,7 +250,7 @@ public machine edge_dispositions_match_destination_slice(
                     _ ->
                         match fk == FATE_CONTINUES {
                             true -> !is_no_normal,
-                            _ -> true
+                            false -> true
                         }
                 };
                 transition ok {
@@ -258,7 +258,7 @@ public machine edge_dispositions_match_destination_slice(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

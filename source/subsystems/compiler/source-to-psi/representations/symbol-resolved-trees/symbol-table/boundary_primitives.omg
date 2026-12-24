@@ -158,40 +158,56 @@ public machine index(
     symbol: u32
 ) -> |vocabulary|::CoreVocabularyResult {
     let classified: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(file, name);
-    match {
-        file == |files|::BF_CORE_RESIDENT -> {
-            index_resident(bindings, file, name, symbol);
-        },
-        file == |files|::BF_CORE_EACH -> {
-            index_each(bindings, file, name, symbol);
-        },
-        file == |files|::BF_CORE_PROCESS_EXIT_NATIVE || file == |files|::BF_CORE_ALPHA_PRIMITIVES -> {
-            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-            match {
-                !op.found -> {},
-                op.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && op.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT -> {
-                    bindings.process_exit.primitive = symbol;
-                },
-                op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_READ_BYTE -> {
-                    bindings.read_byte.primitive = symbol;
-                },
-                op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_WRITE_BYTE -> {
-                    bindings.write_byte.primitive = symbol;
-                },
-                _ -> {}
+    match file == |files|::BF_CORE_RESIDENT {
+        true -> index_resident(bindings, file, name, symbol),
+        false ->
+            match file == |files|::BF_CORE_EACH {
+                true -> index_each(bindings, file, name, symbol),
+                false ->
+                    match file == |files|::BF_CORE_PROCESS_EXIT_NATIVE || file == |files|::BF_CORE_ALPHA_PRIMITIVES {
+                        true -> {
+                            let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+                            match op.found && op.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && op.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT {
+                                true -> {
+                                    bindings.process_exit.primitive = symbol;
+                                },
+                                false -> {}
+                            };
+                            match op.found && op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_READ_BYTE {
+                                true -> {
+                                    bindings.read_byte.primitive = symbol;
+                                },
+                                false -> {}
+                            };
+                            match op.found && op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_WRITE_BYTE {
+                                true -> {
+                                    bindings.write_byte.primitive = symbol;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            match classified.found && classified.vocab.tag == |vocabulary|::CV_PROCESS_EXIT_SERVICE {
+                                true -> {
+                                    bindings.process_exit.service = symbol;
+                                },
+                                false -> {}
+                            };
+                            match classified.found && classified.vocab.tag == |vocabulary|::CV_STANDARD_INPUT_SERVICE {
+                                true -> {
+                                    bindings.read_byte.service = symbol;
+                                },
+                                false -> {}
+                            };
+                            match classified.found && classified.vocab.tag == |vocabulary|::CV_STANDARD_OUTPUT_SERVICE {
+                                true -> {
+                                    bindings.write_byte.service = symbol;
+                                },
+                                false -> {}
+                            };
+                        }
+                    }
             }
-        },
-        !classified.found -> {},
-        classified.vocab.tag == |vocabulary|::CV_PROCESS_EXIT_SERVICE -> {
-            bindings.process_exit.service = symbol;
-        },
-        classified.vocab.tag == |vocabulary|::CV_STANDARD_INPUT_SERVICE -> {
-            bindings.read_byte.service = symbol;
-        },
-        classified.vocab.tag == |vocabulary|::CV_STANDARD_OUTPUT_SERVICE -> {
-            bindings.write_byte.service = symbol;
-        },
-        _ -> {}
     };
     classified
 }

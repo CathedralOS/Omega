@@ -76,7 +76,7 @@ machine clear_path_buckets_loop(
             buckets[bucket_index] = EMPTY_PATH_BUCKET;
             clear_path_buckets_loop(buckets, bucket_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

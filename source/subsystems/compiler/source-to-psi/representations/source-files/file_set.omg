@@ -48,7 +48,7 @@ machine zero_spill_range(
             spill[start_word] = 0u64;
             zero_spill_range(spill, start_word + 1u64, end_word)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -76,7 +76,7 @@ public machine file_set_insert(
                             zero_spill_range(spill, prev_count, next_count);
                             set.spill_word_count = next_count;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     spill[spill_index] = spill[spill_index] | bit_mask;
                     true
@@ -105,7 +105,7 @@ public machine file_set_remove(
                 true -> {
                     spill[spill_index] = spill[spill_index] & clear_mask;
                 },
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -204,7 +204,7 @@ public machine file_set_is_empty(
                     true -> false,
                     _ -> check_spill_empty(spill, word_index + 1u64, limit)
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -264,7 +264,7 @@ public machine file_set_union_into(
                     zero_spill_range(dst_spill, dst.spill_word_count, src_active);
                     dst.spill_word_count = src_active;
                 },
-                _ -> {}
+                false -> {}
             };
             or_spill_loop(dst_spill, src_spill, 0u64, src_active);
             true
@@ -284,7 +284,7 @@ public machine file_set_union_into(
                 dst_spill[word_index] = dst_spill[word_index] | src_spill[word_index];
                 or_spill_loop(dst_spill, src_spill, word_index + 1u64, limit)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -317,7 +317,7 @@ public machine file_set_intersect_into(
             zero_spill_range(dst_spill, common, dst_active);
             dst.spill_word_count = common;
         },
-        _ -> {}
+        false -> {}
     };
 
     machine and_spill_loop(
@@ -333,7 +333,7 @@ public machine file_set_intersect_into(
                 dst_spill[word_index] = dst_spill[word_index] & src_spill[word_index];
                 and_spill_loop(dst_spill, src_spill, word_index + 1u64, limit)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -375,7 +375,7 @@ public machine file_set_difference_into(
                 dst_spill[word_index] = dst_spill[word_index] & (src_spill[word_index] ^ U64_ALL_ONES);
                 and_not_spill_loop(dst_spill, src_spill, word_index + 1u64, limit)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -422,7 +422,7 @@ public machine file_set_is_subset_of(
                     _ -> check_spill_subset(lhs_spill, rhs_spill, word_index + 1u64, lhs_active, rhs_active)
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

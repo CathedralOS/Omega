@@ -451,7 +451,8 @@ public machine copy_match_fields(
                         field.action = |values|::MatchFieldAction::Equal { value: copied };
                         valid
                     },
-                    _ -> true
+                    |values|::MatchFieldAction::Waive -> true,
+                    |values|::MatchFieldAction::Bind { .. } -> true
                 };
                 transition resolved {
                     false -> false,

@@ -117,7 +117,7 @@ machine copy_to_slab(
             dst[dst_i] = src[src_i];
             copy_to_slab(src, dst, src_i + 1u64, dst_i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

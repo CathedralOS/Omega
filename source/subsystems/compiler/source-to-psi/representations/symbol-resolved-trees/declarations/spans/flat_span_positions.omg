@@ -53,7 +53,7 @@ machine fsp_clear_buckets_slice(
             buckets[idx] = FSP_BUCKET_EMPTY;
             fsp_clear_buckets_slice(buckets, idx + 1u64, count)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -105,7 +105,7 @@ machine fsp_reinsert_entries_slice(
                 false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 

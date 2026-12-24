@@ -478,11 +478,12 @@ pub(crate) mod resource_compatibility {
     }
 
     const fn external_read_compatible(demand: ExternalRead, supply: ExternalReadBehavior) -> bool {
-        match demand {
-            ExternalRead::None => true,
-            ExternalRead::Read => matches!(supply, ExternalReadBehavior::Repeatable),
-            ExternalRead::Take => matches!(supply, ExternalReadBehavior::Destructive),
-        }
+        matches!(
+            (demand, supply),
+            (ExternalRead::None, _)
+                | (ExternalRead::Read, ExternalReadBehavior::Repeatable)
+                | (ExternalRead::Take, ExternalReadBehavior::Destructive)
+        )
     }
 
     const fn stable_transfer_alignment(width_bits: u16) -> u64 {

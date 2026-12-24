@@ -278,11 +278,11 @@ public machine compact_encode_int(
         _ -> {
             let empty_digits_bit: u8 = match empty_digits {
                 true -> 2u8,
-                _ -> 0u8
+                false -> 0u8
             };
             let suffix_bit: u8 = match has_suffix {
                 true -> 1u8,
-                _ -> 0u8
+                false -> 0u8
             };
             INT_BASE + base * 4u8 + empty_digits_bit + suffix_bit
         }
@@ -296,15 +296,15 @@ public machine compact_encode_float(
 ) -> u8 {
     let exponent_bit: u8 = match has_exponent {
         true -> 4u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let empty_exponent_bit: u8 = match empty_exponent {
         true -> 2u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let suffix_bit: u8 = match has_suffix {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     FLOAT_BASE + exponent_bit + empty_exponent_bit + suffix_bit
 }
@@ -452,7 +452,7 @@ public machine stream_finish(
             stream.starts[token_count] = stream.source_len;
             stream.finished = true;
         },
-        _ -> {}
+        false -> {}
     }
 }
 

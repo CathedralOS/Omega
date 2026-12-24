@@ -201,7 +201,7 @@ public machine float_spelling_resolve_bytes(
                 dst[byte_index] = text[byte_index];
                 copy_slice(text, dst, byte_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -232,7 +232,7 @@ machine bytes_eq_32(
                     _ -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
