@@ -1,0 +1,1288 @@
+// Expression/statement worklist expansion, measure/rank lowering, and constant folding passes.
+
+use anonymous_arithmetic.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg as type_nodes;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
+use prepare_syntax/templates_and_layouts.omg as ps_tpl;
+use prepare_syntax/const_and_calls.omg as ps_cc;
+use prepare_syntax/contracts_and_call_sites.omg as ps_bc;
+use prepare_syntax/body_and_closing.omg as ps_body;
+use prepare_syntax.omg as ps_root;
+
+machine push_match_children(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    match_expr: |exprs|::TableMatchExpression,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    match {
+        match_expr.arms.count == 0u32 -> {},
+        match_expr.arms.start.arena_index == 0u32 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> {
+            let abase: u64 = (match_expr.arms.start.arena_index - 1u32) as u64;
+            let acount: u64 = match_expr.arms.count as u64;
+            match abase <= tables.expressions.arms.length && acount <= tables.expressions.arms.length - abase {
+                true -> push_arms(tables, resolved, abase, acount, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            };
+        }
+    };
+    match {
+        match_expr.subjects.count == 0u32 -> {},
+        match_expr.subjects.start.arena_index == 0u32 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> {
+            let sbase: u64 = (match_expr.subjects.start.arena_index - 1u32) as u64;
+            let scount: u64 = match_expr.subjects.count as u64;
+            match sbase <= tables.expressions.subjects.length && scount <= tables.expressions.subjects.length - sbase {
+                true -> push_subjects(tables, resolved, sbase, scount, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            };
+        }
+    };
+
+    machine push_subjects(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        base: u64,
+        remaining: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires base <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - base
+        terminates by remaining {
+        transition remaining > 0u64 && |pside|::is_ok(prepared) {
+            true -> {
+                let idx: u64 = base + (remaining - 1u64);
+                match idx < tables.expressions.subjects.length {
+                    true -> push_fast_body_expr(tables, resolved, tables.expressions.subjects[idx].subject, prepared),
+                    false -> {}
+                };
+                push_subjects(tables, resolved, base, remaining - 1u64, prepared)
+            },
+            false -> {}
+        }
+    }
+
+    machine push_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        base: u64,
+        remaining: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires base <= tables.expressions.arms.length && remaining <= tables.expressions.arms.length - base
+        terminates by remaining {
+        transition remaining > 0u64 && |pside|::is_ok(prepared) {
+            true -> {
+                let idx: u64 = base + (remaining - 1u64);
+                match idx < tables.expressions.arms.length {
+                    true -> {
+                        let arm: |exprs|::TableMatchArm = tables.expressions.arms[idx];
+                        push_fast_body_expr(tables, resolved, arm.value, prepared);
+                        match arm.guard.arena_index != 0u32 {
+                            true -> push_fast_body_expr(tables, resolved, arm.guard, prepared),
+                            false -> {}
+                        };
+                        push_patterns(tables, resolved, false, arm.patterns, arm.patterns.count, prepared);
+                    },
+                    false -> {}
+                };
+                push_arms(tables, resolved, base, remaining - 1u64, prepared)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine push_patterns(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    terminal: bool8,
+    patterns: |rel|::PageHandleSpan,
+    remaining: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    terminates by remaining {
+    transition remaining > 0 && |pside|::is_ok(prepared) {
+        false -> {},
+        true -> {
+            let at: u64 = match patterns.start.arena_index > 0 {
+                true -> ((patterns.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
+                false -> |exprs|::EXPRESSION_CAPACITY
+            };
+            let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, at);
+            transition entry.found {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                true -> {
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Value { value } -> push_fast_body_expr(tables, resolved, value, prepared),
+                        |exprs|::MatchPattern::Destructure { pattern } -> {
+                            match pattern.guard.arena_index != 0 {
+                                true -> push_fast_body_expr(tables, resolved, pattern.guard, prepared),
+                                false -> {}
+                            };
+                            match pattern.condition.arena_index != 0 {
+                                true -> push_fast_body_expr(tables, resolved, pattern.condition, prepared),
+                                false -> {}
+                            };
+                        },
+                        |exprs|::MatchPattern::Wildcard -> {}
+                    };
+                    push_patterns(tables, resolved, terminal, patterns, remaining - 1, prepared)
+                }
+            }
+        }
+    }
+}
+
+// An explicit integer cast owns only its immediate anonymous operand.
+// Continue through typed operations without propagating that permission.
+// The selector belongs to the machine. A measure declaration has no
+// subject instance of its own, so require a resolved use before preparing
+// its projections. The declaration keeps the original order on its page.
+public machine prepare_measure(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: |decl|::MeasureDefinition,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let generation: u32 = tables.text.sources[0].generation;
+    let first: u64 = declaration.name.start.arena_index as u64;
+    let end: u64 = first + (declaration.name.count as u64);
+    let owner: u64 = symbol as u64;
+    transition {
+        generation == 0 || declaration.name.start.generation != generation || first == 0 || declaration.name.count == 0 || end < 2 || end - 2 >= (tables.expressions.path_count as u64) || end - 2 >= tables.expressions.path_members.length || owner == 0 || owner > typed.sym_types.length || owner >(resolved.symbol_count as u64) || owner > resolved.symbol_kind.length ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+        _ -> {
+            let location: |rel|::SyntaxSpan = tables.expressions.path_members[end - 2].source_span.span;
+            let result_type: u32 = typed.sym_types[owner - 1];
+            let body: |rel|::PageHandleSpan = declaration.body;
+            transition {
+                resolved.symbol_kind[owner - 1] != |rside|::KIND_MEASURE || body.start.generation != generation || body.start.arena_index == 0 || body.count == 0 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, location.start as u64, location.end as u64, symbol),
+                !selected_measure(resolved, typed, symbol, 0) || |tside|::type_kind(@typed.pool, result_type) != |tside|::TY_KIND_INT || (!declaration.lexicographic && body.count != 1) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, location.start as u64, location.end as u64, symbol),
+                _ -> {
+                    prepare_terms(tables, resolved, typed, symbol, result_type, declaration.lexicographic, body, 0, prepared);
+                    match |pside|::is_ok(prepared) {
+                        true -> |pside|::set_sym_flag_bits(prepared, symbol, |pside|::SYM_FLAG_MEASURE),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+
+    machine selected_measure(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbol: u32,
+        index: u64
+    ) -> bool8
+        requires index <= |rside|::MAX_SYMBOLS
+        terminates by |rside|::MAX_SYMBOLS - index {
+        transition {
+            index >= (resolved.symbol_count as u64) || index >= |rside|::MAX_SYMBOLS || index >= typed.ranking_expression_custody.length -> false,
+            _ -> {
+                let rank: |tside|::RankingExpressionCustody = typed.ranking_expression_custody[index];
+                transition rank.subjects.count == 1 && rank.view_arguments.count == 0 && selects(resolved.ranking_views[index], symbol) && selects(
+                        rank.view,
+                        symbol
+                    ) {
+                    true -> true,
+                    false -> selected_measure(resolved, typed, symbol, index + 1)
+                }
+            }
+        }
+    }
+
+    machine selects(
+        view: |rside|::RankingViewSelection,
+        target: u32
+    ) -> bool8 {
+        match view {
+            |rside|::RankingViewSelection::Declaration { symbol } -> symbol == target,
+            _ -> false
+        }
+    }
+
+    machine prepare_terms(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbol: u32,
+        result_type: u32,
+        lexicographic: bool8,
+        body: |rel|::PageHandleSpan,
+        offset: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires offset <= body.count
+        terminates by body.count - offset {
+        let position: u64 = ((body.start.arena_index as u64) -| 1) + (offset as u64);
+        transition {
+            offset == body.count || !|pside|::is_ok(prepared) -> {},
+            position >= tables.expressions.expression_handles.length || position >= (tables.expressions.handle_count as u64) ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+            _ -> {
+                let term: |rel|::PageHandle = tables.expressions.expression_handles[position];
+                let slot: u64 = (term.arena_index as u64) -| 1;
+                transition {
+                    term.generation != body.start.generation || term.arena_index == 0 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length ->
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                    lexicographic -> {
+                        transition tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Name {
+                            false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, 0, 0, symbol),
+                            true -> prepare_terms(tables, resolved, typed, symbol, result_type, lexicographic, body, offset + 1, prepared)
+                        }
+                    },
+                    typed.expr_types[slot] != result_type -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE, 0, 0, symbol),
+                    _ -> {
+                        prepared.prep_work_length = 0u64;
+                        |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, term, false, prepared);
+                        drain_prep_worklist(symbol, tables, resolved, typed, |ps_root|::ExpressionUse::Runtime, prepared, |ps_root|::WORKLIST_FUEL);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// An explicit integer cast acknowledges fractional intermediates only
+// in its direct anonymous operand. A typed operand keeps its own policy.
+machine integer_landing(
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    cast: |exprs|::TableCastExpression
+) -> bool8 {
+    slot < typed.expr_types.length && cast.form.tag == |semantics|::CAST_FORM_VALUE && cast.domain == |numeric|::ARITH_EXACT && |tside|::type_kind(
+        @typed.pool,
+        typed.expr_types[slot]
+    ) == |tside|::TY_KIND_INT
+}
+
+machine expand_rank_input(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    explicit_cast: bool8,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        handle.generation != tables.text.sources[0].generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let anonymous: bool8 = typed.expr_types[index - 1] == |tside|::TYPE_UNTYPED_INT;
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Range { expression } -> {
+                    |ps_tpl|::push_work(|ps_root|::WORK_RANK_INPUT, expression.end, false, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_RANK_INPUT, expression.start, false, prepared);
+                },
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    match anonymous {
+                        true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, handle, explicit_cast, prepared),
+                        false -> {
+                            |ps_tpl|::push_work(|ps_root|::WORK_RANK_INPUT, expression.right, false, prepared);
+                            |ps_tpl|::push_work(|ps_root|::WORK_RANK_INPUT, expression.left, false, prepared);
+                        }
+                    },
+                |exprs|::ExpressionNode::Integer { .. } ->
+                    match anonymous {
+                        true -> |ps_tpl|::push_work(|ps_root|::WORK_EXPR_FINISH, handle, true, prepared),
+                        false -> {}
+                    },
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } -> {
+                    let expression: |exprs|::TableCastExpression = |exprs|::cast_at(@tables.expressions, cast_slot);
+                    |ps_tpl|::push_item(
+                        |pside|::PreparedWorkItem {
+                            kind: |ps_root|::WORK_RANK_INPUT,
+                            arena_index: expression.value.arena_index,
+                            generation: expression.value.generation,
+                            explicit_cast: integer_landing(typed, index - 1, expression),
+                            ..
+                        },
+                        prepared
+                    );
+                },
+                |exprs|::ExpressionNode::Unary { expression } -> |ps_tpl|::push_work(|ps_root|::WORK_RANK_INPUT, expression.operand, false, prepared),
+                |exprs|::ExpressionNode::ZeroValue -> {},
+                |exprs|::ExpressionNode::TypeExpression -> {},
+                |exprs|::ExpressionNode::Match -> {},
+                |exprs|::ExpressionNode::SavedSubject -> {},
+                |exprs|::ExpressionNode::Block -> {},
+                |exprs|::ExpressionNode::Float -> {},
+                |exprs|::ExpressionNode::String -> {},
+                |exprs|::ExpressionNode::Name -> {},
+                |exprs|::ExpressionNode::Call -> {},
+                |exprs|::ExpressionNode::StructLiteral -> {},
+                |exprs|::ExpressionNode::Member -> {},
+                |exprs|::ExpressionNode::Boolean -> {},
+                |exprs|::ExpressionNode::ArrayLiteral -> {},
+                |exprs|::ExpressionNode::Indexed -> {},
+                |exprs|::ExpressionNode::Membership -> {},
+                |exprs|::ExpressionNode::Borrow -> {}
+            };
+        }
+    }
+}
+
+public machine push_static_const_expressions(
+    tables: @|trees|::SyntaxTreeTables,
+    static_span: |rel|::PageHandleSpan,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition static_span.count == 0u32 || static_span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base_slot: u64 = (static_span.start.arena_index - 1u32) as u64;
+            let count: u64 = static_span.count as u64;
+            transition base_slot <= tables.expressions.static_arguments.length && count <= tables.expressions.static_arguments.length - base_slot {
+                false -> {},
+                true -> push_loop(tables, base_slot, count, prepared)
+            }
+        }
+    }
+
+    machine push_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base_slot: u64,
+        remaining: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires base_slot <= tables.expressions.static_arguments.length && remaining <= tables.expressions.static_arguments.length - base_slot
+        terminates by remaining {
+        transition remaining == 0u64 || !|pside|::is_ok(prepared) {
+            true -> {},
+            false -> {
+                let offset: u64 = remaining - 1u64;
+                let static_arg: |exprs|::StaticMachineArgument = tables.expressions.static_arguments[base_slot + offset];
+                match static_arg {
+                    |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                        match type_reference.arena_index > 0u32 && ((type_reference.arena_index - 1u32) as u64) < tables.type_references.nodes.length {
+                            true -> {
+                                match tables.type_references.nodes[(type_reference.arena_index - 1u32) as u64] {
+                                    |type_nodes|::TypeReferenceNode::ConstExpression { expression } ->
+                                        |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression, false, prepared),
+                                    |type_nodes|::TypeReferenceNode::Unit -> {},
+                                    |type_nodes|::TypeReferenceNode::Callable -> {},
+                                    |type_nodes|::TypeReferenceNode::Constrained -> {},
+                                    |type_nodes|::TypeReferenceNode::Named -> {},
+                                    |type_nodes|::TypeReferenceNode::StaticSelection -> {},
+                                    |type_nodes|::TypeReferenceNode::ConstructorCarrier -> {},
+                                    |type_nodes|::TypeReferenceNode::SomeOpening -> {},
+                                    |type_nodes|::TypeReferenceNode::Generic -> {},
+                                    |type_nodes|::TypeReferenceNode::Reference -> {},
+                                    |type_nodes|::TypeReferenceNode::Slice -> {},
+                                    |type_nodes|::TypeReferenceNode::FixedArray -> {}
+                                }
+                            },
+                            false -> {}
+                        },
+                    |exprs|::StaticMachineArgument::Name -> {},
+                    |exprs|::StaticMachineArgument::EvidenceProjection -> {},
+                    |exprs|::StaticMachineArgument::ConstLiteral -> {}
+                };
+                push_loop(tables, base_slot, offset, prepared)
+            }
+        }
+    }
+}
+
+public machine drain_prep_worklist(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    context: |ps_root|::ExpressionUse,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    fuel: u64
+) {
+    let empty: [|ps_root|::ConstDeclEntry; 0] = [];
+    drain_with_initializers(caller, tables, resolved, typed, context, @empty[..], prepared, fuel);
+}
+
+public machine expand_selection(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expr_slot: u64,
+    generation: u32,
+    call: @|exprs|::TableCallExpression,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires expr_slot < typed.selection_ids.length && expr_slot < tables.expressions.nodes.length {
+    let request: u64 = typed.selection_ids[expr_slot] as u64;
+    let selected: u64 = match request > 0 {
+        true -> request - 1,
+        false -> typed.selections.length
+    };
+    let span: |rel|::SyntaxSpan = tables.expressions.spans[expr_slot].span;
+    match selected < typed.selection_count && selected < typed.selections.length {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span.start as u64, span.end as u64, 0),
+        true -> {
+            let selection: |tside|::BuildSelection = typed.selections[selected];
+            let target: u32 = typed.call_targets[expr_slot];
+            let commit: u64 = selection.commit as u64;
+            let current: bool8 = match selection.receiver {
+                |tside|::SelectionReceiver::Description { .. } ->
+                    |tside|::valid_description(typed, selection) && selection.names.start.generation == generation && selection.names.start.arena_index == call.arguments.start.arena_index
+                        && selection.names.count == call.arguments.count,
+                _ -> selection.builder.generation == generation
+            };
+            match current && commit > 0 && commit <= typed.boundary_count && commit <= typed.boundary_applications.length && typed.boundary_applications[commit - 1].symbol == target
+                    && target != 0 && |ps_cc|::permits_call_wait(typed, caller, target, call.operational_acknowledgement, true) {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, selection.commit),
+                true ->
+                    match selection.receiver {
+                        |tside|::SelectionReceiver::Description { .. } -> {},
+                        _ -> {
+                            |ps_tpl|::push_span(|ps_root|::SPAN_EXPRESSIONS, selection.values, tables.expressions.expression_handles.length, false, prepared);
+                            push_fast_body_expr(tables, resolved, selection.builder, prepared);
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine push_finish(
+    work: @|pside|::PreparedWorkItem,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |ps_tpl|::push_item(
+        |pside|::PreparedWorkItem {
+            kind: |ps_root|::WORK_EXPR_FINISH,
+            require_const: work.require_const,
+            explicit_cast: work.explicit_cast,
+            arena_index: work.arena_index,
+            generation: work.generation,
+            destination_symbol: work.destination_symbol,
+            aux_arena: 0u32,
+            remaining: 0u32
+        },
+        prepared
+    );
+}
+
+machine push_finish_fast(
+    kind: u8,
+    work: @|pside|::PreparedWorkItem,
+    first_operand: u32,
+    second_operand: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |ps_tpl|::push_item(
+        |pside|::PreparedWorkItem {
+            kind: kind,
+            require_const: false,
+            explicit_cast: false,
+            arena_index: work.arena_index,
+            generation: work.generation,
+            destination_symbol: first_operand,
+            aux_arena: second_operand,
+            remaining: 0u32
+        },
+        prepared
+    );
+}
+
+machine insert_finish_fast_at(
+    insert_at: u64,
+    kind: u8,
+    work: @|pside|::PreparedWorkItem,
+    first_operand: u32,
+    second_operand: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let cur_len: u64 = prepared.prep_work_length;
+    transition work.arena_index == 0u32 || !|pside|::is_ok(prepared) || insert_at > cur_len {
+        true -> {},
+        false -> {
+            transition cur_len < |ps_root|::WORKLIST_CAP {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                true -> {
+                    shift_up(prepared, cur_len, insert_at);
+                    prepared.prep_work_items[insert_at] = |pside|::PreparedWorkItem {
+                        kind: kind,
+                        require_const: false,
+                        explicit_cast: false,
+                        arena_index: work.arena_index,
+                        generation: work.generation,
+                        destination_symbol: first_operand,
+                        aux_arena: second_operand,
+                        remaining: 0u32
+                    };
+                    prepared.prep_work_length = cur_len + 1u64;
+                }
+            }
+        }
+    }
+
+    machine shift_up(
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        pos: u64,
+        stop: u64
+    )
+        requires pos < |ps_root|::WORKLIST_CAP && stop <= pos
+        terminates by pos - stop {
+        transition pos > stop {
+            false -> {},
+            true -> {
+                prepared.prep_work_items[pos] = prepared.prep_work_items[pos - 1u64];
+                shift_up(prepared, pos - 1u64, stop)
+            }
+        }
+    }
+}
+
+machine drain_with_initializers(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    context: |ps_root|::ExpressionUse,
+    initializers: @[|ps_root|::ConstDeclEntry],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    fuel: u64
+)
+    terminates by fuel {
+    transition fuel == 0u64 || prepared.prep_work_length == 0u64 || !|pside|::is_ok(prepared) {
+        true -> {
+            match fuel == 0u64 && prepared.prep_work_length > 0u64 && |pside|::is_ok(prepared) {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                false -> {}
+            };
+        },
+        false -> {
+            let top_idx: u64 = prepared.prep_work_length - 1u64;
+            prepared.prep_work_length = top_idx;
+            match top_idx < |ps_root|::WORKLIST_CAP {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                true -> {
+                    mutable work: |pside|::PreparedWorkItem = |pside|::PreparedWorkItem { .. };
+                    |ps_cc|::next_work(tables, prepared, top_idx, @mutable work);
+                    match {
+                        work.kind == |ps_root|::WORK_EXPR_EXPAND ->
+                            expand_expr_work_item(caller, tables, resolved, typed, context, initializers, @work, prepared),
+                        work.kind == |ps_root|::WORK_FINISH_BINARY_FAST -> {
+                            match |pside|::get_expr_const_kind(prepared, work.destination_symbol) != |pside|::CONST_NONE && |pside|::get_expr_const_kind(
+                                    prepared,
+                                    work.aux_arena
+                                ) != |pside|::CONST_NONE {
+                                true -> {
+                                    work.kind = |ps_root|::WORK_EXPR_FINISH;
+                                    work.require_const = false;
+                                    work.explicit_cast = false;
+                                    work.destination_symbol = 0u32;
+                                    work.aux_arena = 0u32;
+                                    |ps_root|::finish_prep_expr(caller, tables, resolved, typed, @work, context, prepared);
+                                },
+                                false -> {}
+                            };
+                        },
+                        work.kind == |ps_root|::WORK_FINISH_UNARY_FAST || work.kind == |ps_root|::WORK_FINISH_CAST_FAST -> {
+                            match |pside|::get_expr_const_kind(prepared, work.destination_symbol) != |pside|::CONST_NONE {
+                                true -> {
+                                    work.kind = |ps_root|::WORK_EXPR_FINISH;
+                                    work.require_const = false;
+                                    work.explicit_cast = false;
+                                    work.destination_symbol = 0u32;
+                                    work.aux_arena = 0u32;
+                                    |ps_root|::finish_prep_expr(caller, tables, resolved, typed, @work, context, prepared);
+                                },
+                                false -> {}
+                            };
+                        },
+                        work.kind == |ps_root|::WORK_FINISH_STRUCT_FAST -> {
+                            let first_slot: u64 = (work.destination_symbol as u64) -| 1u64;
+                            let first_const: bool8 = work.destination_symbol > 0u32 && first_slot < tables.expressions.fields.length && first_slot < (tables.expressions.field_count as u64)
+                                && |pside|::get_expr_const_kind(prepared, tables.expressions.fields[first_slot].value.arena_index) != |pside|::CONST_NONE;
+                            match first_const && |ps_bc|::constant_children(
+                                    @tables.expressions,
+                                    |ps_root|::SPAN_FIELDS,
+                                    |rel|::PageHandleSpan {
+                                        start: |rel|::PageHandle {
+                                            arena_index: work.destination_symbol,
+                                            generation: work.generation
+                                        },
+                                        count: work.aux_arena
+                                    },
+                                    work.aux_arena,
+                                    prepared
+                                ) {
+                                true -> {
+                                    let slot: u64 = (work.arena_index as u64) -| 1u64;
+                                    match work.arena_index > 0u32 && slot < |pside|::MAX_PREPARED_EXPRS {
+                                        true -> {
+                                            prepared.expr_const[slot] = |pside|::const_aggregate(work.arena_index, resolved.active_module);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        work.kind == |ps_root|::WORK_FINISH_ARRAY_FAST -> {
+                            let first_slot: u64 = (work.destination_symbol as u64) -| 1u64;
+                            let first_const: bool8 = work.destination_symbol > 0u32 && first_slot < tables.expressions.expression_handles.length
+                                && first_slot < (tables.expressions.handle_count as u64) && |pside|::get_expr_const_kind(
+                                prepared,
+                                tables.expressions.expression_handles[first_slot].arena_index
+                            ) != |pside|::CONST_NONE;
+                            match first_const && |ps_bc|::constant_children(
+                                    @tables.expressions,
+                                    |ps_root|::SPAN_EXPRESSIONS,
+                                    |rel|::PageHandleSpan {
+                                        start: |rel|::PageHandle {
+                                            arena_index: work.destination_symbol,
+                                            generation: work.generation
+                                        },
+                                        count: work.aux_arena
+                                    },
+                                    work.aux_arena,
+                                    prepared
+                                ) {
+                                true -> {
+                                    let slot: u64 = (work.arena_index as u64) -| 1u64;
+                                    match work.arena_index > 0u32 && slot < |pside|::MAX_PREPARED_EXPRS {
+                                        true -> {
+                                            prepared.expr_const[slot] = |pside|::const_aggregate(work.arena_index, resolved.active_module);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        work.kind == |ps_root|::WORK_RANK_INPUT -> expand_rank_input(tables, typed, |ps_root|::work_handle(@work), work.explicit_cast, prepared),
+                        work.kind == |ps_root|::WORK_EXPR_FINISH -> |ps_root|::finish_prep_expr(caller, tables, resolved, typed, @work, context, prepared),
+                        work.kind == |ps_root|::WORK_DISPATCH_ARM -> |ps_cc|::expand_dispatch_arm(tables, resolved, @work, prepared),
+                        work.kind == |ps_root|::WORK_STMT -> expand_stmt_work_item(tables, resolved, @work, prepared),
+                        _ -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, work.kind as u32)
+                    };
+                }
+            };
+            drain_with_initializers(caller, tables, resolved, typed, context, initializers, prepared, fuel - 1u64)
+        }
+    }
+}
+
+public machine push_fast_body_expr(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    _ = |ps_root|::push_fast_body_expr_status(tables, resolved, handle, prepared);
+}
+
+machine expand_expr_work_item(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    context: |ps_root|::ExpressionUse,
+    initializers: @[|ps_root|::ConstDeclEntry],
+    work: @|pside|::PreparedWorkItem,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition work.arena_index > 0u32 {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        true -> {
+            let expr_slot: u64 = (work.arena_index - 1u32) as u64;
+            match {
+                expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.selection_ids.length || expr_slot >= |pside|::MAX_PREPARED_EXPRS ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                // A later sibling can suspend this initializer on a different page.
+                // Reuse completed children when retrying. The root still has to
+                // publish its value and mark the declaration evaluated.
+                initializers.length > 0 && work.require_const && work.destination_symbol == 0 && |pside|::get_expr_const_kind(prepared, work.arena_index) != |pside|::CONST_NONE -> {},
+                _ -> expand_expr_node_work(caller, tables, resolved, typed, context, initializers, work, expr_slot, prepared)
+            };
+        }
+    }
+}
+
+machine expand_expr_node_work(
+    caller: u32,
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    context: |ps_root|::ExpressionUse,
+    initializers: @[|ps_root|::ConstDeclEntry],
+    work: @|pside|::PreparedWorkItem,
+    expr_slot: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires expr_slot < tables.expressions.nodes.length && expr_slot < typed.selection_ids.length && expr_slot < |pside|::MAX_PREPARED_EXPRS {
+    let fast_body: bool8 = !work.require_const && work.destination_symbol == 0u32;
+    match tables.expressions.nodes[expr_slot] {
+        |exprs|::ExpressionNode::Name { .. } -> |ps_body|::expand_name_expr(tables, resolved, initializers, work, expr_slot, fast_body, prepared),
+        |exprs|::ExpressionNode::Integer { slot as int_slot } ->
+            match fast_body && (int_slot as u64) < tables.expressions.integer_expressions.length && !tables.expressions.integer_expressions[int_slot as u64].value.is_large
+                    && !tables.expressions.integer_expressions[int_slot as u64].value.negative && (!tables.expressions.integer_expressions[int_slot as u64].value.has_landing
+                    || |ps_cc|::fits_integer_suffix(tables.expressions.integer_expressions[int_slot as u64].value)) {
+                true -> {
+                    prepared.expr_const[expr_slot] = |pside|::const_uint(tables.expressions.integer_expressions[int_slot as u64].value.magnitude);
+                },
+                false -> push_finish(work, prepared)
+            },
+        |exprs|::ExpressionNode::Boolean { value } ->
+            match work.destination_symbol == 0u32 {
+                true -> {
+                    prepared.expr_const[expr_slot] = |pside|::const_bool(value);
+                },
+                false -> push_finish(work, prepared)
+            },
+        |exprs|::ExpressionNode::Float { .. } ->
+            match work.destination_symbol == 0u32 {
+                true -> {
+                    prepared.expr_const[expr_slot] = |pside|::const_float();
+                },
+                false -> push_finish(work, prepared)
+            },
+        |exprs|::ExpressionNode::String { .. } ->
+            match work.destination_symbol == 0u32 {
+                true -> {
+                    prepared.expr_const[expr_slot] = |pside|::const_aggregate(work.arena_index, resolved.active_module);
+                },
+                false -> push_finish(work, prepared)
+            },
+        |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+            let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
+            match fast_body {
+                true -> push_fast_body_expr(tables, resolved, value.receiver, prepared),
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, value.receiver, work.require_const, prepared);
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Borrow { expression } -> {
+            match fast_body {
+                true -> push_fast_body_expr(tables, resolved, expression.target, prepared),
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.target, work.require_const, prepared);
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Range { expression } -> {
+            match fast_body {
+                true -> {
+                    push_fast_body_expr(tables, resolved, expression.end, prepared);
+                    push_fast_body_expr(tables, resolved, expression.start, prepared);
+                },
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.end, false, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.start, false, prepared);
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Indexed { expression } -> {
+            match fast_body {
+                true -> {
+                    push_fast_body_expr(tables, resolved, expression.index, prepared);
+                    push_fast_body_expr(tables, resolved, expression.collection, prepared);
+                },
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.index, work.require_const, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.collection, work.require_const, prepared);
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Block { value } -> {
+            match fast_body {
+                true -> push_fast_body_expr(tables, resolved, value.tail, prepared),
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, value.tail, false, prepared);
+                }
+            };
+            |ps_tpl|::push_span(|ps_root|::SPAN_BLOCK, value.statements, tables.statements.block_statements.length, false, prepared);
+        },
+        |exprs|::ExpressionNode::Match { value } -> {
+            match !fast_body {
+                true -> push_finish(work, prepared),
+                false -> {}
+            };
+            push_match_children(tables, resolved, value, prepared);
+        },
+        |exprs|::ExpressionNode::Unary { expression } -> {
+            match fast_body {
+                true -> {
+                    let before_len: u64 = prepared.prep_work_length;
+                    let state: u8 = |ps_root|::push_fast_body_expr_status(tables, resolved, expression.operand, prepared);
+                    match state {
+                        0u8 -> {},
+                        1u8 -> |ps_root|::finish_prep_expr(caller, tables, resolved, typed, work, context, prepared),
+                        _ -> insert_finish_fast_at(before_len, |ps_root|::WORK_FINISH_UNARY_FAST, work, expression.operand.arena_index, 0u32, prepared)
+                    };
+                },
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.operand, work.require_const, prepared);
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Binary { expression } -> {
+            match fast_body {
+                true -> {
+                    let use_fast_finish: bool8 = !(context in |ps_root|::ExpressionUse::IndexedPredicate) && expr_slot < typed.call_targets.length
+                        && typed.call_targets[expr_slot] == 0u32;
+                    match use_fast_finish {
+                        true -> {
+                            let before_len: u64 = prepared.prep_work_length;
+                            let right_state: u8 = |ps_root|::push_fast_body_expr_status(tables, resolved, expression.right, prepared);
+                            let left_state: u8 = |ps_root|::push_fast_body_expr_status(tables, resolved, expression.left, prepared);
+                            match {
+                                left_state == 0u8 || right_state == 0u8 -> {},
+                                left_state == 1u8 && right_state == 1u8 -> |ps_root|::finish_prep_expr(caller, tables, resolved, typed, work, context, prepared),
+                                _ ->
+                                    insert_finish_fast_at(
+                                        before_len,
+                                        |ps_root|::WORK_FINISH_BINARY_FAST,
+                                        work,
+                                        expression.left.arena_index,
+                                        expression.right.arena_index,
+                                        prepared
+                                    )
+                            };
+                        },
+                        false -> {
+                            push_finish(work, prepared);
+                            push_fast_body_expr(tables, resolved, expression.right, prepared);
+                            push_fast_body_expr(tables, resolved, expression.left, prepared);
+                        }
+                    };
+                },
+                false -> {
+                    push_finish(work, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.right, work.require_const, prepared);
+                    |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.left, work.require_const, prepared);
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+            let expression: @|exprs|::TableCastExpression = @tables.expressions.cast_expressions[cast_slot as u64];
+            let adding_entry: bool8 = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
+            let operand: u64 = expression.value.arena_index as u64;
+            let anon_arith: bool8 = integer_landing(typed, expr_slot, $expression) && operand != 0 && operand <= typed.expr_types.length && typed.expr_types[operand - 1] == |tside|::TYPE_UNTYPED_INT
+                && operand <= tables.expressions.nodes.length && tables.expressions.nodes[operand - 1] in |exprs|::ExpressionNode::Binary;
+            match fast_body && !adding_entry && !anon_arith {
+                true -> {
+                    let before_len: u64 = prepared.prep_work_length;
+                    let state: u8 = |ps_root|::push_fast_body_expr_status(tables, resolved, expression.value, prepared);
+                    match state {
+                        0u8 -> {},
+                        1u8 -> |ps_root|::finish_prep_expr(caller, tables, resolved, typed, work, context, prepared),
+                        _ -> insert_finish_fast_at(before_len, |ps_root|::WORK_FINISH_CAST_FAST, work, expression.value.arena_index, 0u32, prepared)
+                    };
+                },
+                false -> {
+                    match fast_body && !adding_entry {
+                        true -> push_finish_fast(|ps_root|::WORK_FINISH_CAST_FAST, work, expression.value.arena_index, 0u32, prepared),
+                        false -> push_finish(work, prepared)
+                    };
+                    let arguments: |rel|::PageHandleSpan = expression.semantic_domain.arguments;
+                    match adding_entry {
+                        true -> |ps_cc|::push_cast_indices(tables, resolved, typed, typed.membership_domains[expr_slot], arguments, arguments.count, prepared),
+                        false -> {}
+                    };
+                    match anon_arith {
+                        true -> |anonymous_arithmetic|::prepare(@tables.expressions, typed, expression.value, true, prepared),
+                        false ->
+                            match fast_body {
+                                true -> push_fast_body_expr(tables, resolved, expression.value, prepared),
+                                false -> |ps_tpl|::push_work(|ps_root|::WORK_EXPR_EXPAND, expression.value, work.require_const, prepared)
+                            }
+                    };
+                }
+            };
+        },
+        |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length ->
+            |ps_body|::expand_call_expr(caller, tables, resolved, typed, expr_slot, work, @tables.expressions.call_expressions[call_slot as u64], prepared),
+        |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
+            let expression: @|exprs|::TableMembershipExpression = @tables.expressions.membership_expressions[mem_slot as u64];
+            push_finish(work, prepared);
+            let indices: |rel|::PageHandleSpan = expression.domain_arguments;
+            |ps_cc|::push_domain_indices(tables, typed, indices.start.arena_index, indices.count, prepared);
+            push_fast_body_expr(tables, resolved, expression.value, prepared);
+        },
+        |exprs|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < tables.expressions.struct_literals.length -> {
+            let value: @|exprs|::TableStructLiteral = @tables.expressions.struct_literals[lit_slot as u64];
+            match fast_body && value.fields.count > 0u32 {
+                true -> push_finish_fast(|ps_root|::WORK_FINISH_STRUCT_FAST, work, value.fields.start.arena_index, value.fields.count, prepared),
+                false -> push_finish(work, prepared)
+            };
+            |ps_tpl|::push_span(|ps_root|::SPAN_FIELDS, value.fields, tables.expressions.field_count as u64, work.require_const, prepared);
+        },
+        |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+            match fast_body && elements.count > 0u32 {
+                true -> push_finish_fast(|ps_root|::WORK_FINISH_ARRAY_FAST, work, elements.start.arena_index, elements.count, prepared),
+                false -> push_finish(work, prepared)
+            };
+            |ps_tpl|::push_span(|ps_root|::SPAN_EXPRESSIONS, elements, tables.expressions.expression_handles.length, work.require_const, prepared);
+        },
+        _ -> {
+            match !fast_body {
+                true -> push_finish(work, prepared),
+                false -> {}
+            };
+        }
+    };
+}
+
+machine expand_stmt_work_item(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    work: @|pside|::PreparedWorkItem,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    transition work.arena_index > 0u32 {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        true -> {
+            let stmt_slot: u64 = (work.arena_index - 1u32) as u64;
+            match stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                true -> {
+                    match tables.statements.statements[stmt_slot] {
+                        |flow|::StatementNode::LocalData { slot as local_slot } ->
+                            match ((local_slot as u64) < tables.statements.local_data.length) {
+                                true -> push_fast_body_expr(tables, resolved, tables.statements.local_data[local_slot as u64].initial_value, prepared),
+                                false -> {}
+                            },
+                        |flow|::StatementNode::Assignment { slot as assign_slot } ->
+                            match ((assign_slot as u64) < tables.statements.assignments.length) {
+                                true -> {
+                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
+                                    push_fast_body_expr(tables, resolved, value.value, prepared);
+                                    push_fast_body_expr(tables, resolved, value.target, prepared);
+                                },
+                                false -> {}
+                            },
+                        |flow|::StatementNode::Call { value } -> push_fast_body_expr(tables, resolved, value.expression, prepared),
+                        |flow|::StatementNode::Expression { expression } -> push_fast_body_expr(tables, resolved, expression, prepared),
+                        |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } ->
+                            match ((pob_slot as u64) < tables.statements.proof_output_bindings.length) {
+                                true -> push_fast_body_expr(tables, resolved, tables.statements.proof_output_bindings[pob_slot as u64].call, prepared),
+                                false -> {}
+                            },
+                        |flow|::StatementNode::Dispatch { handle } -> |ps_cc|::push_dispatch(@tables.statements.dispatches, handle, prepared),
+                        |flow|::StatementNode::Transition { slot as trans_slot } ->
+                            match ((trans_slot as u64) < tables.statements.transitions.length) {
+                                true ->
+                                    |ps_cc|::push_exit(
+                                        @tables.statements,
+                                        tables.statements.transitions[trans_slot as u64].guard,
+                                        tables.statements.transitions[trans_slot as u64].target,
+                                        prepared
+                                    ),
+                                false -> {}
+                            },
+                        |flow|::StatementNode::AuthoredAssembly { .. } -> {}
+                    };
+                }
+            };
+        }
+    }
+}
+
+// Initializer handles belong to this syntax page. A dependency on another
+// page can only read a value already present in the prepared symbol table.
+public machine find_constant(
+    declarations: @[|ps_root|::ConstDeclEntry],
+    symbol: u32,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi && hi <= declarations.length
+    terminates by hi - lo {
+    transition lo < hi {
+        false -> declarations.length,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            let candidate: u32 = declarations[mid].const_symbol;
+            transition {
+                candidate < symbol -> find_constant(declarations, symbol, mid + 1, hi),
+                candidate > symbol -> find_constant(declarations, symbol, lo, mid),
+                _ -> mid
+            }
+        }
+    }
+}
+
+public machine start_constant(
+    initializer: |rel|::PageHandle,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |pside|::set_const_eval_state(prepared, symbol, |pside|::CONST_STATE_IN_PROGRESS);
+    |ps_tpl|::push_constant(initializer, symbol, prepared);
+}
+
+// This is the same (symbol, initializer) index used by Rust Stage 04.
+// Source-order symbols are normally increasing. Insert remapped symbols into
+// the sorted prefix before following any forward references.
+public machine prepare_constants(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declarations: @mutable [|ps_root|::ConstDeclEntry],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    _ = prepare_constants_pass(tables, resolved, typed, declarations, prepared, false);
+}
+
+// Evaluate one page's constants. When allow_external_wait is true, a refusal
+// caused solely by an unvisited constant declared on another page clears the
+// refusal and resets in-progress constants on this page so a later batch round
+// can retry after that dependency is evaluated.
+public machine prepare_constants_pass(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declarations: @mutable [|ps_root|::ConstDeclEntry],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    allow_external_wait: bool8
+) -> |ps_root|::ConstPassOutcome {
+    transition declarations.length == 0 {
+        true -> |ps_root|::ConstPassOutcome { advanced: 0, waiting: false },
+        false -> {
+            index_declarations(declarations, 0, prepared);
+            evaluate(tables, resolved, typed, @declarations[..], 0, allow_external_wait, 0, false, prepared)
+        }
+    }
+
+    machine index_declarations(
+        declarations: @mutable [|ps_root|::ConstDeclEntry],
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index <= declarations.length
+        terminates by declarations.length - index {
+        transition index < declarations.length && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let record: |ps_root|::ConstDeclEntry = declarations[index];
+                transition {
+                    record.const_symbol == |rside|::SYMBOL_NONE || (record.const_symbol as u64) > |rside|::MAX_SYMBOLS || record.initializer.arena_index == 0 ->
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, record.const_symbol),
+                    _ -> {
+                        insert(declarations, record, index, prepared);
+                        index_declarations(declarations, index + 1, prepared)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert(
+        declarations: @mutable [|ps_root|::ConstDeclEntry],
+        record: |ps_root|::ConstDeclEntry,
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index < declarations.length
+        terminates by index {
+        transition {
+            index > 0 && declarations[index - 1].const_symbol > record.const_symbol -> {
+                declarations[index] = declarations[index - 1];
+                insert(declarations, record, index - 1, prepared)
+            },
+            index > 0 && declarations[index - 1].const_symbol == record.const_symbol ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, record.const_symbol),
+            _ -> {
+                declarations[index] = record;
+            }
+        }
+    }
+
+    machine can_wait_for_external_const(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        declarations: @[|ps_root|::ConstDeclEntry],
+        prepared: @|pside|::PreparedSyntaxSideTable
+    ) -> bool8 {
+        let dependency: u32 = prepared.refusal.related_symbol;
+        let dep_slot: u64 = (dependency as u64) -| 1;
+        prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR && dependency != |rside|::SYMBOL_NONE && (dependency as u64) <= |rside|::MAX_SYMBOLS
+            && dep_slot < resolved.symbol_kind.length && resolved.symbol_kind[dep_slot] == |rside|::KIND_CONSTANT && find_constant(
+            declarations,
+            dependency,
+            0,
+            declarations.length
+        ) == declarations.length && |pside|::get_const_eval_state(prepared, dependency) == |pside|::CONST_STATE_UNVISITED
+    }
+
+    machine reset_in_progress(
+        declarations: @[|ps_root|::ConstDeclEntry],
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires index <= declarations.length
+        terminates by declarations.length - index {
+        transition index < declarations.length {
+            false -> {},
+            true -> {
+                let symbol: u32 = declarations[index].const_symbol;
+                match |pside|::get_const_eval_state(prepared, symbol) == |pside|::CONST_STATE_IN_PROGRESS {
+                    true -> |pside|::set_const_eval_state(prepared, symbol, |pside|::CONST_STATE_UNVISITED),
+                    false -> {}
+                };
+                reset_in_progress(declarations, index + 1, prepared)
+            }
+        }
+    }
+
+    machine evaluate(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declarations: @[|ps_root|::ConstDeclEntry],
+        index: u64,
+        allow_external_wait: bool8,
+        advanced: u64,
+        waiting: bool8,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    ) -> |ps_root|::ConstPassOutcome
+        requires index <= declarations.length
+        terminates by declarations.length - index {
+        transition index < declarations.length && |pside|::is_ok(prepared) {
+            false -> |ps_root|::ConstPassOutcome { advanced: advanced, waiting: waiting },
+            true -> {
+                let record: |ps_root|::ConstDeclEntry = declarations[index];
+                let symbol: u32 = record.const_symbol;
+                let state: u8 = |pside|::get_const_eval_state(prepared, symbol);
+                match state {
+                    |pside|::CONST_STATE_EVALUATED ->
+                        evaluate(tables, resolved, typed, declarations, index + 1, allow_external_wait, advanced, waiting, prepared),
+                    |pside|::CONST_STATE_IN_PROGRESS -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_CYCLE, 0, 0, symbol);
+                        |ps_root|::ConstPassOutcome { advanced: advanced, waiting: waiting }
+                    },
+                    _ -> {
+                        prepared.prep_work_length = 0u64;
+                        start_constant(record.initializer, symbol, prepared);
+                        drain_with_initializers(0, tables, resolved, typed, |ps_root|::ExpressionUse::Runtime, declarations, prepared, |ps_root|::WORKLIST_FUEL);
+                        transition {
+                            |pside|::is_ok(prepared) ->
+                                evaluate(tables, resolved, typed, declarations, index + 1, allow_external_wait, advanced +| 1, waiting, prepared),
+                            allow_external_wait && can_wait_for_external_const(resolved, declarations, prepared) -> {
+                                reset_in_progress(declarations, 0, prepared);
+                                prepared.refusal = |pside|::PrepareRefusal { .. };
+                                evaluate(tables, resolved, typed, declarations, index + 1, allow_external_wait, advanced, true, prepared)
+                            },
+                            _ -> |ps_root|::ConstPassOutcome { advanced: advanced, waiting: waiting }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Wires `{stage04_const_value_substitution}::substitute_values_and_fold_projections`
+// directly into Stage 04 preparation, recording folded scalar results into
+// `prepared.expr_const` and updating `prepared.metrics.projection_folded_count`.
+public machine prepare_const_projection_substitution(
+    expressions: @mutable [|const_sub|::ExprNodeRow],
+    expression_start: u64,
+    expression_count: u64,
+    operands: @[|const_sub|::ClosedValueOperand],
+    operand_count: u64,
+    struct_fields: @[|const_sub|::StructFieldRow],
+    array_elements: @[u64],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |const_sub|::ValueSubstitutionSummary
+    requires expression_start <= expression_count && expression_count <= expressions.length && operand_count <= operands.length {
+    let summary: |const_sub|::ValueSubstitutionSummary = |const_sub|::substitute_values_and_fold_projections(
+        expressions,
+        expression_start,
+        expression_count,
+        operands,
+        operand_count,
+        struct_fields,
+        array_elements
+    );
+    write_folded_consts(@expressions[..], expression_start, expression_count, prepared);
+    let folded_u32: u32 = match summary.folded_projection_count <= |ps_root|::MAX_U32_U64 {
+        true -> summary.folded_projection_count as u32,
+        false -> 4294967295u32
+    };
+    match prepared.metrics.projection_folded_count <= 4294967295u32 - folded_u32 {
+        true -> {
+            prepared.metrics.projection_folded_count = prepared.metrics.projection_folded_count + folded_u32;
+        },
+        false -> {
+            prepared.metrics.projection_folded_count = 4294967295u32;
+        }
+    };
+    summary
+
+    machine write_folded_consts(
+        expressions: @[|const_sub|::ExprNodeRow],
+        expr_index: u64,
+        expr_end: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires expr_index <= expr_end && expr_end <= expressions.length
+        terminates by expr_end - expr_index {
+        transition expr_index < expr_end {
+            false -> {},
+            true -> {
+                match expr_index < |pside|::MAX_PREPARED_EXPRS {
+                    true -> {
+                        let row: |const_sub|::ExprNodeRow = expressions[expr_index];
+                        match (row.kind == |const_sub|::EXPR_KIND_INTEGER) {
+                            true -> {
+                                prepared.expr_const[expr_index] = |pside|::const_uint(row.integer_value);
+                            },
+                            false ->
+                                match (row.kind == |const_sub|::EXPR_KIND_BOOLEAN) {
+                                    true -> {
+                                        prepared.expr_const[expr_index] = |pside|::const_bool(row.bool_value);
+                                    },
+                                    false -> {}
+                                }
+                        };
+                    },
+                    false -> {}
+                };
+                write_folded_consts(expressions, expr_index + 1u64, expr_end, prepared)
+            }
+        }
+    }
+}
+
+// Ordinary calls and externally selected specialization roots can share
+// a body. Queue it only once, before processing any recursive edges.
+public machine request_body(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let body: u64 = symbol as u64;
+    match |pside|::needs_call(resolved, symbol) && body > 0 && body <= prepared.bodies.length && prepared.bodies[body - 1] in |pside|::BodyDemand::Unselected {
+        true -> {
+            prepared.bodies[body - 1] = |pside|::BodyDemand::Pending;
+            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_BODIES;
+            prepared.pending_bodies = prepared.pending_bodies +| 1;
+        },
+        false -> {}
+    }
+}
