@@ -23,7 +23,7 @@
 52 source/application/project_build/entry/host/native_frontier.omg
 52 source/application/project_build/entry/host/successor_pages.omg
 52 source/application/project_build/native_inputs.omg
-60 source/application/project_build/project_build.omg
+56 source/application/project_build/project_build.omg
 56 source/application/project_build/standalone_suppliers.omg
 68 source/foundation/arena/handles/handle_set.omg
 88 source/foundation/arena/storage/paged.omg

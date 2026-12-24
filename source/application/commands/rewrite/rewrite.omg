@@ -15,6 +15,7 @@ use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/project_build.omg as project;
+use project_build/project_plan.omg;
 use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use read_file.omg as pages;
@@ -55,17 +56,17 @@ data RewriteWorkspace {
 }
 
 machine report_check_refusal(
-    check: |project|::SourceCheck,
+    check: |project_plan|::SourceCheck,
     display_path: @[u8],
     workspace: @|frontend|::Stage06Workspace,
     verbose: bool8
 )
     reaches |process|::StandardError {
     match check {
-        |project|::SourceCheck::PageAllocationFailed { pages } -> {
+        |project_plan|::SourceCheck::PageAllocationFailed { pages } -> {
             _ = |project|::report_page_allocation(|project|::SourceCommand::Build { verbose: verbose }, display_path, pages);
         },
-        |project|::SourceCheck::PageCapacity -> |diagnostics|::report_error("Product sources exceed hosted storage", verbose),
+        |project_plan|::SourceCheck::PageCapacity -> |diagnostics|::report_error("Product sources exceed hosted storage", verbose),
         _ -> |project|::report_check_refusal(check, display_path, workspace, verbose)
     }
 }
@@ -249,7 +250,7 @@ machine rewrite_standalone(
                         ) {
                         true -> recheck_failed(),
                         false -> {
-                            let recheck: |project|::SourceCheck = blocks? recheck_product_with_slabs(
+                            let recheck: |project_plan|::SourceCheck = blocks? recheck_product_with_slabs(
                                 replacement,
                                 logical_path,
                                 prefix,
@@ -541,14 +542,14 @@ machine recheck_product_with_slabs(
     inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
-) -> |project|::SourceCheck
+) -> |project_plan|::SourceCheck
     reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
     transition |page_slabs|::allocate(|slab_views|::DEFAULT_PAGE_CAPACITY) {
-        |page_slabs|::Allocation::Failed -> |project|::SourceCheck::PageAllocationFailed { pages: |slab_views|::DEFAULT_PAGE_CAPACITY },
+        |page_slabs|::Allocation::Failed -> |project_plan|::SourceCheck::PageAllocationFailed { pages: |slab_views|::DEFAULT_PAGE_CAPACITY },
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
             mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
@@ -559,7 +560,7 @@ machine recheck_product_with_slabs(
                     crash Trap;
                 }
             };
-            let checked: |project|::SourceCheck = blocks? |project|::check_product(
+            let checked: |project_plan|::SourceCheck = blocks? |project|::check_product(
                 |build_sources|::Origin::Product,
                 source,
                 logical_path,
@@ -635,7 +636,7 @@ machine prepare_product(
     logical_path: @[u8],
     prefix: @[u8],
     root: @[u8],
-    build_res: |project|::BuildInputResult,
+    build_res: |project_plan|::BuildInputResult,
     plan_request: |planner|::BuildPlanRequest,
     inventory: @|capture|::Inventory,
     target: u8,
@@ -785,7 +786,7 @@ machine build_and_rewrite_inner(
         false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         true -> {
             |bundled|::reset(@mutable ws.children);
-            let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,
                 inventory,
@@ -889,7 +890,7 @@ machine check_and_rewrite_with_slabs(
                     crash Trap;
                 }
             };
-            let check: |project|::SourceCheck = blocks? |project|::check_product(
+            let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
                 |build_sources|::Origin::Product,
                 source,
                 logical_path,
