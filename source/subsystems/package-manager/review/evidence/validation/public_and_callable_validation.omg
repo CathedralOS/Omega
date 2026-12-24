@@ -348,6 +348,142 @@ public machine validate_callable_policy(
         }
     }
 
+    machine validate_callable_role_and_limits(
+        callable_row: CallablePolicyRow
+    ) -> u8 {
+        let boundary_supply: bool8 = callable_row.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || callable_row.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
+            || callable_row.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
+        let known_role: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC || callable_row.role == |bv|::CALLABLE_ROLE_BUILD || callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY
+            || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED;
+        let known_supply: bool8 = callable_row.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY || callable_row.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY
+            || callable_row.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT || callable_row.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM
+            || callable_row.supply == |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION || callable_row.supply == |bv|::CALLABLE_SUPPLY_REQUIREMENT;
+        let bad_role_supply: bool8 = !known_role || !known_supply || (callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION && callable_row.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM)
+            || (callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && callable_row.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
+            || (callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY
+            && !boundary_supply) || (callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
+        let is_exported: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC || callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+            || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
+        let has_published_reach: bool8 = callable_row.has_declared_reach || callable_row.has_checked_body_reach;
+        let missing_authority_limit: bool8 = is_exported && (!has_published_reach || !callable_row.has_declared_sync_invocations || !callable_row.has_declared_may_suspend
+            || !callable_row.has_declared_may_block);
+        let needs_termination: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
+            || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
+        transition bad_role_supply {
+            true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
+            false ->
+                match missing_authority_limit {
+                    true -> PUB_ERR_MISSING_AUTHORITY_LIMIT,
+                    false ->
+                        match needs_termination && !callable_row.has_declared_termination {
+                            true -> PUB_ERR_MISSING_TERMINATION_IFACE,
+                            false -> validate_callable_behavior_limits(callable_row)
+                        }
+                }
+        }
+    }
+
+    machine validate_callable_behavior_limits(
+        callable_row: CallablePolicyRow
+    ) -> u8 {
+        let behavior_exceeds_limit: bool8 = (callable_row.has_declared_may_suspend && !callable_row.declared_may_suspend && callable_row.checked_may_suspend)
+            || (callable_row.has_declared_may_block && !callable_row.declared_may_block && callable_row.checked_may_block);
+        let bad_checked_reach: bool8 = (!callable_row.has_checked_body_reach && callable_row.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (callable_row.has_checked_body_reach
+            && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY && callable_row.supply != |bv|::CALLABLE_SUPPLY_BOUNDARY);
+        transition callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC && callable_row.unresolved_install_reach_len > 0u64 {
+            true -> PUB_ERR_PUBLIC_UNRESOLVED_INSTALL_REACH,
+            false ->
+                match behavior_exceeds_limit {
+                    true -> PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT,
+                    false ->
+                        match bad_checked_reach {
+                            true -> PUB_ERR_CHECKED_REACH_SUPPLY,
+                            false ->
+                                match callable_row.req_realization_len > 0u64 && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY {
+                                    true -> PUB_ERR_REQ_REALIZATION_SUPPLY,
+                                    false -> PUB_OK
+                                }
+                        }
+                }
+        }
+    }
+
+    machine validate_callable_reach_and_crashes(
+        callable_row: CallablePolicyRow,
+        service_pool: @[u64],
+        flow_pool: @[u64],
+        crash_routes: @[CrashRouteSummary],
+        crash_guards: @[CrashGuardSummary]
+    ) -> u8 {
+        let dependency_reach_ok: bool8 = match callable_row.has_declared_reach {
+            false -> true,
+            true ->
+                u64_subset_sorted(
+                    service_pool,
+                    callable_row.dep_concrete_start,
+                    callable_row.dep_concrete_len,
+                    callable_row.declared_reach_start,
+                    callable_row.declared_reach_len
+                )
+        };
+        let concrete_reach_ok: bool8 = match callable_row.has_checked_body_reach {
+            false -> true,
+            true ->
+                u64_subset_sorted(
+                    service_pool,
+                    callable_row.concrete_reach_start,
+                    callable_row.concrete_reach_len,
+                    callable_row.realized_reach_start,
+                    callable_row.realized_reach_len
+                )
+        };
+        transition !dependency_reach_ok || !concrete_reach_ok {
+            true -> PUB_ERR_SERVICE_REACH_EXCEEDS_BOUND,
+            false -> {
+                let local_flows_included: bool8 = u64_subset_sorted(
+                    flow_pool,
+                    callable_row.cap_flow_start,
+                    callable_row.cap_flow_len,
+                    callable_row.reach_cap_flow_start,
+                    callable_row.reach_cap_flow_len
+                );
+                transition !local_flows_included {
+                    true -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT,
+                    false -> {
+                        let bad_internal_crash: bool8 = callable_row.crash_interface == CRASH_IFACE_INTERNAL_INFERRED && (callable_row.crash_route_len > 0u64
+                            || callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY || (callable_row.role != |bv|::CALLABLE_ROLE_BUILD && callable_row.role != |bv|::CALLABLE_ROLE_PRIVATE_CHECKED));
+                        let bad_inferred_complete: bool8 = callable_row.crash_inferred_kind == CRASH_INFERRED_COMPLETE && ((callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
+                            && callable_row.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT) || callable_row.crash_route_len > 0u64);
+                        transition bad_internal_crash || bad_inferred_complete {
+                            true -> PUB_ERR_CRASH_INTERFACE_OWNER,
+                            false -> validate_crash_routes(crash_routes, callable_row.crash_route_start, callable_row.crash_route_len, crash_guards)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_callable_row(
+        package_id: u64,
+        callable_row: CallablePolicyRow,
+        service_pool: @[u64],
+        flow_pool: @[u64],
+        crash_routes: @[CrashRouteSummary],
+        crash_guards: @[CrashGuardSummary]
+    ) -> u8 {
+        transition callable_row.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || callable_row.identity_owner_pkg != package_id {
+            true -> PUB_ERR_FOREIGN_CALLABLE,
+            false -> {
+                let role_error: u8 = validate_callable_role_and_limits(callable_row);
+                transition role_error != PUB_OK {
+                    true -> role_error,
+                    false -> validate_callable_reach_and_crashes(callable_row, service_pool, flow_pool, crash_routes, crash_guards)
+                }
+            }
+        }
+    }
+
     machine check_callables(
         package_id: u64,
         callables: @[CallablePolicyRow],
@@ -355,154 +491,29 @@ public machine validate_callable_policy(
         flow_pool: @[u64],
         crash_routes: @[CrashRouteSummary],
         crash_guards: @[CrashGuardSummary],
-        idx: u64,
+        callable_index: u64,
         build_count: u64
     ) -> u8
-        requires idx <= callables.length
-        terminates by callables.length - idx {
-        transition idx < callables.length {
+        requires callable_index <= callables.length
+        terminates by callables.length - callable_index {
+        transition callable_index < callables.length {
             false -> PUB_OK,
             true -> {
-                let c: CallablePolicyRow = callables[idx];
-                let next_builds: u64 = match c.role == |bv|::CALLABLE_ROLE_BUILD {
-                    true ->
-                        match build_count < 2u64 {
-                            true -> build_count + 1u64,
-                            false -> build_count
-                        },
+                let callable_row: CallablePolicyRow = callables[callable_index];
+                let next_builds: u64 = match callable_row.role == |bv|::CALLABLE_ROLE_BUILD && build_count < 2u64 {
+                    true -> build_count + 1u64,
                     false -> build_count
                 };
-                match next_builds > 1u64 {
+                transition next_builds > 1u64 {
                     true -> PUB_ERR_MULTIPLE_BUILDS,
-                    false ->
-                        match c.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || c.identity_owner_pkg != package_id {
-                            true -> PUB_ERR_FOREIGN_CALLABLE,
-                            false -> {
-                                let boundary_supply: bool8 = c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT
-                                    || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
-                                let known_role: bool8 = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BUILD || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
-                                    || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL || c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED;
-                                let known_supply: bool8 = c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY || c.supply == |bv|::CALLABLE_SUPPLY_BOUNDARY
-                                    || c.supply == |bv|::CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM
-                                    || c.supply == |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION || c.supply == |bv|::CALLABLE_SUPPLY_REQUIREMENT;
-                                let bad_role_supply: bool8 = !known_role || !known_supply || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
-                                    && c.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM) || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && c.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
-                                    || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (c.role == |bv|::CALLABLE_ROLE_BOUNDARY
-                                    && !boundary_supply) || (c.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
-                                match bad_role_supply {
-                                    true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
-                                    false -> {
-                                        let is_exported: bool8 = c.role == |bv|::CALLABLE_ROLE_PUBLIC || c.role == |bv|::CALLABLE_ROLE_BOUNDARY
-                                            || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
-                                        let has_published_reach: bool8 = c.has_declared_reach || c.has_checked_body_reach;
-                                        match is_exported && (!has_published_reach || !c.has_declared_sync_invocations || !c.has_declared_may_suspend
-                                                || !c.has_declared_may_block) {
-                                            true -> PUB_ERR_MISSING_AUTHORITY_LIMIT,
-                                            false -> {
-                                                let needs_term: bool8 = c.role == |bv|::CALLABLE_ROLE_BOUNDARY || c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
-                                                    || c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
-                                                match needs_term && !c.has_declared_termination {
-                                                    true -> PUB_ERR_MISSING_TERMINATION_IFACE,
-                                                    false ->
-                                                        match c.role == |bv|::CALLABLE_ROLE_PUBLIC && c.unresolved_install_reach_len > 0u64 {
-                                                            true -> PUB_ERR_PUBLIC_UNRESOLVED_INSTALL_REACH,
-                                                            false ->
-                                                                match (c.has_declared_may_suspend && !c.declared_may_suspend && c.checked_may_suspend)
-                                                                        || (c.has_declared_may_block && !c.declared_may_block && c.checked_may_block) {
-                                                                    true -> PUB_ERR_BEHAVIOR_EXCEEDS_LIMIT,
-                                                                    false -> {
-                                                                        let bad_checked_reach: bool8 = (!c.has_checked_body_reach && c.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY)
-                                                                            || (c.has_checked_body_reach && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
-                                                                            && c.supply != |bv|::CALLABLE_SUPPLY_BOUNDARY);
-                                                                        match bad_checked_reach {
-                                                                            true -> PUB_ERR_CHECKED_REACH_SUPPLY,
-                                                                            false ->
-                                                                                match c.req_realization_len > 0u64 && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY {
-                                                                                    true -> PUB_ERR_REQ_REALIZATION_SUPPLY,
-                                                                                    false -> {
-                                                                                        let dep_ok: bool8 = match c.has_declared_reach {
-                                                                                            false -> true,
-                                                                                            true ->
-                                                                                                u64_subset_sorted(
-                                                                                                    service_pool,
-                                                                                                    c.dep_concrete_start,
-                                                                                                    c.dep_concrete_len,
-                                                                                                    c.declared_reach_start,
-                                                                                                    c.declared_reach_len
-                                                                                                )
-                                                                                        };
-                                                                                        let conc_ok: bool8 = match c.has_checked_body_reach {
-                                                                                            false -> true,
-                                                                                            true ->
-                                                                                                u64_subset_sorted(
-                                                                                                    service_pool,
-                                                                                                    c.concrete_reach_start,
-                                                                                                    c.concrete_reach_len,
-                                                                                                    c.realized_reach_start,
-                                                                                                    c.realized_reach_len
-                                                                                                )
-                                                                                        };
-                                                                                        match !dep_ok || !conc_ok {
-                                                                                            true -> PUB_ERR_SERVICE_REACH_EXCEEDS_BOUND,
-                                                                                            false ->
-                                                                                                match !u64_subset_sorted(
-                                                                                                        flow_pool,
-                                                                                                        c.cap_flow_start,
-                                                                                                        c.cap_flow_len,
-                                                                                                        c.reach_cap_flow_start,
-                                                                                                        c.reach_cap_flow_len
-                                                                                                    ) {
-                                                                                                    true -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT,
-                                                                                                    false -> {
-                                                                                                        let bad_internal_crash: bool8 = c.crash_interface == CRASH_IFACE_INTERNAL_INFERRED
-                                                                                                            && (c.crash_route_len > 0u64 || c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
-                                                                                                            || (c.role != |bv|::CALLABLE_ROLE_BUILD
-                                                                                                            && c.role != |bv|::CALLABLE_ROLE_PRIVATE_CHECKED));
-                                                                                                        let bad_inferred_complete: bool8 = c.crash_inferred_kind == CRASH_INFERRED_COMPLETE
-                                                                                                            && ((c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
-                                                                                                            && c.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT)
-                                                                                                            || c.crash_route_len > 0u64);
-                                                                                                        match bad_internal_crash || bad_inferred_complete {
-                                                                                                            true -> PUB_ERR_CRASH_INTERFACE_OWNER,
-                                                                                                            false -> {
-                                                                                                                let cr_err: u8 = validate_crash_routes(
-                                                                                                                    crash_routes,
-                                                                                                                    c.crash_route_start,
-                                                                                                                    c.crash_route_len,
-                                                                                                                    crash_guards
-                                                                                                                );
-                                                                                                                match cr_err != PUB_OK {
-                                                                                                                    true -> cr_err,
-                                                                                                                    false ->
-                                                                                                                        check_callables(
-                                                                                                                            package_id,
-                                                                                                                            callables,
-                                                                                                                            service_pool,
-                                                                                                                            flow_pool,
-                                                                                                                            crash_routes,
-                                                                                                                            crash_guards,
-                                                                                                                            idx + 1u64,
-                                                                                                                            next_builds
-                                                                                                                        )
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    false -> {
+                        let row_error: u8 = validate_callable_row(package_id, callable_row, service_pool, flow_pool, crash_routes, crash_guards);
+                        match row_error != PUB_OK {
+                            true -> row_error,
+                            false ->
+                                check_callables(package_id, callables, service_pool, flow_pool, crash_routes, crash_guards, callable_index + 1u64, next_builds)
                         }
+                    }
                 }
             }
         }
@@ -632,6 +643,56 @@ public machine validate_public_data(
         }
     }
 
+    machine is_payload_name_duplicated(
+        fields: @[DataPayloadFieldSummary],
+        payload_start: u64,
+        payload_len: u64,
+        field_index: u64,
+        names_strictly_ascending: bool8,
+        previous_name_hash: u64,
+        name_hash: u64
+    ) -> bool8
+        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len {
+        transition field_index == 0u64 {
+            true -> false,
+            false ->
+                match names_strictly_ascending && previous_name_hash < name_hash {
+                    true -> false,
+                    false ->
+                        match names_strictly_ascending && previous_name_hash == name_hash {
+                            true -> true,
+                            false -> dup_payload_name_prior(fields, payload_start, name_hash, field_index, 0u64)
+                        }
+                }
+        }
+    }
+
+    machine is_payload_identity_duplicated(
+        fields: @[DataPayloadFieldSummary],
+        payload_start: u64,
+        payload_len: u64,
+        field_index: u64,
+        identities_strictly_ascending: bool8,
+        has_previous_identity: bool8,
+        previous_identity: u64,
+        has_identity: bool8,
+        identity: u64
+    ) -> bool8
+        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len {
+        transition !has_identity || !has_previous_identity {
+            true -> false,
+            false ->
+                match identities_strictly_ascending && previous_identity < identity {
+                    true -> false,
+                    false ->
+                        match identities_strictly_ascending && previous_identity == identity {
+                            true -> true,
+                            false -> dup_payload_identity_prior(fields, payload_start, identity, field_index, 0u64)
+                        }
+                }
+        }
+    }
+
     machine check_payload(
         fields: @[DataPayloadFieldSummary],
         payload_start: u64,
@@ -652,78 +713,150 @@ public machine validate_public_data(
             false -> PUB_OK,
             true -> {
                 let current_field: DataPayloadFieldSummary = fields[payload_start + field_index];
-                let name_duplicated: bool8 = match field_index == 0u64 {
-                    true -> false,
-                    false ->
-                        match names_strictly_ascending {
-                            true ->
-                                match previous_name_hash < current_field.name_hash {
-                                    true -> false,
-                                    false ->
-                                        match previous_name_hash == current_field.name_hash {
-                                            true -> true,
-                                            false -> dup_payload_name_prior(fields, payload_start, current_field.name_hash, field_index, 0u64)
-                                        }
-                                },
-                            false -> dup_payload_name_prior(fields, payload_start, current_field.name_hash, field_index, 0u64)
-                        }
-                };
-                match name_duplicated {
+                let name_duplicated: bool8 = is_payload_name_duplicated(
+                    fields,
+                    payload_start,
+                    payload_len,
+                    field_index,
+                    names_strictly_ascending,
+                    previous_name_hash,
+                    current_field.name_hash
+                );
+                let identity_duplicated: bool8 = is_payload_identity_duplicated(
+                    fields,
+                    payload_start,
+                    payload_len,
+                    field_index,
+                    identities_strictly_ascending,
+                    has_previous_identity,
+                    previous_identity,
+                    current_field.has_identity,
+                    current_field.identity
+                );
+                transition name_duplicated || identity_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
-                        let identity_duplicated: bool8 = match !current_field.has_identity || !has_previous_identity {
-                            true -> false,
-                            false ->
-                                match identities_strictly_ascending {
-                                    true ->
-                                        match previous_identity < current_field.identity {
-                                            true -> false,
-                                            false ->
-                                                match previous_identity == current_field.identity {
-                                                    true -> true,
-                                                    false -> dup_payload_identity_prior(fields, payload_start, current_field.identity, field_index, 0u64)
-                                                }
-                                        },
-                                    false -> dup_payload_identity_prior(fields, payload_start, current_field.identity, field_index, 0u64)
-                                }
+                        let reuses_retired: bool8 = current_field.has_identity && |bv|::binary_search_u64_slice(
+                            retired_pool,
+                            retired_start,
+                            retired_len,
+                            current_field.identity
+                        );
+                        transition reuses_retired {
+                            true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                            false -> {
+                                let next_names_ascending: bool8 = field_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_field.name_hash);
+                                let next_has_previous_identity: bool8 = has_previous_identity || current_field.has_identity;
+                                let next_previous_identity: u64 = match current_field.has_identity {
+                                    true -> current_field.identity,
+                                    false -> previous_identity
+                                };
+                                let next_identities_ascending: bool8 = match !current_field.has_identity {
+                                    true -> identities_strictly_ascending,
+                                    false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_field.identity)
+                                };
+                                check_payload(
+                                    fields,
+                                    payload_start,
+                                    payload_len,
+                                    retired_pool,
+                                    retired_start,
+                                    retired_len,
+                                    field_index + 1u64,
+                                    next_names_ascending,
+                                    current_field.name_hash,
+                                    next_identities_ascending,
+                                    next_has_previous_identity,
+                                    next_previous_identity
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_member_name_duplicated(
+        members: @[DataMemberSummary],
+        member_index: u64,
+        names_strictly_ascending: bool8,
+        previous_name_hash: u64,
+        name_hash: u64
+    ) -> bool8
+        requires member_index <= members.length {
+        transition member_index == 0u64 {
+            true -> false,
+            false ->
+                match names_strictly_ascending && previous_name_hash < name_hash {
+                    true -> false,
+                    false ->
+                        match names_strictly_ascending && previous_name_hash == name_hash {
+                            true -> true,
+                            false -> dup_member_name_prior(members, name_hash, member_index, 0u64)
+                        }
+                }
+        }
+    }
+
+    machine is_member_identity_duplicated(
+        members: @[DataMemberSummary],
+        member_index: u64,
+        identities_strictly_ascending: bool8,
+        has_previous_identity: bool8,
+        previous_identity: u64,
+        has_identity: bool8,
+        identity: u64
+    ) -> bool8
+        requires member_index <= members.length {
+        transition !has_identity || !has_previous_identity {
+            true -> false,
+            false ->
+                match identities_strictly_ascending && previous_identity < identity {
+                    true -> false,
+                    false ->
+                        match identities_strictly_ascending && previous_identity == identity {
+                            true -> true,
+                            false -> dup_member_identity_prior(members, identity, member_index, 0u64)
+                        }
+                }
+        }
+    }
+
+    machine validate_variant_payload(
+        current_member: DataMemberSummary,
+        payload_fields: @[DataPayloadFieldSummary],
+        retired_payload_pool: @[u64]
+    ) -> u8 {
+        transition current_member.kind != DATA_MEMBER_VARIANT {
+            true -> PUB_OK,
+            false -> {
+                let bounds_invalid: bool8 = current_member.payload_start > payload_fields.length || current_member.payload_len > payload_fields.length - current_member.payload_start
+                    || current_member.retired_payload_start > retired_payload_pool.length || current_member.retired_payload_len > retired_payload_pool.length - current_member.retired_payload_start;
+                transition bounds_invalid {
+                    true -> PUB_ERR_UNORDERED,
+                    false -> {
+                        let retired_payload_ordered: bool8 = match current_member.retired_payload_len <= 1u64 {
+                            true -> true,
+                            false -> u64_strictly_ordered(retired_payload_pool, current_member.retired_payload_start, current_member.retired_payload_len, 1u64)
                         };
-                        match identity_duplicated {
-                            true -> PUB_ERR_DATA_REPEATED_MEMBER,
+                        transition !retired_payload_ordered {
+                            true -> PUB_ERR_UNORDERED,
                             false ->
-                                match current_field.has_identity && |bv|::binary_search_u64_slice(
-                                        retired_pool,
-                                        retired_start,
-                                        retired_len,
-                                        current_field.identity
-                                    ) {
-                                    true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
-                                    false -> {
-                                        let next_names_ascending: bool8 = field_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_field.name_hash);
-                                        let next_has_previous_identity: bool8 = has_previous_identity || current_field.has_identity;
-                                        let next_previous_identity: u64 = match current_field.has_identity {
-                                            true -> current_field.identity,
-                                            false -> previous_identity
-                                        };
-                                        let next_identities_ascending: bool8 = match !current_field.has_identity {
-                                            true -> identities_strictly_ascending,
-                                            false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_field.identity)
-                                        };
-                                        check_payload(
-                                            fields,
-                                            payload_start,
-                                            payload_len,
-                                            retired_pool,
-                                            retired_start,
-                                            retired_len,
-                                            field_index + 1u64,
-                                            next_names_ascending,
-                                            current_field.name_hash,
-                                            next_identities_ascending,
-                                            next_has_previous_identity,
-                                            next_previous_identity
-                                        )
-                                    }
-                                }
+                                check_payload(
+                                    payload_fields,
+                                    current_member.payload_start,
+                                    current_member.payload_len,
+                                    retired_payload_pool,
+                                    current_member.retired_payload_start,
+                                    current_member.retired_payload_len,
+                                    0u64,
+                                    true,
+                                    0u64,
+                                    true,
+                                    false,
+                                    0u64
+                                )
                         }
                     }
                 }
@@ -749,51 +882,37 @@ public machine validate_public_data(
             false -> PUB_OK,
             true -> {
                 let current_member: DataMemberSummary = members[member_index];
-                let name_duplicated: bool8 = match member_index == 0u64 {
-                    true -> false,
-                    false ->
-                        match names_strictly_ascending {
-                            true ->
-                                match previous_name_hash < current_member.name_hash {
-                                    true -> false,
-                                    false ->
-                                        match previous_name_hash == current_member.name_hash {
-                                            true -> true,
-                                            false -> dup_member_name_prior(members, current_member.name_hash, member_index, 0u64)
-                                        }
-                                },
-                            false -> dup_member_name_prior(members, current_member.name_hash, member_index, 0u64)
-                        }
-                };
-                match name_duplicated {
+                let name_duplicated: bool8 = is_member_name_duplicated(
+                    members,
+                    member_index,
+                    names_strictly_ascending,
+                    previous_name_hash,
+                    current_member.name_hash
+                );
+                let identity_duplicated: bool8 = is_member_identity_duplicated(
+                    members,
+                    member_index,
+                    identities_strictly_ascending,
+                    has_previous_identity,
+                    previous_identity,
+                    current_member.has_identity,
+                    current_member.identity
+                );
+                transition name_duplicated || identity_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
-                        let identity_duplicated: bool8 = match !current_member.has_identity || !has_previous_identity {
-                            true -> false,
-                            false ->
-                                match identities_strictly_ascending {
-                                    true ->
-                                        match previous_identity < current_member.identity {
-                                            true -> false,
-                                            false ->
-                                                match previous_identity == current_member.identity {
-                                                    true -> true,
-                                                    false -> dup_member_identity_prior(members, current_member.identity, member_index, 0u64)
-                                                }
-                                        },
-                                    false -> dup_member_identity_prior(members, current_member.identity, member_index, 0u64)
-                                }
-                        };
-                        match identity_duplicated {
-                            true -> PUB_ERR_DATA_REPEATED_MEMBER,
-                            false ->
-                                match current_member.has_identity && |bv|::binary_search_u64_slice(
-                                        retired_identities,
-                                        0u64,
-                                        retired_identities.length,
-                                        current_member.identity
-                                    ) {
-                                    true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                        let reuses_retired: bool8 = current_member.has_identity && |bv|::binary_search_u64_slice(
+                            retired_identities,
+                            0u64,
+                            retired_identities.length,
+                            current_member.identity
+                        );
+                        transition reuses_retired {
+                            true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
+                            false -> {
+                                let payload_error: u8 = validate_variant_payload(current_member, payload_fields, retired_payload_pool);
+                                transition payload_error != PUB_OK {
+                                    true -> payload_error,
                                     false -> {
                                         let next_names_ascending: bool8 = member_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_member.name_hash);
                                         let next_has_previous_identity: bool8 = has_previous_identity || current_member.has_identity;
@@ -805,75 +924,21 @@ public machine validate_public_data(
                                             true -> identities_strictly_ascending,
                                             false -> !has_previous_identity || (identities_strictly_ascending && previous_identity < current_member.identity)
                                         };
-                                        match current_member.kind != DATA_MEMBER_VARIANT {
-                                            true ->
-                                                check_members(
-                                                    members,
-                                                    retired_identities,
-                                                    payload_fields,
-                                                    retired_payload_pool,
-                                                    member_index + 1u64,
-                                                    next_names_ascending,
-                                                    current_member.name_hash,
-                                                    next_identities_ascending,
-                                                    next_has_previous_identity,
-                                                    next_previous_identity
-                                                ),
-                                            false ->
-                                                match current_member.payload_start > payload_fields.length || current_member.payload_len > payload_fields.length - current_member.payload_start
-                                                        || current_member.retired_payload_start > retired_payload_pool.length || current_member.retired_payload_len > retired_payload_pool.length - current_member.retired_payload_start {
-                                                    true -> PUB_ERR_UNORDERED,
-                                                    false -> {
-                                                        let retired_payload_ordered: bool8 = match current_member.retired_payload_len <= 1u64 {
-                                                            true -> true,
-                                                            false ->
-                                                                u64_strictly_ordered(
-                                                                    retired_payload_pool,
-                                                                    current_member.retired_payload_start,
-                                                                    current_member.retired_payload_len,
-                                                                    1u64
-                                                                )
-                                                        };
-                                                        match !retired_payload_ordered {
-                                                            true -> PUB_ERR_UNORDERED,
-                                                            false -> {
-                                                                let payload_error: u8 = check_payload(
-                                                                    payload_fields,
-                                                                    current_member.payload_start,
-                                                                    current_member.payload_len,
-                                                                    retired_payload_pool,
-                                                                    current_member.retired_payload_start,
-                                                                    current_member.retired_payload_len,
-                                                                    0u64,
-                                                                    true,
-                                                                    0u64,
-                                                                    true,
-                                                                    false,
-                                                                    0u64
-                                                                );
-                                                                match payload_error != PUB_OK {
-                                                                    true -> payload_error,
-                                                                    false ->
-                                                                        check_members(
-                                                                            members,
-                                                                            retired_identities,
-                                                                            payload_fields,
-                                                                            retired_payload_pool,
-                                                                            member_index + 1u64,
-                                                                            next_names_ascending,
-                                                                            current_member.name_hash,
-                                                                            next_identities_ascending,
-                                                                            next_has_previous_identity,
-                                                                            next_previous_identity
-                                                                        )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                        }
+                                        check_members(
+                                            members,
+                                            retired_identities,
+                                            payload_fields,
+                                            retired_payload_pool,
+                                            member_index + 1u64,
+                                            next_names_ascending,
+                                            current_member.name_hash,
+                                            next_identities_ascending,
+                                            next_has_previous_identity,
+                                            next_previous_identity
+                                        )
                                     }
                                 }
+                            }
                         }
                     }
                 }
