@@ -9,6 +9,8 @@
 // - Proof-static scalar parameter suffix calculation
 // - Dense stamped `ParameterExtentClassifier` (backported from our PR #12527)
 
+use {omega_arena}/epoch_marks.omg as marks;
+
 public const ERR_OK: u64 = 0u64;
 public const ERR_MALFORMED: u64 = 1u64;
 public const ERR_VIOLATION: u64 = 2u64;
@@ -328,8 +330,8 @@ machine classify_dfs_step(
     nodes: @[StructuralTypeNode],
     referents: @[ReferentRow],
     outcomes: @[u64],
-    visited_stamp: @mutable [u64],
-    stamp: u64,
+    visited_header: @mutable |marks|::EpochMarksHeader,
+    visited_marks: @mutable [u32],
     pending: @mutable [u64],
     pending_len: u64,
     remaining_steps: u64
@@ -343,7 +345,7 @@ machine classify_dfs_step(
                 true -> {
                     let pop_len: u64 = pending_len - 1u64;
                     let cur_id: u64 = pending[pop_len];
-                    let has_slot: bool8 = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_stamp.length;
+                    let has_slot: bool8 = cur_id > 0u64 && cur_id - 1u64 < outcomes.length && cur_id - 1u64 < visited_marks.length && cur_id - 1u64 <= 4294967295u64;
                     let known: u64 = match has_slot {
                         true -> outcomes[cur_id - 1u64],
                         false -> EXTENT_UNKNOWN
@@ -352,13 +354,13 @@ machine classify_dfs_step(
                         true -> true,
                         false ->
                             match known == EXTENT_CLEAN {
-                                true -> classify_dfs_step(nodes, referents, outcomes, visited_stamp, stamp, pending, pop_len, remaining_steps - 1u64),
+                                true -> classify_dfs_step(nodes, referents, outcomes, visited_header, visited_marks, pending, pop_len, remaining_steps - 1u64),
                                 false ->
                                     match known != EXTENT_UNKNOWN {
                                         true -> true,
                                         false -> {
                                             let already_seen: bool8 = match has_slot {
-                                                true -> visited_stamp[cur_id - 1u64] == stamp,
+                                                true -> |marks|::epoch_marks_is_marked(visited_header, visited_marks, (cur_id - 1u64) as u32),
                                                 false -> false
                                             };
                                             match already_seen {
@@ -367,8 +369,8 @@ machine classify_dfs_step(
                                                         nodes,
                                                         referents,
                                                         outcomes,
-                                                        visited_stamp,
-                                                        stamp,
+                                                        visited_header,
+                                                        visited_marks,
                                                         pending,
                                                         pop_len,
                                                         remaining_steps - 1u64
@@ -376,7 +378,7 @@ machine classify_dfs_step(
                                                 false -> {
                                                     match has_slot {
                                                         true -> {
-                                                            visited_stamp[cur_id - 1u64] = stamp;
+                                                            _ = |marks|::epoch_marks_mark(visited_header, visited_marks, (cur_id - 1u64) as u32);
                                                         },
                                                         false -> {}
                                                     };
@@ -392,8 +394,8 @@ machine classify_dfs_step(
                                                                         nodes,
                                                                         referents,
                                                                         outcomes,
-                                                                        visited_stamp,
-                                                                        stamp,
+                                                                        visited_header,
+                                                                        visited_marks,
                                                                         pending,
                                                                         pop_len,
                                                                         remaining_steps - 1u64
@@ -417,8 +419,8 @@ machine classify_dfs_step(
                                                                                         nodes,
                                                                                         referents,
                                                                                         outcomes,
-                                                                                        visited_stamp,
-                                                                                        stamp,
+                                                                                        visited_header,
+                                                                                        visited_marks,
                                                                                         pending,
                                                                                         p1,
                                                                                         remaining_steps - 1u64
@@ -432,8 +434,8 @@ machine classify_dfs_step(
                                                                                                 nodes,
                                                                                                 referents,
                                                                                                 outcomes,
-                                                                                                visited_stamp,
-                                                                                                stamp,
+                                                                                                visited_header,
+                                                                                                visited_marks,
                                                                                                 pending,
                                                                                                 p1 + 1u64,
                                                                                                 remaining_steps - 1u64
@@ -449,8 +451,8 @@ machine classify_dfs_step(
                                                                                         nodes,
                                                                                         referents,
                                                                                         outcomes,
-                                                                                        visited_stamp,
-                                                                                        stamp,
+                                                                                        visited_header,
+                                                                                        visited_marks,
                                                                                         pending,
                                                                                         pop_len,
                                                                                         remaining_steps - 1u64
@@ -461,8 +463,8 @@ machine classify_dfs_step(
                                                                                         nodes,
                                                                                         referents,
                                                                                         outcomes,
-                                                                                        visited_stamp,
-                                                                                        stamp,
+                                                                                        visited_header,
+                                                                                        visited_marks,
                                                                                         pending,
                                                                                         pop_len + 1u64,
                                                                                         remaining_steps - 1u64
@@ -486,12 +488,13 @@ machine classify_dfs_step(
 }
 
 // Classifies `root_id`, reusing dense `outcomes` in O(1) on repeat queries.
+// Uses `omega_arena/epoch_marks.omg` for wrap-safe O(1) visited resets.
 public machine classify_parameter_extent(
     nodes: @[StructuralTypeNode],
     referents: @[ReferentRow],
     outcomes: @mutable [u64],
-    visited_stamp: @mutable [u64],
-    stamp: u64,
+    visited_header: @mutable |marks|::EpochMarksHeader,
+    visited_marks: @mutable [u32],
     pending: @mutable [u64],
     root_id: u64
 ) -> ExtentClassifyResult {
@@ -503,14 +506,11 @@ public machine classify_parameter_extent(
     match existing != EXTENT_UNKNOWN {
         true -> ExtentClassifyResult {
                 has_parameter_extent: existing != EXTENT_CLEAN,
-                next_stamp: stamp,
+                next_stamp: visited_header.epoch as u64,
                 reused_outcome: true
             },
         false -> {
-            let next_stamp: u64 = match stamp < 18446744073709551615u64 {
-                true -> stamp + 1u64,
-                false -> 1u64
-            };
+            |marks|::epoch_marks_clear(visited_header, visited_marks);
             let step_budget: u64 = match nodes.length <= 2305843009213693950u64 {
                 true -> (nodes.length * 4u64) + 4u64,
                 false -> 18446744073709551615u64
@@ -519,7 +519,7 @@ public machine classify_parameter_extent(
                 false -> true,
                 true -> {
                     pending[0u64] = root_id;
-                    classify_dfs_step(nodes, referents, outcomes, visited_stamp, next_stamp, pending, 1u64, step_budget)
+                    classify_dfs_step(nodes, referents, outcomes, visited_header, visited_marks, pending, 1u64, step_budget)
                 }
             };
             match has_root_slot {
@@ -533,7 +533,7 @@ public machine classify_parameter_extent(
             };
             ExtentClassifyResult {
                 has_parameter_extent: found,
-                next_stamp: next_stamp,
+                next_stamp: visited_header.epoch as u64,
                 reused_outcome: false
             }
         }

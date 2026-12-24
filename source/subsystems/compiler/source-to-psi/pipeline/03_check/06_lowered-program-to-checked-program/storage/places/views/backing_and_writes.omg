@@ -6,6 +6,7 @@
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_payloads.rs
 // - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_writes.rs
 
+use {omega_arena}/epoch_marks.omg as marks;
 use view_cells.omg;
 use alignment_and_arrivals.omg;
 
@@ -3729,13 +3730,13 @@ machine push_successor_edges_step(
     edge_cursor: u64,
     flow_count: u64,
     relevant: @[bool8],
-    visited_stamp: @[u64],
-    current_stamp: u64,
+    visited_header: @|marks|::EpochMarksHeader,
+    visited_marks: @[u32],
     pending_stack: @mutable [u64],
     pending_count: u64
 ) -> EscapingPropagationResult
     requires edge_start <= edge_end && edge_end <= successor_edges.length && edge_cursor <= edge_end
-    requires flow_count <= relevant.length && flow_count <= visited_stamp.length && pending_count <= pending_stack.length
+    requires flow_count <= relevant.length && flow_count <= visited_marks.length && flow_count <= 4294967295u64 && pending_count <= pending_stack.length
     ensures result.emitted_count <= pending_stack.length
     terminates by edge_end - edge_cursor {
     match edge_cursor < edge_end {
@@ -3754,14 +3755,14 @@ machine push_successor_edges_step(
                                 edge_cursor + 1u64,
                                 flow_count,
                                 relevant,
-                                visited_stamp,
-                                current_stamp,
+                                visited_header,
+                                visited_marks,
                                 pending_stack,
                                 pending_count
                             )
                     },
                 true ->
-                    match relevant[edge.target_flow_index] && visited_stamp[edge.target_flow_index] != current_stamp {
+                    match relevant[edge.target_flow_index] && !|marks|::epoch_marks_is_marked(visited_header, visited_marks, edge.target_flow_index as u32) {
                         false ->
                             push_successor_edges_step(
                                 successor_edges,
@@ -3770,8 +3771,8 @@ machine push_successor_edges_step(
                                 edge_cursor + 1u64,
                                 flow_count,
                                 relevant,
-                                visited_stamp,
-                                current_stamp,
+                                visited_header,
+                                visited_marks,
                                 pending_stack,
                                 pending_count
                             ),
@@ -3790,8 +3791,8 @@ machine push_successor_edges_step(
                                         edge_cursor + 1u64,
                                         flow_count,
                                         relevant,
-                                        visited_stamp,
-                                        current_stamp,
+                                        visited_header,
+                                        visited_marks,
                                         pending_stack,
                                         pending_count + 1u64
                                     )
@@ -3837,15 +3838,15 @@ machine propagate_exposed_backing_step(
     relevant: @[bool8],
     target_slots: @[u64],
     lineage_id: u64,
-    current_stamp: u64,
-    visited_stamp: @mutable [u64],
+    visited_header: @mutable |marks|::EpochMarksHeader,
+    visited_marks: @mutable [u32],
     pending_stack: @mutable [u64],
     pending_count: u64,
     output_writes: @mutable [ExposedAliasWrite],
     emitted_count: u64,
     steps_remaining: u64
 ) -> EscapingPropagationResult
-    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_stamp.length
+    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_marks.length && flow_count <= 4294967295u64
     requires flow_count < successor_offsets.length && pending_count <= pending_stack.length && emitted_count <= output_writes.length
     ensures result.emitted_count <= output_writes.length
     terminates by steps_remaining {
@@ -3862,8 +3863,15 @@ machine propagate_exposed_backing_step(
                     let position_index: u64 = pending_stack[top_index];
                     match position_index < flow_count {
                         false -> EscapingPropagationResult { status: PAYLOAD_STATUS_FOREIGN, emitted_count: emitted_count },
-                        true ->
-                            match !relevant[position_index] || visited_stamp[position_index] == current_stamp {
+                        true -> {
+                            let is_skip: bool8 = match !relevant[position_index] {
+                                true -> true,
+                                false -> {
+                                    let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(visited_header, visited_marks, position_index as u32);
+                                    !marked.ok || !marked.newly_marked
+                                }
+                            };
+                            match is_skip {
                                 true ->
                                     propagate_exposed_backing_step(
                                         flow_count,
@@ -3872,8 +3880,8 @@ machine propagate_exposed_backing_step(
                                         relevant,
                                         target_slots,
                                         lineage_id,
-                                        current_stamp,
-                                        visited_stamp,
+                                        visited_header,
+                                        visited_marks,
                                         pending_stack,
                                         top_index,
                                         output_writes,
@@ -3881,7 +3889,6 @@ machine propagate_exposed_backing_step(
                                         steps_remaining - 1u64
                                     ),
                                 false -> {
-                                    visited_stamp[position_index] = current_stamp;
                                     let slot_value: u64 = target_slots[position_index];
                                     let next_emitted: EscapingPropagationResult = append_exposed_alias_write(
                                         output_writes,
@@ -3907,8 +3914,8 @@ machine propagate_exposed_backing_step(
                                                         edge_start,
                                                         flow_count,
                                                         relevant,
-                                                        visited_stamp,
-                                                        current_stamp,
+                                                        visited_header,
+                                                        visited_marks,
                                                         pending_stack,
                                                         top_index
                                                     );
@@ -3925,8 +3932,8 @@ machine propagate_exposed_backing_step(
                                                                 relevant,
                                                                 target_slots,
                                                                 lineage_id,
-                                                                current_stamp,
-                                                                visited_stamp,
+                                                                visited_header,
+                                                                visited_marks,
                                                                 pending_stack,
                                                                 pushed.emitted_count,
                                                                 output_writes,
@@ -3940,6 +3947,7 @@ machine propagate_exposed_backing_step(
                                     }
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -3947,6 +3955,7 @@ machine propagate_exposed_backing_step(
 }
 
 // 1:1 port of `view_writes.rs::escaping_payload_backings` stamp-based forward exposure propagation.
+// Uses `omega_arena/epoch_marks.omg` for wrap-safe O(1) visited resets with half the memory (`[u32]`).
 public machine propagate_exposed_backing_to_targets(
     flow_count: u64,
     successor_offsets: @[u64],
@@ -3955,15 +3964,16 @@ public machine propagate_exposed_backing_to_targets(
     target_slots: @[u64],
     seed_positions: @[u64],
     lineage_id: u64,
-    current_stamp: u64,
-    visited_stamp: @mutable [u64],
+    visited_header: @mutable |marks|::EpochMarksHeader,
+    visited_marks: @mutable [u32],
     pending_stack: @mutable [u64],
     output_writes: @mutable [ExposedAliasWrite],
     initial_emitted_count: u64
 ) -> EscapingPropagationResult
-    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_stamp.length
+    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_marks.length && flow_count <= 4294967295u64
     requires flow_count < successor_offsets.length && initial_emitted_count <= output_writes.length
     ensures result.emitted_count <= output_writes.length {
+    |marks|::epoch_marks_clear(visited_header, visited_marks);
     let seeded: EscapingPropagationResult = seed_propagation_indices_step(seed_positions, flow_count, 0u64, pending_stack, 0u64);
     match seeded.status == PAYLOAD_STATUS_OK {
         false -> EscapingPropagationResult { status: seeded.status, emitted_count: initial_emitted_count },
@@ -3976,8 +3986,8 @@ public machine propagate_exposed_backing_to_targets(
                 relevant,
                 target_slots,
                 lineage_id,
-                current_stamp,
-                visited_stamp,
+                visited_header,
+                visited_marks,
                 pending_stack,
                 seeded.emitted_count,
                 output_writes,

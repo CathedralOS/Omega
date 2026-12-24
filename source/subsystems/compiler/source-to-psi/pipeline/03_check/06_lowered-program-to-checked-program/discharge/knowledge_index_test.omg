@@ -1,3 +1,4 @@
+use {omega_arena}/epoch_marks.omg as marks;
 use knowledge_index.omg as ki;
 
 public trait KnowledgeIndexTests {
@@ -307,6 +308,8 @@ public machine test_stamped_bfs_narrowed_and_cone()
 
     mutable visited_val: [u32; 3] = [0u32, 0u32, 0u32];
     mutable visited_row: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable val_marks_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited_val[..], 3u64);
+    mutable row_marks_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited_row[..], 5u64);
     mutable queue: [u32; 3] = [0u32, 0u32, 0u32];
     mutable kept: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
 
@@ -331,21 +334,24 @@ public machine test_stamped_bfs_narrowed_and_cone()
         @row_vals[..],
         @always_kept[..],
         1u64,
-        0u32,
+        @mutable val_marks_header,
         @mutable visited_val[..],
+        @mutable row_marks_header,
         @mutable visited_row[..],
         @mutable queue[..],
         @mutable kept[..]
     );
     assert_eq_u8(r1.status, |ki|::NARROW_NARROWED);
     assert_eq_u64(r1.kept_count, 3u64);
-    assert_eq_u32(r1.next_stamp, 1u32);
+    assert_eq_u32(r1.next_stamp, 2u32);
     assert_eq_u32(kept[0u64], 0u32);
     assert_eq_u32(kept[1u64], 1u32);
     assert_eq_u32(kept[2u64], 4u32);
 
-    // Query 2 with stamp wraparound (`prev_stamp = MAX_STAMP`) and goal {v0, v2}:
-    // Keeps all 4 dominating rows {0, 1, 3, 4} -> NARROW_ALL, resets stamp to 1.
+    // Query 2 with stamp wraparound (`epoch = 4294967295u32`) and goal {v0, v2}:
+    // Keeps all 4 dominating rows {0, 1, 3, 4} -> NARROW_ALL, resets epoch to 1.
+    val_marks_header.epoch = 4294967295u32;
+    row_marks_header.epoch = 4294967295u32;
     let r2: |ki|::NarrowResult = |ki|::narrowed_bfs(
         3u64,
         5u64,
@@ -365,8 +371,9 @@ public machine test_stamped_bfs_narrowed_and_cone()
         @row_vals[..],
         @always_kept[..],
         1u64,
-        |ki|::MAX_STAMP,
+        @mutable val_marks_header,
         @mutable visited_val[..],
+        @mutable row_marks_header,
         @mutable visited_row[..],
         @mutable queue[..],
         @mutable kept[..]
@@ -619,6 +626,8 @@ public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
     let goals: [u32; 1] = [0u32];
     mutable visited_val: [u32; 1] = [0u32];
     mutable visited_row: [u32; 24];
+    mutable val_marks_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited_val[..], 1u64);
+    mutable row_marks_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited_row[..], 24u64);
     mutable queue: [u32; 1] = [0u32];
     mutable kept: [u32; 24];
 
@@ -642,8 +651,9 @@ public machine test_narrowed_bfs_reverse_kept_rows_heapsort()
         @row_vals[..],
         @always_kept[..],
         24u64,
-        0u32,
+        @mutable val_marks_header,
         @mutable visited_val[..],
+        @mutable row_marks_header,
         @mutable visited_row[..],
         @mutable queue[..],
         @mutable kept[..]

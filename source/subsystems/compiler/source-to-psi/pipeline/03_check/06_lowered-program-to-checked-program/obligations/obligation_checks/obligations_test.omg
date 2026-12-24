@@ -1,6 +1,7 @@
 // Verification suite for Stage 06 obligations (`batch_and_inputs` and
 // `formation_and_extents`).
 
+use {omega_arena}/epoch_marks.omg as marks;
 use batch_and_inputs.omg as bi;
 use formation_and_extents.omg as fe;
 use obligation_checks_entrypoints.omg as ep;
@@ -255,32 +256,19 @@ public machine test_parameter_extent_classifier_and_static_suffix()
     ];
     let referents: [|fe|::ReferentRow; 1] = [|fe|::ReferentRow { type_id: 6u64, abstract_opaque: true }];
     mutable outcomes: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pending: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
+
+    mutable visited_marks: [u32; 8];
+    mutable visited_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited_marks[..], 8u64);
 
     let r1: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
         @nodes[..],
         @referents[..],
         @mutable outcomes[..],
-        @mutable visited[..],
-        0u64,
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable pending[..],
         1u64
     );
@@ -291,8 +279,8 @@ public machine test_parameter_extent_classifier_and_static_suffix()
         @nodes[..],
         @referents[..],
         @mutable outcomes[..],
-        @mutable visited[..],
-        r1.next_stamp,
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable pending[..],
         1u64
     );
@@ -302,8 +290,8 @@ public machine test_parameter_extent_classifier_and_static_suffix()
         @nodes[..],
         @referents[..],
         @mutable outcomes[..],
-        @mutable visited[..],
-        r1_again.next_stamp,
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable pending[..],
         5u64
     );
@@ -313,8 +301,8 @@ public machine test_parameter_extent_classifier_and_static_suffix()
         @nodes[..],
         @referents[..],
         @mutable outcomes[..],
-        @mutable visited[..],
-        r5.next_stamp,
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable pending[..],
         6u64
     );
@@ -324,8 +312,8 @@ public machine test_parameter_extent_classifier_and_static_suffix()
         @nodes[..],
         @referents[..],
         @mutable outcomes[..],
-        @mutable visited[..],
-        r6.next_stamp,
+        @mutable visited_header,
+        @mutable visited_marks[..],
         @mutable pending[..],
         7u64
     );
@@ -566,14 +554,15 @@ public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
     ];
     let refs: [|fe|::ReferentRow; 1] = [|fe|::ReferentRow { type_id: 0u64, abstract_opaque: false }];
     mutable outcomes: [u64; 2] = [0u64, 0u64];
-    mutable visited: [u64; 2] = [0u64, 0u64];
+    mutable visited: [u32; 2] = [0u32, 0u32];
+    mutable visited_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited[..], 2u64);
     mutable tiny_pending: [u64; 1] = [0u64];
     let r_ov: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
         @nodes[..],
         @refs[..],
         @mutable outcomes[..],
+        @mutable visited_header,
         @mutable visited[..],
-        0u64,
         @mutable tiny_pending[..],
         1u64
     );
@@ -581,14 +570,15 @@ public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
 
     let bad_shape_nodes: [|fe|::StructuralTypeNode; 1] = [|fe|::StructuralTypeNode { type_id: 1u64, has_quotient_carrier: false, quotient_carrier: 0u64, shape_kind: 99u64, child_type_id: 0u64 }];
     mutable outcomes2: [u64; 1] = [0u64];
-    mutable visited2: [u64; 1] = [0u64];
+    mutable visited2: [u32; 1] = [0u32];
+    mutable visited2_header: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(@mutable visited2[..], 1u64);
     mutable pending2: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let r_bad_shape: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
         @bad_shape_nodes[..],
         @refs[..],
         @mutable outcomes2[..],
+        @mutable visited2_header,
         @mutable visited2[..],
-        0u64,
         @mutable pending2[..],
         1u64
     );
