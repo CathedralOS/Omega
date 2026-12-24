@@ -335,12 +335,8 @@ machine check_phase5_evidence_and_boundaries(
 ) -> bool8 {
     mutable enc73: |pm_sub_73|::BoundedEncoder = |pm_sub_73|::encoder_counting(128u64);
     let bud74: |pm_sub_74|::RecoveryBudget = |pm_sub_74|::budget_new(128u64);
-    let accepted75: [u64; 16] = [
-        1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    let updates75: [u64; 16] = [
-        1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
+    let accepted75: [u64; 1] = [1u64];
+    let updates75: [u64; 1] = [1u64];
     let empty_bytes: [u8; 0] = [];
     mutable cur78: |pm_sub_78|::ByteCursor;
     cur78.len = 0u64;
@@ -392,7 +388,7 @@ machine check_phase5_evidence_and_boundaries(
     mutable child91_bad: |pm_sub_91|::BundledChildInfo = child91_ok;
     child91_bad.backing.has_network = true;
     |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && |pm_sub_73|::encoder_check(@mutable enc73) == |pm_sub_73|::ENC_OK && bud74.maximum_bytes == 128u64
-        && |pm_sub_75|::validate_git_pin_updates(@accepted75, 1u64, @updates75, 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
+        && |pm_sub_75|::validate_git_pin_updates_in_slice(@accepted75[..], 1u64, @updates75[..], 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
         && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::cursor_finish(cur78) == |pm_sub_78|::REC_OK
         && |pm_sub_79|::binary_search_u64_slice(@pool79[..], 0u64, 2u64, 20u64) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(
         1u64,

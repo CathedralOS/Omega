@@ -315,10 +315,10 @@ public machine test_subject_order_and_alias_uniqueness()
         e0,
         e0
     ];
-    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs, 2u64, @edges_ok, 3u64, 16u64, 32u64) == |sv|::SUBJ_OK);
+    assert_true(|sv|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 2u64, @edges_ok[..], 3u64, 16u64, 32u64) == |sv|::SUBJ_OK);
 
     // Duplicate alias within same (requester, purpose) rejected
-    let edges_dup: [|sv|::SubjectEdgeRow; 32] = [
+    let edges_dup: [|sv|::SubjectEdgeRow; 3] = [
         |sv|::SubjectEdgeRow {
             requester_key: 10u64,
             purpose: 0u64,
@@ -336,88 +336,17 @@ public machine test_subject_order_and_alias_uniqueness()
             purpose: 1u64,
             dependency_index: 0u64,
             alias_id: 100u64
-        },
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0
+        }
     ];
-    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs, 2u64, @edges_dup, 3u64, 16u64, 32u64) == |sv|::SUBJ_ERR_DUPLICATE_ALIAS);
+    assert_true(|sv|::validate_subject_order_and_aliases_in_slice(@pkgs[..], 2u64, @edges_dup[..], 3u64, 16u64, 32u64) == |sv|::SUBJ_ERR_DUPLICATE_ALIAS);
 
     // Empty-edges single-package closure succeeds via fast path
-    let pkgs_empty: [|sv|::SubjectPackageRow; 16] = [
-        |sv|::SubjectPackageRow {
-            key_id: 10u64,
-            product_authored_count: 0u64,
-            build_authored_count: 0u64
-        },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
-    ];
-    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs_empty, 1u64, @edges_ok, 0u64, 16u64, 32u64) == |sv|::SUBJ_OK);
+    let pkgs_empty: [|sv|::SubjectPackageRow; 1] = [|sv|::SubjectPackageRow { key_id: 10u64, product_authored_count: 0u64, build_authored_count: 0u64 }];
+    assert_true(|sv|::validate_subject_order_and_aliases_in_slice(@pkgs_empty[..], 1u64, @edges_ok[..], 0u64, 16u64, 32u64) == |sv|::SUBJ_OK);
 
     // 3+ aliases in one purpose exercises the multi-alias uniqueness loop cleanly.
-    let pkgs_three: [|sv|::SubjectPackageRow; 16] = [
-        |sv|::SubjectPackageRow {
-            key_id: 10u64,
-            product_authored_count: 3u64,
-            build_authored_count: 0u64
-        },
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0,
-        p0
-    ];
-    let edges_three_dup: [|sv|::SubjectEdgeRow; 32] = [
+    let pkgs_three: [|sv|::SubjectPackageRow; 1] = [|sv|::SubjectPackageRow { key_id: 10u64, product_authored_count: 3u64, build_authored_count: 0u64 }];
+    let edges_three_dup: [|sv|::SubjectEdgeRow; 3] = [
         |sv|::SubjectEdgeRow {
             requester_key: 10u64,
             purpose: 0u64,
@@ -435,51 +364,12 @@ public machine test_subject_order_and_alias_uniqueness()
             purpose: 0u64,
             dependency_index: 2u64,
             alias_id: 100u64
-        },
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0,
-        e0
+        }
     ];
-    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs_three, 1u64, @edges_three_dup, 3u64, 16u64, 32u64) == |sv|::SUBJ_ERR_DUPLICATE_ALIAS);
+    assert_true(|sv|::validate_subject_order_and_aliases_in_slice(@pkgs_three[..], 1u64, @edges_three_dup[..], 3u64, 16u64, 32u64) == |sv|::SUBJ_ERR_DUPLICATE_ALIAS);
 
     // Catalog dependency coordinate order, preparation successor consistency, and limits.
-    let empty_cat: |sv|::CatalogDependencyRow = |sv|::CatalogDependencyRow {
-        observer_id: 0u64,
-        has_preparation: false,
-        preparation_ordinal: 0u64,
-        successor_id: 0u64,
-        purpose: 0u64,
-        ordinal: 0u64,
-        provider_packages: 0u64,
-        provider_requests: 0u64
-    };
-    let cat_ok: [|sv|::CatalogDependencyRow; 8] = [
+    let cat_ok: [|sv|::CatalogDependencyRow; 2] = [
         |sv|::CatalogDependencyRow {
             observer_id: 1u64,
             has_preparation: true,
@@ -499,18 +389,12 @@ public machine test_subject_order_and_alias_uniqueness()
             ordinal: 1u64,
             provider_packages: 1u64,
             provider_requests: 1u64
-        },
-        empty_cat,
-        empty_cat,
-        empty_cat,
-        empty_cat,
-        empty_cat,
-        empty_cat
+        }
     ];
-    assert_true(|sv|::validate_catalog_order_and_preparation(@cat_ok, 2u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_OK);
-    assert_true(|sv|::validate_catalog_order_and_preparation(@cat_ok, 2u64, 1u64, 0u64, 4u64, 16u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@cat_ok[..], 2u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_OK);
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@cat_ok[..], 2u64, 1u64, 0u64, 4u64, 16u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
 
-    let cat_conflict: [|sv|::CatalogDependencyRow; 8] = [
+    let cat_conflict: [|sv|::CatalogDependencyRow; 2] = [
         cat_ok[0u64],
         |sv|::CatalogDependencyRow {
             observer_id: 1u64,
@@ -521,116 +405,24 @@ public machine test_subject_order_and_alias_uniqueness()
             ordinal: 1u64,
             provider_packages: 1u64,
             provider_requests: 1u64
-        },
-        empty_cat,
-        empty_cat,
-        empty_cat,
-        empty_cat,
-        empty_cat,
-        empty_cat
+        }
     ];
-    assert_true(|sv|::validate_catalog_order_and_preparation(@cat_conflict, 2u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_SUCCESSOR_CONFLICT);
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@cat_conflict[..], 2u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_SUCCESSOR_CONFLICT);
 }
 
 public machine test_git_pin_updates_and_exact_revision_policy()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap {
-    let accepted_pkgs: [u64; 16] = [
-        10u64,
-        20u64,
-        30u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let upd_ok: [u64; 16] = [
-        10u64,
-        30u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let upd_dup: [u64; 16] = [
-        10u64,
-        10u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let upd_unk: [u64; 16] = [
-        10u64,
-        99u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    assert_true(|gpp|::validate_git_pin_updates(@accepted_pkgs, 3u64, @upd_ok, 2u64) == |gpp|::UPD_OK);
-    assert_true(|gpp|::validate_git_pin_updates(@accepted_pkgs, 3u64, @upd_dup, 2u64) == |gpp|::UPD_ERR_DUPLICATE_PACKAGE);
-    assert_true(|gpp|::validate_git_pin_updates(@accepted_pkgs, 3u64, @upd_unk, 2u64) == |gpp|::UPD_ERR_UNKNOWN_PACKAGE);
+    let accepted_pkgs: [u64; 3] = [10u64, 20u64, 30u64];
+    let upd_ok: [u64; 2] = [10u64, 30u64];
+    let upd_dup: [u64; 2] = [10u64, 10u64];
+    let upd_unk: [u64; 2] = [10u64, 99u64];
+    assert_true(|gpp|::validate_git_pin_updates_in_slice(@accepted_pkgs[..], 3u64, @upd_ok[..], 2u64) == |gpp|::UPD_OK);
+    assert_true(|gpp|::validate_git_pin_updates_in_slice(@accepted_pkgs[..], 3u64, @upd_dup[..], 2u64) == |gpp|::UPD_ERR_DUPLICATE_PACKAGE);
+    assert_true(|gpp|::validate_git_pin_updates_in_slice(@accepted_pkgs[..], 3u64, @upd_unk[..], 2u64) == |gpp|::UPD_ERR_UNKNOWN_PACKAGE);
 
-    let g0: |gpp|::AcceptedGitEntry = empty_git_entry();
-    let upd_lins: [u64; 16] = [
-        77u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let entries_ok: [|gpp|::AcceptedGitEntry; 16] = [
+    let upd_lins: [u64; 1] = [77u64];
+    let entries_ok: [|gpp|::AcceptedGitEntry; 2] = [
         |gpp|::AcceptedGitEntry {
             is_git_request: true,
             locator_id: 1u64,
@@ -646,23 +438,9 @@ public machine test_git_pin_updates_and_exact_revision_policy()
             resolution_is_git: true,
             commit_id: 500u64,
             tree_id: 600u64
-        },
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0
+        }
     ];
-    let entries_conflict: [|gpp|::AcceptedGitEntry; 16] = [
+    let entries_conflict: [|gpp|::AcceptedGitEntry; 2] = [
         |gpp|::AcceptedGitEntry {
             is_git_request: true,
             locator_id: 1u64,
@@ -678,31 +456,17 @@ public machine test_git_pin_updates_and_exact_revision_policy()
             resolution_is_git: true,
             commit_id: 501u64,
             tree_id: 600u64
-        },
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0,
-        g0
+        }
     ];
 
     // Pinned offline with consistent entries -> exact pinned commit + tree, Offline acquisition
-    let r_pin: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+    let r_pin: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision_in_slice(
         true,
         true,
         |gpp|::ACQ_PIN_DEFAULT,
-        @upd_lins,
+        @upd_lins[..],
         1u64,
-        @entries_ok,
+        @entries_ok[..],
         2u64,
         55u64,
         1u64,
@@ -713,13 +477,13 @@ public machine test_git_pin_updates_and_exact_revision_policy()
     assert_true(r_pin.status == |gpp|::PIN_RES_EXACT_PINNED && r_pin.commit_id == 500u64 && r_pin.has_tree && r_pin.tree_id == 600u64 && r_pin.acquisition == |gpp|::ACQ_OFFLINE);
 
     // Pinned lineage listed in updates -> bypassed online (NONE_FLOAT), rejected offline (OFFLINE_NEEDS_PIN)
-    let r_ref_on: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+    let r_ref_on: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision_in_slice(
         true,
         false,
         |gpp|::ACQ_PIN_DEFAULT,
-        @upd_lins,
+        @upd_lins[..],
         1u64,
-        @entries_ok,
+        @entries_ok[..],
         2u64,
         77u64,
         1u64,
@@ -728,13 +492,13 @@ public machine test_git_pin_updates_and_exact_revision_policy()
         0u64
     );
     assert_true(r_ref_on.status == |gpp|::PIN_RES_NONE_FLOAT);
-    let r_ref_off: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+    let r_ref_off: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision_in_slice(
         true,
         true,
         |gpp|::ACQ_PIN_DEFAULT,
-        @upd_lins,
+        @upd_lins[..],
         1u64,
-        @entries_ok,
+        @entries_ok[..],
         2u64,
         77u64,
         1u64,
@@ -745,13 +509,13 @@ public machine test_git_pin_updates_and_exact_revision_policy()
     assert_true(r_ref_off.status == |gpp|::PIN_RES_ERR_OFFLINE_NEEDS_PIN);
 
     // Disagreeing accepted entries -> DISAGREEING_REV error
-    let r_conf: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+    let r_conf: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision_in_slice(
         true,
         false,
         |gpp|::ACQ_PIN_DEFAULT,
-        @upd_lins,
+        @upd_lins[..],
         0u64,
-        @entries_conflict,
+        @entries_conflict[..],
         2u64,
         55u64,
         1u64,
@@ -762,13 +526,13 @@ public machine test_git_pin_updates_and_exact_revision_policy()
     assert_true(r_conf.status == |gpp|::PIN_RES_ERR_DISAGREEING_REV);
 
     // Unpinned offline: full hex commit accepted (Offline, no tree), floating ref rejected
-    let r_hex: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+    let r_hex: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision_in_slice(
         false,
         true,
         |gpp|::ACQ_ALLOW_FETCH,
-        @upd_lins,
+        @upd_lins[..],
         0u64,
-        @entries_ok,
+        @entries_ok[..],
         0u64,
         55u64,
         1u64,
@@ -777,13 +541,13 @@ public machine test_git_pin_updates_and_exact_revision_policy()
         900u64
     );
     assert_true(r_hex.status == |gpp|::PIN_RES_EXACT_UNPINNED_HEX && r_hex.commit_id == 900u64 && !r_hex.has_tree && r_hex.acquisition == |gpp|::ACQ_OFFLINE);
-    let r_flt: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision(
+    let r_flt: |gpp|::GitPinOutcome = |gpp|::resolve_git_exact_revision_in_slice(
         false,
         true,
         |gpp|::ACQ_ALLOW_FETCH,
-        @upd_lins,
+        @upd_lins[..],
         0u64,
-        @entries_ok,
+        @entries_ok[..],
         0u64,
         55u64,
         1u64,
@@ -842,87 +606,21 @@ public machine test_duplicate_package_check_sorted_and_large_unsorted()
 
     // 1. 24-element strictly ascending slice hits zero-work fast path.
     let ascending: [u64; 24] = [
-        0u64,
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        19u64,
-        20u64,
-        21u64,
-        22u64,
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 21u64, 22u64,
         23u64
     ];
     assert_true(|gpp|::first_duplicate_update_slice(@ascending[..], @mutable scratch[..]) == 24u64);
 
     // 2. 24-element unsorted unique slice (indices 1 and 20 swapped) passes via flat sorted scratch.
     let unsorted_unique: [u64; 24] = [
-        0u64,
-        20u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        19u64,
-        1u64,
-        21u64,
-        22u64,
+        0u64, 20u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 1u64, 21u64, 22u64,
         23u64
     ];
     assert_true(|gpp|::first_duplicate_update_slice(@unsorted_unique[..], @mutable scratch[..]) == 24u64);
 
     // 3. 24-element unsorted duplicate at index 21 (duplicates index 4) reports index 21.
     let unsorted_dup: [u64; 24] = [
-        0u64,
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        19u64,
-        20u64,
-        4u64,
-        22u64,
+        0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64, 4u64, 22u64,
         23u64
     ];
     assert_true(|gpp|::first_duplicate_update_slice(@unsorted_dup[..], @mutable scratch[..]) == 21u64);
@@ -935,49 +633,40 @@ public machine test_duplicate_package_check_sorted_and_large_unsorted()
 public machine test_pins_selection_catalog_and_walk_fail_closed()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap {
-    // 1. validate_git_pin_updates and resolve_git_exact_revision reject > 16 counts and unknown pin_policy_acq.
-    let zeros: [u64; 16] = [
+    // 1. validate_git_pin_updates_in_slice and resolve_git_exact_revision_in_slice reject over-length counts and unknown pin_policy_acq.
+    let zeros: [u64; 1] = [0u64];
+    let entries: [|gpp|::AcceptedGitEntry; 1] = [empty_git_entry()];
+    assert_true(|gpp|::validate_git_pin_updates_in_slice(@zeros[..], 2u64, @zeros[..], 0u64) == |gpp|::UPD_ERR_CAPACITY);
+    assert_true(|gpp|::validate_git_pin_updates_in_slice(@zeros[..], 0u64, @zeros[..], 2u64) == |gpp|::UPD_ERR_CAPACITY);
+    assert_true(|gpp|::resolve_git_exact_revision_in_slice(
+        true,
+        false,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @zeros[..],
+        2u64,
+        @entries[..],
         0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
+        1u64,
+        2u64,
+        3u64,
+        false,
         0u64
-    ];
-    let ge0: |gpp|::AcceptedGitEntry = empty_git_entry();
-    let entries: [|gpp|::AcceptedGitEntry; 16] = [
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0,
-        ge0
-    ];
-    assert_true(|gpp|::validate_git_pin_updates(@zeros, 17u64, @zeros, 0u64) == |gpp|::UPD_ERR_CAPACITY);
-    assert_true(|gpp|::validate_git_pin_updates(@zeros, 0u64, @zeros, 17u64) == |gpp|::UPD_ERR_CAPACITY);
-    assert_true(|gpp|::resolve_git_exact_revision(true, false, |gpp|::ACQ_PIN_DEFAULT, @zeros, 17u64, @entries, 0u64, 1u64, 2u64, 3u64, false, 0u64).status == |gpp|::PIN_RES_ERR_INVALID_INPUT);
-    assert_true(|gpp|::resolve_git_exact_revision(true, false, |gpp|::ACQ_PIN_DEFAULT, @zeros, 0u64, @entries, 17u64, 1u64, 2u64, 3u64, false, 0u64).status == |gpp|::PIN_RES_ERR_INVALID_INPUT);
-    assert_true(|gpp|::resolve_git_exact_revision(true, false, 99u64, @zeros, 0u64, @entries, 0u64, 1u64, 2u64, 3u64, false, 0u64).status == |gpp|::PIN_RES_ERR_INVALID_INPUT);
+    ).status == |gpp|::PIN_RES_ERR_INVALID_INPUT);
+    assert_true(|gpp|::resolve_git_exact_revision_in_slice(
+        true,
+        false,
+        |gpp|::ACQ_PIN_DEFAULT,
+        @zeros[..],
+        0u64,
+        @entries[..],
+        2u64,
+        1u64,
+        2u64,
+        3u64,
+        false,
+        0u64
+    ).status == |gpp|::PIN_RES_ERR_INVALID_INPUT);
+    assert_true(|gpp|::resolve_git_exact_revision_in_slice(true, false, 99u64, @zeros[..], 0u64, @entries[..], 0u64, 1u64, 2u64, 3u64, false, 0u64).status == |gpp|::PIN_RES_ERR_INVALID_INPUT);
 
     // 2. Unknown request_kind and unknown selected_lineage_kind fail closed in validate_dependency_selection_kind.
     assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
@@ -1020,17 +709,8 @@ public machine test_pins_selection_catalog_and_walk_fail_closed()
         provider_packages: 0u64,
         provider_requests: 0u64
     };
-    let bad_cat: [|sv|::CatalogDependencyRow; 8] = [
-        bad_cat_row,
-        bad_cat_row,
-        bad_cat_row,
-        bad_cat_row,
-        bad_cat_row,
-        bad_cat_row,
-        bad_cat_row,
-        bad_cat_row
-    ];
-    assert_true(|sv|::validate_catalog_order_and_preparation(@bad_cat, 1u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_INVALID_PURPOSE);
+    let bad_cat: [|sv|::CatalogDependencyRow; 1] = [bad_cat_row];
+    assert_true(|sv|::validate_catalog_order_and_preparation_in_slice(@bad_cat[..], 1u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_INVALID_PURPOSE);
 
     // 4. Corrupt root edge range fails closed even when edge_targets is empty and package_count == 1.
     let bad_ranges: [|sw|::PackageEdgeRange; 1] = [|sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 }];
@@ -1059,18 +739,9 @@ public machine test_unified_subject_validation_and_pins_entrypoints()
         provider_packages: 0u64,
         provider_requests: 0u64
     };
-    let rows: [|sv|::CatalogDependencyRow; 8] = [
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row,
-        zero_row
-    ];
-    assert_true(|entry|::validate_catalog_order_and_preparation(@rows, 0u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_OK);
-    assert_true(|entry|::validate_catalog_order_and_preparation(@rows, 1u64, 20u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
+    let rows: [|sv|::CatalogDependencyRow; 1] = [zero_row];
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@rows[..], 0u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_OK);
+    assert_true(|entry|::validate_catalog_order_and_preparation_in_slice(@rows[..], 1u64, 20u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
 
     // subject_walk: valid single-root graph succeeds; corrupt root edge range fails closed.
     let ok_ranges: [|sw|::PackageEdgeRange; 1] = [|sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }];

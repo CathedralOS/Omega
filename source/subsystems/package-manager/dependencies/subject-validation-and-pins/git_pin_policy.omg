@@ -98,15 +98,6 @@ public machine validate_git_pin_updates_in_slice(
     }
 }
 
-public machine validate_git_pin_updates(
-    accepted_pkgs: @[u64; 16],
-    accepted_len: u64,
-    updates: @[u64; 16],
-    update_len: u64
-) -> u64 {
-    validate_git_pin_updates_in_slice(@accepted_pkgs[..], accepted_len, @updates[..], update_len)
-}
-
 data SeenSearch [copy] {
     found: bool8;
     index: u64;
@@ -503,34 +494,4 @@ public machine resolve_git_exact_revision_in_slice(
             }
         }
     }
-}
-
-public machine resolve_git_exact_revision(
-    has_pins: bool8,
-    offline: bool8,
-    pin_policy_acq: u64,
-    update_lineages: @[u64; 16],
-    update_lineage_len: u64,
-    accepted_entries: @[AcceptedGitEntry; 16],
-    accepted_entry_len: u64,
-    req_lineage: u64,
-    req_locator: u64,
-    req_revision: u64,
-    req_is_full_hex_commit: bool8,
-    req_hex_commit_id: u64
-) -> GitPinOutcome {
-    resolve_git_exact_revision_in_slice(
-        has_pins,
-        offline,
-        pin_policy_acq,
-        @update_lineages[..],
-        update_lineage_len,
-        @accepted_entries[..],
-        accepted_entry_len,
-        req_lineage,
-        req_locator,
-        req_revision,
-        req_is_full_hex_commit,
-        req_hex_commit_id
-    )
 }

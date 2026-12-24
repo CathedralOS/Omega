@@ -580,17 +580,6 @@ public machine validate_catalog_order_and_preparation_in_slice(
     }
 }
 
-public machine validate_catalog_order_and_preparation(
-    rows: @[CatalogDependencyRow; 8],
-    row_count: u64,
-    subject_packages: u64,
-    subject_requests: u64,
-    maximum_packages: u64,
-    maximum_requests: u64
-) -> u64 {
-    validate_catalog_order_and_preparation_in_slice(@rows[..], row_count, subject_packages, subject_requests, maximum_packages, maximum_requests)
-}
-
 public machine validate_subject_order_and_aliases_in_slice(
     pkgs: @[SubjectPackageRow],
     pkg_len: u64,
@@ -630,15 +619,4 @@ public machine validate_subject_order_and_aliases_in_slice(
             }
         }
     }
-}
-
-public machine validate_subject_order_and_aliases(
-    pkgs: @[SubjectPackageRow; 16],
-    pkg_len: u64,
-    edges: @[SubjectEdgeRow; 32],
-    edge_len: u64,
-    max_pkgs: u64,
-    max_reqs: u64
-) -> u64 {
-    validate_subject_order_and_aliases_in_slice(@pkgs[..], pkg_len, @edges[..], edge_len, max_pkgs, max_reqs)
 }
