@@ -8304,9 +8304,13 @@ machine settle_review(
                         let step_update: |page_arena|::TextListOutcome = list_push_step(move step_pkg, "update");
                         let step_project_flag: |page_arena|::TextListOutcome = list_push_step(move step_update, "--project");
                         let step_project_value: |page_arena|::TextListOutcome = list_push_step(move step_project_flag, sample_directory);
-                        let step_target_flag: |page_arena|::TextListOutcome = list_push_step(move step_project_value, "--target");
-                        let step_target_value: |page_arena|::TextListOutcome = list_push_step(move step_target_flag, target_name);
-                        let step_resume: |page_arena|::TextListOutcome = list_push_flag_if(move step_target_value, resume, "--resume");
+                        let step_resume: |page_arena|::TextListOutcome = match resume {
+                            true -> list_push_step(move step_project_value, "--resume"),
+                            false -> {
+                                let step_target_flag: |page_arena|::TextListOutcome = list_push_step(move step_project_value, "--target");
+                                list_push_step(move step_target_flag, target_name)
+                            }
+                        };
                         let step_cli_arguments: |page_arena|::TextListOutcome = list_append_filtered_cli_arguments_step(
                             move step_resume,
                             cli_arguments,

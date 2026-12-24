@@ -312,24 +312,22 @@ public machine dispatch_strips(
         dst: @mutable [u8; 1048576],
         src: @[u8],
         src_off: u64,
-        n: u64,
-        i: u64
+        n: u64
     )
-        requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i <= n
+        requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off
         reaches none {
-        copy_slice_words(@mutable dst[..], i, src, src_off + i, n - i);
+        copy_slice_words(@mutable dst[..], 0u64, src, src_off, n);
     }
 
     machine copy_bytes_out(
         dst: @mutable [u8],
         dst_off: u64,
         src: @[u8; 1048576],
-        n: u64,
-        i: u64
+        n: u64
     )
-        requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i <= n
+        requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off
         reaches none {
-        copy_slice_words(dst, dst_off + i, @src[..], i, n - i);
+        copy_slice_words(dst, dst_off, @src[..], 0u64, n);
     }
 
     machine checked_mul_u64(
@@ -404,7 +402,7 @@ public machine dispatch_strips(
             slot.in_len = in_bytes;
             slot.out_cap = out_bytes;
             slot.status = 0u64;
-            copy_bytes_in(@mutable slot.in_buf, input, in_off, in_bytes, 0u64);
+            copy_bytes_in(@mutable slot.in_buf, input, in_off, in_bytes);
             true
         }
     }
@@ -599,7 +597,7 @@ public machine dispatch_strips(
                         offs[wid] = dst_off;
                         $cursor = cur + rlen;
                         $status = base_st;
-                        copy_bytes_out(output, dst_off, @slot.out_buf, rlen, 0u64)
+                        copy_bytes_out(output, dst_off, @slot.out_buf, rlen)
                     },
                     false -> fail_gather(wid, base_st, lens, offs, status)
                 }
