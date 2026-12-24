@@ -1632,3 +1632,329 @@ public machine tier6b_run_incremental(
         }
     }
 }
+
+const TIER6B_MACHINE_ABI_DOMAIN: [u8; 28] = "omega-tier6b-machine-abi-v1\0";
+const TIER6B_MACHINE_BODY_DOMAIN: [u8; 29] = "omega-tier6b-machine-body-v1\0";
+
+// Computes canonical per-machine `(decl_id, abi_hash)` summaries and
+// `content_sha256` body digests directly from an admitted input program.
+// Also clears `caller_dirty` so callers can pass it straight into
+// `tier6b_mark_direct_callers_dirty` and `tier6b_run_incremental`.
+public machine tier6b_summarize_admitted_input(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    enc: @mutable |de|::DomainDigestEncoder,
+    summaries: @mutable [|sec6|::MachineSummary],
+    content_digests: @mutable [[u8; 32]],
+    caller_dirty: @mutable [bool8]
+) -> bool8 {
+    let fn_count: u64 = input.function_count;
+    transition fn_count == 0u64 || fn_count > input.functions.length || fn_count > summaries.length || fn_count > content_digests.length || fn_count > caller_dirty.length
+            || input.block_count > input.blocks.length || input.operation_count > input.operations.length {
+        true -> false,
+        false -> summarize_loop(input, enc, summaries, content_digests, caller_dirty, fn_count, 0u64)
+    }
+
+    machine hash_scalar_span(
+        d: @mutable |de|::DomainDigestEncoder,
+        pool: @|abstract_ir|::ScalarTypePool,
+        start: u64,
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx {
+        transition idx >= count || start >= pool.types.length || idx >= pool.types.length - start {
+            true -> {},
+            false -> {
+                |de|::dde_byte(d, pool.types[start + idx]);
+                hash_scalar_span(d, pool, start, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine hash_arg_span(
+        d: @mutable |de|::DomainDigestEncoder,
+        pool: @|abstract_ir|::CallArguments,
+        start: u64,
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx {
+        transition idx >= count || start >= pool.values.length || idx >= pool.values.length - start {
+            true -> {},
+            false -> {
+                |de|::dde_u32(d, pool.values[start + idx]);
+                hash_arg_span(d, pool, start, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine hash_ops(
+        d: @mutable |de|::DomainDigestEncoder,
+        inp: @|abstract_ir|::AdmittedNativeInputProgram,
+        op_start: u64,
+        op_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= op_len
+        terminates by op_len - idx {
+        transition idx >= op_len {
+            true -> true,
+            false -> {
+                transition op_start >= inp.operations.length || idx >= inp.operations.length - op_start {
+                    true -> false,
+                    false -> {
+                        let op_idx: u64 = op_start + idx;
+                        let op: @|abstract_ir|::AdmittedOpInput = @inp.operations[op_idx];
+                        |de|::dde_byte(d, op.operation_kind);
+                        |de|::dde_byte(d, op.result_scalar_type);
+                        |de|::dde_byte(d, op.register_class);
+                        |de|::dde_bool(d, op.has_immediate);
+                        |de|::dde_bool(d, op.immediate_negative);
+                        |de|::dde_u64(d, op.immediate_magnitude);
+                        |de|::dde_u64(d, op.result_value_id);
+                        |de|::dde_u64(d, op.left_value_id);
+                        |de|::dde_u64(d, op.right_value_id);
+                        |de|::dde_u64(d, op.call_target_id);
+                        |de|::dde_u32(d, op.storage_byte_offset);
+                        |de|::dde_u32(d, op.result_field_count);
+                        |de|::dde_u16(d, op.local_storage_bytes);
+                        |de|::dde_u32(d, op.arguments.start as u32);
+                        |de|::dde_u32(d, op.arguments.count as u32);
+                        hash_arg_span(d, @inp.arguments, op.arguments.start as u64, op.arguments.count as u64, 0u64);
+                        |de|::dde_u16(d, op.literal.start);
+                        |de|::dde_u16(d, op.literal.length);
+                        let l_start: u64 = op.literal.start as u64;
+                        let l_len: u64 = op.literal.length as u64;
+                        match l_len > 0u64 && l_start <= inp.literals.bytes.length && l_len <= inp.literals.bytes.length - l_start {
+                            true -> {
+                                |de|::dde_raw(d, @inp.literals.bytes[l_start..(l_start + l_len)]);
+                            },
+                            false -> {}
+                        };
+                        |de|::dde_u16(d, inp.evidence_indices[op_idx]);
+                        hash_ops(d, inp, op_start, op_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_blocks(
+        d: @mutable |de|::DomainDigestEncoder,
+        inp: @|abstract_ir|::AdmittedNativeInputProgram,
+        blk_start: u64,
+        blk_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= blk_len
+        terminates by blk_len - idx {
+        transition idx >= blk_len {
+            true -> true,
+            false -> {
+                transition blk_start >= inp.blocks.length || idx >= inp.blocks.length - blk_start {
+                    true -> false,
+                    false -> {
+                        let blk: @|abstract_ir|::AdmittedBlockInput = @inp.blocks[blk_start + idx];
+                        |de|::dde_u64(d, blk.block_id);
+                        |de|::dde_u64(d, blk.scalar_param_count);
+                        |de|::dde_u64(d, blk.structural_param_count);
+                        |de|::dde_byte(d, blk.terminator_kind);
+                        |de|::dde_byte(d, blk.terminator_return_kind);
+                        |de|::dde_u32(d, blk.terminator_value_id);
+                        |de|::dde_u64(d, blk.true_target_block);
+                        |de|::dde_u64(d, blk.false_target_block);
+                        |de|::dde_u32(d, blk.operations_len);
+                        hash_arg_span(d, @inp.arguments, blk.returned_fields.start as u64, blk.returned_fields.count as u64, 0u64);
+                        transition !hash_ops(d, inp, blk.operations_start as u64, blk.operations_len as u64, 0u64) {
+                            true -> false,
+                            false -> hash_blocks(d, inp, blk_start, blk_len, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine summarize_loop(
+        inp: @|abstract_ir|::AdmittedNativeInputProgram,
+        d: @mutable |de|::DomainDigestEncoder,
+        sums: @mutable [|sec6|::MachineSummary],
+        digs: @mutable [[u8; 32]],
+        dirty: @mutable [bool8],
+        count: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= count && count <= inp.functions.length && count <= sums.length && count <= digs.length && count <= dirty.length
+        terminates by count - idx {
+        transition idx >= count {
+            true -> true,
+            false -> {
+                let func: @|abstract_ir|::AdmittedFunctionInput = @inp.functions[idx];
+                |de|::dde_init(d, @TIER6B_MACHINE_ABI_DOMAIN[..]);
+                |de|::dde_u64(d, func.machine_id);
+                |de|::dde_u64(d, func.entry_block_id);
+                |de|::dde_u64(d, func.result_structural_type);
+                |de|::dde_u64(d, func.blocks_len);
+                |de|::dde_byte(d, func.assembly_target_req);
+                |de|::dde_byte(d, func.result_kind);
+                |de|::dde_byte(d, func.result_scalar_type);
+                |de|::dde_u32(d, func.parameter_types.count);
+                hash_scalar_span(d, @inp.scalar_types, func.parameter_types.start as u64, func.parameter_types.count as u64, 0u64);
+                |de|::dde_u32(d, func.result_fields.count);
+                hash_scalar_span(d, @inp.scalar_types, func.result_fields.start as u64, func.result_fields.count as u64, 0u64);
+                let abi_full: [u8; 32] = |de|::dde_finish(d);
+                let abi_h: u64 = |cb|::u64_from_le_bytes(
+                    abi_full[0u64],
+                    abi_full[1u64],
+                    abi_full[2u64],
+                    abi_full[3u64],
+                    abi_full[4u64],
+                    abi_full[5u64],
+                    abi_full[6u64],
+                    abi_full[7u64]
+                );
+                |de|::dde_init(d, @TIER6B_MACHINE_BODY_DOMAIN[..]);
+                |de|::dde_u64(d, abi_h);
+                transition !hash_blocks(d, inp, func.blocks_start, func.blocks_len, 0u64) {
+                    true -> false,
+                    false -> {
+                        sums[idx] = |sec6|::MachineSummary { decl_id: func.machine_id, abi_hash: abi_h, .. };
+                        digs[idx] = |de|::dde_finish(d);
+                        dirty[idx] = false;
+                        summarize_loop(inp, d, sums, digs, dirty, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Marks any caller whose direct callee (`ADMIT_OP_CALL_MACHINE`) is missing or
+// changed since `prior_bytes` so live `leaf_inline` remains 100% bit-exact.
+public machine tier6b_mark_direct_callers_dirty(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    prior_bytes: @[u8],
+    target_profile: u8,
+    compiler_identity: [u8; 32],
+    selections_digest: [u8; 32],
+    summaries: @[|sec6|::MachineSummary],
+    content_digests: @[[u8; 32]],
+    caller_dirty: @mutable [bool8],
+    ws: @mutable Tier6bWorkspace
+) {
+    let preview: Tier6bPlanSummary = tier6b_verify_and_plan(
+        prior_bytes,
+        target_profile,
+        compiler_identity,
+        selections_digest,
+        summaries,
+        content_digests,
+        @caller_dirty[..],
+        ws
+    );
+    transition preview.prior_status != TIER6B_OK || preview.recompiled_machines == 0u64 {
+        true -> {},
+        false -> mark_callers_loop(input, @ws.actions[..], summaries, caller_dirty, input.function_count, 0u64)
+    }
+
+    machine callee_changed(
+        actions: @[u8],
+        sums: @[|sec6|::MachineSummary],
+        target_id: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= sums.length
+        terminates by sums.length - idx {
+        transition idx >= sums.length || idx >= actions.length {
+            true -> true,
+            false ->
+                match sums[idx].decl_id == target_id {
+                    true -> actions[idx] != TIER6B_ACTION_REUSE,
+                    false -> callee_changed(actions, sums, target_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan_block_ops(
+        inp: @|abstract_ir|::AdmittedNativeInputProgram,
+        actions: @[u8],
+        sums: @[|sec6|::MachineSummary],
+        op_start: u64,
+        op_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= op_len
+        terminates by op_len - idx {
+        transition idx >= op_len || op_start >= inp.operations.length || idx >= inp.operations.length - op_start {
+            true -> false,
+            false -> {
+                let op: @|abstract_ir|::AdmittedOpInput = @inp.operations[op_start + idx];
+                let hit: bool8 = op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && op.call_target_id != 0u64 && callee_changed(
+                    actions,
+                    sums,
+                    op.call_target_id,
+                    0u64
+                );
+                match hit {
+                    true -> true,
+                    false -> scan_block_ops(inp, actions, sums, op_start, op_len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_fn_blocks(
+        inp: @|abstract_ir|::AdmittedNativeInputProgram,
+        actions: @[u8],
+        sums: @[|sec6|::MachineSummary],
+        blk_start: u64,
+        blk_len: u64,
+        idx: u64
+    ) -> bool8
+        requires idx <= blk_len
+        terminates by blk_len - idx {
+        transition idx >= blk_len || blk_start >= inp.blocks.length || idx >= inp.blocks.length - blk_start {
+            true -> false,
+            false -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @inp.blocks[blk_start + idx];
+                match scan_block_ops(inp, actions, sums, blk.operations_start as u64, blk.operations_len as u64, 0u64) {
+                    true -> true,
+                    false -> scan_fn_blocks(inp, actions, sums, blk_start, blk_len, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine mark_callers_loop(
+        inp: @|abstract_ir|::AdmittedNativeInputProgram,
+        actions: @[u8],
+        sums: @[|sec6|::MachineSummary],
+        dirty: @mutable [bool8],
+        count: u64,
+        idx: u64
+    )
+        requires idx <= count
+        terminates by count - idx {
+        transition idx >= count || idx >= inp.functions.length || idx >= dirty.length || idx >= actions.length {
+            true -> {},
+            false -> {
+                match actions[idx] == TIER6B_ACTION_REUSE && scan_fn_blocks(
+                        inp,
+                        actions,
+                        sums,
+                        inp.functions[idx].blocks_start,
+                        inp.functions[idx].blocks_len,
+                        0u64
+                    ) {
+                    true -> {
+                        dirty[idx] = true;
+                    },
+                    false -> {}
+                };
+                mark_callers_loop(inp, actions, sums, dirty, count, idx + 1u64)
+            }
+        }
+    }
+}

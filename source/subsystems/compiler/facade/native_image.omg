@@ -2,6 +2,7 @@
 // Keep allocation inspection tied to the workspace that emitted the image.
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
+use {canonical_native_pipeline}/tier6b_incremental_backend.omg as tier6b;
 use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -128,3 +129,59 @@ public const BRIDGE_STAGE_DECODE: u8 = |bridge|::BRIDGE_STAGE_DECODE;
 public const BRIDGE_ERR_UNSUPPORTED_SHAPE: u32 = |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE;
 public const BRIDGE_ERR_UNSUPPORTED_OP: u32 = |bridge|::BRIDGE_ERR_UNSUPPORTED_OP;
 public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u32 = |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE;
+
+public data IncrementalWorkspace = |bridge|::IncrementalBridgeWorkspace;
+
+public data IncrementalEmission [copy] {
+    emission: Emission;
+    prior_status: u8;
+    decision: u8;
+    reused_machines: u64;
+    recompiled_machines: u64;
+    snapshot_status: u8;
+    snapshot_bytes: u64;
+}
+
+public machine compile_saved_psi_to_native_incremental(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    profile: u8,
+    imports: ExternalImports,
+    compiler_identity: [u8; 32],
+    prior_bytes: @[u8],
+    workspace: @mutable Workspace,
+    incremental_workspace: @mutable IncrementalWorkspace,
+    output: @mutable [u8],
+    snapshot_output: @mutable [u8],
+    identities: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> IncrementalEmission {
+    let run: |tier6b|::Tier6bRunResult = |driver|::compile_saved_psi_to_native_incremental(
+        artifact_bytes,
+        limits,
+        profile,
+        imports,
+        compiler_identity,
+        prior_bytes,
+        workspace,
+        incremental_workspace,
+        output,
+        snapshot_output,
+        identities,
+        scratch
+    );
+    IncrementalEmission {
+        emission: emission(run.native),
+        prior_status: run.plan.prior_status,
+        decision: run.plan.decision,
+        reused_machines: run.plan.reused_machines,
+        recompiled_machines: run.plan.recompiled_machines,
+        snapshot_status: run.snapshot.status,
+        snapshot_bytes: run.snapshot.written_bytes
+    }
+}
+
+public const TIER6B_OK: u8 = |tier6b|::TIER6B_OK;
+public const TIER6B_DECISION_REUSE_ALL: u8 = |tier6b|::TIER6B_DECISION_REUSE_ALL;
+public const TIER6B_DECISION_PARTIAL_RECOMPILE: u8 = |tier6b|::TIER6B_DECISION_PARTIAL_RECOMPILE;
+public const TIER6B_DECISION_FULL_RECOMPILE: u8 = |tier6b|::TIER6B_DECISION_FULL_RECOMPILE;

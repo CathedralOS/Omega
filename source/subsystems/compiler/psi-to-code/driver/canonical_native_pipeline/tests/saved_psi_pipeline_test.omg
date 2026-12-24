@@ -11,6 +11,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use canonical_native_pipeline.omg as driver;
 use tests/canonical_native_pipeline_test.omg as fixtures;
 use psiart_to_canonical_native.omg as bridge;
+use tier6b_incremental_backend.omg as t6b;
 
 public trait SavedPsiPipelineTests {
     machine run(
@@ -411,4 +412,88 @@ public machine test_arm64_process_exit_imports(
     _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
     check_macho(@bufs.image_output[..], 16777228);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].symbol_len == 5);
+}
+
+public machine test_saved_psi_incremental_reuse_and_tamper(
+    bufs: @mutable |fixtures|::CanonicalNativeTestBufs
+)
+    satisfies SavedPsiPipelineTests::run
+    crashes? Trap {
+    seed_expression(bufs);
+    let length: u64 = publish(bufs);
+    mutable inc_ws: |bridge|::IncrementalBridgeWorkspace;
+    mutable snap_cold: [u8; 32768];
+    mutable snap_next: [u8; 32768];
+    mutable repeat: [u8; 65536];
+    let empty: [u8; 0] = [];
+    let comp_id: [u8; 32] = [
+        0x33u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8,
+        26u8, 27u8, 28u8, 29u8, 30u8, 31u8
+    ];
+    let req1: |bridge|::IncrementalRequest = |bridge|::IncrementalRequest {
+        saved: |bridge|::saved_psi_request(|profile|::PROFILE_MACOS_ARM64),
+        compiler_identity: comp_id
+    };
+    let req2: |bridge|::IncrementalRequest = |bridge|::IncrementalRequest {
+        saved: |bridge|::saved_psi_request(|profile|::PROFILE_MACOS_ARM64),
+        compiler_identity: comp_id
+    };
+    let req3: |bridge|::IncrementalRequest = |bridge|::IncrementalRequest {
+        saved: |bridge|::saved_psi_request(|profile|::PROFILE_MACOS_ARM64),
+        compiler_identity: comp_id
+    };
+
+    // 1. Cold sealed PSIART v4 -> signed Mach-O ARM64 + OMGNTV01 snapshot.
+    let cold: |t6b|::Tier6bRunResult = |bridge|::compile_saved_psi_incremental(
+        @bufs.psiart_bytes[..length],
+        req1,
+        @empty[..],
+        @mutable bufs.bridge_workspace,
+        @mutable inc_ws,
+        @mutable bufs.image_output[..],
+        @mutable snap_cold[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(cold.native.admitted && cold.snapshot.status == |t6b|::TIER6B_OK && cold.snapshot.written_bytes > 0u64);
+    |fixtures|::require_ok(cold.plan.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE && cold.plan.reused_machines == 0u64);
+    check_macho(@bufs.image_output[..], 16777228);
+    let snap_len: u64 = cold.snapshot.written_bytes;
+    |fixtures|::require_ok(snap_len > 160u64 && snap_len <= snap_cold.length);
+
+    // 2. Unchanged sealed PSIART v4 -> REUSE_ALL (100% backend skipped), bit-exact Mach-O bytes.
+    let reuse: |t6b|::Tier6bRunResult = |bridge|::compile_saved_psi_incremental(
+        @bufs.psiart_bytes[..length],
+        req2,
+        @snap_cold[..snap_len],
+        @mutable bufs.bridge_workspace,
+        @mutable inc_ws,
+        @mutable repeat[..],
+        @mutable snap_next[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(reuse.native.admitted && reuse.plan.prior_status == |t6b|::TIER6B_OK);
+    |fixtures|::require_ok(reuse.plan.decision == |t6b|::TIER6B_DECISION_REUSE_ALL && reuse.plan.reused_machines == reuse.native.machine_count
+        && reuse.plan.recompiled_machines == 0u64);
+    |fixtures|::require_ok(reuse.native.image_byte_length == cold.native.image_byte_length && reuse.native.image_byte_length <= 65536u64);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], reuse.native.image_byte_length));
+
+    // 3. 1-bit flip in OMGNTV01 snapshot -> fails closed to FULL_RECOMPILE (0 reused), bit-exact Mach-O bytes.
+    snap_cold[snap_len - 1u64] = snap_cold[snap_len - 1u64] ^ 1u8;
+    let tampered: |t6b|::Tier6bRunResult = |bridge|::compile_saved_psi_incremental(
+        @bufs.psiart_bytes[..length],
+        req3,
+        @snap_cold[..snap_len],
+        @mutable bufs.bridge_workspace,
+        @mutable inc_ws,
+        @mutable repeat[..],
+        @mutable snap_next[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    |fixtures|::require_ok(tampered.native.admitted && tampered.plan.prior_status == |t6b|::TIER6B_ERR_DIGEST_MISMATCH);
+    |fixtures|::require_ok(tampered.plan.decision == |t6b|::TIER6B_DECISION_FULL_RECOMPILE && tampered.plan.reused_machines == 0u64);
+    |fixtures|::require_ok(tampered.native.image_byte_length == cold.native.image_byte_length && tampered.native.image_byte_length <= 65536u64);
+    |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], tampered.native.image_byte_length));
 }
