@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Canonical entry point for `installation_admission`.
 //
 // Directory map:
@@ -30,7 +31,8 @@ public machine ia_compose_arrival_domains(
     requirements: @mutable [|grd|::InstalledStackRequirement],
     physical_root: |arr|::PhysicalStackRoot,
     scratch: @mutable |arr|::ArrivalComposeScratch
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     |arr|::compose_arrival_domains(scope, entries, requirements, physical_root, scratch)
 }
 

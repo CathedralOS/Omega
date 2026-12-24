@@ -1310,13 +1310,6 @@ machine derive_inventory_dfs_loop(
 public const INVENTORY_DFS_MAX_NODES: u64 = 1048576u64;
 public const INVENTORY_DFS_MAX_STACK: u64 = 1048576u64;
 
-public data InventoryScratch {
-    visited: [u8; 128];
-    stack: [u64; 128];
-    slots: [u64; 64];
-    entries: [|si|::SynchronousEntryIdentity; 64];
-}
-
 // Unbounded caller-slice provider realization inventory derivation without `InventoryScratch` 128-machine / 64-slot caps.
 public machine derive_provider_realization_inventory_slices(
     candidate_machine_id: u64,
@@ -1751,21 +1744,6 @@ machine append_inventory_entries_loop(
         },
         false -> COMP_OK
     }
-}
-
-public data CompositionScratch {
-    sel_scratch: |sel|::SelectionScratch;
-    inv_scratch: InventoryScratch;
-    sync_scratch: |si|::SyncScratch;
-    req_slots: [RequirementSlot; 256];
-    row_facts: [|si|::RowFactsSlice; 256];
-    checked_targets: [|si|::SynchronousBoundaryTarget; 256];
-    checked_entries: [|si|::SynchronousEntryIdentity; 256];
-    // Per-row fused projected candidate ranges stored flat across all plans.
-    fused_row_pos_starts: [u64; 256];
-    fused_row_pos_lens: [u64; 256];
-    fused_row_has_proj: [u8; 256];
-    fused_positions: [u64; 256];
 }
 
 machine index_fused_positions_loop(

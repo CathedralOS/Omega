@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {backend_target}/target_profile.omg as native_target;
 use {psi_interfaces_boundary_machines}/boundary_machines.omg as bm;
 // Positive and negative-twin tests for the canonical native trust-boundary and
@@ -56,21 +57,22 @@ use {backend_behavior_exclusions}/receipt.omg as behavior_receipt;
 public data VerificationTestBufs {
     effect_declarations: [|system_call|::MachineEffectDeclaration; 1];
     arrival_scratch: |inst_arrival|::ArrivalComposeScratch;
-    target_provider_scratch: |target_providers|::TargetProviderScratch;
     described_component: |comp_records|::ComponentDescription;
     derived_component: |comp_records|::ComponentDescription;
 }
 
-public data VerificationTestFn = machine(bufs: @mutable VerificationTestBufs) crashes? Trap;
+public data VerificationTestFn = machine(bufs: @mutable VerificationTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public trait PsiToNativeVerificationTests {
     machine run(
         bufs: @mutable VerificationTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 public machine with_verification_bufs<const Test: VerificationTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: VerificationTestBufs;
     Test(@mutable bufs);
@@ -826,6 +828,7 @@ public machine test_installation_provider_and_binding_admission(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let install_input: |admission_verifier|::InstallationAdmissionInput = |admission_verifier|::InstallationAdmissionInput {
         program: |inst_guards|::BoundInstalledEntry { psi: 500u64, target: 1u32, machine_id: 2u32 },
@@ -1284,8 +1287,7 @@ public machine test_installation_provider_and_binding_admission(
         true,
         11u64,
         @empty_tp_folded[..],
-        @empty_tp_supplied[..],
-        @mutable bufs.target_provider_scratch
+        @empty_tp_supplied[..]
     );
     require_true(boundary2_ok.admitted && boundary2_ok.status == |driver|::VER_OK && boundary2_ok.subpackages_verified == 5u64);
 
@@ -1675,8 +1677,7 @@ public machine test_installation_provider_and_binding_admission(
         true,
         11u64,
         @empty_tp_folded[..],
-        @empty_tp_supplied[..],
-        @mutable bufs.target_provider_scratch
+        @empty_tp_supplied[..]
     );
     require_true(!missing_schema_tp_res.passed && missing_schema_tp_res.status_code == |admission_verifier|::TARGET_PROV_ERR_ADMIT_SELECTION && missing_schema_tp_res.detail_code == (|target_providers|::TP_ERR_SCHEMA_INVALID as u32));
 
@@ -1705,8 +1706,7 @@ public machine test_installation_provider_and_binding_admission(
         true,
         11u64,
         @empty_tp_folded[..],
-        @empty_tp_supplied[..],
-        @mutable bufs.target_provider_scratch
+        @empty_tp_supplied[..]
     );
     require_true(!wrong_tp_res.passed && wrong_tp_res.status_code == |admission_verifier|::TARGET_PROV_ERR_ADMIT_SELECTION && wrong_tp_res.detail_code == (|target_providers|::TP_ERR_WRONG_TARGET as u32));
 }

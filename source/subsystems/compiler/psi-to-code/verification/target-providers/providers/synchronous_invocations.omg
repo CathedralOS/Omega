@@ -2050,23 +2050,6 @@ machine check_all_ceilings_loop(
     }
 }
 
-public data SyncScratch {
-    plan_edge_starts: [u64; 64];
-    plan_edge_lens: [u64; 64];
-    plan_edges: [u64; 256];
-    plan_row_node_starts: [u64; 64];
-    plan_row_node_lens: [u64; 64];
-    row_edges: [RowEdge; 256];
-    authored_targets: [SynchronousBoundaryTarget; 256];
-    authored_entries: [SynchronousEntryIdentity; 256];
-    row_nodes: [RowCompositionNode; 256];
-    color: [u8; 64];
-    dfs_nodes: [u64; 64];
-    dfs_edge_pos: [u64; 64];
-    visited: [u8; 256];
-    stack: [u64; 256];
-}
-
 // Unbounded caller-slice synchronous composition validation without `SyncScratch` 64-plan / 256-row ceilings.
 public machine validate_selected_synchronous_composition_slices(
     plans: @[ProviderPlanSpec],

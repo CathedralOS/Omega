@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {backend_target}/target_profile.omg as tp;
 use {bound_installations}/bound_installations.omg as bound_inst;
@@ -227,6 +228,7 @@ public machine test_arrival_domain_composition(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     fill_32_vectors_iter(@mutable bufs.arr_entries[..], @mutable bufs.reqs[..], 0u64);
     let scope: |arr|::ArrivalScopeSpec = |arr|::ArrivalScopeSpec {
@@ -724,6 +726,7 @@ public machine test_wired_installation_admission_entrypoints(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(|iae|::ia_is_power_of_two_u32(16u32) && !|iae|::ia_is_power_of_two_u32(3u32));
     let ascope: |arr|::ArrivalScopeSpec = zero_value::<|arr|::ArrivalScopeSpec>();
@@ -824,6 +827,7 @@ public machine test_arrival_simultaneous_placements_csr_past_64_vectors(
     bufs: @mutable InstallationAdmissionBufs
 )
     satisfies InstallationAdmissionTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable entries72: [|arr|::ArrivalEntryInput; 72];
     mutable reqs72: [|grd|::InstalledStackRequirement; 72];
