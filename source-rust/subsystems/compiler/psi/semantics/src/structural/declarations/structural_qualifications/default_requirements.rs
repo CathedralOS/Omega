@@ -312,7 +312,7 @@ impl<'a> DefaultRequirements<'a> {
                     named.extend(self.domain_clauses(id, carrier, path, demand, delivered)?);
                 }
             } else if !memberships.projected.is_empty() {
-                for id in memberships.beneath(path).whole {
+                for id in memberships.whole_at(path) {
                     named.extend(self.domain_clauses(id, carrier, path, demand, delivered)?);
                 }
             }
@@ -551,7 +551,7 @@ impl<'a> DefaultRequirements<'a> {
                     named.extend(self.domain_clauses(id, carrier, path, demand, &[])?);
                 }
             } else if !memberships.projected.is_empty() {
-                for id in memberships.beneath(path).whole {
+                for id in memberships.whole_at(path) {
                     named.extend(self.domain_clauses(id, carrier, path, demand, &[])?);
                 }
             }
@@ -576,14 +576,7 @@ impl<'a> DefaultRequirements<'a> {
     /// Whether `root` has any declared projected membership containing `AllElements`.
     #[inline]
     pub fn root_has_wildcard_memberships(&self, root: PlaceId) -> bool {
-        self.declared.row(root).is_some_and(|(_, _, memberships)| {
-            memberships.projected.iter().any(|qualified| {
-                qualified
-                    .path
-                    .iter()
-                    .any(|step| matches!(step, StructuralPathSegment::AllElements))
-            })
-        })
+        self.declared.has_wildcard_membership(root)
     }
 
     pub(super) fn projected_beneath(&self, root: PlaceId, path: &[StructuralPathSegment]) -> bool {

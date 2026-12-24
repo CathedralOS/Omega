@@ -2,6 +2,7 @@
 // `Terminator::StructuralCase` dispatches so each arm establishes its active
 // case before component cleanup runs (`ownership.md`: "only the active sum payload").
 
+use crate::elaboration::plan_ledger::PlanLedger;
 use crate::lower::machine_order::ModuleWalks;
 use arena::IdTable;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId, PlaceId, StructuralTypeId};
@@ -13,7 +14,7 @@ use terminal_psi::{
     StructuralTypeShape, TerminalMachine, TerminalModule, TerminalRankedScc, Terminator,
 };
 use terminal_semantics::ReusableModuleAnalyses;
-use terminal_semantics::plain_affine::{Error, Site};
+use terminal_semantics::plain_affine::{Error, Plan, Site};
 
 // @Robustness: cap per-machine expansions so a malformed cyclic graph cannot spin.
 const MAX_EXPANSIONS_PER_MACHINE: usize = 64;
@@ -46,7 +47,7 @@ fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec
         return Some(contains);
     }
     let type_count = types.len();
-    let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
     for (parent_slot, declaration) in types.iter().enumerate() {
         if contains[parent_slot] {
             continue;
@@ -59,7 +60,7 @@ fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec
             {
                 let child_slot = (child.get() as usize).wrapping_sub(1);
                 if child_slot < type_count {
-                    reverse_edges.push((child_slot, parent_slot));
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
                 } else {
                     hit_missing_child = true;
                     break;
@@ -71,7 +72,7 @@ fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec
         {
             let child_slot = (element.get() as usize).wrapping_sub(1);
             if child_slot < type_count {
-                reverse_edges.push((child_slot, parent_slot));
+                reverse_edges.push((child_slot as u32, parent_slot as u32));
             } else {
                 hit_missing_child = true;
             }
@@ -81,55 +82,8 @@ fn type_contains_case_cleanup(types: &[StructuralTypeDeclaration]) -> Option<Vec
             contains[parent_slot] = true;
         }
     }
-    propagate_reverse_type_flags_bfs(type_count, &reverse_edges, &mut contains);
+    terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut contains).ok()?;
     Some(contains)
-}
-
-fn propagate_reverse_type_flags_bfs(
-    type_count: usize,
-    child_to_parent_edges: &[(usize, usize)],
-    flags: &mut [bool],
-) {
-    if type_count == 0 || child_to_parent_edges.is_empty() {
-        return;
-    }
-    let mut parent_counts = vec![0usize; type_count];
-    for &(child_slot, _) in child_to_parent_edges {
-        parent_counts[child_slot] += 1;
-    }
-    let mut parent_offsets = Vec::with_capacity(type_count + 1);
-    let mut running_offset = 0usize;
-    for &count in &parent_counts {
-        parent_offsets.push(running_offset);
-        running_offset += count;
-    }
-    parent_offsets.push(running_offset);
-    let mut parent_targets = vec![0usize; running_offset];
-    let mut write_cursors = parent_offsets[..type_count].to_vec();
-    for &(child_slot, parent_slot) in child_to_parent_edges {
-        let cursor = write_cursors[child_slot];
-        parent_targets[cursor] = parent_slot;
-        write_cursors[child_slot] = cursor + 1;
-    }
-
-    let mut worklist: Vec<usize> = flags
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &flagged)| flagged.then_some(slot))
-        .collect();
-    let mut head_index = 0usize;
-    while head_index < worklist.len() {
-        let child_slot = worklist[head_index];
-        head_index += 1;
-        for &parent_slot in
-            &parent_targets[parent_offsets[child_slot]..parent_offsets[child_slot + 1]]
-        {
-            if !flags[parent_slot] {
-                flags[parent_slot] = true;
-                worklist.push(parent_slot);
-            }
-        }
-    }
 }
 
 fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[bool]>) -> bool {
@@ -152,6 +106,12 @@ fn machine_may_need_case_cleanup(machine: &TerminalMachine, type_has: Option<&[b
 /// When `only_machines` is `Some`, only machines whose slot index is listed are
 /// inspected (used for the post-displacement pass when only a known subset of
 /// machines changed).
+///
+/// A machine whose walk succeeds has no edge to expand, so `ledger` keeps that
+/// plan for the later storage passes and lets this pass skip machines that
+/// already hold one. `with_claims` names the slots whose plan must also carry
+/// claim rows; an empty slice asks for none.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_unmatched_sums(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -160,7 +120,8 @@ pub(crate) fn expand_unmatched_sums(
     mut carried: Option<ReusableModuleAnalyses>,
     mut dirty: Vec<usize>,
     only_machines: Option<&[usize]>,
-    parallel: bool,
+    ledger: &mut PlanLedger,
+    with_claims: &[bool],
 ) -> Checked<(Option<ReusableModuleAnalyses>, Vec<usize>)> {
     if only_machines.is_some_and(<[usize]>::is_empty) {
         return Ok((carried, dirty));
@@ -173,7 +134,6 @@ pub(crate) fn expand_unmatched_sums(
     }
     let machine_count = module.machines.len();
     let mut eligible = vec![false; machine_count];
-    let mut any_eligible = false;
     match only_machines {
         Some(allowed) => {
             for &slot in allowed {
@@ -182,7 +142,6 @@ pub(crate) fn expand_unmatched_sums(
                     && machine_may_need_case_cleanup(&module.machines[slot], type_has.as_deref())
                 {
                     eligible[slot] = true;
-                    any_eligible = true;
                 }
             }
         }
@@ -190,87 +149,62 @@ pub(crate) fn expand_unmatched_sums(
             for (slot, machine) in module.machines.iter().enumerate() {
                 if machine_may_need_case_cleanup(machine, type_has.as_deref()) {
                     eligible[slot] = true;
-                    any_eligible = true;
                 }
             }
         }
     }
-    if !any_eligible {
-        return Ok((carried, dirty));
-    }
-    // Machines are walked in order, each up to `MAX_EXPANSIONS_PER_MACHINE`
-    // times, until a walk finds no edge to expand. Walks over the unchanged
-    // module share one `ModuleWalks` round (reusing unchanged descriptor rows
-    // across rounds); when parallel, candidate machines scan in parallel and
-    // the earliest machine needing expansion is expanded first.
-    let mut machine_index = 0;
-    let mut walks_of_machine = 0;
-    while machine_index < machine_count {
-        while machine_index < machine_count && !eligible[machine_index] {
-            machine_index += 1;
-            walks_of_machine = 0;
-        }
-        if machine_index >= machine_count {
+    let mut pending: Vec<usize> = (0..machine_count)
+        .filter(|&slot| eligible[slot] && !ledger.holds(slot))
+        .collect();
+    // A round walks every pending machine against one shared bundle, then
+    // expands the edge each refused walk named. Only the expanded machines are
+    // walked again. An expansion adds a case dispatch inside its own machine
+    // and changes no caller-visible summary, so machines of one round do not
+    // depend on each other's expansions.
+    for _ in 0..MAX_EXPANSIONS_PER_MACHINE {
+        if pending.is_empty() {
             break;
         }
-        let (found, next_carried) = {
+        let (missing, next_carried) = {
             let module = &*module;
             let walks = ModuleWalks::from_reusable(module, nominal_calls, carried.take(), &dirty);
-            let _ = parallel;
-            let found = {
-                let mut found = None;
-                let mut idx = machine_index;
-                let mut count = walks_of_machine;
-                while idx < machine_count {
-                    let machine = &module.machines[idx];
-                    if eligible[idx]
-                        && count < MAX_EXPANSIONS_PER_MACHINE
-                        && let Some(missing) = missing_active_case(&walks, machine.id)
-                    {
-                        found = Some((idx, missing));
-                        break;
-                    }
-                    idx += 1;
-                    count = 0;
+            let mut missing = Vec::new();
+            for &slot in &pending {
+                let wants_claims = with_claims.get(slot).copied().unwrap_or(false);
+                match disposal_plan(&walks, module.machines[slot].id, wants_claims) {
+                    DisposalPlan::Complete(plan) => ledger.deposit(slot, *plan),
+                    DisposalPlan::MissingCase(case) => missing.push((slot, case)),
+                    DisposalPlan::Refused => {}
                 }
-                found
-            };
-            (found, walks.into_reusable())
+            }
+            (missing, walks.into_reusable())
         };
         carried = next_carried;
         dirty.clear();
-        let Some((found_index, (edge, place, path, structural_type))) = found else {
-            break;
-        };
-        if found_index != machine_index {
-            machine_index = found_index;
-            walks_of_machine = 1;
-        } else {
-            walks_of_machine += 1;
+        for (slot, (edge, place, path, structural_type)) in missing {
+            let machine_id = module.machines[slot].id;
+            let expanded = match (
+                tables.machines.get_mut(machine_id),
+                sources.get_mut(machine_id),
+            ) {
+                (Some(machine_tables), Some(machine_sources)) => expand_edge(
+                    &module.types.structural_types,
+                    &mut module.machines[slot],
+                    machine_tables,
+                    machine_sources,
+                    edge,
+                    place,
+                    path,
+                    structural_type,
+                ),
+                (None, _) | (_, None) => false,
+            };
+            if expanded {
+                dirty.push(slot);
+            }
         }
-        let machine_id = module.machines[machine_index].id;
-        let expanded = match (
-            tables.machines.get_mut(machine_id),
-            sources.get_mut(machine_id),
-        ) {
-            (Some(machine_tables), Some(machine_sources)) => expand_edge(
-                &module.types.structural_types,
-                &mut module.machines[machine_index],
-                machine_tables,
-                machine_sources,
-                edge,
-                place,
-                path,
-                structural_type,
-            ),
-            _ => false,
-        };
-        if expanded {
-            dirty.push(machine_index);
-        } else {
-            machine_index += 1;
-            walks_of_machine = 0;
-        }
+        ledger.withdraw(module, &dirty);
+        pending.clone_from(&dirty);
     }
     Ok((carried, dirty))
 }
@@ -284,18 +218,30 @@ type MissingCase = (
     StructuralTypeId,
 );
 
-/// The edge of `machine` whose disposal needs an active sum case, or `None`
-/// when its ownership walk finds no such edge (or refuses for any other
-/// reason, which planning reports later).
-fn missing_active_case(walks: &ModuleWalks<'_>, machine: MachineId) -> Option<MissingCase> {
-    match walks.affine(machine).and_then(|walks| walks.plan()) {
+/// What the ownership walk of one machine says about its sum disposals.
+enum DisposalPlan {
+    Complete(Box<Plan>), // The walk succeeded, so no edge needs an active case.
+    MissingCase(MissingCase),
+    Refused, // Refused for another reason, which storage planning reports later.
+}
+
+fn disposal_plan(walks: &ModuleWalks<'_>, machine: MachineId, with_claims: bool) -> DisposalPlan {
+    let plan = walks.affine(machine).and_then(|walks| {
+        if with_claims {
+            walks.plan_with_claims()
+        } else {
+            walks.plan()
+        }
+    });
+    match plan {
+        Ok(plan) => DisposalPlan::Complete(Box::new(plan)),
         Err(Error::MissingActiveCase {
             place,
             path,
             structural_type,
             site: Some(Site::Edge(edge)),
-        }) => Some((edge, place, path, structural_type)),
-        _ => None,
+        }) => DisposalPlan::MissingCase((edge, place, path, structural_type)),
+        Err(_) => DisposalPlan::Refused,
     }
 }
 
@@ -730,15 +676,6 @@ mod tests {
                 },
             });
         assert!(machine_may_need_case_cleanup(&plain_machine, Some(&flags)));
-    }
-
-    #[test]
-    fn reverse_type_flags_bfs_propagates_chains_cycles_and_preserves_clean_types() {
-        // Reverse-ordered chain: 4 (seed) <- 3 <- 2 <- 1 <- 0; clean island 5 <-> 6.
-        let edges = [(4, 3), (3, 2), (2, 1), (1, 0), (5, 6), (6, 5)];
-        let mut flags = [false, false, false, false, true, false, false];
-        propagate_reverse_type_flags_bfs(7, &edges, &mut flags);
-        assert_eq!(flags, [true, true, true, true, true, false, false]);
     }
 
     #[test]

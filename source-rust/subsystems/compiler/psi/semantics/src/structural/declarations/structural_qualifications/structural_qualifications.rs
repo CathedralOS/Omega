@@ -129,9 +129,75 @@ impl Memberships {
     /// path is exactly `path` become whole-value domains, the rows beneath it
     /// keep the rest of their path.
     pub fn beneath(&self, path: &[StructuralPathSegment]) -> Self {
-        let (whole, projected) =
-            StructuralPathQualification::select(&self.whole, &self.projected, path);
-        Self { whole, projected }
+        let Some(rows) = self.rows_with_prefix(path) else {
+            let (whole, projected) =
+                StructuralPathQualification::select(&self.whole, &self.projected, path);
+            return Self { whole, projected };
+        };
+        let exact = rows.partition_point(|row| row.path.len() == path.len());
+        Self {
+            whole: rows[..exact].iter().map(|row| row.domain).collect(),
+            projected: rows[exact..]
+                .iter()
+                .map(|row| StructuralPathQualification {
+                    path: row.path[path.len()..].to_vec(),
+                    domain: row.domain,
+                })
+                .collect(),
+        }
+    }
+
+    /// `beneath(path).whole`, without building the rows beneath `path`.
+    fn whole_at(&self, path: &[StructuralPathSegment]) -> Vec<StructuralDomainId> {
+        if path.is_empty() {
+            return self.whole.clone();
+        }
+        if let Some(rows) = self.rows_with_prefix(path) {
+            return rows
+                .iter()
+                .take_while(|row| row.path.len() == path.len())
+                .map(|row| row.domain)
+                .collect();
+        }
+        let mut domains: Vec<_> = self
+            .projected
+            .iter()
+            .filter(|row| {
+                row.path.len() == path.len()
+                    && StructuralPathQualification::selected_suffix(&row.path, path).is_some()
+            })
+            .map(|row| row.domain)
+            .collect();
+        domains.sort_unstable();
+        domains.dedup();
+        domains
+    }
+
+    /// The rows whose path starts with `path`, in order. An indexed step also
+    /// selects `AllElements` rows, which sort apart from the exact ones, so
+    /// such a path has no single range and returns `None`. So does the empty
+    /// path, whose whole-value domains are not rows.
+    fn rows_with_prefix(
+        &self,
+        path: &[StructuralPathSegment],
+    ) -> Option<&[StructuralPathQualification]> {
+        if path.is_empty()
+            || path.iter().any(|step| {
+                matches!(
+                    step,
+                    StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RuntimeIndex { .. }
+                )
+            })
+        {
+            return None;
+        }
+        // Lexicographic order keeps every extension of `path` right after it.
+        let start = self
+            .projected
+            .partition_point(|row| row.path.as_slice() < path);
+        let rows = &self.projected[start..];
+        Some(&rows[..rows.partition_point(|row| row.path.starts_with(path))])
     }
 }
 
@@ -270,6 +336,9 @@ struct Declared<'a> {
     declared: Vec<(PlaceId, StructuralTypeId, Memberships)>,
     /// Sorted unique non-`Owned` block parameters that pass `arrival_parameter` validation.
     borrowed_block_params: Vec<PlaceId>,
+    /// Sorted roots with a projected membership through `AllElements`, found
+    /// once on the first query.
+    wildcard_roots: std::cell::OnceCell<Box<[PlaceId]>>,
 }
 
 impl<'a> Declared<'a> {
@@ -436,7 +505,25 @@ impl<'a> Declared<'a> {
             machine,
             declared: merged,
             borrowed_block_params,
+            wildcard_roots: std::cell::OnceCell::new(),
         })
+    }
+
+    /// Whether `place` declares a projected membership through `AllElements`.
+    fn has_wildcard_membership(&self, place: PlaceId) -> bool {
+        let roots = self.wildcard_roots.get_or_init(|| {
+            self.declared
+                .iter()
+                .filter(|(_, _, memberships)| {
+                    memberships
+                        .projected
+                        .iter()
+                        .any(|row| row.path.contains(&StructuralPathSegment::AllElements))
+                })
+                .map(|(root, _, _)| *root)
+                .collect()
+        });
+        sorted_index_by_u64_id(roots, place.get(), |root| root.get()).is_some()
     }
 
     /// Whether `place` is a valid non-`Owned` block parameter matching `arrival_parameter`.

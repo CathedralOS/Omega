@@ -881,7 +881,12 @@ impl ClaimsPlan {
     fn record_released_claim(&mut self, site: InvocationSite, claim: ClaimId) {
         self.released_claims.insert(site, claim);
     }
-    pub fn install(&self, machine: &mut TerminalMachine) -> Result<(), Error> {
+    /// Writes the planned claim rows into `machine`. Returns whether a boundary
+    /// call's completion receipts changed: of all these rows, only receipts are
+    /// read by the borrowed-storage descriptor rows, so a machine that returns
+    /// `true` must be passed to `ModuleAnalyses::from_reusable` as mutated.
+    pub fn install(&self, machine: &mut TerminalMachine) -> Result<bool, Error> {
+        let mut receipts_changed = false;
         machine.contract.entry_claims.clone_from(&self.entry_claims);
         machine.loan_completions.clone_from(&self.loan_completions);
         machine
@@ -928,10 +933,11 @@ impl ClaimsPlan {
                         completion_receipts,
                         ..
                     } => {
-                        *completion_receipts = self
-                            .completion_receipts_at(site)
-                            .map(<[_]>::to_vec)
-                            .unwrap_or_default()
+                        let planned = self.completion_receipts_at(site).unwrap_or_default();
+                        if completion_receipts.as_slice() != planned {
+                            *completion_receipts = planned.to_vec();
+                            receipts_changed = true;
+                        }
                     }
                     _ => {}
                 }
@@ -976,7 +982,7 @@ impl ClaimsPlan {
                     .unwrap_or_default();
             }
         }
-        Ok(())
+        Ok(receipts_changed)
     }
 }
 

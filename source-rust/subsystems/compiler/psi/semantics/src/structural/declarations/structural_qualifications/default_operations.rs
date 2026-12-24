@@ -477,7 +477,7 @@ impl<'a> DefaultRequirements<'a> {
                 )?);
             }
         } else if !memberships.projected.is_empty() {
-            for id in memberships.beneath(path).whole {
+            for id in memberships.whole_at(path) {
                 named.extend(self.domain_clauses(
                     id,
                     carrier,

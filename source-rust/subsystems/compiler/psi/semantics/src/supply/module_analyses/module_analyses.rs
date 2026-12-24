@@ -534,6 +534,91 @@ impl DescriptorRowFamily {
             }
         }
     }
+
+    /// Updates `edge.definitions` in place on warm inline `BorrowedStorage`
+    /// rows whose only edit is a non-`InvokeOwned` cleanup roster change.
+    /// Any slot that lacks a warm inline row or fails exact edge/location
+    /// validation is invalidated so callers re-adapt it normally.
+    fn refresh_cleanup_definitions(
+        &mut self,
+        module: &TerminalModule,
+        type_index: &StructuralTypeIndex<'_>,
+        slots: &[usize],
+    ) {
+        if slots.is_empty() {
+            return;
+        }
+        if self.slot_kind != DescriptorSlotKind::BorrowedStorage {
+            self.invalidate_slots(slots);
+            return;
+        }
+        self.identity = RowFamilyIdentity::next();
+        let mut new_defs: Vec<crate::descriptor_lifetimes::DescriptorLocation> = Vec::new();
+        for &slot in slots {
+            let Some(entry) = self.by_slot.get_mut(slot) else {
+                continue;
+            };
+            let Some(machine) = module.machines.get(slot) else {
+                *entry = OnceLock::new();
+                continue;
+            };
+            let patched = (|| -> Option<()> {
+                let Ok(shared) = entry.get_mut()? else {
+                    return None;
+                };
+                let SharedDescriptorMachine::Inline(row) = &mut shared.machine else {
+                    return None;
+                };
+                if row.id != machine.id {
+                    return None;
+                }
+                for block in &machine.blocks {
+                    let position = (block.id, u32::try_from(block.operations.len()).ok()?);
+                    let step = row.flow.get_mut(&position)?;
+                    if block.terminator.successor_edge_iter().count() != step.successors.len() {
+                        return None;
+                    }
+                    for ((identity, target), edge) in block
+                        .terminator
+                        .successor_edge_iter()
+                        .zip(&mut step.successors)
+                    {
+                        if edge.edge != Some(identity) || edge.target != (target, 0) {
+                            return None;
+                        }
+                        let (_, cleanup) = block
+                            .terminator
+                            .cleanup_rosters()
+                            .find(|(at, _)| *at == identity)?;
+                        new_defs.clear();
+                        for action in cleanup {
+                            let place_type = *row.place_types.get(&action.place())?;
+                            let loc = type_index.descriptor_location(
+                                action.place(),
+                                place_type,
+                                action.path(),
+                                None,
+                            )?;
+                            new_defs.push(loc);
+                        }
+                        if new_defs.len() > 1 && !new_defs.windows(2).all(|pair| pair[0] < pair[1])
+                        {
+                            if !new_defs.is_sorted() {
+                                new_defs.sort_unstable();
+                            }
+                            new_defs.dedup();
+                        }
+                        edge.definitions.clone_from(&new_defs);
+                    }
+                }
+                shared.entry_state = OnceLock::new();
+                Some(())
+            })();
+            if patched.is_none() {
+                *entry = OnceLock::new();
+            }
+        }
+    }
 }
 
 /// The descriptor rows of one closure.
@@ -973,6 +1058,9 @@ pub struct ModuleAnalyses<'m> {
     /// `TYF_ALL_BITS_VALID`, `TYF_HAS_BORROWED_STORAGE`) indexed by dense
     /// declaration slot.
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
+    /// Per-machine flag indexed by `module.machines` position: whether a callee
+    /// accepts a writable parameter that can retain stored references.
+    callee_may_store: OnceLock<Box<[bool]>>,
 }
 
 /// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
@@ -994,6 +1082,7 @@ pub struct ReusableModuleAnalyses {
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
     assembly_disposals: OnceLock<Box<[(MachineId, usize)]>>,
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
+    callee_may_store: OnceLock<Box<[bool]>>,
 }
 
 impl ReusableModuleAnalyses {
@@ -1091,6 +1180,7 @@ impl<'m> ModuleAnalyses<'m> {
             package_sites: OnceLock::new(),
             assembly_disposals: OnceLock::new(),
             layout_properties: OnceLock::new(),
+            callee_may_store: OnceLock::new(),
         })
     }
 
@@ -1181,6 +1271,7 @@ impl<'m> ModuleAnalyses<'m> {
             package_sites: self.package_sites,
             assembly_disposals: self.assembly_disposals,
             layout_properties: self.layout_properties,
+            callee_may_store: self.callee_may_store,
         }
     }
 
@@ -1190,17 +1281,74 @@ impl<'m> ModuleAnalyses<'m> {
     /// are cleared and given a fresh family ID.
     pub fn from_reusable(
         module: &'m TerminalModule,
-        mut carried: ReusableModuleAnalyses,
+        carried: ReusableModuleAnalyses,
         mutated_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        Self::from_reusable_split(module, carried, &[], mutated_slots)
+    }
+
+    /// Rebind detached caches where `local_only_slots` only altered local
+    /// ownership/reference positions (such as `ReleaseReference` or non-invoking
+    /// cleanup rosters) without changing any caller-visible summary, while
+    /// `summary_changed_slots` may affect transitive callers.
+    pub fn from_reusable_split(
+        module: &'m TerminalModule,
+        carried: ReusableModuleAnalyses,
+        local_only_slots: &[usize],
+        summary_changed_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        Self::from_reusable_impl(
+            module,
+            carried,
+            local_only_slots,
+            summary_changed_slots,
+            false,
+        )
+    }
+
+    /// Rebind detached caches where `cleanup_only_slots` only edited
+    /// non-`InvokeOwned` cleanup rosters on terminator edges. Patches
+    /// `edge.definitions` in place on warm inline `BorrowedStorage` rows
+    /// instead of re-adapting the full `DescriptorMachine`.
+    pub fn from_reusable_cleanup_only(
+        module: &'m TerminalModule,
+        carried: ReusableModuleAnalyses,
+        cleanup_only_slots: &[usize],
+    ) -> Result<Self, DescriptorGraphError> {
+        Self::from_reusable_impl(module, carried, cleanup_only_slots, &[], true)
+    }
+
+    fn from_reusable_impl(
+        module: &'m TerminalModule,
+        mut carried: ReusableModuleAnalyses,
+        local_only_slots: &[usize],
+        summary_changed_slots: &[usize],
+        patch_cleanup_in_place: bool,
     ) -> Result<Self, DescriptorGraphError> {
         if module.machines.len() != carried.machine_slots.by_id.len()
             || module.types.structural_types.len() != carried.zeroed_cases.has_cases.len()
         {
             return Self::new(module);
         }
+        let any_mutated = !local_only_slots.is_empty() || !summary_changed_slots.is_empty();
+        let zeroed_cases =
+            ZeroedCases::from_reusable(&module.types.structural_types, carried.zeroed_cases);
         for family in &mut carried.rows {
             if let Some(family) = family.get_mut() {
-                family.invalidate_slots(mutated_slots);
+                if !summary_changed_slots.is_empty() {
+                    family.invalidate_slots(summary_changed_slots);
+                }
+                if !local_only_slots.is_empty() {
+                    if patch_cleanup_in_place {
+                        family.refresh_cleanup_definitions(
+                            module,
+                            zeroed_cases.types(),
+                            local_only_slots,
+                        );
+                    } else {
+                        family.invalidate_slots(local_only_slots);
+                    }
+                }
             }
         }
         let descriptor_summaries = OnceLock::new();
@@ -1209,11 +1357,12 @@ impl<'m> ModuleAnalyses<'m> {
                 carried.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get()
         {
             let machine_slots = &carried.machine_slots;
-            let _ = descriptor_summaries.set(ModuleSummaries::from_reusable(
+            let _ = descriptor_summaries.set(ModuleSummaries::from_reusable_split(
                 module,
                 family.identity,
                 reusable_summaries,
-                mutated_slots,
+                local_only_slots,
+                summary_changed_slots,
                 |id| {
                     let slot = machine_slots.slot(id)?;
                     let row = family.by_slot.get(slot)?.get()?.as_ref().ok()?;
@@ -1227,10 +1376,25 @@ impl<'m> ModuleAnalyses<'m> {
             .iter()
             .map(|(_, slot)| &module.machines[*slot])
             .collect();
-        let dynamic_slots = if mutated_slots.is_empty() {
+        let dynamic_slots = if !any_mutated {
             carried.dynamic_slots
         } else {
             OnceLock::new()
+        };
+        let fences = if patch_cleanup_in_place && summary_changed_slots.is_empty() {
+            crate::plain_affine::CallFences::from_reusable(module, carried.fences, &[])
+        } else if local_only_slots.is_empty() {
+            crate::plain_affine::CallFences::from_reusable(
+                module,
+                carried.fences,
+                summary_changed_slots,
+            )
+        } else {
+            let mut combined =
+                Vec::with_capacity(local_only_slots.len() + summary_changed_slots.len());
+            combined.extend_from_slice(local_only_slots);
+            combined.extend_from_slice(summary_changed_slots);
+            crate::plain_affine::CallFences::from_reusable(module, carried.fences, &combined)
         };
         Ok(Self {
             tracks_native_addresses: carried.tracks_native_addresses,
@@ -1239,25 +1403,39 @@ impl<'m> ModuleAnalyses<'m> {
             machine_slots: carried.machine_slots,
             roster,
             qualification_changes: OnceLock::new(),
-            zeroed_cases: ZeroedCases::from_reusable(
-                &module.types.structural_types,
-                carried.zeroed_cases,
-            ),
+            zeroed_cases,
             dynamic_slots,
             clause_operations: carried.clause_operations,
             rows: carried.rows,
             descriptor_summaries,
-            fences: crate::plain_affine::CallFences::from_reusable(
-                module,
-                carried.fences,
-                mutated_slots,
-            ),
+            fences,
             type_permissions: carried.type_permissions,
             claim_catalogue: carried.claim_catalogue,
             callable_values: carried.callable_values,
             package_sites: carried.package_sites,
             assembly_disposals: carried.assembly_disposals,
             layout_properties: carried.layout_properties,
+            callee_may_store: carried.callee_may_store,
+        })
+    }
+
+    /// Per-machine flag (indexed by `module.machines` slot) indicating whether
+    /// the callee accepts a writable parameter that can store references.
+    /// Derived from parameter declarations alone, so it stays valid across
+    /// body-only edits.
+    pub fn callee_may_store(&self) -> &[bool] {
+        self.callee_may_store.get_or_init(|| {
+            let type_index = self.type_index();
+            self.module
+                .machines
+                .iter()
+                .map(|machine| {
+                    !machine.blocks.is_empty()
+                        && crate::references::reference_completion::callee_may_store_references_indexed(
+                            type_index, machine,
+                        )
+                })
+                .collect()
         })
     }
 

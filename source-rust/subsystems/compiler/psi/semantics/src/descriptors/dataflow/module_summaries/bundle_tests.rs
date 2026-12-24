@@ -174,14 +174,26 @@ fn bundle_precise_write_frames_share_and_clear_on_mutation() {
     let family = top.view().family().expect("shared row family");
     let cached = ModuleSummaries::borrowed_storage(&module, &[]);
     cached.publish_precise_write_frame(id(MIDDLE), Arc::clone(&first_frame));
-    let kept =
-        ModuleSummaries::from_reusable(&module, family, cached.into_reusable(), &[], |_| None);
+    let kept = ModuleSummaries::from_reusable_split(
+        &module,
+        family,
+        cached.into_reusable(),
+        &[],
+        &[],
+        |_| None,
+    );
     assert!(
         kept.precise_write_frame(id(MIDDLE))
             .is_some_and(|frame| Arc::ptr_eq(&frame, &first_frame))
     );
-    let cleared =
-        ModuleSummaries::from_reusable(&module, family, kept.into_reusable(), &[0], |_| None);
+    let cleared = ModuleSummaries::from_reusable_split(
+        &module,
+        family,
+        kept.into_reusable(),
+        &[],
+        &[0],
+        |_| None,
+    );
     assert!(cleared.precise_write_frame(id(MIDDLE)).is_none());
 }
 

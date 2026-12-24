@@ -109,7 +109,7 @@ fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Optio
         return Some(needs);
     }
     let type_count = types.len();
-    let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
+    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
     for (parent_slot, decl) in types.iter().enumerate() {
         if needs[parent_slot] {
             continue;
@@ -122,7 +122,7 @@ fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Optio
             {
                 let child_slot = (child.get() as usize).wrapping_sub(1);
                 if child_slot < type_count {
-                    reverse_edges.push((child_slot, parent_slot));
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
                 } else {
                     hit_missing_child = true;
                     break;
@@ -139,7 +139,7 @@ fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Optio
             if let Some(child) = direct_child {
                 let child_slot = (child.get() as usize).wrapping_sub(1);
                 if child_slot < type_count {
-                    reverse_edges.push((child_slot, parent_slot));
+                    reverse_edges.push((child_slot as u32, parent_slot as u32));
                 } else {
                     hit_missing_child = true;
                 }
@@ -150,55 +150,8 @@ fn type_needs_claims(types: &[terminal_psi::StructuralTypeDeclaration]) -> Optio
             needs[parent_slot] = true;
         }
     }
-    propagate_claim_bearing_types_bfs(type_count, &reverse_edges, &mut needs);
+    terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut needs).ok()?;
     Some(needs)
-}
-
-fn propagate_claim_bearing_types_bfs(
-    type_count: usize,
-    child_to_parent_edges: &[(usize, usize)],
-    needs: &mut [bool],
-) {
-    if type_count == 0 || child_to_parent_edges.is_empty() {
-        return;
-    }
-    let mut parent_counts = vec![0usize; type_count];
-    for &(child_slot, _) in child_to_parent_edges {
-        parent_counts[child_slot] += 1;
-    }
-    let mut parent_offsets = Vec::with_capacity(type_count + 1);
-    let mut running_offset = 0usize;
-    for &count in &parent_counts {
-        parent_offsets.push(running_offset);
-        running_offset += count;
-    }
-    parent_offsets.push(running_offset);
-    let mut parent_targets = vec![0usize; running_offset];
-    let mut write_cursors = parent_offsets[..type_count].to_vec();
-    for &(child_slot, parent_slot) in child_to_parent_edges {
-        let cursor = write_cursors[child_slot];
-        parent_targets[cursor] = parent_slot;
-        write_cursors[child_slot] = cursor + 1;
-    }
-
-    let mut worklist: Vec<usize> = needs
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, &flag)| flag.then_some(slot))
-        .collect();
-    let mut head_index = 0usize;
-    while head_index < worklist.len() {
-        let child_slot = worklist[head_index];
-        head_index += 1;
-        for &parent_slot in
-            &parent_targets[parent_offsets[child_slot]..parent_offsets[child_slot + 1]]
-        {
-            if !needs[parent_slot] {
-                needs[parent_slot] = true;
-                worklist.push(parent_slot);
-            }
-        }
-    }
 }
 
 fn type_flag(flags: &[bool], ty: StructuralTypeId) -> bool {
@@ -454,6 +407,9 @@ fn compute_needs_walk_with_flags(
     }
 }
 
+/// Returns the carried analyses with the slots they have not seen edited yet:
+/// the machines whose completion receipts changed here, and `dirty` when no
+/// walk consumed it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn publish(
     diagnostic: MachineId,
@@ -461,12 +417,15 @@ pub(crate) fn publish(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     carried: Option<terminal_semantics::ReusableModuleAnalyses>,
-    dirty: &[usize],
+    mut dirty: Vec<usize>,
     finished_slots: &[bool],
     prepublished_headers: Option<Option<Vec<bool>>>,
     mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>>,
     parallel: bool,
-) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
+) -> Checked<(
+    Option<terminal_semantics::ReusableModuleAnalyses>,
+    Vec<usize>,
+)> {
     let _ = parallel;
     let type_flags = match prepublished_headers {
         Some(flags) => flags,
@@ -508,13 +467,14 @@ pub(crate) fn publish(
                     module,
                     nominal_calls,
                     carried_out.take(),
-                    dirty,
+                    &dirty,
                 );
                 let plan = |&slot: &usize| walks.affine(module.machines[slot].id)?.plan_claims();
                 let out: Vec<_> = missing_slots.iter().map(plan).collect();
                 (out, walks.into_reusable())
             };
             carried_out = returned_carried;
+            dirty.clear();
             for (pos, result) in missing_positions.into_iter().zip(computed) {
                 let machine_id = module.machines[active[pos]].id;
                 plans[pos] = Some(
@@ -533,13 +493,15 @@ pub(crate) fn publish(
                     "claim walk disagrees with the published entry claims",
                 ));
             }
-            plan.install(machine).map_err(refused)?;
+            if plan.install(machine).map_err(refused)? {
+                dirty.push(slot);
+            }
         }
     }
     if !terminal_semantics::content_transformations::boundary_calls::has_declared_conservation(
         module,
     ) {
-        return Ok(carried_out);
+        return Ok((carried_out, dirty));
     }
     for ordinal in 0..module.machines.len() {
         let caller = &module.machines[ordinal];
@@ -577,7 +539,7 @@ pub(crate) fn publish(
             .content_partition_compositions
             .extend(rows);
     }
-    Ok(carried_out)
+    Ok((carried_out, dirty))
 }
 
 #[cfg(test)]
@@ -740,7 +702,7 @@ mod tests {
                 module,
                 &[],
                 None,
-                &[],
+                Vec::new(),
                 &[],
                 None,
                 Vec::new(),
@@ -941,14 +903,5 @@ mod tests {
         module.machines.push(unit_machine(1, Vec::new()));
         let ordinals = MachineOrdinals::new(&module);
         assert!(ordinals.is_none());
-    }
-
-    #[test]
-    fn claim_bearing_type_bfs_propagates_reverse_chains_and_cycles() {
-        // Reverse chain 5 (seed) <- 4 <- 3 <- 2 <- 1 <- 0; clean cycle 6 <-> 7.
-        let edges = [(5, 4), (4, 3), (3, 2), (2, 1), (1, 0), (6, 7), (7, 6)];
-        let mut needs = [false, false, false, false, false, true, false, false];
-        propagate_claim_bearing_types_bfs(8, &edges, &mut needs);
-        assert_eq!(needs, [true, true, true, true, true, true, false, false]);
     }
 }

@@ -254,41 +254,8 @@ fn publish_retained_call_loans(
     use terminal_check_tables::obligations::{Lender, ObligationKind, ObligationRow};
     let module = analyses.module();
     let types = analyses.type_index();
-    // Reuse the bundle's already-built `StructuralTypeIndex` instead of
-    // calling `callee_may_store_references`, which rebuilds a fresh type index
-    // per machine.
-    let compute_may_store = |body: &terminal_psi::TerminalMachine| {
-        !body.blocks.is_empty()
-            && body.structural_parameters.iter().any(|parameter| {
-                let mutable_root = matches!(
-                    parameter.access,
-                    terminal_psi::exclusive_borrow_pair_pattern!()
-                );
-                let Some(decl) = types.find(parameter.structural_type) else {
-                    return false;
-                };
-                match decl.shape {
-                    terminal_psi::StructuralTypeShape::ByteSequence(_) => false,
-                    terminal_psi::StructuralTypeShape::ElementView {
-                        element,
-                        access: Some(terminal_psi::exclusive_borrow_pair_pattern!()),
-                    } => types.has_borrowed_storage(element),
-                    terminal_psi::StructuralTypeShape::ElementView {
-                        element,
-                        access: None,
-                    } => mutable_root && types.has_borrowed_storage(element),
-                    terminal_psi::StructuralTypeShape::ElementView { .. } => false,
-                    terminal_psi::StructuralTypeShape::Reference {
-                        referent,
-                        access: terminal_psi::exclusive_borrow_pair_pattern!(),
-                    } => types.has_borrowed_storage(referent),
-                    terminal_psi::StructuralTypeShape::Reference { .. } => false,
-                    _ => mutable_root && types.has_borrowed_storage(parameter.structural_type),
-                }
-            })
-    };
     let _ = parallel;
-    let may_store_table: Vec<bool> = module.machines.iter().map(compute_may_store).collect();
+    let may_store_table = analyses.callee_may_store();
     let may_store = |slot: usize| may_store_table[slot];
     let retains_borrowed = |operation: &terminal_psi::Operation| {
         let is_call = operation.declared_invocation().is_some()

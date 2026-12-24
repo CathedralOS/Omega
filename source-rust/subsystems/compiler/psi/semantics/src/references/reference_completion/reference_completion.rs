@@ -22,6 +22,7 @@
 mod call_lifetimes;
 mod loan_sources;
 
+pub(crate) use call_lifetimes::callee_may_store_references_indexed;
 pub(crate) use call_lifetimes::reference_call_lifetimes_indexed_with_flags;
 pub use call_lifetimes::{
     CallLifetimeIndex, RetainedCallLoan, callee_may_store_references, reference_call_lifetimes,

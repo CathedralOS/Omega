@@ -2,6 +2,7 @@
 // expansion, cleanup-roster convergence, and final claim, write-frame, and
 // suspension-crossing publication on a lowered Terminal Psi module.
 
+use super::plan_ledger::PlanLedger;
 use crate::{
     Elaboration, MachineNames, MachineSources, lower, publication, references, sum_disposal,
 };
@@ -80,6 +81,8 @@ fn finish_storage_inner(
             }
         }
     }
+    // Header claims are not published yet, so these plans carry no claim rows.
+    let mut ledger = PlanLedger::new(module.machines.len());
     let (carried, dirty) = sum_disposal::expand_unmatched_sums(
         module,
         &elaboration.nominal_calls,
@@ -88,25 +91,14 @@ fn finish_storage_inner(
         carried,
         Vec::new(),
         has_finished.then_some(unfinished_slots.as_slice()),
-        parallel,
+        &mut ledger,
+        &[],
     )?;
-    let (carried, ends_dirty) = references::ends::install(
-        module,
-        &elaboration.nominal_calls,
-        tables,
-        sources,
-        further,
-        carried,
-        &dirty,
-        if has_finished {
-            references::ends::ReferenceEndScope::Only(&unfinished_machine_ids)
-        } else {
-            references::ends::ReferenceEndScope::All
-        },
-        parallel,
-    )?;
-    // `default_obligations::install` flushes `ends_dirty` into `carried`
-    // without editing `module`, so downstream passes receive a warm bundle.
+    // Run `default_obligations::install` before `ends::install` while
+    // `ModuleAnalyses` is still warm from `results::publish`; it edits no
+    // machine body and `ObligationKind::DataDomain::precedes_execution()` is
+    // true, so `ends::install`'s `relocate_machine_points` carries every
+    // created point forward past inserted `ReleaseReference` operations.
     let (carried, data_requires_origins) = references::default_obligations::install(
         module,
         &elaboration.nominal_calls,
@@ -114,12 +106,28 @@ fn finish_storage_inner(
         tables,
         sources,
         carried,
-        &ends_dirty,
+        &dirty,
         finished_slots,
         spliced_origins,
         parallel,
     )?;
     elaboration.data_requires_origins = data_requires_origins;
+    let (carried, ends_dirty) = references::ends::install(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        further,
+        carried,
+        &[],
+        if has_finished {
+            references::ends::ReferenceEndScope::Only(&unfinished_machine_ids)
+        } else {
+            references::ends::ReferenceEndScope::All
+        },
+        parallel,
+    )?;
+    ledger.withdraw(module, &ends_dirty);
     // Publish header claim contracts and compute conservative claim-walk flags
     // before storage planning so `expand_displaced_stores` and `storage_plan`
     // can fuse `claims::Mode::Publish` into their ownership walks against the
@@ -130,18 +138,22 @@ fn finish_storage_inner(
         matches!(decl.shape, terminal_psi::StructuralTypeShape::TypeParameter)
             && decl.multiplicity != terminal_psi::StructuralMultiplicity::Linear
     });
-    let (carried, displaced_dirty, type_has_borrowed_storage, mut displaced_plans) =
-        expand_displaced_stores(
-            module,
-            &elaboration.nominal_calls,
-            tables,
-            sources,
-            carried,
-            &[],
-            finished_slots,
-            &claim_needs_walk,
-            parallel,
-        )?;
+    // `ends::install` only inserts `ReleaseReference` on already-dead owned
+    // descriptors and never changes caller-visible summaries, so pass
+    // `ends_dirty` as `local_only` to avoid cascading invalidation across all
+    // callers in `ModuleSummaries`.
+    let (carried, displaced_dirty, type_has_borrowed_storage) = expand_displaced_stores(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        &ends_dirty,
+        finished_slots,
+        &claim_needs_walk,
+        &mut ledger,
+    )?;
+    ledger.withdraw(module, &displaced_dirty);
     let mut summary_changed_machines: Vec<MachineId> = displaced_dirty
         .iter()
         .map(|&slot| module.machines[slot].id)
@@ -155,7 +167,8 @@ fn finish_storage_inner(
             carried,
             displaced_dirty,
             None,
-            parallel,
+            &mut ledger,
+            &claim_needs_walk,
         )?
     } else if !ends_dirty.is_empty() {
         sum_disposal::expand_unmatched_sums(
@@ -166,7 +179,8 @@ fn finish_storage_inner(
             carried,
             Vec::new(),
             Some(&ends_dirty),
-            parallel,
+            &mut ledger,
+            &claim_needs_walk,
         )?
     } else {
         (carried, Vec::new())
@@ -244,12 +258,6 @@ fn finish_storage_inner(
     // discarded local on a successor edge carries zero local/parameter lender
     // references and therefore cannot expose a new parent reference end.
     let pure_literal_or_input_machines = compute_pure_literal_or_input_machines(module);
-    let mut dirty_for_displaced = vec![false; module.machines.len()];
-    for &machine_id in &summary_changed_machines {
-        if let Some(slot) = module.machine_position(machine_id) {
-            dirty_for_displaced[slot] = true;
-        }
-    }
     let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = if has_finished {
         let mut table = IdTable::default();
         for (slot, _) in module.machines.iter().enumerate() {
@@ -267,36 +275,6 @@ fn finish_storage_inner(
     };
     let mut saved_claims: Vec<Option<terminal_semantics::plain_affine::ClaimsPlan>> =
         (0..module.machines.len()).map(|_| None).collect();
-    let mut reused_displaced_plans: IdTable<
-        MachineId,
-        Option<terminal_semantics::plain_affine::Plan>,
-    > = if displaced_plans.is_empty() {
-        IdTable::default()
-    } else {
-        let mut table = IdTable::default();
-        for (slot, machine) in module.machines.iter().enumerate() {
-            let candidate = displaced_plans
-                .get_mut(slot)
-                .and_then(Option::take)
-                .filter(|plan| {
-                    !dirty_for_displaced[slot]
-                        && plan.graphed_machines.iter().all(|&dependency| {
-                            module
-                                .machine_position(dependency)
-                                .is_some_and(|dep_slot| !dirty_for_displaced[dep_slot])
-                        })
-                        && terminal_semantics::validate_structural_store_values(
-                            machine,
-                            &module.types.structural_types,
-                            &plan.stores,
-                        )
-                        .is_ok()
-                });
-            table.push(candidate);
-        }
-        displaced_plans.clear();
-        table
-    };
     let slot_by_machine: IdTable<MachineId, Option<usize>> = {
         let mut table = IdTable::default();
         for (slot, machine) in module.machines.iter().enumerate() {
@@ -315,6 +293,22 @@ fn finish_storage_inner(
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
         let mut unchanged = sources.map(|_, _| None);
         let has_saved_claims: Vec<bool> = saved_claims.iter().map(Option::is_some).collect();
+        // Every held plan was computed against this exact module. A store it
+        // cannot validate goes back to `storage_plan`, which reports it.
+        let mut ready_plans: IdTable<MachineId, Option<terminal_semantics::plain_affine::Plan>> =
+            IdTable::default();
+        for (slot, machine) in module.machines.iter().enumerate() {
+            let wants_claims =
+                claim_needs_walk.get(slot).copied().unwrap_or(false) && !has_saved_claims[slot];
+            ready_plans.push(ledger.take(slot, wants_claims).filter(|plan| {
+                terminal_semantics::validate_structural_store_values(
+                    machine,
+                    &module.types.structural_types,
+                    &plan.stores,
+                )
+                .is_ok()
+            }));
+        }
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -326,17 +320,15 @@ fn finish_storage_inner(
                     dirty: &dirty,
                 },
                 |machine| {
-                    if let Some(plan) = reused_displaced_plans
-                        .get_mut(machine)
-                        .and_then(Option::take)
+                    if let Some(graphed_machines) = settled.get_mut(machine).and_then(Option::take)
                     {
-                        return Some(Ok(Ok(plan)));
+                        return Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
+                            graphed_machines,
+                            ..Default::default()
+                        })));
                     }
-                    let graphed_machines = settled.get_mut(machine)?.take()?;
-                    Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
-                        graphed_machines,
-                        ..Default::default()
-                    })))
+                    let plan = ready_plans.get_mut(machine).and_then(Option::take)?;
+                    Some(Ok(Ok(plan)))
                 },
                 |walks, machine| {
                     let want_claims = slot_by_machine
@@ -532,7 +524,8 @@ fn finish_storage_inner(
             carried,
             follow_up_ends_dirty.clone(),
             Some(&follow_up_ends_dirty),
-            parallel,
+            &mut ledger,
+            &claim_needs_walk,
         )?;
         for &slot in &next_dirty {
             saved_claims[slot] = None;
@@ -541,13 +534,13 @@ fn finish_storage_inner(
         carried = next_carried;
         dirty = next_dirty;
     }
-    let carried = publication::claims::publish(
+    let (carried, dirty) = publication::claims::publish(
         diagnostic,
         publication::claims::ClaimOrigins { sources, names },
         module,
         &elaboration.nominal_calls,
         carried,
-        &dirty,
+        dirty,
         finished_slots,
         Some(claim_type_flags),
         saved_claims,
@@ -754,14 +747,15 @@ fn compute_pure_literal_or_input_machines(
     module: &terminal_psi::TerminalModule,
 ) -> arena::IdSet<MachineId> {
     let count = module.machines.len();
-    let mut eligible = vec![false; count];
-    let mut callees: Vec<Vec<usize>> = vec![Vec::new(); count];
+    let mut ineligible = vec![false; count];
+    let mut reverse_edges: Vec<(u32, u32)> = Vec::new();
     for (slot, machine) in module.machines.iter().enumerate() {
         if machine.blocks.is_empty() {
+            ineligible[slot] = true;
             continue;
         }
         let mut local_ok = true;
-        let mut local_callees = Vec::new();
+        let edge_start = reverse_edges.len();
         for block in &machine.blocks {
             if matches!(
                 block.terminator,
@@ -789,7 +783,7 @@ fn compute_pure_literal_or_input_machines(
                     match call.callee {
                         terminal_psi::TargetMachineCallable::Machine(callee) => {
                             if let Some(callee_slot) = module.machine_position(callee) {
-                                local_callees.push(callee_slot);
+                                reverse_edges.push((callee_slot as u32, slot as u32));
                             } else {
                                 local_ok = false;
                                 break;
@@ -806,26 +800,17 @@ fn compute_pure_literal_or_input_machines(
                 break;
             }
         }
-        if local_ok {
-            eligible[slot] = true;
-            callees[slot] = local_callees;
+        if !local_ok {
+            reverse_edges.truncate(edge_start);
+            ineligible[slot] = true;
         }
     }
-    loop {
-        let mut changed = false;
-        for slot in 0..count {
-            if eligible[slot] && callees[slot].iter().any(|&callee| !eligible[callee]) {
-                eligible[slot] = false;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
+    if terminal_semantics::dependents::mark_dependents(&reverse_edges, &mut ineligible).is_err() {
+        ineligible.fill(true);
     }
     let mut pure = arena::IdSet::new();
     for (slot, machine) in module.machines.iter().enumerate() {
-        if eligible[slot] {
+        if !ineligible[slot] {
             pure.insert(machine.id);
         }
     }
@@ -1051,8 +1036,7 @@ fn successor_cleanup_places_all_dead_after_target(
     let mut sorted = candidates.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    let mut reachable_epoch = vec![0u32; block_count];
-    let mut current_epoch = 0u32;
+    let mut reachable_marks = arena::EpochMarks::new(block_count);
     let mut block_stack = Vec::new();
     let mut cursor = 0usize;
     while cursor < sorted.len() {
@@ -1064,21 +1048,16 @@ fn successor_cleanup_places_all_dead_after_target(
         let Some(start_slot) = block_slot(target) else {
             return false;
         };
-        current_epoch = current_epoch.wrapping_add(1);
-        if current_epoch == 0 {
-            reachable_epoch.fill(0);
-            current_epoch = 1;
-        }
+        reachable_marks.clear();
         block_stack.clear();
-        reachable_epoch[start_slot] = current_epoch;
+        reachable_marks.mark(start_slot as u32);
         block_stack.push(start_slot);
         while let Some(slot) = block_stack.pop() {
             for (_, succ) in machine.blocks[slot].terminator.successor_edge_iter() {
                 let Some(succ_slot) = block_slot(succ) else {
                     return false;
                 };
-                if reachable_epoch[succ_slot] != current_epoch {
-                    reachable_epoch[succ_slot] = current_epoch;
+                if reachable_marks.mark(succ_slot as u32) {
                     block_stack.push(succ_slot);
                 }
             }
@@ -1087,11 +1066,10 @@ fn successor_cleanup_places_all_dead_after_target(
         for &(_, place) in &sorted[group_start..cursor] {
             group_places.insert(place);
         }
-        for (slot, &epoch) in reachable_epoch.iter().enumerate() {
-            if epoch != current_epoch {
+        for (slot, block) in machine.blocks.iter().enumerate().take(block_count) {
+            if !reachable_marks.is_marked(slot as u32) {
                 continue;
             }
-            let block = &machine.blocks[slot];
             for parameter in &block.structural_parameters {
                 if group_places.contains(parameter.place) {
                     return false;
@@ -1366,12 +1344,11 @@ fn expand_displaced_stores(
     dirty_in: &[usize],
     finished_slots: &[bool],
     claim_needs_walk: &[bool],
-    _parallel: bool,
+    ledger: &mut PlanLedger,
 ) -> Checked<(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<usize>,
     Vec<bool>,
-    Vec<Option<terminal_semantics::plain_affine::Plan>>,
 )> {
     use semantic_vocabulary::{OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind};
     use terminal_check_tables::ProgramPoint;
@@ -1397,7 +1374,19 @@ fn expand_displaced_stores(
         .map(|decl| type_index.has_borrowed_storage(decl.id))
         .collect();
     if !has_non_discardable_type {
-        return Ok((carried, Vec::new(), type_has_borrowed_storage, Vec::new()));
+        let carried = if dirty_in.is_empty() {
+            carried
+        } else {
+            lower::machine_order::ModuleWalks::from_reusable_split(
+                module,
+                nominal_calls,
+                carried,
+                dirty_in,
+                &[],
+            )
+            .into_reusable()
+        };
+        return Ok((carried, Vec::new(), type_has_borrowed_storage));
     }
 
     type Displacement = (
@@ -1415,9 +1404,50 @@ fn expand_displaced_stores(
     // front so machines whose stores are all discardable or local never run an
     // ownership walk here.
     let mut candidate_machines: Vec<(usize, Vec<Displacement>)> = Vec::new();
+    let mut place_info: Vec<
+        Option<(
+            semantic_vocabulary::StructuralTypeId,
+            StructuralMultiplicity,
+        )>,
+    > = Vec::new();
+    let mut mutable_borrow_params = arena::EpochMarks::new(0);
     for (machine_index, machine) in module.machines.iter().enumerate() {
         if finished_slots.get(machine_index).copied().unwrap_or(false) {
             continue;
+        }
+        let has_store = machine
+            .operations()
+            .any(|op| matches!(op.kind, OperationKind::StoreStructuralField { .. }));
+        if !has_store {
+            continue;
+        }
+        let place_count = machine.structural_places.len();
+        place_info.clear();
+        place_info.resize(place_count, None);
+        mutable_borrow_params.clear_and_resize(place_count);
+        for parameter in machine
+            .structural_parameters
+            .iter()
+            .chain(machine.block_structural_parameters())
+        {
+            if let Some(slot) = usize::try_from(parameter.place.get() - 1)
+                .ok()
+                .filter(|&slot| slot < place_count)
+            {
+                place_info[slot] = Some((parameter.structural_type, parameter.multiplicity));
+                if parameter.access == StructuralAccess::MutableBorrow {
+                    mutable_borrow_params.mark(slot as u32);
+                }
+            }
+        }
+        for operation in machine.operations() {
+            if let Some(result) = operation.result.structural()
+                && let Some(slot) = usize::try_from(result.place.get() - 1)
+                    .ok()
+                    .filter(|&slot| slot < place_count)
+            {
+                place_info[slot] = Some((result.structural_type, result.multiplicity));
+            }
         }
         let mut candidates = Vec::new();
         for op in machine.operations() {
@@ -1433,14 +1463,9 @@ fn expand_displaced_stores(
             };
             let crosses_referent = path.contains(&StructuralPathSegment::Referent);
             let is_mutable_borrow_param = !crosses_referent
-                && machine
-                    .structural_parameters
-                    .iter()
-                    .chain(machine.block_structural_parameters())
-                    .any(|parameter| {
-                        parameter.place == *destination
-                            && parameter.access == StructuralAccess::MutableBorrow
-                    });
+                && usize::try_from(destination.get() - 1)
+                    .ok()
+                    .is_some_and(|slot| mutable_borrow_params.is_marked(slot as u32));
             let borrowed_window = is_mutable_borrow_param || crosses_referent;
             if terminal_semantics::structural_store_value_admitted(
                 machine,
@@ -1450,21 +1475,9 @@ fn expand_displaced_stores(
             ) {
                 continue;
             }
-            let Some((structural_type, multiplicity)) = machine
-                .structural_parameters
-                .iter()
-                .chain(machine.block_structural_parameters())
-                .find(|parameter| parameter.place == value.place)
-                .map(|parameter| (parameter.structural_type, parameter.multiplicity))
-                .or_else(|| {
-                    machine.operations().find_map(|operation| {
-                        operation
-                            .result
-                            .structural()
-                            .filter(|result| result.place == value.place)
-                            .map(|result| (result.structural_type, result.multiplicity))
-                    })
-                })
+            let Some((structural_type, multiplicity)) = usize::try_from(value.place.get() - 1)
+                .ok()
+                .and_then(|slot| place_info.get(slot).copied().flatten())
             else {
                 continue;
             };
@@ -1496,69 +1509,67 @@ fn expand_displaced_stores(
         }
     }
     if candidate_machines.is_empty() {
-        return Ok((carried, Vec::new(), type_has_borrowed_storage, Vec::new()));
+        let carried = if dirty_in.is_empty() {
+            carried
+        } else {
+            lower::machine_order::ModuleWalks::from_reusable_split(
+                module,
+                nominal_calls,
+                carried,
+                dirty_in,
+                &[],
+            )
+            .into_reusable()
+        };
+        return Ok((carried, Vec::new(), type_has_borrowed_storage));
     }
 
-    let (per_machine, carried, saved_plans) = {
-        let walks = lower::machine_order::ModuleWalks::from_reusable(
+    let (per_machine, carried) = {
+        let walks = lower::machine_order::ModuleWalks::from_reusable_split(
             module,
             nominal_calls,
             carried,
             dirty_in,
+            &[],
         );
-        let filter_machine = |(machine_index, candidates): (usize, Vec<Displacement>)| -> Option<(
-            usize,
-            Vec<Displacement>,
-            Option<terminal_semantics::plain_affine::Plan>,
-        )> {
-            let machine = &module.machines[machine_index];
+        let mut per_machine = Vec::new();
+        for (machine_index, mut displacements) in candidate_machines {
             let want_claims = claim_needs_walk
                 .get(machine_index)
                 .copied()
                 .unwrap_or(false);
-            let Ok(plan) = walks.affine(machine.id).and_then(|walks| {
-                if want_claims {
-                    walks.plan_with_claims()
-                } else {
-                    walks.plan()
+            let plan = match ledger.take(machine_index, want_claims) {
+                Some(plan) => plan,
+                None => {
+                    let machine = module.machines[machine_index].id;
+                    let walked = walks.affine(machine).and_then(|walks| {
+                        if want_claims {
+                            walks.plan_with_claims()
+                        } else {
+                            walks.plan()
+                        }
+                    });
+                    // Storage planning walks a refused machine again and reports it.
+                    let Ok(plan) = walked else {
+                        continue;
+                    };
+                    plan
                 }
-            }) else {
-                return None;
             };
-            let displacements: Vec<Displacement> = candidates
-                .into_iter()
-                .filter(|(op_id, ..)| {
-                    plan.stores
-                        .binary_search_by_key(op_id, |(id, _)| *id)
-                        .ok()
-                        .is_some_and(|pos| {
-                            plan.stores[pos].1 == StructuralStoreDisposition::ReplaceDiscardable
-                        })
-                })
-                .collect();
+            displacements.retain(|(op_id, ..)| {
+                plan.stores
+                    .binary_search_by_key(op_id, |(id, _)| *id)
+                    .is_ok_and(|position| {
+                        plan.stores[position].1 == StructuralStoreDisposition::ReplaceDiscardable
+                    })
+            });
             if displacements.is_empty() {
-                Some((machine_index, Vec::new(), Some(plan)))
-            } else {
-                Some((machine_index, displacements, None))
-            }
-        };
-        let evaluated: Vec<_> = candidate_machines
-            .into_iter()
-            .filter_map(filter_machine)
-            .collect();
-        let mut saved_plans: Vec<Option<terminal_semantics::plain_affine::Plan>> = Vec::new();
-        let mut per_machine = Vec::new();
-        for (machine_index, displacements, plan) in evaluated {
-            if let Some(plan) = plan {
-                if saved_plans.is_empty() {
-                    saved_plans.resize_with(module.machines.len(), || None);
-                }
-                saved_plans[machine_index] = Some(plan);
+                ledger.deposit(machine_index, plan);
             } else {
                 per_machine.push((machine_index, displacements));
             }
         }
-        (per_machine, walks.into_reusable(), saved_plans)
+        (per_machine, walks.into_reusable())
     };
 
     let mut dirty = Vec::new();
@@ -1708,7 +1719,7 @@ fn expand_displaced_stores(
             dirty.push(machine_index);
         }
     }
-    Ok((carried, dirty, type_has_borrowed_storage, saved_plans))
+    Ok((carried, dirty, type_has_borrowed_storage))
 }
 
 // Installation retains unscheduled actions in order, then appends the plan.
