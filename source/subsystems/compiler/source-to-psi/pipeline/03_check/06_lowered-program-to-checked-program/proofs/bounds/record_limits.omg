@@ -236,6 +236,8 @@ public data CursorLimit [copy] {
     case Field(record: u32, path: |ir|::FieldPath, strict: bool8);
     // An SSA read of the upper field named in the entry contract.
     case Read(value: u32);
+    // Strict variant (`cursor < value`): entry contract plus endpoint exclusion.
+    case ReadBelow(value: u32);
     case Step;
 }
 
@@ -278,6 +280,7 @@ public machine bounded_cursor(
                     )
                 },
                 CursorLimit::Read { .. } -> false,
+                CursorLimit::ReadBelow { .. } -> false,
                 CursorLimit::Step -> false
             };
             let indexed: bool8 = |ir|::guard_index_ready(program);
@@ -325,11 +328,13 @@ public machine bounded_cursor(
                             CursorLimit::Field { record, path,.. } ->
                                 upper.local == record && same_path(program, path, endpoint, program.field_prefix_count as u64),
                             CursorLimit::Read { value } -> reads_path(program, value, upper.local, endpoint, program.field_prefix_count as u64),
+                            CursorLimit::ReadBelow { value } -> reads_path(program, value, upper.local, endpoint, program.field_prefix_count as u64),
                             CursorLimit::Step -> true
                         };
                         let strict: bool8 = match goal {
                             CursorLimit::Field { strict as required,.. } -> required,
                             CursorLimit::Read { .. } -> false,
+                            CursorLimit::ReadBelow { .. } -> true,
                             CursorLimit::Step -> true
                         };
                         same && lower.local == cursor && lower.field == 0 && !lower.is_length && !upper.is_length && valid_field(

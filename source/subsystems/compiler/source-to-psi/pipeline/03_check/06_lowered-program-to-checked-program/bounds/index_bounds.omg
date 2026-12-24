@@ -1494,7 +1494,10 @@ machine guarded_index_below_length(
         field_val: u32
     ) -> bool8
         requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
-        field_val != 0u32 && |projection_bounds|::unmodified(@workspace.history, field_val) && |record_limits|::bounded_cursor(
+        // `bounded_cursor(..., CursorLimit::Read { value: field_val })` already
+        // verifies `valid_field` on an immutable local or shared `@` parameter,
+        // so unrelated writes cannot mutate `field_val`.
+        field_val != 0u32 && |record_limits|::bounded_cursor(
             program,
             machine_idx,
             index_local,

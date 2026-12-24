@@ -532,9 +532,36 @@ machine match_addend(
             },
         // A checked upper bound on the cursor can take the place
         // of that exact field in the remaining-space comparison.
+        y_op.field != 0 && z_op.value.local != 0 && z_op.value.delta == 0i128 && |limits|::bounded_cursor(program, caller, z_op.value.local, |limits|::CursorLimit::ReadBelow { value: y_op.field }, branches, positive, negative) ->
+            AddendMatch { matched: true, strict: true },
         y_op.field != 0 && z_op.value.local != 0 && z_op.value.delta == 0i128 && |limits|::bounded_cursor(program, caller, z_op.value.local, |limits|::CursorLimit::Read { value: y_op.field }, branches, positive, negative) ->
             AddendMatch { matched: true, strict: edge_strict },
         _ -> AddendMatch { .. }
+    }
+}
+
+machine narrow_sub_minuend_range(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    minuend_val: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
+    let init: u32 = |bounds|::unique_immutable_init(program, minuend_val);
+    let id: u64 = init as u64;
+    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> prior,
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            match row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 {
+                true -> |projection|::narrow_projected_field(program, facts, history, verdict, row.arg_a, row.arg_b, false, branches, positive, negative, prior),
+                false -> prior
+            }
+        }
     }
 }
 
@@ -595,7 +622,17 @@ machine match_sub_edge(
                                         strict: strict,
                                         upper_local: u_op.local,
                                         upper_is_length: u_is_len,
-                                        upper_range: u_op.range
+                                        upper_range: narrow_sub_minuend_range(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            sub.arg_a,
+                                            branches,
+                                            positive,
+                                            negative,
+                                            u_op.range
+                                        )
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -670,7 +707,17 @@ machine match_sum_edge(
                                         strict: strict,
                                         upper_local: u_op.local,
                                         upper_is_length: u_is_len,
-                                        upper_range: u_op.range
+                                        upper_range: narrow_sub_minuend_range(
+                                            program,
+                                            facts,
+                                            history,
+                                            verdict,
+                                            upper_id,
+                                            branches,
+                                            positive,
+                                            negative,
+                                            u_op.range
+                                        )
                                     },
                                 false -> DifferenceBound { .. }
                             }

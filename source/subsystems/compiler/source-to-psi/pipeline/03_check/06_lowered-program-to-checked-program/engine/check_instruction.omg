@@ -945,13 +945,13 @@ machine check_instruction(
                                 },
                                 false -> independent
                             };
+                            let diff_max: i128 = match branch_diff.strict && branch_diff.upper_range.maximum > base_result.minimum {
+                                true -> branch_diff.upper_range.maximum -% 1i128,
+                                false -> branch_diff.upper_range.maximum
+                            };
                             let diff_result: |cverdict|::Interval = match base_result.known && branch_diff.proved && branch_diff.upper_range.known
-                                    && branch_diff.upper_range.maximum >= base_result.minimum && branch_diff.upper_range.maximum < base_result.maximum {
-                                true -> |cverdict|::Interval {
-                                        known: true,
-                                        minimum: base_result.minimum,
-                                        maximum: branch_diff.upper_range.maximum
-                                    },
+                                    && diff_max >= base_result.minimum && diff_max < base_result.maximum {
+                                true -> |cverdict|::Interval { known: true, minimum: base_result.minimum, maximum: diff_max },
                                 false -> base_result
                             };
                             let lin_upper: |record_index|::LinearSumUpper = match diff_result.known && op == |lpir|::OP_ADD && !is_signed && inst.type_id == |lowered_types|::TYPE_U64
