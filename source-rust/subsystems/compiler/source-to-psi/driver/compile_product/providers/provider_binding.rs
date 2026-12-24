@@ -1,4 +1,5 @@
 use super::super::Diagnostic;
+use super::super::package_selections::SelectionRootIndex;
 use super::super::root_selection::is_subject_root_file;
 
 pub(in crate::driver) fn collect_user_providers(
@@ -14,6 +15,9 @@ pub(in crate::driver) fn collect_user_providers(
     use prepared_typed_trees_to_lowered_program::side_table_lowering::{
         DeclaredBoundaryMethod, PreparedProviderSelection,
     };
+    let mut boundary_trait_by_symbol: Option<
+        arena::FlatFnvMap<u32, syntax_trees::item::ItemHandle>,
+    > = None;
     // Unselected monomorphic boundary-trait conformances in user product sources
     // must still be statically checked against their requirement contracts in Stage 06.
     for &handle in typed.ast.root_item_handles() {
@@ -42,20 +46,31 @@ pub(in crate::driver) fn collect_user_providers(
         let Some(trait_sym) = typed.resolved.conformance_trait(conf_sym) else {
             continue;
         };
-        let Some(trait_def) = typed
-            .ast
-            .root_item_handles()
-            .iter()
-            .find_map(|&item_handle| {
-                if typed.resolved.item_symbol(&typed.dense_index, item_handle) != Some(trait_sym) {
-                    return None;
+        let boundary_traits = boundary_trait_by_symbol.get_or_insert_with(|| {
+            let mut map = arena::FlatFnvMap::new();
+            for &item_handle in typed.ast.root_item_handles() {
+                if let syntax_trees::item::Item::Trait(trait_def) = typed.ast.root_item(item_handle)
+                    && trait_def.is_boundary
+                    && let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, item_handle)
+                    && !map.contains_key(sym.raw())
+                {
+                    map.insert(sym.raw(), item_handle);
                 }
-                let syntax_trees::item::Item::Trait(trait_def) = typed.ast.root_item(item_handle)
-                else {
-                    return None;
-                };
-                trait_def.is_boundary.then_some(trait_def)
-            })
+            }
+            map
+        });
+        let Some(trait_def) =
+            boundary_traits
+                .get(trait_sym.raw())
+                .copied()
+                .and_then(|item_handle| {
+                    let syntax_trees::item::Item::Trait(trait_def) =
+                        typed.ast.root_item(item_handle)
+                    else {
+                        return None;
+                    };
+                    Some(trait_def)
+                })
         else {
             continue;
         };
@@ -113,6 +128,7 @@ pub(in crate::driver) fn collect_user_providers(
 
 pub(in super::super) fn resolve_provider_application_type_args(
     typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    root_index: &SelectionRootIndex,
     graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
 ) -> (
     Vec<u32>,
@@ -140,7 +156,7 @@ pub(in super::super) fn resolve_provider_application_type_args(
         };
         if arg_op.structural_type.is_valid() {
             let (ty_raw, ref_handle, domains) =
-                resolve_provider_operand_type(typed, graph, arg_op.structural_type, 0);
+                resolve_provider_operand_type(typed, root_index, graph, arg_op.structural_type, 0);
             type_args.push(ty_raw);
             type_arg_refs.push(ref_handle);
             type_arg_domains.push(domains);
@@ -161,6 +177,7 @@ pub(in super::super) fn resolve_provider_application_type_args(
 
 fn resolve_provider_operand_type(
     typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    root_index: &SelectionRootIndex,
     graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
     handle: arena::Handle<crate::declaration_selection::product_operands::ProductOperandType>,
     depth: usize,
@@ -185,10 +202,7 @@ fn resolve_provider_operand_type(
             if let syntax_trees::types::TypeReferenceNode::Named(_) =
                 typed.ast.type_references.type_reference(reference)
                 && let Some(symbol) = typed.resolved.type_symbol(&typed.dense_index, reference)
-                && let Some(target) = typed.ast.root_item_handles().iter().find_map(|&item| {
-                    if typed.resolved.item_symbol(&typed.dense_index, item) != Some(symbol) {
-                        return None;
-                    }
+                && let Some(target) = root_index.item_by_symbol(symbol).and_then(|item| {
                     let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
                         return None;
                     };
@@ -230,7 +244,7 @@ fn resolve_provider_operand_type(
             let Some(decl_span) = name_entry.declaration else {
                 return (0, invalid, Vec::new());
             };
-            let found = typed.ast.root_item_handles().iter().find_map(|&item| {
+            let found = root_index.item_by_span(decl_span).and_then(|item| {
                 let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
                 match typed.ast.root_item(item) {
                     Item::Data(data) if data.name.source_span() == decl_span => {
@@ -245,7 +259,17 @@ fn resolve_provider_operand_type(
                             };
                         Some((sym, target))
                     }
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Machine(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_)
+                    | Item::Use(_) => None,
                 }
             });
             let Some((sym, alias_ref)) = found else {
@@ -290,20 +314,30 @@ fn resolve_provider_operand_type(
             let mut resolved_args = Vec::with_capacity(arg_handles.len());
             for &child in arg_handles {
                 let (child_raw, _, _) =
-                    resolve_provider_operand_type(typed, graph, child, depth + 1);
+                    resolve_provider_operand_type(typed, root_index, graph, child, depth + 1);
                 if child_raw == 0 {
                     return (0, invalid, Vec::new());
                 }
                 resolved_args.push(child_raw);
             }
-            let target = typed.ast.root_item_handles().iter().find_map(|&item| {
+            let target = root_index.item_by_span(decl_span).and_then(|item| {
                 let sym = typed.resolved.item_symbol(&typed.dense_index, item)?;
                 match typed.ast.root_item(item) {
                     Item::Data(data) if data.name.source_span() == decl_span => Some((sym, None)),
                     Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
                         Some((sym, Some(alias)))
                     }
-                    _ => None,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Machine(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_)
+                    | Item::Use(_) => None,
                 }
             });
             let Some((base_sym, alias_opt)) = target else {
@@ -319,6 +353,7 @@ fn resolve_provider_operand_type(
                     .collect();
                 let expanded = resolve_alias_expansion_type(
                     typed,
+                    root_index,
                     &params,
                     &resolved_args,
                     alias.expansion,
@@ -351,7 +386,7 @@ fn resolve_provider_operand_type(
         }
         ProductOperandType::Constrained { base, constraints } => {
             let (base_raw, base_ref, mut domains) =
-                resolve_provider_operand_type(typed, graph, *base, depth + 1);
+                resolve_provider_operand_type(typed, root_index, graph, *base, depth + 1);
             if let Some(constraint_nodes) = graph.constraints.span(*constraints) {
                 for constraint in constraint_nodes {
                     let name_handle = match constraint {
@@ -362,7 +397,7 @@ fn resolve_provider_operand_type(
                     };
                     if let Some(h) = name_handle
                         && let Some(decl_span) = graph.names.try_get(h).and_then(|e| e.declaration)
-                        && let Some(sym) = typed.ast.root_item_handles().iter().find_map(|&item| {
+                        && let Some(sym) = root_index.item_by_span(decl_span).and_then(|item| {
                             let Item::Domain(domain) = typed.ast.root_item(item) else {
                                 return None;
                             };
@@ -390,6 +425,7 @@ fn resolve_provider_operand_type(
 
 fn resolve_alias_expansion_type(
     typed: &mut symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    root_index: &SelectionRootIndex,
     param_names: &[String],
     param_args: &[u32],
     reference: syntax_trees::types::TypeReferenceHandle,
@@ -412,10 +448,7 @@ fn resolve_alias_expansion_type(
                 return arg_raw;
             }
             if let Some(sym) = typed.resolved.type_symbol(&typed.dense_index, reference)
-                && let Some(expansion) = typed.ast.root_item_handles().iter().find_map(|&item| {
-                    if typed.resolved.item_symbol(&typed.dense_index, item) != Some(sym) {
-                        return None;
-                    }
+                && let Some(expansion) = root_index.item_by_symbol(sym).and_then(|item| {
                     let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
                         return None;
                     };
@@ -423,7 +456,14 @@ fn resolve_alias_expansion_type(
                         .then_some(alias.expansion)
                 })
             {
-                return resolve_alias_expansion_type(typed, &[], &[], expansion, depth + 1);
+                return resolve_alias_expansion_type(
+                    typed,
+                    root_index,
+                    &[],
+                    &[],
+                    expansion,
+                    depth + 1,
+                );
             }
             typed
                 .dense_index
@@ -439,8 +479,14 @@ fn resolve_alias_expansion_type(
                 .to_vec();
             let mut resolved_args = Vec::with_capacity(arg_handles.len());
             for child in arg_handles {
-                let child_raw =
-                    resolve_alias_expansion_type(typed, param_names, param_args, child, depth + 1);
+                let child_raw = resolve_alias_expansion_type(
+                    typed,
+                    root_index,
+                    param_names,
+                    param_args,
+                    child,
+                    depth + 1,
+                );
                 if child_raw == 0 {
                     return 0;
                 }
@@ -449,10 +495,7 @@ fn resolve_alias_expansion_type(
             let Some(base_sym) = typed.resolved.type_symbol(&typed.dense_index, reference) else {
                 return 0;
             };
-            let nested_alias = typed.ast.root_item_handles().iter().find_map(|&item| {
-                if typed.resolved.item_symbol(&typed.dense_index, item) != Some(base_sym) {
-                    return None;
-                }
+            let nested_alias = root_index.item_by_symbol(base_sym).and_then(|item| {
                 let Item::TypeAlias(alias) = typed.ast.root_item(item) else {
                     return None;
                 };
@@ -468,6 +511,7 @@ fn resolve_alias_expansion_type(
             if let Some((nested_params, nested_expansion)) = nested_alias {
                 return resolve_alias_expansion_type(
                     typed,
+                    root_index,
                     &nested_params,
                     &resolved_args,
                     nested_expansion,
