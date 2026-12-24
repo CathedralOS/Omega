@@ -211,6 +211,7 @@ public const STRUCT_FIELD_CAPACITY: u64 = 5632u64;
 // A tuple can also use several patterns per arm.
 // Published arms grow from the front and pending arms from the back.
 public const MATCH_ARM_CAPACITY: u64 = 2560u64;
+public const MATCH_FIELD_CAPACITY: u64 = 2048u64;
 
 public const MARK_CALL_CAPACITY: u64 = 256u64;
 public const MEMBER_EXPRESSION_CAPACITY: u64 = 10240u64;
@@ -227,7 +228,7 @@ public data ExpressionTable {
     patterns: [MatchPattern; MATCH_ARM_CAPACITY];
     // All patterns in a file share the published field page, independent
     // of the fields pending inside one unfinished match.
-    match_fields: [TableMatchField; 512];
+    match_fields: [TableMatchField; MATCH_FIELD_CAPACITY];
     arms: [TableMatchArm; MATCH_ARM_CAPACITY];
     qualifiers: [ExpressionQualifier; |imports|::FILE_QUALIFIER_CAPACITY];
     qualifier_count: u64;
@@ -425,27 +426,27 @@ public machine note_mark_call_node(
                 },
                 false -> {}
             },
-    ExpressionNode::ZeroValue { .. } -> {},
-    ExpressionNode::TypeExpression { .. } -> {},
-    ExpressionNode::Match { .. } -> {},
-    ExpressionNode::SavedSubject { .. } -> {},
-    ExpressionNode::Block { .. } -> {},
-    ExpressionNode::Float { .. } -> {},
-    ExpressionNode::Integer { .. } -> {},
-    ExpressionNode::String { .. } -> {},
-    ExpressionNode::Name { .. } -> {},
-    ExpressionNode::StructLiteral { .. } -> {},
-    ExpressionNode::Member { .. } -> {},
-    ExpressionNode::Boolean { .. } -> {},
-    ExpressionNode::ArrayLiteral { .. } -> {},
-    ExpressionNode::Indexed { .. } -> {},
-    ExpressionNode::Range { .. } -> {},
-    ExpressionNode::Membership { .. } -> {},
-    ExpressionNode::Cast { .. } -> {},
-    ExpressionNode::Borrow { .. } -> {},
-    ExpressionNode::Unary { .. } -> {},
-    ExpressionNode::Binary { .. } -> {}
-};
+        ExpressionNode::ZeroValue { .. } -> {},
+        ExpressionNode::TypeExpression { .. } -> {},
+        ExpressionNode::Match { .. } -> {},
+        ExpressionNode::SavedSubject { .. } -> {},
+        ExpressionNode::Block { .. } -> {},
+        ExpressionNode::Float { .. } -> {},
+        ExpressionNode::Integer { .. } -> {},
+        ExpressionNode::String { .. } -> {},
+        ExpressionNode::Name { .. } -> {},
+        ExpressionNode::StructLiteral { .. } -> {},
+        ExpressionNode::Member { .. } -> {},
+        ExpressionNode::Boolean { .. } -> {},
+        ExpressionNode::ArrayLiteral { .. } -> {},
+        ExpressionNode::Indexed { .. } -> {},
+        ExpressionNode::Range { .. } -> {},
+        ExpressionNode::Membership { .. } -> {},
+        ExpressionNode::Cast { .. } -> {},
+        ExpressionNode::Borrow { .. } -> {},
+        ExpressionNode::Unary { .. } -> {},
+        ExpressionNode::Binary { .. } -> {}
+    };
 }
 
 public machine same_identifier(
