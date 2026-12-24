@@ -18,7 +18,7 @@ public data TrappingIntegerTestBufs {
     psiart_bytes: [u8; 16384];
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     wasm_workspace: |driver|::WasmCompileWorkspace;
-    image_output: [u8; 65536];
+    image_output: [u8; 131072];
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
 }
