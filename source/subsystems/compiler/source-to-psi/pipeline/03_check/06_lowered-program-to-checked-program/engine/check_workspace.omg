@@ -31,6 +31,7 @@ public const VAL_ATOM_LOCAL: u8 = 1u8;
 public const VAL_ATOM_VALUE: u8 = 2u8;
 public const VAL_ATOM_SIZE_OF: u8 = 3u8;
 public const VAL_ATOM_ALIGN_OF: u8 = 4u8;
+public const VAL_ATOM_PARAM_LENGTH: u8 = 5u8;
 
 public data ValAtom [copy] {
     kind: u8;

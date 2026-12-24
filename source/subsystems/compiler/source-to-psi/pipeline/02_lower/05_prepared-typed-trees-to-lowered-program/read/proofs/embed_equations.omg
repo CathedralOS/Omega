@@ -498,6 +498,63 @@ machine parse_embed_arg_atom(
                             false -> empty
                         }
                     },
+                    |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
+                        let member_expr: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
+                        let recv_idx: u64 = member_expr.receiver.arena_index as u64;
+                        let is_slice_len: bool8 = arg_slot < typed.member_fields.length && typed.member_fields[arg_slot] == 0u32 && arg_slot < typed.expr_types.length
+                            && typed.expr_types[arg_slot] == |tside|::TYPE_U64 && recv_idx > 0u64 && recv_idx <= arg_slot && recv_idx <= tables.expressions.nodes.length
+                            && recv_idx <= resolved.expr_syms.length && recv_idx <= typed.expr_types.length;
+                        let len_atom: |ir|::EmbedAtom = match is_slice_len {
+                            false -> empty,
+                            true -> {
+                                let recv_carrier: u32 = |tside|::reference_carrier(@typed.pool, typed.expr_types[recv_idx - 1u64]);
+                                let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_carrier);
+                                match recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY {
+                                    false -> empty,
+                                    true ->
+                                        match tables.expressions.nodes[recv_idx - 1u64] {
+                                            |exprs|::ExpressionNode::Name { members, extra } -> {
+                                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                                let local: u32 = |ir|::find_local_by_sym(
+                                                    program,
+                                                    row.param_start,
+                                                    row.param_count,
+                                                    resolved.expr_syms[recv_idx - 1u64]
+                                                );
+                                                let id: u64 = local as u64;
+                                                match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
+                                                        && id > 0u64 && id <= program.locals.length && program.locals[id - 1u64].is_param && !program.locals[id - 1u64].is_mutable {
+                                                    true -> |ir|::EmbedAtom {
+                                                            kind: |ir|::EMBED_ATOM_PARAM_LENGTH,
+                                                            local: local,
+                                                            field: 0u32,
+                                                            ..
+                                                        },
+                                                    false -> empty
+                                                }
+                                            },
+                                            _ -> empty
+                                        }
+                                }
+                            }
+                        };
+                        transition len_atom.kind != |ir|::EMBED_ATOM_NONE {
+                            true -> len_atom,
+                            false -> {
+                                mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
+                                transition |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path)
+                                        && path.depth == 1u64 && !path.has_index && path.offsets[0] < 4294967295u32 {
+                                    true -> |ir|::EmbedAtom {
+                                            kind: |ir|::EMBED_ATOM_PARAM,
+                                            local: path.param_local,
+                                            field: path.offsets[0] + 1u32,
+                                            ..
+                                        },
+                                    false -> empty
+                                }
+                            }
+                        }
+                    },
                     _ -> {
                         mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
                         transition |data_bounds|::param_projection(tables, resolved, typed, prepared, arg_slot, row, program, @mutable path) && path.depth == 1u64
