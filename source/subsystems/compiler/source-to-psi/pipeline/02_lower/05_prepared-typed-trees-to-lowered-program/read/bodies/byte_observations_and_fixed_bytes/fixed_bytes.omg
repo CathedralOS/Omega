@@ -206,13 +206,28 @@ machine copy_filtered_children_loop(
     }
 }
 
-public machine build_all_props(
+machine prop_overflow(
+    node_count: u64,
+    child_count: u64
+) -> PropBuild {
+    PropBuild {
+        status: FIXED_ERR_ARENA_OVERFLOW,
+        node_count: node_count,
+        child_count: child_count,
+        root: 0u64
+    }
+}
+
+machine build_nary_props(
     nodes: @mutable [PropNode],
     children: @mutable [u64],
     node_count: u64,
     child_count: u64,
     items: @[u64],
-    item_count: u64
+    item_count: u64,
+    short_circuit_kind: u64,
+    identity_kind: u64,
+    combine_kind: u64
 ) -> PropBuild
     requires item_count <= items.length {
     let init_overflow: bool8 = child_count > children.length;
@@ -225,8 +240,8 @@ public machine build_all_props(
         node_count,
         items,
         item_count,
-        PROP_FALSEHOOD,
-        PROP_TRUTH,
+        short_circuit_kind,
+        identity_kind,
         children,
         safe_start,
         0u64,
@@ -234,19 +249,14 @@ public machine build_all_props(
         init_overflow
     );
     match copied.short_circuited {
-        true -> push_falsehood(nodes, node_count, child_count),
-        false ->
-            match copied.ok {
-                false -> PropBuild {
-                        status: FIXED_ERR_ARENA_OVERFLOW,
-                        node_count: node_count,
-                        child_count: child_count,
-                        root: 0u64
-                    },
-                true ->
+        true -> push_node(nodes, node_count, child_count, PropNode { kind: short_circuit_kind, a: 0u64, b: 0u64 }),
+        false -> {
+            match !copied.ok {
+                true -> prop_overflow(node_count, child_count),
+                false -> {
                     match copied.written == 0u64 {
-                        true -> push_truth(nodes, node_count, child_count),
-                        false ->
+                        true -> push_node(nodes, node_count, child_count, PropNode { kind: identity_kind, a: 0u64, b: 0u64 }),
+                        false -> {
                             match copied.written == 1u64 {
                                 true ->
                                     match child_count < children.length {
@@ -256,45 +266,38 @@ public machine build_all_props(
                                                 child_count: child_count,
                                                 root: children[child_count]
                                             },
-                                        false -> PropBuild {
-                                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                                node_count: node_count,
-                                                child_count: child_count,
-                                                root: 0u64
-                                            }
+                                        false -> prop_overflow(node_count, child_count)
                                     },
                                 false ->
-                                    match child_count <= children.length {
-                                        false -> PropBuild {
-                                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                                node_count: node_count,
-                                                child_count: child_count,
-                                                root: 0u64
-                                            },
-                                        true -> {
-                                            let remaining: u64 = children.length - child_count;
-                                            match copied.written <= remaining {
-                                                false ->
-                                                    PropBuild {
-                                                        status: FIXED_ERR_ARENA_OVERFLOW,
-                                                        node_count: node_count,
-                                                        child_count: child_count,
-                                                        root: 0u64
-                                                    },
-                                                true ->
-                                                    push_node(
-                                                        nodes,
-                                                        node_count,
-                                                        child_count + copied.written,
-                                                        PropNode { kind: PROP_CONJUNCTION, a: child_count, b: copied.written }
-                                                    )
-                                            }
-                                        }
+                                    match child_count <= children.length && copied.written <= children.length - child_count {
+                                        false -> prop_overflow(node_count, child_count),
+                                        true ->
+                                            push_node(
+                                                nodes,
+                                                node_count,
+                                                child_count + copied.written,
+                                                PropNode { kind: combine_kind, a: child_count, b: copied.written }
+                                            )
                                     }
                             }
+                        }
                     }
+                }
             }
+        }
     }
+}
+
+public machine build_all_props(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    items: @[u64],
+    item_count: u64
+) -> PropBuild
+    requires item_count <= items.length {
+    build_nary_props(nodes, children, node_count, child_count, items, item_count, PROP_FALSEHOOD, PROP_TRUTH, PROP_CONJUNCTION)
 }
 
 public machine build_any_props(
@@ -306,86 +309,7 @@ public machine build_any_props(
     item_count: u64
 ) -> PropBuild
     requires item_count <= items.length {
-    let init_overflow: bool8 = child_count > children.length;
-    let safe_start: u64 = match init_overflow {
-        false -> child_count,
-        true -> children.length
-    };
-    let copied: CopyResult = copy_filtered_children_loop(
-        nodes,
-        node_count,
-        items,
-        item_count,
-        PROP_TRUTH,
-        PROP_FALSEHOOD,
-        children,
-        safe_start,
-        0u64,
-        0u64,
-        init_overflow
-    );
-    match copied.short_circuited {
-        true -> push_truth(nodes, node_count, child_count),
-        false ->
-            match copied.ok {
-                false -> PropBuild {
-                        status: FIXED_ERR_ARENA_OVERFLOW,
-                        node_count: node_count,
-                        child_count: child_count,
-                        root: 0u64
-                    },
-                true ->
-                    match copied.written == 0u64 {
-                        true -> push_falsehood(nodes, node_count, child_count),
-                        false ->
-                            match copied.written == 1u64 {
-                                true ->
-                                    match child_count < children.length {
-                                        true -> PropBuild {
-                                                status: FIXED_OK,
-                                                node_count: node_count,
-                                                child_count: child_count,
-                                                root: children[child_count]
-                                            },
-                                        false -> PropBuild {
-                                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                                node_count: node_count,
-                                                child_count: child_count,
-                                                root: 0u64
-                                            }
-                                    },
-                                false ->
-                                    match child_count <= children.length {
-                                        false -> PropBuild {
-                                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                                node_count: node_count,
-                                                child_count: child_count,
-                                                root: 0u64
-                                            },
-                                        true -> {
-                                            let remaining: u64 = children.length - child_count;
-                                            match copied.written <= remaining {
-                                                false ->
-                                                    PropBuild {
-                                                        status: FIXED_ERR_ARENA_OVERFLOW,
-                                                        node_count: node_count,
-                                                        child_count: child_count,
-                                                        root: 0u64
-                                                    },
-                                                true ->
-                                                    push_node(
-                                                        nodes,
-                                                        node_count,
-                                                        child_count + copied.written,
-                                                        PropNode { kind: PROP_DISJUNCTION, a: child_count, b: copied.written }
-                                                    )
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-            }
-    }
+    build_nary_props(nodes, children, node_count, child_count, items, item_count, PROP_TRUTH, PROP_FALSEHOOD, PROP_DISJUNCTION)
 }
 
 public machine build_implies(
@@ -398,6 +322,33 @@ public machine build_implies(
     match is_falsehood(nodes, node_count, premise) || is_truth(nodes, node_count, conclusion) {
         true -> push_truth(nodes, node_count, child_count),
         false -> push_node(nodes, node_count, child_count, PropNode { kind: PROP_IMPLICATION, a: premise, b: conclusion })
+    }
+}
+
+machine build_within_pair(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    position: u64,
+    low: u64,
+    high: u64
+) -> PropBuild {
+    let lo_res: PropBuild = push_node(nodes, node_count, child_count, PropNode { kind: PROP_LE_LIT_BYTE, a: low, b: position });
+    match lo_res.status != FIXED_OK {
+        true -> lo_res,
+        false -> {
+            let hi_res: PropBuild = push_node(nodes, lo_res.node_count, lo_res.child_count, PropNode { kind: PROP_LE_BYTE_LIT, a: position, b: high });
+            match hi_res.status != FIXED_OK {
+                true -> hi_res,
+                false -> {
+                    mutable pair: [u64; 2];
+                    pair[0u64] = lo_res.root;
+                    pair[1u64] = hi_res.root;
+                    build_all_props(nodes, children, hi_res.node_count, hi_res.child_count, @pair[..], 2u64)
+                }
+            }
+        }
     }
 }
 
@@ -415,50 +366,26 @@ public machine build_within(
 ) -> PropBuild {
     match position >= length {
         true -> push_falsehood(nodes, node_count, child_count),
-        false ->
+        false -> {
             match low == high {
                 true -> push_node(nodes, node_count, child_count, PropNode { kind: PROP_EQUAL_BYTE_LIT, a: position, b: low }),
-                false ->
+                false -> {
                     match low == 0u64 && high >= 255u64 {
                         true -> push_truth(nodes, node_count, child_count),
-                        false ->
+                        false -> {
                             match low == 0u64 {
                                 true -> push_node(nodes, node_count, child_count, PropNode { kind: PROP_LE_BYTE_LIT, a: position, b: high }),
                                 false ->
                                     match high >= 255u64 {
                                         true -> push_node(nodes, node_count, child_count, PropNode { kind: PROP_LE_LIT_BYTE, a: low, b: position }),
-                                        false -> {
-                                            let lo_res: PropBuild = push_node(
-                                                nodes,
-                                                node_count,
-                                                child_count,
-                                                PropNode { kind: PROP_LE_LIT_BYTE, a: low, b: position }
-                                            );
-                                            match lo_res.status != FIXED_OK {
-                                                true -> lo_res,
-                                                false -> {
-                                                    let hi_res: PropBuild = push_node(
-                                                        nodes,
-                                                        lo_res.node_count,
-                                                        lo_res.child_count,
-                                                        PropNode { kind: PROP_LE_BYTE_LIT, a: position, b: high }
-                                                    );
-                                                    match hi_res.status != FIXED_OK {
-                                                        true -> hi_res,
-                                                        false -> {
-                                                            mutable pair: [u64; 2];
-                                                            pair[0u64] = lo_res.root;
-                                                            pair[1u64] = hi_res.root;
-                                                            build_all_props(nodes, children, hi_res.node_count, hi_res.child_count, @pair[..], 2u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        false -> build_within_pair(nodes, children, node_count, child_count, position, low, high)
                                     }
                             }
+                        }
                     }
+                }
             }
+        }
     }
 }
 
@@ -543,7 +470,61 @@ machine build_continuations_3(
     }
 }
 
-machine build_utf8_byte_rules(
+machine build_within_implies_within(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    p_pos: u64,
+    p_lo: u64,
+    p_hi: u64,
+    c_pos: u64,
+    c_lo: u64,
+    c_hi: u64
+) -> PropBuild {
+    let prem: PropBuild = build_within(nodes, children, node_count, child_count, length, p_pos, p_lo, p_hi);
+    match prem.status != FIXED_OK {
+        true -> prem,
+        false -> {
+            let conc: PropBuild = build_within(nodes, children, prem.node_count, prem.child_count, length, c_pos, c_lo, c_hi);
+            match conc.status != FIXED_OK {
+                true -> conc,
+                false -> build_implies(nodes, conc.node_count, conc.child_count, prem.root, conc.root)
+            }
+        }
+    }
+}
+
+machine build_within_implies_conts(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    idx: u64,
+    p_lo: u64,
+    p_hi: u64,
+    cont_count: u64
+) -> PropBuild
+    requires idx < length {
+    let prem: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, p_lo, p_hi);
+    match prem.status != FIXED_OK {
+        true -> prem,
+        false -> {
+            let conc: PropBuild = match cont_count == 2u64 {
+                true -> build_continuations_2(nodes, children, prem.node_count, prem.child_count, length, idx + 1u64),
+                false -> build_continuations_3(nodes, children, prem.node_count, prem.child_count, length, idx + 1u64)
+            };
+            match conc.status != FIXED_OK {
+                true -> conc,
+                false -> build_implies(nodes, conc.node_count, conc.child_count, prem.root, conc.root)
+            }
+        }
+    }
+}
+
+machine build_utf8_rule0(
     nodes: @mutable [PropNode],
     children: @mutable [u64],
     node_count: u64,
@@ -552,9 +533,6 @@ machine build_utf8_byte_rules(
     idx: u64
 ) -> PropBuild
     requires idx < length {
-    mutable byte_rules: [u64; 9];
-
-    // Rule 0: ASCII/continuation or valid lead C2..F4.
     let r0a: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, 0u64, 191u64);
     match r0a.status != FIXED_OK {
         true -> r0a,
@@ -566,174 +544,96 @@ machine build_utf8_byte_rules(
                     mutable r0_pair: [u64; 2];
                     r0_pair[0u64] = r0a.root;
                     r0_pair[1u64] = r0b.root;
-                    let r0: PropBuild = build_any_props(nodes, children, r0b.node_count, r0b.child_count, @r0_pair[..], 2u64);
-                    match r0.status != FIXED_OK {
-                        true -> r0,
+                    build_any_props(nodes, children, r0b.node_count, r0b.child_count, @r0_pair[..], 2u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_utf8_byte_rules_3_to_4(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    idx: u64,
+    byte_rules: @mutable [u64]
+) -> PropBuild
+    requires idx < length
+    requires byte_rules.length >= 9u64 {
+    // Rule 3: E0 -> A0..BF.
+    let r3: PropBuild = build_within_implies_within(nodes, children, node_count, child_count, length, idx, 224u64, 224u64, idx + 1u64, 160u64, 191u64);
+    match r3.status != FIXED_OK {
+        true -> r3,
+        false -> {
+            byte_rules[3u64] = r3.root;
+            // Rule 4: ED -> 80..9F.
+            let r4: PropBuild = build_within_implies_within(
+                nodes,
+                children,
+                r3.node_count,
+                r3.child_count,
+                length,
+                idx,
+                237u64,
+                237u64,
+                idx + 1u64,
+                128u64,
+                159u64
+            );
+            match r4.status != FIXED_OK {
+                true -> r4,
+                false -> {
+                    byte_rules[4u64] = r4.root;
+                    build_utf8_byte_rules_part2(nodes, children, r4.node_count, r4.child_count, length, idx, byte_rules)
+                }
+            }
+        }
+    }
+}
+
+machine build_utf8_byte_rules(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    idx: u64
+) -> PropBuild
+    requires idx < length {
+    mutable byte_rules: [u64; 9];
+    // Rule 0: ASCII/continuation or valid lead C2..F4.
+    let r0: PropBuild = build_utf8_rule0(nodes, children, node_count, child_count, length, idx);
+    match r0.status != FIXED_OK {
+        true -> r0,
+        false -> {
+            byte_rules[0u64] = r0.root;
+            // Rule 1: Two-byte lead C2..DF -> continuation at idx + 1.
+            let r1: PropBuild = build_within_implies_within(
+                nodes,
+                children,
+                r0.node_count,
+                r0.child_count,
+                length,
+                idx,
+                194u64,
+                223u64,
+                idx + 1u64,
+                128u64,
+                191u64
+            );
+            match r1.status != FIXED_OK {
+                true -> r1,
+                false -> {
+                    byte_rules[1u64] = r1.root;
+                    // Rule 2: Three-byte lead E0..EF -> 2 continuations.
+                    let r2: PropBuild = build_within_implies_conts(nodes, children, r1.node_count, r1.child_count, length, idx, 224u64, 239u64, 2u64);
+                    match r2.status != FIXED_OK {
+                        true -> r2,
                         false -> {
-                            byte_rules[0u64] = r0.root;
-
-                            // Rule 1: Two-byte lead C2..DF -> continuation at idx + 1.
-                            let r1p: PropBuild = build_within(nodes, children, r0.node_count, r0.child_count, length, idx, 194u64, 223u64);
-                            match r1p.status != FIXED_OK {
-                                true -> r1p,
-                                false -> {
-                                    let r1c: PropBuild = build_continuation(nodes, children, r1p.node_count, r1p.child_count, length, idx + 1u64);
-                                    match r1c.status != FIXED_OK {
-                                        true -> r1c,
-                                        false -> {
-                                            let r1: PropBuild = build_implies(nodes, r1c.node_count, r1c.child_count, r1p.root, r1c.root);
-                                            match r1.status != FIXED_OK {
-                                                true -> r1,
-                                                false -> {
-                                                    byte_rules[1u64] = r1.root;
-
-                                                    // Rule 2: Three-byte lead E0..EF -> 2 continuations.
-                                                    let r2p: PropBuild = build_within(
-                                                        nodes,
-                                                        children,
-                                                        r1.node_count,
-                                                        r1.child_count,
-                                                        length,
-                                                        idx,
-                                                        224u64,
-                                                        239u64
-                                                    );
-                                                    match r2p.status != FIXED_OK {
-                                                        true -> r2p,
-                                                        false -> {
-                                                            let r2c: PropBuild = build_continuations_2(
-                                                                nodes,
-                                                                children,
-                                                                r2p.node_count,
-                                                                r2p.child_count,
-                                                                length,
-                                                                idx + 1u64
-                                                            );
-                                                            match r2c.status != FIXED_OK {
-                                                                true -> r2c,
-                                                                false -> {
-                                                                    let r2: PropBuild = build_implies(
-                                                                        nodes,
-                                                                        r2c.node_count,
-                                                                        r2c.child_count,
-                                                                        r2p.root,
-                                                                        r2c.root
-                                                                    );
-                                                                    match r2.status != FIXED_OK {
-                                                                        true -> r2,
-                                                                        false -> {
-                                                                            byte_rules[2u64] = r2.root;
-
-                                                                            // Rule 3: E0 -> A0..BF.
-                                                                            let r3p: PropBuild = build_within(
-                                                                                nodes,
-                                                                                children,
-                                                                                r2.node_count,
-                                                                                r2.child_count,
-                                                                                length,
-                                                                                idx,
-                                                                                224u64,
-                                                                                224u64
-                                                                            );
-                                                                            match r3p.status != FIXED_OK {
-                                                                                true -> r3p,
-                                                                                false -> {
-                                                                                    let r3c: PropBuild = build_within(
-                                                                                        nodes,
-                                                                                        children,
-                                                                                        r3p.node_count,
-                                                                                        r3p.child_count,
-                                                                                        length,
-                                                                                        idx + 1u64,
-                                                                                        160u64,
-                                                                                        191u64
-                                                                                    );
-                                                                                    match r3c.status != FIXED_OK {
-                                                                                        true -> r3c,
-                                                                                        false -> {
-                                                                                            let r3: PropBuild = build_implies(
-                                                                                                nodes,
-                                                                                                r3c.node_count,
-                                                                                                r3c.child_count,
-                                                                                                r3p.root,
-                                                                                                r3c.root
-                                                                                            );
-                                                                                            match r3.status != FIXED_OK {
-                                                                                                true -> r3,
-                                                                                                false -> {
-                                                                                                    byte_rules[3u64] = r3.root;
-
-                                                                                                    // Rule 4: ED -> 80..9F.
-                                                                                                    let r4p: PropBuild = build_within(
-                                                                                                        nodes,
-                                                                                                        children,
-                                                                                                        r3.node_count,
-                                                                                                        r3.child_count,
-                                                                                                        length,
-                                                                                                        idx,
-                                                                                                        237u64,
-                                                                                                        237u64
-                                                                                                    );
-                                                                                                    match r4p.status != FIXED_OK {
-                                                                                                        true -> r4p,
-                                                                                                        false -> {
-                                                                                                            let r4c: PropBuild = build_within(
-                                                                                                                nodes,
-                                                                                                                children,
-                                                                                                                r4p.node_count,
-                                                                                                                r4p.child_count,
-                                                                                                                length,
-                                                                                                                idx + 1u64,
-                                                                                                                128u64,
-                                                                                                                159u64
-                                                                                                            );
-                                                                                                            match r4c.status != FIXED_OK {
-                                                                                                                true -> r4c,
-                                                                                                                false -> {
-                                                                                                                    let r4: PropBuild = build_implies(
-                                                                                                                        nodes,
-                                                                                                                        r4c.node_count,
-                                                                                                                        r4c.child_count,
-                                                                                                                        r4p.root,
-                                                                                                                        r4c.root
-                                                                                                                    );
-                                                                                                                    match r4.status != FIXED_OK {
-                                                                                                                        true -> r4,
-                                                                                                                        false -> {
-                                                                                                                            byte_rules[4u64] = r4.root;
-                                                                                                                            build_utf8_byte_rules_part2(
-                                                                                                                                nodes,
-                                                                                                                                children,
-                                                                                                                                r4.node_count,
-                                                                                                                                r4.child_count,
-                                                                                                                                length,
-                                                                                                                                idx,
-                                                                                                                                @mutable byte_rules[..]
-                                                                                                                            )
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            byte_rules[2u64] = r2.root;
+                            build_utf8_byte_rules_3_to_4(nodes, children, r2.node_count, r2.child_count, length, idx, @mutable byte_rules[..])
                         }
                     }
                 }
@@ -754,90 +654,187 @@ machine build_utf8_byte_rules_part2(
     requires idx < length
     requires byte_rules.length >= 9u64 {
     // Rule 5: Four-byte lead F0..F4 -> 3 continuations.
-    let r5p: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, 240u64, 244u64);
-    match r5p.status != FIXED_OK {
-        true -> r5p,
+    let r5: PropBuild = build_within_implies_conts(nodes, children, node_count, child_count, length, idx, 240u64, 244u64, 3u64);
+    match r5.status != FIXED_OK {
+        true -> r5,
         false -> {
-            let r5c: PropBuild = build_continuations_3(nodes, children, r5p.node_count, r5p.child_count, length, idx + 1u64);
-            match r5c.status != FIXED_OK {
-                true -> r5c,
+            byte_rules[5u64] = r5.root;
+            // Rule 6: F0 -> 90..BF.
+            let r6: PropBuild = build_within_implies_within(
+                nodes,
+                children,
+                r5.node_count,
+                r5.child_count,
+                length,
+                idx,
+                240u64,
+                240u64,
+                idx + 1u64,
+                144u64,
+                191u64
+            );
+            match r6.status != FIXED_OK {
+                true -> r6,
                 false -> {
-                    let r5: PropBuild = build_implies(nodes, r5c.node_count, r5c.child_count, r5p.root, r5c.root);
-                    match r5.status != FIXED_OK {
-                        true -> r5,
+                    byte_rules[6u64] = r6.root;
+                    // Rule 7: F4 -> 80..8F.
+                    let r7: PropBuild = build_within_implies_within(
+                        nodes,
+                        children,
+                        r6.node_count,
+                        r6.child_count,
+                        length,
+                        idx,
+                        244u64,
+                        244u64,
+                        idx + 1u64,
+                        128u64,
+                        143u64
+                    );
+                    match r7.status != FIXED_OK {
+                        true -> r7,
                         false -> {
-                            byte_rules[5u64] = r5.root;
+                            byte_rules[7u64] = r7.root;
+                            build_utf8_claimed_rule(nodes, children, r7.node_count, r7.child_count, length, idx, byte_rules)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
-                            // Rule 6: F0 -> 90..BF.
-                            let r6p: PropBuild = build_within(nodes, children, r5.node_count, r5.child_count, length, idx, 240u64, 240u64);
-                            match r6p.status != FIXED_OK {
-                                true -> r6p,
+machine finish_utf8_claimed_rule(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    cont_root: u64,
+    conclusion_root: u64,
+    byte_rules: @mutable [u64]
+) -> PropBuild
+    requires byte_rules.length >= 9u64 {
+    let r8: PropBuild = build_implies(nodes, node_count, child_count, cont_root, conclusion_root);
+    match r8.status != FIXED_OK {
+        true -> r8,
+        false -> {
+            byte_rules[8u64] = r8.root;
+            build_all_props(nodes, children, r8.node_count, r8.child_count, byte_rules, 9u64)
+        }
+    }
+}
+
+machine finish_utf8_claimed_any(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    cont_root: u64,
+    claimed: @[u64],
+    claim_count: u64,
+    byte_rules: @mutable [u64]
+) -> PropBuild
+    requires claim_count <= claimed.length
+    requires byte_rules.length >= 9u64 {
+    let claim_any: PropBuild = build_any_props(nodes, children, node_count, child_count, claimed, claim_count);
+    match claim_any.status != FIXED_OK {
+        true -> claim_any,
+        false -> finish_utf8_claimed_rule(nodes, children, claim_any.node_count, claim_any.child_count, cont_root, claim_any.root, byte_rules)
+    }
+}
+
+machine build_utf8_claim2(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    idx: u64
+) -> PropBuild
+    requires idx >= 2u64
+    requires idx < length {
+    let c2a: PropBuild = build_within(nodes, children, node_count, child_count, length, idx - 2u64, 224u64, 244u64);
+    match c2a.status != FIXED_OK {
+        true -> c2a,
+        false -> {
+            let c2b: PropBuild = build_continuation(nodes, children, c2a.node_count, c2a.child_count, length, idx - 1u64);
+            match c2b.status != FIXED_OK {
+                true -> c2b,
+                false -> {
+                    mutable p2: [u64; 2];
+                    p2[0u64] = c2a.root;
+                    p2[1u64] = c2b.root;
+                    build_all_props(nodes, children, c2b.node_count, c2b.child_count, @p2[..], 2u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_utf8_claim3(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    idx: u64
+) -> PropBuild
+    requires idx >= 3u64
+    requires idx < length {
+    let c3a: PropBuild = build_within(nodes, children, node_count, child_count, length, idx - 3u64, 240u64, 244u64);
+    match c3a.status != FIXED_OK {
+        true -> c3a,
+        false -> {
+            let c3b: PropBuild = build_continuations_2(nodes, children, c3a.node_count, c3a.child_count, length, idx - 2u64);
+            match c3b.status != FIXED_OK {
+                true -> c3b,
+                false -> {
+                    mutable p3: [u64; 2];
+                    p3[0u64] = c3a.root;
+                    p3[1u64] = c3b.root;
+                    build_all_props(nodes, children, c3b.node_count, c3b.child_count, @p3[..], 2u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_utf8_claimed_nonzero(
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    node_count: u64,
+    child_count: u64,
+    length: u64,
+    idx: u64,
+    cont_root: u64,
+    byte_rules: @mutable [u64]
+) -> PropBuild
+    requires idx >= 1u64
+    requires idx < length
+    requires byte_rules.length >= 9u64 {
+    mutable claimed: [u64; 3];
+    let c1: PropBuild = build_within(nodes, children, node_count, child_count, length, idx - 1u64, 194u64, 244u64);
+    match c1.status != FIXED_OK {
+        true -> c1,
+        false -> {
+            claimed[0u64] = c1.root;
+            match idx < 2u64 {
+                true -> finish_utf8_claimed_any(nodes, children, c1.node_count, c1.child_count, cont_root, @claimed[..], 1u64, byte_rules),
+                false -> {
+                    let c2: PropBuild = build_utf8_claim2(nodes, children, c1.node_count, c1.child_count, length, idx);
+                    match c2.status != FIXED_OK {
+                        true -> c2,
+                        false -> {
+                            claimed[1u64] = c2.root;
+                            match idx < 3u64 {
+                                true -> finish_utf8_claimed_any(nodes, children, c2.node_count, c2.child_count, cont_root, @claimed[..], 2u64, byte_rules),
                                 false -> {
-                                    let r6c: PropBuild = build_within(nodes, children, r6p.node_count, r6p.child_count, length, idx + 1u64, 144u64, 191u64);
-                                    match r6c.status != FIXED_OK {
-                                        true -> r6c,
+                                    let c3: PropBuild = build_utf8_claim3(nodes, children, c2.node_count, c2.child_count, length, idx);
+                                    match c3.status != FIXED_OK {
+                                        true -> c3,
                                         false -> {
-                                            let r6: PropBuild = build_implies(nodes, r6c.node_count, r6c.child_count, r6p.root, r6c.root);
-                                            match r6.status != FIXED_OK {
-                                                true -> r6,
-                                                false -> {
-                                                    byte_rules[6u64] = r6.root;
-
-                                                    // Rule 7: F4 -> 80..8F.
-                                                    let r7p: PropBuild = build_within(
-                                                        nodes,
-                                                        children,
-                                                        r6.node_count,
-                                                        r6.child_count,
-                                                        length,
-                                                        idx,
-                                                        244u64,
-                                                        244u64
-                                                    );
-                                                    match r7p.status != FIXED_OK {
-                                                        true -> r7p,
-                                                        false -> {
-                                                            let r7c: PropBuild = build_within(
-                                                                nodes,
-                                                                children,
-                                                                r7p.node_count,
-                                                                r7p.child_count,
-                                                                length,
-                                                                idx + 1u64,
-                                                                128u64,
-                                                                143u64
-                                                            );
-                                                            match r7c.status != FIXED_OK {
-                                                                true -> r7c,
-                                                                false -> {
-                                                                    let r7: PropBuild = build_implies(
-                                                                        nodes,
-                                                                        r7c.node_count,
-                                                                        r7c.child_count,
-                                                                        r7p.root,
-                                                                        r7c.root
-                                                                    );
-                                                                    match r7.status != FIXED_OK {
-                                                                        true -> r7,
-                                                                        false -> {
-                                                                            byte_rules[7u64] = r7.root;
-                                                                            build_utf8_claimed_rule(
-                                                                                nodes,
-                                                                                children,
-                                                                                r7.node_count,
-                                                                                r7.child_count,
-                                                                                length,
-                                                                                idx,
-                                                                                byte_rules
-                                                                            )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                            claimed[2u64] = c3.root;
+                                            finish_utf8_claimed_any(nodes, children, c3.node_count, c3.child_count, cont_root, @claimed[..], 3u64, byte_rules)
                                         }
                                     }
                                 }
@@ -871,189 +868,10 @@ machine build_utf8_claimed_rule(
                     let f0: PropBuild = push_falsehood(nodes, cont_i.node_count, cont_i.child_count);
                     match f0.status != FIXED_OK {
                         true -> f0,
-                        false -> {
-                            let r8: PropBuild = build_implies(nodes, f0.node_count, f0.child_count, cont_i.root, f0.root);
-                            match r8.status != FIXED_OK {
-                                true -> r8,
-                                false -> {
-                                    byte_rules[8u64] = r8.root;
-                                    build_all_props(nodes, children, r8.node_count, r8.child_count, @byte_rules[..], 9u64)
-                                }
-                            }
-                        }
+                        false -> finish_utf8_claimed_rule(nodes, children, f0.node_count, f0.child_count, cont_i.root, f0.root, byte_rules)
                     }
                 },
-                false -> {
-                    mutable claimed: [u64; 3];
-                    let c1: PropBuild = build_within(nodes, children, cont_i.node_count, cont_i.child_count, length, idx - 1u64, 194u64, 244u64);
-                    match c1.status != FIXED_OK {
-                        true -> c1,
-                        false -> {
-                            claimed[0u64] = c1.root;
-                            match idx < 2u64 {
-                                true -> {
-                                    let claim_any: PropBuild = build_any_props(nodes, children, c1.node_count, c1.child_count, @claimed[..], 1u64);
-                                    match claim_any.status != FIXED_OK {
-                                        true -> claim_any,
-                                        false -> {
-                                            let r8: PropBuild = build_implies(nodes, claim_any.node_count, claim_any.child_count, cont_i.root, claim_any.root);
-                                            match r8.status != FIXED_OK {
-                                                true -> r8,
-                                                false -> {
-                                                    byte_rules[8u64] = r8.root;
-                                                    build_all_props(nodes, children, r8.node_count, r8.child_count, @byte_rules[..], 9u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let c2a: PropBuild = build_within(nodes, children, c1.node_count, c1.child_count, length, idx - 2u64, 224u64, 244u64);
-                                    match c2a.status != FIXED_OK {
-                                        true -> c2a,
-                                        false -> {
-                                            let c2b: PropBuild = build_continuation(nodes, children, c2a.node_count, c2a.child_count, length, idx - 1u64);
-                                            match c2b.status != FIXED_OK {
-                                                true -> c2b,
-                                                false -> {
-                                                    mutable p2: [u64; 2];
-                                                    p2[0u64] = c2a.root;
-                                                    p2[1u64] = c2b.root;
-                                                    let c2: PropBuild = build_all_props(nodes, children, c2b.node_count, c2b.child_count, @p2[..], 2u64);
-                                                    match c2.status != FIXED_OK {
-                                                        true -> c2,
-                                                        false -> {
-                                                            claimed[1u64] = c2.root;
-                                                            match idx < 3u64 {
-                                                                true -> {
-                                                                    let claim_any: PropBuild = build_any_props(
-                                                                        nodes,
-                                                                        children,
-                                                                        c2.node_count,
-                                                                        c2.child_count,
-                                                                        @claimed[..],
-                                                                        2u64
-                                                                    );
-                                                                    match claim_any.status != FIXED_OK {
-                                                                        true -> claim_any,
-                                                                        false -> {
-                                                                            let r8: PropBuild = build_implies(
-                                                                                nodes,
-                                                                                claim_any.node_count,
-                                                                                claim_any.child_count,
-                                                                                cont_i.root,
-                                                                                claim_any.root
-                                                                            );
-                                                                            match r8.status != FIXED_OK {
-                                                                                true -> r8,
-                                                                                false -> {
-                                                                                    byte_rules[8u64] = r8.root;
-                                                                                    build_all_props(
-                                                                                        nodes,
-                                                                                        children,
-                                                                                        r8.node_count,
-                                                                                        r8.child_count,
-                                                                                        @byte_rules[..],
-                                                                                        9u64
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    let c3a: PropBuild = build_within(
-                                                                        nodes,
-                                                                        children,
-                                                                        c2.node_count,
-                                                                        c2.child_count,
-                                                                        length,
-                                                                        idx - 3u64,
-                                                                        240u64,
-                                                                        244u64
-                                                                    );
-                                                                    match c3a.status != FIXED_OK {
-                                                                        true -> c3a,
-                                                                        false -> {
-                                                                            let c3b: PropBuild = build_continuations_2(
-                                                                                nodes,
-                                                                                children,
-                                                                                c3a.node_count,
-                                                                                c3a.child_count,
-                                                                                length,
-                                                                                idx - 2u64
-                                                                            );
-                                                                            match c3b.status != FIXED_OK {
-                                                                                true -> c3b,
-                                                                                false -> {
-                                                                                    mutable p3: [u64; 2];
-                                                                                    p3[0u64] = c3a.root;
-                                                                                    p3[1u64] = c3b.root;
-                                                                                    let c3: PropBuild = build_all_props(
-                                                                                        nodes,
-                                                                                        children,
-                                                                                        c3b.node_count,
-                                                                                        c3b.child_count,
-                                                                                        @p3[..],
-                                                                                        2u64
-                                                                                    );
-                                                                                    match c3.status != FIXED_OK {
-                                                                                        true -> c3,
-                                                                                        false -> {
-                                                                                            claimed[2u64] = c3.root;
-                                                                                            let claim_any: PropBuild = build_any_props(
-                                                                                                nodes,
-                                                                                                children,
-                                                                                                c3.node_count,
-                                                                                                c3.child_count,
-                                                                                                @claimed[..],
-                                                                                                3u64
-                                                                                            );
-                                                                                            match claim_any.status != FIXED_OK {
-                                                                                                true -> claim_any,
-                                                                                                false -> {
-                                                                                                    let r8: PropBuild = build_implies(
-                                                                                                        nodes,
-                                                                                                        claim_any.node_count,
-                                                                                                        claim_any.child_count,
-                                                                                                        cont_i.root,
-                                                                                                        claim_any.root
-                                                                                                    );
-                                                                                                    match r8.status != FIXED_OK {
-                                                                                                        true -> r8,
-                                                                                                        false -> {
-                                                                                                            byte_rules[8u64] = r8.root;
-                                                                                                            build_all_props(
-                                                                                                                nodes,
-                                                                                                                children,
-                                                                                                                r8.node_count,
-                                                                                                                r8.child_count,
-                                                                                                                @byte_rules[..],
-                                                                                                                9u64
-                                                                                                            )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false -> build_utf8_claimed_nonzero(nodes, children, cont_i.node_count, cont_i.child_count, length, idx, cont_i.root, byte_rules)
             }
     }
 }
@@ -1114,6 +932,49 @@ machine build_utf8_loop(
     }
 }
 
+machine fixed_err(
+    status: u64
+) -> PropBuild {
+    PropBuild {
+        status: status,
+        node_count: 0u64,
+        child_count: 0u64,
+        root: 0u64
+    }
+}
+
+machine build_fixed_byte_predicate_body(
+    desc: FixedArrayDescriptor,
+    predicate: u64,
+    nodes: @mutable [PropNode],
+    children: @mutable [u64],
+    scratch: @mutable [u64]
+) -> PropBuild {
+    match predicate == |obs|::PREDICATE_NON_EMPTY {
+        true ->
+            match desc.fixed_length > 0u64 {
+                true -> push_truth(nodes, 0u64, 0u64),
+                false -> push_falsehood(nodes, 0u64, 0u64)
+            },
+        false -> {
+            match desc.fixed_length <= scratch.length {
+                false -> fixed_err(FIXED_ERR_ARENA_OVERFLOW),
+                true -> {
+                    match predicate == |obs|::PREDICATE_ASCII_ONLY {
+                        true -> build_byte_range_loop(nodes, children, 0u64, 0u64, desc.fixed_length, 0u64, 127u64, scratch, 0u64),
+                        false -> {
+                            match predicate == |obs|::PREDICATE_NO_NUL {
+                                true -> build_byte_range_loop(nodes, children, 0u64, 0u64, desc.fixed_length, 1u64, 255u64, scratch, 0u64),
+                                false -> build_utf8_loop(nodes, children, 0u64, 0u64, desc.fixed_length, scratch, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine fixed_byte_predicate_clause(
     desc: FixedArrayDescriptor,
     predicate: u64,
@@ -1121,58 +982,19 @@ public machine fixed_byte_predicate_clause(
     children: @mutable [u64],
     scratch: @mutable [u64]
 ) -> PropBuild {
-    match desc.is_readable_array {
-        false -> PropBuild {
-                status: FIXED_ERR_NOT_BYTE_ARRAY,
-                node_count: 0u64,
-                child_count: 0u64,
-                root: 0u64
-            },
-        true ->
-            match desc.extent_kind == EXTENT_FIXED {
-                false -> PropBuild {
-                        status: FIXED_ERR_OPEN_EXTENT_UNSERVED,
-                        node_count: 0u64,
-                        child_count: 0u64,
-                        root: 0u64
-                    },
-                true ->
-                    match desc.element_kind == ELEM_U8 && !desc.element_qualified {
-                        false -> PropBuild {
-                                status: FIXED_ERR_ELEMENT_NOT_U8,
-                                node_count: 0u64,
-                                child_count: 0u64,
-                                root: 0u64
-                            },
-                        true ->
-                            match predicate == |obs|::PREDICATE_NON_EMPTY {
-                                true ->
-                                    match desc.fixed_length > 0u64 {
-                                        true -> push_truth(nodes, 0u64, 0u64),
-                                        false -> push_falsehood(nodes, 0u64, 0u64)
-                                    },
-                                false ->
-                                    match desc.fixed_length <= scratch.length {
-                                        false -> PropBuild {
-                                                status: FIXED_ERR_ARENA_OVERFLOW,
-                                                node_count: 0u64,
-                                                child_count: 0u64,
-                                                root: 0u64
-                                            },
-                                        true ->
-                                            match predicate == |obs|::PREDICATE_ASCII_ONLY {
-                                                true -> build_byte_range_loop(nodes, children, 0u64, 0u64, desc.fixed_length, 0u64, 127u64, scratch, 0u64),
-                                                false ->
-                                                    match predicate == |obs|::PREDICATE_NO_NUL {
-                                                        true ->
-                                                            build_byte_range_loop(nodes, children, 0u64, 0u64, desc.fixed_length, 1u64, 255u64, scratch, 0u64),
-                                                        false -> build_utf8_loop(nodes, children, 0u64, 0u64, desc.fixed_length, scratch, 0u64)
-                                                    }
-                                            }
-                                    }
-                            }
+    match !desc.is_readable_array {
+        true -> fixed_err(FIXED_ERR_NOT_BYTE_ARRAY),
+        false -> {
+            match desc.extent_kind != EXTENT_FIXED {
+                true -> fixed_err(FIXED_ERR_OPEN_EXTENT_UNSERVED),
+                false -> {
+                    match desc.element_kind != ELEM_U8 || desc.element_qualified {
+                        true -> fixed_err(FIXED_ERR_ELEMENT_NOT_U8),
+                        false -> build_fixed_byte_predicate_body(desc, predicate, nodes, children, scratch)
                     }
+                }
             }
+        }
     }
 }
 
@@ -1246,6 +1068,59 @@ machine eval_any_children_loop(
     }
 }
 
+machine eval_prop_connective(
+    node: PropNode,
+    idx: u64,
+    children: @[u64],
+    vals: @[bool8]
+) -> bool8
+    requires idx < vals.length {
+    match node.kind == PROP_CONJUNCTION {
+        true -> eval_all_children_loop(children, vals, idx, node.a, node.b, 0u64),
+        false ->
+            match node.kind == PROP_DISJUNCTION {
+                true -> eval_any_children_loop(children, vals, idx, node.a, node.b, 0u64),
+                false -> node.a < idx && node.b < idx && (!vals[node.a] || vals[node.b])
+            }
+    }
+}
+
+machine eval_prop_node(
+    node: PropNode,
+    idx: u64,
+    children: @[u64],
+    bytes: @[u64],
+    byte_len: u64,
+    vals: @[bool8]
+) -> bool8
+    requires byte_len <= bytes.length
+    requires idx < vals.length {
+    match node.kind == PROP_TRUTH {
+        true -> true,
+        false -> {
+            match node.kind == PROP_FALSEHOOD {
+                true -> false,
+                false -> {
+                    match node.kind == PROP_EQUAL_BYTE_LIT {
+                        true -> node.a < byte_len && bytes[node.a] == node.b,
+                        false -> {
+                            match node.kind == PROP_LE_LIT_BYTE {
+                                true -> node.b < byte_len && node.a <= bytes[node.b],
+                                false -> {
+                                    match node.kind == PROP_LE_BYTE_LIT {
+                                        true -> node.a < byte_len && bytes[node.a] <= node.b,
+                                        false -> eval_prop_connective(node, idx, children, vals)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine eval_arena_loop(
     nodes: @[PropNode],
     limit: u64,
@@ -1263,51 +1138,7 @@ machine eval_arena_loop(
     match idx < limit {
         false -> true,
         true -> {
-            let node: PropNode = nodes[idx];
-            let v: bool8 = match node.kind == PROP_TRUTH {
-                true -> true,
-                false ->
-                    match node.kind == PROP_FALSEHOOD {
-                        true -> false,
-                        false ->
-                            match node.kind == PROP_EQUAL_BYTE_LIT {
-                                true ->
-                                    match node.a < byte_len {
-                                        true -> bytes[node.a] == node.b,
-                                        false -> false
-                                    },
-                                false ->
-                                    match node.kind == PROP_LE_LIT_BYTE {
-                                        true ->
-                                            match node.b < byte_len {
-                                                true -> node.a <= bytes[node.b],
-                                                false -> false
-                                            },
-                                        false ->
-                                            match node.kind == PROP_LE_BYTE_LIT {
-                                                true ->
-                                                    match node.a < byte_len {
-                                                        true -> bytes[node.a] <= node.b,
-                                                        false -> false
-                                                    },
-                                                false ->
-                                                    match node.kind == PROP_CONJUNCTION {
-                                                        true -> eval_all_children_loop(children, vals, idx, node.a, node.b, 0u64),
-                                                        false ->
-                                                            match node.kind == PROP_DISJUNCTION {
-                                                                true -> eval_any_children_loop(children, vals, idx, node.a, node.b, 0u64),
-                                                                false ->
-                                                                    match node.a < idx && node.b < idx {
-                                                                        false -> false,
-                                                                        true -> !vals[node.a] || vals[node.b]
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            };
+            let v: bool8 = eval_prop_node(nodes[idx], idx, children, bytes, byte_len, @vals[..]);
             vals[idx] = v;
             eval_arena_loop(nodes, limit, children, bytes, byte_len, vals, idx + 1u64)
         }
@@ -1378,6 +1209,47 @@ machine is_cont_byte(
     b >= 128u64 && b <= 191u64
 }
 
+machine oracle_utf8_valid_3(
+    bytes: @[u64],
+    idx: u64,
+    b0: u64
+) -> bool8
+    requires bytes.length >= 3u64
+    requires idx <= bytes.length - 3u64 {
+    let b1: u64 = bytes[idx + 1u64];
+    let b2: u64 = bytes[idx + 2u64];
+    let b1_ok: bool8 = match b0 == 224u64 {
+        true -> b1 >= 160u64 && b1 <= 191u64,
+        false ->
+            match b0 == 237u64 {
+                true -> b1 >= 128u64 && b1 <= 159u64,
+                false -> is_cont_byte(b1)
+            }
+    };
+    b1_ok && is_cont_byte(b2)
+}
+
+machine oracle_utf8_valid_4(
+    bytes: @[u64],
+    idx: u64,
+    b0: u64
+) -> bool8
+    requires bytes.length >= 4u64
+    requires idx <= bytes.length - 4u64 {
+    let b1: u64 = bytes[idx + 1u64];
+    let b2: u64 = bytes[idx + 2u64];
+    let b3: u64 = bytes[idx + 3u64];
+    let b1_ok: bool8 = match b0 == 240u64 {
+        true -> b1 >= 144u64 && b1 <= 191u64,
+        false ->
+            match b0 == 244u64 {
+                true -> b1 >= 128u64 && b1 <= 143u64,
+                false -> is_cont_byte(b1)
+            }
+    };
+    b1_ok && is_cont_byte(b2) && is_cont_byte(b3)
+}
+
 machine oracle_utf8_loop(
     bytes: @[u64],
     byte_len: u64,
@@ -1392,84 +1264,30 @@ machine oracle_utf8_loop(
             let b0: u64 = bytes[idx];
             match b0 <= 127u64 {
                 true -> oracle_utf8_loop(bytes, byte_len, idx + 1u64),
-                false ->
+                false -> {
                     match b0 >= 194u64 && b0 <= 223u64 {
                         true ->
                             match idx + 1u64 < byte_len && is_cont_byte(bytes[idx + 1u64]) {
                                 true -> oracle_utf8_loop(bytes, byte_len, idx + 2u64),
                                 false -> false
                             },
-                        false ->
+                        false -> {
                             match b0 >= 224u64 && b0 <= 239u64 {
-                                true -> {
-                                    let i1: u64 = idx + 1u64;
-                                    match i1 < byte_len {
-                                        false -> false,
-                                        true -> {
-                                            let i2: u64 = i1 + 1u64;
-                                            match i2 < byte_len {
-                                                false -> false,
-                                                true -> {
-                                                    let b1: u64 = bytes[i1];
-                                                    let b2: u64 = bytes[i2];
-                                                    let b1_ok: bool8 = match b0 == 224u64 {
-                                                        true -> b1 >= 160u64 && b1 <= 191u64,
-                                                        false ->
-                                                            match b0 == 237u64 {
-                                                                true -> b1 >= 128u64 && b1 <= 159u64,
-                                                                false -> is_cont_byte(b1)
-                                                            }
-                                                    };
-                                                    match b1_ok && is_cont_byte(b2) {
-                                                        true -> oracle_utf8_loop(bytes, byte_len, i2 + 1u64),
-                                                        false -> false
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match b0 >= 240u64 && b0 <= 244u64 {
-                                        true -> {
-                                            let i1: u64 = idx + 1u64;
-                                            match i1 < byte_len {
-                                                false -> false,
-                                                true -> {
-                                                    let i2: u64 = i1 + 1u64;
-                                                    match i2 < byte_len {
-                                                        false -> false,
-                                                        true -> {
-                                                            let i3: u64 = i2 + 1u64;
-                                                            match i3 < byte_len {
-                                                                false -> false,
-                                                                true -> {
-                                                                    let b1: u64 = bytes[i1];
-                                                                    let b2: u64 = bytes[i2];
-                                                                    let b3: u64 = bytes[i3];
-                                                                    let b1_ok: bool8 = match b0 == 240u64 {
-                                                                        true -> b1 >= 144u64 && b1 <= 191u64,
-                                                                        false ->
-                                                                            match b0 == 244u64 {
-                                                                                true -> b1 >= 128u64 && b1 <= 143u64,
-                                                                                false -> is_cont_byte(b1)
-                                                                            }
-                                                                    };
-                                                                    match b1_ok && is_cont_byte(b2) && is_cont_byte(b3) {
-                                                                        true -> oracle_utf8_loop(bytes, byte_len, i3 + 1u64),
-                                                                        false -> false
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
+                                true ->
+                                    match byte_len >= 3u64 && idx <= byte_len - 3u64 && oracle_utf8_valid_3(bytes, idx, b0) {
+                                        true -> oracle_utf8_loop(bytes, byte_len, idx + 3u64),
+                                        false -> false
+                                    },
+                                false -> {
+                                    match b0 >= 240u64 && b0 <= 244u64 && byte_len >= 4u64 && idx <= byte_len - 4u64 && oracle_utf8_valid_4(bytes, idx, b0) {
+                                        true -> oracle_utf8_loop(bytes, byte_len, idx + 4u64),
                                         false -> false
                                     }
+                                }
                             }
+                        }
                     }
+                }
             }
         }
     }
