@@ -11,7 +11,6 @@ public const BIND_ERR_DUPLICATE_ROLE: u8 = 3u8;
 public const BIND_ERR_INVALID_CANDIDATE: u8 = 4u8;
 public const BIND_ERR_CAPACITY: u8 = 5u8;
 
-public const MAX_CONSUMERS: u64 = 32u64;
 public const MAX_BINDINGS_PER_CONSUMER: u64 = 8u64;
 
 public data ConsumerScopedSemanticBindingReviewInput [copy] {
@@ -30,17 +29,6 @@ public data ConsumerBindingGroup [copy] {
     purpose: u8;
     binding_count: u64;
     bindings: [|rs|::SemanticBindingEntry; 8];
-}
-
-public data ConsumerSemanticBindingsTable [copy] {
-    groups: [ConsumerBindingGroup; 32];
-    group_count: u64;
-}
-
-public data SemanticBindingsResult [copy] {
-    status: u8;
-    consumer: u32;
-    role: u8;
 }
 
 public data SemanticBindingsSliceResult [copy] {
@@ -438,39 +426,6 @@ public machine semantic_bindings_by_consumer_into(
     }
 }
 
-// Mirrors `semantic_bindings.rs::semantic_bindings_by_consumer`:
-// Fixed-capacity (`MAX_CONSUMERS = 32`) wrapper delegating to `semantic_bindings_by_consumer_into`.
-public machine semantic_bindings_by_consumer(
-    closure: @|rs|::SourceCustodyClosure,
-    target_profile_id: u32,
-    has_execution_profile: bool8,
-    execution_profile_id: u32,
-    roster: @[OccurrenceRosterEntry],
-    inputs: @[ConsumerScopedSemanticBindingReviewInput],
-    out: @mutable ConsumerSemanticBindingsTable
-) -> SemanticBindingsResult {
-    out.group_count = 0u64;
-    let res: SemanticBindingsSliceResult = semantic_bindings_by_consumer_into(
-        @closure.entries[..],
-        closure.count,
-        target_profile_id,
-        has_execution_profile,
-        execution_profile_id,
-        roster,
-        inputs,
-        @mutable out.groups[..]
-    );
-    match res.status == BIND_OK {
-        true -> {
-            out.group_count = res.group_count;
-        },
-        false -> {
-            out.group_count = 0u64;
-        }
-    };
-    SemanticBindingsResult { status: res.status, consumer: res.consumer, role: res.role }
-}
-
 // Unbounded slice-backed `semantic_bindings.rs::candidate_semantic_binding_inputs`:
 // Only the closure's Product root occurrence may carry terminal-authority
 // permission proposals into root policy (settling `FilesystemHostService` and
@@ -594,13 +549,4 @@ public machine candidate_semantic_binding_inputs_slice(
             _ -> CandidateInputsResult { status: BIND_OK, consumer: 0u32, role: 0u8, count: written }
         }
     }
-}
-
-// Fixed-capacity (`MAX_REVIEWS = 32`) wrapper delegating to `candidate_semantic_binding_inputs_slice`.
-public machine candidate_semantic_binding_inputs(
-    preliminary: @|rs|::CompilerIssuedPackageReviewSet,
-    root_package_id: u32,
-    out: @mutable [ConsumerScopedSemanticBindingReviewInput]
-) -> CandidateInputsResult {
-    candidate_semantic_binding_inputs_slice(@preliminary.reviews[..], preliminary.count, root_package_id, out)
 }

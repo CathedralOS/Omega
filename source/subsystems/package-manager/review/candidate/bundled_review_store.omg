@@ -12,8 +12,9 @@ Package-manager/review/candidate/bundled_review_store.omg:
     bounded metadata/policy framing, zero trailing bytes, and BLAKE3 policy
     content commitment (`wire::digest_encoder::content_identity`)
   - `matches_bundled_review_occurrence` (11 fail-closed occurrence invariants)
-  - `RetainedReviewTable` sorted warm cache (`lookup_slot`, `get`, `insert`, `clear`)
-    with last/first fast path and O(log N) binary search
+  - `RetainedReviewSlot` sorted warm cache (`retained_review_lookup_slice`,
+    `retained_review_insert_slice`, `retained_review_build_sorted_slice`,
+    `retained_review_merge_sorted_slice`) with last/first fast path and O(log N) binary search
 
 Zero `terminates?`: every loop carries an explicit proved termination measure.
 */
@@ -44,7 +45,6 @@ public const REVIEW_HEADER_LEN: u64 = 72u64; // 8 ("OMGREV01") + 32 (key) + 32 (
 public const REVIEW_MIN_ENTRY_BYTES: u64 = 88u64; // 72 + 8 (meta_len) + 8 (policy_len)
 public const MAXIMUM_METADATA_BYTES: u64 = 67108864u64; // 64 MiB
 public const MAXIMUM_POLICY_BYTES: u64 = 67108864u64; // 64 MiB
-public const MAX_RETAINED_REVIEWS: u64 = 32u64;
 
 public data ReviewKeyResult [copy] {
     eligible: bool8;
@@ -124,11 +124,6 @@ public data RetainedReviewSlot [copy] {
     record_handle: u64;
     policy_bytes: u64;
     policy_commitment: [u8; 32];
-}
-
-public data RetainedReviewTable {
-    count: u64;
-    slots: [RetainedReviewSlot; 32];
 }
 
 public data RetainedLookupResult [copy] {
@@ -701,13 +696,6 @@ public machine matches_bundled_review_occurrence(
 // 6. Sorted warm cache table (`RetainedReviews`, `bundled_review_store.rs:109`)
 // ---------------------------------------------------------------------------
 
-public machine retained_review_clear(
-    table: @mutable RetainedReviewTable
-)
-    reaches none {
-    table.count = 0u64;
-}
-
 // Unbounded slice-backed `RetainedReviews::lookup_slot`: O(1) last/first check + O(log N) binary search.
 public machine retained_review_lookup_slice(
     slots: @[RetainedReviewSlot],
@@ -857,15 +845,6 @@ public machine retained_review_lookup_slice(
     }
 }
 
-// Mirrors `RetainedReviews::lookup_slot`: O(1) last/first check + O(log N) binary search.
-public machine retained_review_lookup(
-    table: @RetainedReviewTable,
-    key: @[u8; 32]
-) -> RetainedLookupResult
-    reaches none {
-    retained_review_lookup_slice(@table.slots[..], table.count, key)
-}
-
 // Unbounded slice-backed `RetainedReviews::insert`: overwrite existing key or shift-insert in sorted order.
 public machine retained_review_insert_slice(
     slots: @mutable [RetainedReviewSlot],
@@ -914,22 +893,6 @@ public machine retained_review_insert_slice(
             },
             false -> {}
         }
-    }
-}
-
-// Mirrors `RetainedReviews::insert`: overwrite existing key or shift-insert in sorted order.
-public machine retained_review_insert(
-    table: @mutable RetainedReviewTable,
-    slot: RetainedReviewSlot
-) -> u8
-    reaches none {
-    let res: RetainedInsertResult = retained_review_insert_slice(@mutable table.slots[..], table.count, slot);
-    match res.status == REVIEW_STORE_OK {
-        true -> {
-            table.count = res.count;
-            REVIEW_STORE_OK
-        },
-        false -> res.status
     }
 }
 
