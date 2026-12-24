@@ -348,23 +348,7 @@ mod parameters {
     pub(crate) mod relevance;
     pub(crate) mod requirements;
 }
-mod declarations {
-    pub(crate) mod capabilities;
-    pub(crate) mod conformances;
-    pub(crate) mod constants;
-    #[path = "data/data.rs"]
-    pub(crate) mod data;
-    pub(crate) mod domains;
-    pub(crate) mod imports;
-    pub(crate) mod items;
-    pub(crate) mod machine_bodies;
-    pub(crate) mod machines;
-    pub(crate) mod mathematical_bindings;
-    pub(crate) mod measures;
-    pub(crate) mod namespaces;
-    pub(crate) mod operators;
-    pub(crate) mod traits;
-}
+mod declarations;
 mod expressions {
     pub(crate) mod context;
     pub(crate) mod membership;
