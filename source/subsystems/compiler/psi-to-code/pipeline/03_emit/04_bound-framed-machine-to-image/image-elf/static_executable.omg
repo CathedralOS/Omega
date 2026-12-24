@@ -12,7 +12,7 @@ public const PROGRAM_HEADER_SIZE: u64 = 56u64;
 public const STATIC_PROGRAM_HEADER_COUNT: u64 = 2u64;
 public const DYNAMIC_PROGRAM_HEADER_COUNT: u64 = 5u64;
 public const IMAGE_BASE: u64 = 4194304u64; // 0x400000
-public const TEXT_OFFSET_ALIGNMENT: u64 = 4096u64; // 0x1000
+public const TEXT_OFFSET_ALIGNMENT: u64 = 65536u64; // 0x10000 (configuration.md:57)
 public const AARCH64_RELOCATION_PAGE_SIZE: u64 = 4096u64;
 
 public const ET_EXEC: u16 = 2u16;
@@ -72,13 +72,10 @@ public data StaticEmitResult [copy] {
 public machine elf_page_size(
     arch: u8
 ) -> u64 {
-    match arch == |tp|::ARCH_X86_64 {
-        true -> 4096u64,
-        false ->
-            match arch == |tp|::ARCH_AARCH64 {
-                true -> 65536u64,
-                false -> 0u64
-            }
+    // configuration.md:57: every Linux ELF target aligns PT_LOAD segments to 64 KiB.
+    match arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 || arch == |tp|::ARCH_RISCV64 {
+        true -> 65536u64,
+        false -> 0u64
     }
 }
 
@@ -275,22 +272,7 @@ public machine write_elf_header(
     shstrndx: u16
 ) -> |cb|::WriteResult {
     let ident: [u8; 16] = [
-        127u8,
-        69u8,
-        76u8,
-        70u8,
-        2u8,
-        1u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let r0: |cb|::WriteResult = |cb|::write_bytes(out, pos, @ident[..]);
     match !r0.ok {
@@ -541,22 +523,7 @@ public machine emit_linux_framed_executable(
                         true -> {
                             // call rel32, mov edi,eax, mov eax,231, syscall, ud2
                             let stub: [u8; 16] = [
-                                0xe8,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0x89,
-                                0xc7,
-                                0xb8,
-                                231,
-                                0,
-                                0,
-                                0,
-                                0x0f,
-                                0x05,
-                                0x0f,
-                                0x0b
+                                0xe8, 0, 0, 0, 0, 0x89, 0xc7, 0xb8, 231, 0, 0, 0, 0x0f, 0x05, 0x0f, 0x0b
                             ];
                             |cb|::write_bytes(entry, 0, @stub[..]).ok && |rel|::apply_elf_fixup(entry, 1, |rel|::FIXUP_X86_PC_REL32, stub_offset + 1u64, 0) == |rel|::RELOC_OK
                         },

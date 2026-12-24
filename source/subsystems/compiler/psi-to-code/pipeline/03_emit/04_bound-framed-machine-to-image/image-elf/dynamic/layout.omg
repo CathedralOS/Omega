@@ -1,6 +1,6 @@
 // Step 1 of the dynamic ELF pipeline: plan all 14 ELF64 sections and 5 program
 // headers (`PT_INTERP`, 3 `PT_LOAD` segments, `PT_DYNAMIC`), assign virtual
-// addresses and file offsets under `elf_page_size` (`0x1000` on x86-64,
+// addresses and file offsets under `elf_page_size` (`0x10000` on all Linux ELF targets,
 // `0x1_0000` on AArch64), and verify segment congruence, W^X policy, and ISA
 // placement envelopes.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/src/dynamic_layout.rs` 1:1.
