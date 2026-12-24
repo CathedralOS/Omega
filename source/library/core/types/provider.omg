@@ -1,3 +1,6 @@
+use memory/layout.omg;
+use types/reflect.omg;
+
 // Owned handle to an installed runtime provider implementing `R`.
 //
 // `Provider<R>` is affine (not `[copy]`): moving it transfers ownership, and
@@ -8,11 +11,14 @@ public data Provider<R> {
     installation: u64;
 }
 
+public domain Provider<R>::Admitted access |layout|::IssuedBy<|reflect|::callable(ProviderLoader::load_provider)>;
+
 public boundary trait ProviderLoader<R> {
     machine load_provider(
         image: @[u8],
         description: @[u8]
-    ) -> Provider<R>
+    ) -> Provider<R> in Admitted
+        ensures result in Admitted
         reaches none
         crashes? Trap;
 }

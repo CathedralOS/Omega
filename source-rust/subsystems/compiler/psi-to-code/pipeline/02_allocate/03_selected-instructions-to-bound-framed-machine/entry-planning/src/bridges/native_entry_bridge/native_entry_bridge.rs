@@ -585,6 +585,9 @@ pub fn plan_native_entry_bridge(
     let continuation = link_register(request.target.architecture)
         .map(|register| Ok::<_, Error>((register, allocate_word(&mut cursor)?)))
         .transpose()?;
+    let fp_control_slot = (inbound.entry_control == EntryControl::CallReturn)
+        .then(|| allocate_word(&mut cursor))
+        .transpose()?;
     let internal_writes = RegisterSet::new(
         protocol
             .body_clobbers
@@ -694,6 +697,16 @@ pub fn plan_native_entry_bridge(
     if let Some(operation) = protocol.before_body {
         bytes.push(operation);
     }
+    if let Some(offset) = fp_control_slot {
+        bytes.push(Op::SaveFloatingControl {
+            offset,
+            scratch: encoding.scratch,
+        });
+        bytes.push(Op::InstallCanonicalFloatingControl {
+            offset,
+            scratch: encoding.scratch,
+        });
+    }
     for (transport, snapshot) in transports.iter().zip(&snapshots) {
         encoding.capture_registers(
             &mut bytes,
@@ -781,6 +794,12 @@ pub fn plan_native_entry_bridge(
                 }
             }
         }
+    }
+    if let Some(offset) = fp_control_slot {
+        bytes.push(Op::RestoreFloatingControl {
+            offset,
+            scratch: encoding.scratch,
+        });
     }
     for saved in preserved.iter().rev() {
         encoding.memory(

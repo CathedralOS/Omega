@@ -53,6 +53,18 @@ pub enum AdapterOperation {
     Return,
     InterruptReturn,
     ClearDirection,
+    SaveFloatingControl {
+        offset: u32,
+        scratch: MachineRegister,
+    },
+    InstallCanonicalFloatingControl {
+        offset: u32,
+        scratch: MachineRegister,
+    },
+    RestoreFloatingControl {
+        offset: u32,
+        scratch: MachineRegister,
+    },
     X86PushPop {
         register: u8,
         pop: bool,
@@ -375,6 +387,24 @@ impl AdapterOperation {
                 }
             }
             Op::ClearDirection => e.clobber(State::Flags),
+            Op::SaveFloatingControl { scratch, .. } => {
+                e.stack(architecture, false);
+                if architecture == Architecture::Aarch64 {
+                    e.write(scratch);
+                }
+            }
+            Op::InstallCanonicalFloatingControl { .. } => {
+                if architecture == Architecture::X86_64 {
+                    e.stack(architecture, false);
+                }
+            }
+            Op::RestoreFloatingControl { scratch, .. } => {
+                e.stack(architecture, false);
+                if architecture == Architecture::Aarch64 {
+                    e.write(scratch);
+                    e.read(scratch);
+                }
+            }
             Op::X86PushPop { register, pop } => {
                 e.stack(architecture, true);
                 let Some(&register) = [
