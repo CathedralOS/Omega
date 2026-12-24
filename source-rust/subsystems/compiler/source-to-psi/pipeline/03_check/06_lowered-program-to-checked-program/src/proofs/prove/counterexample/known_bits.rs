@@ -232,14 +232,14 @@ struct KnownBitTable<'a> {
     fields: Vec<(ScalarTerm, KnownBits)>,
     changed_values: Vec<ValueId>,
     field_changed: bool,
-    types: &'a dyn known::ProofValues,
+    types: known::ProofValues<'a>,
 }
 
 impl<'a> KnownBitTable<'a> {
     fn new(
         values: ValueRows<Option<KnownBits>>,
         bools: ValueRows<Option<bool>>,
-        types: &'a dyn known::ProofValues,
+        types: known::ProofValues<'a>,
     ) -> Self {
         Self {
             values,
@@ -1063,8 +1063,9 @@ impl Prover<'_> {
                 .filter_map(|(id, _)| Some((id, table.literal(id, Some(upper))?)))
                 .collect();
             self.observe_scalar_assignment(upper, &[], &forced, |assigned| {
-                (known_predicate_with_literals(arm, assigned) == Some(true)
-                    && known_predicate_with_literals(goal, assigned) == Some(false))
+                let lookup = |id| super::guided::ScalarLookup::get_owned(assigned, id);
+                (known_predicate_with_literals(arm, lookup) == Some(true)
+                    && known_predicate_with_literals(goal, lookup) == Some(false))
                 .then_some(())
             })
             .is_some()
@@ -1075,7 +1076,7 @@ impl Prover<'_> {
 fn boolean_input_equality(
     left: &ScalarTerm,
     right: &ScalarTerm,
-    values: &dyn known::ProofValues,
+    values: known::ProofValues<'_>,
 ) -> Option<(ValueId, bool)> {
     for (subject, lit) in [(left, right), (right, left)] {
         if let ScalarTerm::Value {

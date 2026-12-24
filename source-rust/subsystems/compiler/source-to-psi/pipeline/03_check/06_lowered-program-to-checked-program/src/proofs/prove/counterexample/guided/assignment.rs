@@ -347,7 +347,7 @@ impl Prover<'_> {
                 &mut read_values,
                 effective_intervals,
                 &hints.join_outputs,
-                None,
+                &no_fallback,
                 None,
                 upper,
                 has_structural_reads,
@@ -374,7 +374,7 @@ impl Prover<'_> {
                             &mut values,
                             &mut read_values,
                             &hints.join_outputs,
-                            Some(&extremal),
+                            &extremal,
                             Some(upper),
                             has_structural_reads,
                             &mut read_undo,
@@ -390,7 +390,7 @@ impl Prover<'_> {
                 &mut read_values,
                 effective_intervals,
                 &hints.join_outputs,
-                Some(&extremal),
+                &extremal,
                 Some(upper),
                 upper,
                 has_structural_reads,
@@ -431,13 +431,13 @@ impl Prover<'_> {
         }))
     }
 
-    pub(super) fn fill_disjunction_join_outputs(
+    pub(super) fn fill_disjunction_join_outputs<F: Fn(ValueId) -> Option<ScalarTerm>>(
         &self,
         values: &mut ValueRows<Option<ScalarTerm>>,
         read_values: &mut Vec<(StructuralReadKey, ScalarTerm)>,
         intervals: &ValueRows<Option<TightRange>>,
         join_outputs: &ValueRows<bool>,
-        fallback: Option<&dyn Fn(ValueId) -> Option<ScalarTerm>>,
+        fallback: &F,
         read_upper: Option<bool>,
         prefer_last_arm: bool,
         has_structural_reads: bool,
@@ -455,7 +455,7 @@ impl Prover<'_> {
                     if join_outputs.get(id).copied().unwrap_or(false) {
                         None
                     } else {
-                        fallback.and_then(|f| f(id))
+                        fallback(id)
                     }
                 },
             };
@@ -594,13 +594,13 @@ impl Prover<'_> {
         changed
     }
 
-    pub(super) fn assign_arm_equalities(
+    pub(super) fn assign_arm_equalities<F: Fn(ValueId) -> Option<ScalarTerm>>(
         &self,
         prop: &Proposition,
         values: &mut ValueRows<Option<ScalarTerm>>,
         read_values: &mut Vec<(StructuralReadKey, ScalarTerm)>,
         join_outputs: &ValueRows<bool>,
-        fallback: Option<&dyn Fn(ValueId) -> Option<ScalarTerm>>,
+        fallback: &F,
         read_upper: Option<bool>,
         has_structural_reads: bool,
         undo_vals: &mut Vec<ValueId>,
@@ -614,7 +614,7 @@ impl Prover<'_> {
                 if join_outputs.get(id).copied().unwrap_or(false) {
                     None
                 } else {
-                    fallback.and_then(|f| f(id))
+                    fallback(id)
                 }
             })
         };

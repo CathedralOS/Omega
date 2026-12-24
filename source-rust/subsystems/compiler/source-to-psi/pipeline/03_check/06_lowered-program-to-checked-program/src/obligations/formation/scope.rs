@@ -215,6 +215,7 @@ impl ProvedGoals {
 #[derive(Clone, Default)]
 pub(super) struct Facts {
     pub(super) values: Vec<Value>,
+    pub(super) value_types: Vec<ScalarType>,
     pub(super) premises: Vec<Proposition>,
     pub(super) equations: Vec<Proposition>,
     /// Goals already proved and kernel-verified under an active prefix of this
@@ -225,19 +226,10 @@ pub(super) struct Facts {
     pub(super) proved_log: Vec<(usize, Proposition)>,
 }
 
-impl crate::known::ProofValues for Facts {
-    fn count(&self) -> usize {
-        self.values.len()
-    }
-    fn identity(&self, position: usize) -> Option<ValueId> {
-        self.values.get(position)?;
-        ValueId::new(position as u64 + 1)
-    }
-    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
-        usize::try_from(value.get().checked_sub(1)?)
-            .ok()
-            .and_then(|index| self.values.get(index))
-            .map(|value| value.ty)
+impl<'a> From<&'a Facts> for crate::known::ProofValues<'a> {
+    #[inline]
+    fn from(facts: &'a Facts) -> Self {
+        Self::ScalarTypes(&facts.value_types)
     }
 }
 
@@ -431,6 +423,7 @@ impl Scope<'_, '_> {
             }
         }
         self.facts.values.push(Value { observation, ty });
+        self.facts.value_types.push(ty);
         Ok(subject)
     }
 

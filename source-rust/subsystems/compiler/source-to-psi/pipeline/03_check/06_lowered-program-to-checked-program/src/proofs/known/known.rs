@@ -43,61 +43,110 @@ use terminal_psi::PrimitiveJudgment;
 
 /// Declaration terms have logical inputs even when they have no executable
 /// producer. The prover borrows their types from the owner supplying them.
-pub(crate) trait ProofValues: Sync {
-    fn count(&self) -> usize;
-    fn identity(&self, position: usize) -> Option<ValueId>;
-    fn scalar_type(&self, value: ValueId) -> Option<ScalarType>;
+#[derive(Clone, Copy)]
+pub(crate) enum ProofValues<'a> {
+    Machine(&'a terminal_check_tables::MachineValues),
+    Rows(&'a IdTable<ValueId, ValueRow>),
+    ScalarTypes(&'a [ScalarType]),
+    #[cfg(test)]
+    Range {
+        start: u64,
+        count: usize,
+    },
+}
 
-    fn is_scalar_input(&self, _: ValueId) -> bool {
-        false
+impl ProofValues<'_> {
+    #[inline]
+    pub(crate) fn count(self) -> usize {
+        match self {
+            Self::Machine(values) => values.len(),
+            Self::Rows(values) => values.len(),
+            Self::ScalarTypes(types) => types.len(),
+            #[cfg(test)]
+            Self::Range { count, .. } => count,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn identity(self, position: usize) -> Option<ValueId> {
+        match self {
+            Self::Machine(values) => values.identity_at(position),
+            Self::Rows(values) => values.identity_at(position),
+            Self::ScalarTypes(types) => {
+                types.get(position)?;
+                ValueId::new(position as u64 + 1)
+            }
+            #[cfg(test)]
+            Self::Range { start, count } => (position < count)
+                .then(|| ValueId::new(start + position as u64))
+                .flatten(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn scalar_type(self, value: ValueId) -> Option<ScalarType> {
+        match self {
+            Self::Machine(values) => values.get(value).map(|row| row.scalar_type),
+            Self::Rows(values) => values.get(value).map(|row| row.scalar_type),
+            Self::ScalarTypes(types) => usize::try_from(value.get().checked_sub(1)?)
+                .ok()
+                .and_then(|index| types.get(index))
+                .copied(),
+            #[cfg(test)]
+            Self::Range { .. } => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_scalar_input(self, value: ValueId) -> bool {
+        let row = match self {
+            Self::Machine(values) => values.get(value),
+            Self::Rows(values) => values.get(value),
+            Self::ScalarTypes(_) => return false,
+            #[cfg(test)]
+            Self::Range { .. } => return false,
+        };
+        row.is_some_and(|row| {
+            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
+        })
     }
 
     // Declaration-only values have no storage origin.
-    fn is_storage_content(&self, _: ValueId) -> bool {
-        false
+    #[inline]
+    pub(crate) fn is_storage_content(self, value: ValueId) -> bool {
+        let row = match self {
+            Self::Machine(values) => values.get(value),
+            Self::Rows(values) => values.get(value),
+            Self::ScalarTypes(_) => return false,
+            #[cfg(test)]
+            Self::Range { .. } => return false,
+        };
+        row.is_some_and(|row| row.origin.is_storage_observation())
     }
 
-    fn is_block_parameter(&self, _: ValueId) -> bool {
-        false
+    #[inline]
+    pub(crate) fn is_block_parameter(self, value: ValueId) -> bool {
+        let row = match self {
+            Self::Machine(values) => values.get(value),
+            Self::Rows(values) => values.get(value),
+            Self::ScalarTypes(_) => return false,
+            #[cfg(test)]
+            Self::Range { .. } => return false,
+        };
+        row.is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
     }
 
     // Declaration-only values have no incoming storage.
-    fn is_entry_storage_content(&self, _: ValueId) -> bool {
-        false
-    }
-}
-
-impl ProofValues for terminal_check_tables::MachineValues {
-    fn is_scalar_input(&self, value: ValueId) -> bool {
-        self.get(value).is_some_and(|row| {
-            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
-        })
-    }
-
-    fn count(&self) -> usize {
-        self.len()
-    }
-
-    fn identity(&self, position: usize) -> Option<ValueId> {
-        self.identity_at(position)
-    }
-
-    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
-        self.get(value).map(|row| row.scalar_type)
-    }
-
-    fn is_storage_content(&self, value: ValueId) -> bool {
-        self.get(value)
-            .is_some_and(|row| row.origin.is_storage_observation())
-    }
-
-    fn is_block_parameter(&self, value: ValueId) -> bool {
-        self.get(value)
-            .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
-    }
-
-    fn is_entry_storage_content(&self, value: ValueId) -> bool {
-        self.get(value).is_some_and(|row| {
+    #[inline]
+    pub(crate) fn is_entry_storage_content(self, value: ValueId) -> bool {
+        let row = match self {
+            Self::Machine(values) => values.get(value),
+            Self::Rows(values) => values.get(value),
+            Self::ScalarTypes(_) => return false,
+            #[cfg(test)]
+            Self::Range { .. } => return false,
+        };
+        row.is_some_and(|row| {
             matches!(
                 row.origin,
                 ValueOrigin::StorageContent { after: None, .. }
@@ -107,43 +156,24 @@ impl ProofValues for terminal_check_tables::MachineValues {
     }
 }
 
-impl ProofValues for IdTable<ValueId, ValueRow> {
-    fn is_scalar_input(&self, value: ValueId) -> bool {
-        self.get(value).is_some_and(|row| {
-            row.rigid.is_none() && matches!(row.origin, ValueOrigin::MachineParameter { .. })
-        })
+impl<'a> From<&'a terminal_check_tables::MachineValues> for ProofValues<'a> {
+    #[inline]
+    fn from(values: &'a terminal_check_tables::MachineValues) -> Self {
+        Self::Machine(values)
     }
+}
 
-    fn count(&self) -> usize {
-        self.len()
+impl<'a> From<&'a IdTable<ValueId, ValueRow>> for ProofValues<'a> {
+    #[inline]
+    fn from(values: &'a IdTable<ValueId, ValueRow>) -> Self {
+        Self::Rows(values)
     }
+}
 
-    fn identity(&self, position: usize) -> Option<ValueId> {
-        self.identity_at(position)
-    }
-
-    fn scalar_type(&self, value: ValueId) -> Option<ScalarType> {
-        self.get(value).map(|row| row.scalar_type)
-    }
-
-    fn is_storage_content(&self, value: ValueId) -> bool {
-        self.get(value)
-            .is_some_and(|row| row.origin.is_storage_observation())
-    }
-
-    fn is_block_parameter(&self, value: ValueId) -> bool {
-        self.get(value)
-            .is_some_and(|row| matches!(row.origin, ValueOrigin::BlockParameter { .. }))
-    }
-
-    fn is_entry_storage_content(&self, value: ValueId) -> bool {
-        self.get(value).is_some_and(|row| {
-            matches!(
-                row.origin,
-                ValueOrigin::StorageContent { after: None, .. }
-                    | ValueOrigin::StorageCase { after: None, .. }
-            )
-        })
+impl<'a> From<&'a [ScalarType]> for ProofValues<'a> {
+    #[inline]
+    fn from(types: &'a [ScalarType]) -> Self {
+        Self::ScalarTypes(types)
     }
 }
 
@@ -1224,22 +1254,23 @@ impl<'scratch> FactHashIndex<'scratch> {
 
 impl<'source> Known<'source> {
     #[cfg(test)]
-    pub(crate) fn new(
+    pub(crate) fn new<'v>(
         context: &PropositionContext,
         assumptions: impl IntoIterator<Item = &'source Proposition>,
         axioms: impl IntoIterator<Item = &'source Proposition>,
-        values: &dyn ProofValues,
+        values: impl Into<ProofValues<'v>>,
     ) -> Self {
         Self::prepare(context, assumptions.into_iter(), axioms, values, None)
     }
 
-    pub(crate) fn prepare(
+    pub(crate) fn prepare<'v>(
         context: &PropositionContext,
         assumptions: impl Iterator<Item = &'source Proposition>,
         axioms: impl IntoIterator<Item = &'source Proposition>,
-        values: &dyn ProofValues,
+        values: impl Into<ProofValues<'v>>,
         branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
+        let values = values.into();
         let initial_capacity = branch
             .as_ref()
             .map_or(0, |scope| scope.parent_fact_count().saturating_add(8));
@@ -1284,7 +1315,7 @@ impl<'source> Known<'source> {
         mut facts: Vec<Fact<'source>>,
         assumption_count: usize,
         scratch: &mut KnownScratch,
-        values: &dyn ProofValues,
+        values: ProofValues<'_>,
         mut branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
         let conjuncts = &mut scratch.conjuncts;
@@ -2054,7 +2085,7 @@ impl<'source> Known<'source> {
         &mut self,
         index: usize,
         defined: &mut ValueRows<Option<usize>>,
-        values: &dyn ProofValues,
+        values: ProofValues<'_>,
     ) -> Option<ValueId> {
         let Proposition::Equal(
             left @ ScalarTerm::Value {
@@ -2333,7 +2364,7 @@ impl<'source> Known<'source> {
         context: &PropositionContext,
         defined: &mut ValueRows<Option<usize>>,
         scratch: &mut KnownScratch,
-        values: &dyn ProofValues,
+        values: ProofValues<'_>,
         mut branch: Option<&mut BranchPreparation<'_>>,
         inactive_implications: &[bool],
     ) -> TransportInputs {

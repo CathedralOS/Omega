@@ -338,10 +338,10 @@ fn fact_proof_for_literal_bound(
 /// such a goal, for example by combining known bounds on a sum's operands.
 /// `fixed` identifies values whose equations supply a literal, so a closed
 /// mathematical comparison can be evaluated after substitution.
-fn covered(
+fn covered<F: Fn(ValueId) -> bool, W: Fn(ValueId) -> bool>(
     goal: &Proposition,
-    fixed: &dyn Fn(ValueId) -> bool,
-    width: &dyn Fn(ValueId) -> bool,
+    fixed: &F,
+    width: &W,
 ) -> bool {
     // The kernel also decides open expressions whose difference is constant.
     // Both comparison outcomes are covered: an unequal result is a refused
@@ -485,7 +485,7 @@ fn byte_predicate_goal(left: &ScalarTerm, right: &ScalarTerm) -> bool {
 
 /// Whether `term` is literals, values that `fixed` says are literals, and
 /// arithmetic over them.
-fn closed_mathematical(term: &IntegerMathTerm, fixed: &dyn Fn(ValueId) -> bool) -> bool {
+fn closed_mathematical<F: Fn(ValueId) -> bool>(term: &IntegerMathTerm, fixed: &F) -> bool {
     match term {
         IntegerMathTerm::IntegerLiteral(_) => true,
         IntegerMathTerm::MathValue { value, .. } => fixed(*value),
@@ -790,7 +790,7 @@ pub(crate) struct Prover<'a> {
     assumptions: Assumptions<'a>,
     normalized_premises: crate::known::NormalizedPremises,
     axioms: &'a [Proposition],
-    values: &'a dyn ProofValues,
+    values: ProofValues<'a>,
     width_binders: std::cell::OnceCell<Vec<ValueId>>, // Sorted parameter widths of this immutable proof value environment.
     facts: Vec<Fact<'a>>,
     exact_facts: ExactFacts,
@@ -1695,7 +1695,7 @@ impl<'a> Prover<'a> {
         context: &'a PropositionContext,
         assumptions: &'a [Proposition],
         axioms: &'a [Proposition],
-        values: &'a dyn ProofValues,
+        values: impl Into<ProofValues<'a>>,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
         Self::from_slice(
@@ -1711,7 +1711,7 @@ impl<'a> Prover<'a> {
         context: &'a PropositionContext,
         assumptions: &'a [&'a Proposition],
         axioms: &'a [Proposition],
-        values: &'a dyn ProofValues,
+        values: impl Into<ProofValues<'a>>,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
         Self::from_slice(
@@ -1727,7 +1727,7 @@ impl<'a> Prover<'a> {
         context: &'a PropositionContext,
         original: PropositionSlice<'a>,
         axioms: &'a [Proposition],
-        values: &'a dyn ProofValues,
+        values: impl Into<ProofValues<'a>>,
         activity: &'a mut ProofSearchActivity,
     ) -> Self {
         Self::prepare(
@@ -1738,7 +1738,7 @@ impl<'a> Prover<'a> {
                 scoped_depth: 0,
             },
             axioms,
-            values,
+            values.into(),
             activity,
             None,
         )
@@ -1748,7 +1748,7 @@ impl<'a> Prover<'a> {
         context: &'a PropositionContext,
         assumptions: Assumptions<'a>,
         axioms: &'a [Proposition],
-        values: &'a dyn ProofValues,
+        values: ProofValues<'a>,
         activity: &'a mut ProofSearchActivity,
         parent: Option<(
             &[Fact],

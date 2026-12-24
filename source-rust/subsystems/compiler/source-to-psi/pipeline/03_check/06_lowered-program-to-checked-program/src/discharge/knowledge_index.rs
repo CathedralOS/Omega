@@ -2299,9 +2299,9 @@ fn format_raw_counterexample(counterexample: &prove::OrderCounterexample) -> Str
 /// Declaration formation and executable obligations search the same proof
 /// rules. Their callers provide the exact typed inputs and independent facts;
 /// the resulting proof evidence still needs the kernel's acceptance.
-pub(crate) fn search_proof_evidence(
+pub(crate) fn search_proof_evidence<'v>(
     context: &PropositionContext,
-    values: &dyn known::ProofValues,
+    values: impl Into<known::ProofValues<'v>>,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
@@ -2340,9 +2340,9 @@ enum SearchBudget {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn search_proof_evidence_compact_fast_path(
+pub(crate) fn search_proof_evidence_compact_fast_path<'v>(
     context: &PropositionContext,
-    values: &dyn known::ProofValues,
+    values: impl Into<known::ProofValues<'v>>,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
@@ -2353,7 +2353,7 @@ pub(crate) fn search_proof_evidence_compact_fast_path(
 ) -> Checked<ProofEvidenceEnvelope> {
     search_proof_evidence_inner(
         context,
-        values,
+        values.into(),
         id,
         obligation,
         goal,
@@ -2368,9 +2368,9 @@ pub(crate) fn search_proof_evidence_compact_fast_path(
     )
 }
 
-pub(crate) fn search_proof_evidence_full_budget(
+pub(crate) fn search_proof_evidence_full_budget<'v>(
     context: &PropositionContext,
-    values: &dyn known::ProofValues,
+    values: impl Into<known::ProofValues<'v>>,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
@@ -2381,7 +2381,7 @@ pub(crate) fn search_proof_evidence_full_budget(
 ) -> Checked<ProofEvidenceEnvelope> {
     search_proof_evidence_inner(
         context,
-        values,
+        values.into(),
         id,
         obligation,
         goal,
@@ -2396,9 +2396,9 @@ pub(crate) fn search_proof_evidence_full_budget(
     )
 }
 
-pub(crate) fn search_proof_evidence_with_witnesses(
+pub(crate) fn search_proof_evidence_with_witnesses<'v>(
     context: &PropositionContext,
-    values: &dyn known::ProofValues,
+    values: impl Into<known::ProofValues<'v>>,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
@@ -2412,7 +2412,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
 ) -> Checked<ProofEvidenceEnvelope> {
     search_proof_evidence_inner(
         context,
-        values,
+        values.into(),
         id,
         obligation,
         goal,
@@ -2434,7 +2434,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
 #[allow(clippy::too_many_arguments)]
 fn search_proof_evidence_inner(
     context: &PropositionContext,
-    values: &dyn known::ProofValues,
+    values: known::ProofValues<'_>,
     id: MachineId,
     obligation: ObligationId,
     goal: &Proposition,
@@ -3137,78 +3137,71 @@ fn find_direct_premise(
     premises: PropositionSlice<'_>,
     is_assumption: bool,
 ) -> Option<ProofNode> {
+    let mut path = Vec::new();
     for (index, premise) in premises.iter().enumerate() {
+        let root_rule = if is_assumption {
+            ProofRule::Assumption { index }
+        } else {
+            ProofRule::SemanticAxiom { index }
+        };
         if premise == goal {
             return Some(ProofNode {
                 conclusion: goal.clone(),
-                rule: if is_assumption {
-                    ProofRule::Assumption { index }
-                } else {
-                    ProofRule::SemanticAxiom { index }
-                },
+                rule: root_rule,
             });
         }
-        if matches!(premise, Proposition::Conjunction(_))
-            && let Some(proof) = find_in_conjunction(
-                goal,
-                premise,
-                &|| ProofNode {
-                    conclusion: premise.clone(),
-                    rule: if is_assumption {
-                        ProofRule::Assumption { index }
-                    } else {
-                        ProofRule::SemanticAxiom { index }
+        if matches!(premise, Proposition::Conjunction(_)) {
+            path.clear();
+            if find_conjunction_path(premise, 0, &mut path, &|part| part == goal) {
+                return Some(materialize_conjunction_path(
+                    ProofNode {
+                        conclusion: premise.clone(),
+                        rule: root_rule,
                     },
-                },
-                0,
-            )
-        {
-            return Some(proof);
+                    &path,
+                ));
+            }
         }
     }
     None
 }
 
-fn find_in_conjunction(
-    goal: &Proposition,
-    current: &Proposition,
-    make_parent: &dyn Fn() -> ProofNode,
+fn find_conjunction_path<'a, F: Fn(&Proposition) -> bool>(
+    current: &'a Proposition,
     depth: u8,
-) -> Option<ProofNode> {
+    path: &mut Vec<(usize, &'a Proposition)>,
+    matches: &F,
+) -> bool {
     if depth >= DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH {
-        return None;
+        return false;
     }
     let Proposition::Conjunction(parts) = current else {
-        return None;
+        return false;
     };
     for (conjunct, part) in parts.iter().enumerate() {
-        if part == goal {
-            return Some(ProofNode {
-                conclusion: goal.clone(),
-                rule: ProofRule::ConjunctionElimination {
-                    conjunction: std::sync::Arc::new(make_parent()),
-                    conjunct,
-                },
-            });
-        }
-        if matches!(part, Proposition::Conjunction(_))
-            && let Some(proof) = find_in_conjunction(
-                goal,
-                part,
-                &|| ProofNode {
-                    conclusion: part.clone(),
-                    rule: ProofRule::ConjunctionElimination {
-                        conjunction: std::sync::Arc::new(make_parent()),
-                        conjunct,
-                    },
-                },
-                depth + 1,
-            )
+        path.push((conjunct, part));
+        if matches(part)
+            || (matches!(part, Proposition::Conjunction(_))
+                && find_conjunction_path(part, depth + 1, path, matches))
         {
-            return Some(proof);
+            return true;
         }
+        path.pop();
     }
-    None
+    false
+}
+
+fn materialize_conjunction_path(mut node: ProofNode, path: &[(usize, &Proposition)]) -> ProofNode {
+    for &(conjunct, part) in path {
+        node = ProofNode {
+            conclusion: part.clone(),
+            rule: ProofRule::ConjunctionElimination {
+                conjunction: std::sync::Arc::new(node),
+                conjunct,
+            },
+        };
+    }
+    node
 }
 
 fn find_symmetric_equality(
@@ -3217,84 +3210,37 @@ fn find_symmetric_equality(
     premises: PropositionSlice<'_>,
     is_assumption: bool,
 ) -> Option<ProofNode> {
+    let is_symmetric = |prop: &Proposition| {
+        matches!(
+            prop,
+            Proposition::Equal(recorded_left, recorded_right)
+                if recorded_left == right && recorded_right == left
+        )
+    };
+    let mut path = Vec::new();
     for (index, premise) in premises.iter().enumerate() {
-        if let Proposition::Equal(recorded_left, recorded_right) = premise
-            && recorded_left == right
-            && recorded_right == left
-        {
+        let root_rule = if is_assumption {
+            ProofRule::Assumption { index }
+        } else {
+            ProofRule::SemanticAxiom { index }
+        };
+        if is_symmetric(premise) {
             return Some(ProofNode {
                 conclusion: premise.clone(),
-                rule: if is_assumption {
-                    ProofRule::Assumption { index }
-                } else {
-                    ProofRule::SemanticAxiom { index }
-                },
+                rule: root_rule,
             });
         }
-        if matches!(premise, Proposition::Conjunction(_))
-            && let Some(proof) = find_symmetric_in_conjunction(
-                left,
-                right,
-                premise,
-                &|| ProofNode {
-                    conclusion: premise.clone(),
-                    rule: if is_assumption {
-                        ProofRule::Assumption { index }
-                    } else {
-                        ProofRule::SemanticAxiom { index }
+        if matches!(premise, Proposition::Conjunction(_)) {
+            path.clear();
+            if find_conjunction_path(premise, 0, &mut path, &is_symmetric) {
+                return Some(materialize_conjunction_path(
+                    ProofNode {
+                        conclusion: premise.clone(),
+                        rule: root_rule,
                     },
-                },
-                0,
-            )
-        {
-            return Some(proof);
-        }
-    }
-    None
-}
-
-fn find_symmetric_in_conjunction(
-    left: &ScalarTerm,
-    right: &ScalarTerm,
-    current: &Proposition,
-    make_parent: &dyn Fn() -> ProofNode,
-    depth: u8,
-) -> Option<ProofNode> {
-    if depth >= DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH {
-        return None;
-    }
-    let Proposition::Conjunction(parts) = current else {
-        return None;
-    };
-    for (conjunct, part) in parts.iter().enumerate() {
-        if let Proposition::Equal(recorded_left, recorded_right) = part
-            && recorded_left == right
-            && recorded_right == left
-        {
-            return Some(ProofNode {
-                conclusion: part.clone(),
-                rule: ProofRule::ConjunctionElimination {
-                    conjunction: std::sync::Arc::new(make_parent()),
-                    conjunct,
-                },
-            });
-        }
-        if matches!(part, Proposition::Conjunction(_))
-            && let Some(proof) = find_symmetric_in_conjunction(
-                left,
-                right,
-                part,
-                &|| ProofNode {
-                    conclusion: part.clone(),
-                    rule: ProofRule::ConjunctionElimination {
-                        conjunction: std::sync::Arc::new(make_parent()),
-                        conjunct,
-                    },
-                },
-                depth + 1,
-            )
-        {
-            return Some(proof);
+                    &path,
+                ));
+            }
         }
     }
     None
