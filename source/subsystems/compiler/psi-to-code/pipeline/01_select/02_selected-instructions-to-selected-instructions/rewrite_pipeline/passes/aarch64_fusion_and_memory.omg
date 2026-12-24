@@ -535,34 +535,40 @@ machine rr_pair_may_cancel(
     }
 }
 
+public const CLEAN_ALU_RR_OPCODE_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_AND_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_OR_RR as u64)) | (1u64 << (|selected_ir|::SEL_OP_XOR_RR as u64));
+
 machine is_clean_alu_rr_fast(
     inst: @|selected_ir|::SelectedInstructionEntry,
     constants: @|ctrack|::ConstantTrackTable
 ) -> bool8 {
     let op: u8 = inst.opcode;
-    let is_alu: bool8 = op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR
-        || op == |selected_ir|::SEL_OP_XOR_RR;
-    let left: u64 = (inst.source_left_vreg as u64);
-    let right: u64 = (inst.source_right_vreg as u64);
-    transition {
-        !is_alu || inst.writes_flags || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING || left == right || constants.has_live_mat_bool -> false,
-        constants.has_any_alu_imm_def && ((left < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, left)) || (right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, right))) ->
-            false,
-        constants.has_any_rr_def && ((left < |ctrack|::MAX_REWRITE_VREGS && constants.has_rr_def[left] && rr_pair_may_cancel(op, constants.rr_def_opcode[left]) && ((constants.rr_def_lhs[left] as u64) == right || (constants.rr_def_rhs[left] as u64) == right)) || (right < |ctrack|::MAX_REWRITE_VREGS && constants.has_rr_def[right] && rr_pair_may_cancel(op, constants.rr_def_opcode[right]) && ((constants.rr_def_lhs[right] as u64) == left || (constants.rr_def_rhs[right] as u64) == left))) ->
-            false,
-        !constants.has_any_known -> true,
-        _ -> {
-            let lk: bool8 = left < |ctrack|::MAX_REWRITE_VREGS && constants.known[left];
-            let rk: bool8 = right < |ctrack|::MAX_REWRITE_VREGS && constants.known[right];
-            let lv: u64 = match left < |ctrack|::MAX_REWRITE_VREGS {
-                true -> constants.values[left],
-                false -> 0u64
-            };
-            let rv: u64 = match right < |ctrack|::MAX_REWRITE_VREGS {
-                true -> constants.values[right],
-                false -> 0u64
-            };
-            !(lk && rk) && !(lk && (lv == 0u64 || lv == |ctrack|::ALL_ONES_U64)) && !(rk && (rv == 0u64 || rv == |ctrack|::ALL_ONES_U64))
+    let is_alu: bool8 = op < 64u8 && ((CLEAN_ALU_RR_OPCODE_MASK >>(op as u64)) & 1u64) != 0u64;
+    transition !is_alu || inst.writes_flags || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING || constants.has_live_mat_bool {
+        true -> false,
+        false -> {
+            let left: u64 = (inst.source_left_vreg as u64);
+            let right: u64 = (inst.source_right_vreg as u64);
+            match {
+                left == right -> false,
+                constants.has_any_alu_imm_def && ((left < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, left)) || (right < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(constants, right))) ->
+                    false,
+                constants.has_any_rr_def && ((left < |ctrack|::MAX_REWRITE_VREGS && constants.has_rr_def[left] && rr_pair_may_cancel(op, constants.rr_def_opcode[left]) && ((constants.rr_def_lhs[left] as u64) == right || (constants.rr_def_rhs[left] as u64) == right)) || (right < |ctrack|::MAX_REWRITE_VREGS && constants.has_rr_def[right] && rr_pair_may_cancel(op, constants.rr_def_opcode[right]) && ((constants.rr_def_lhs[right] as u64) == left || (constants.rr_def_rhs[right] as u64) == left))) ->
+                    false,
+                !constants.has_any_known -> true,
+                _ -> {
+                    let lk: bool8 = left < |ctrack|::MAX_REWRITE_VREGS && constants.known[left];
+                    let rk: bool8 = right < |ctrack|::MAX_REWRITE_VREGS && constants.known[right];
+                    let lv: u64 = match left < |ctrack|::MAX_REWRITE_VREGS {
+                        true -> constants.values[left],
+                        false -> 0u64
+                    };
+                    let rv: u64 = match right < |ctrack|::MAX_REWRITE_VREGS {
+                        true -> constants.values[right],
+                        false -> 0u64
+                    };
+                    !(lk && rk) && !(lk && (lv == 0u64 || lv == |ctrack|::ALL_ONES_U64)) && !(rk && (rv == 0u64 || rv == |ctrack|::ALL_ONES_U64))
+                }
+            }
         }
     }
 }

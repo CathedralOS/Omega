@@ -310,6 +310,20 @@ machine update_tracked_flags_after_inst(
     }
 }
 
+machine is_plain_cmp_rr_fast(
+    inst: @|selected_ir|::SelectedInstructionEntry,
+    constants: @|ctrack|::ConstantTrackTable
+) -> bool8 {
+    let left_v: u64 = (inst.source_left_vreg as u64);
+    let right_v: u64 = (inst.source_right_vreg as u64);
+    !constants.has_live_mat_bool && !constants.has_pending_commuted_cmp && inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0u8
+        && left_v != right_v && (!constants.has_any_known || (!(left_v < |ctrack|::MAX_REWRITE_VREGS && constants.known[left_v]) && !(right_v < |ctrack|::MAX_REWRITE_VREGS
+        && constants.known[right_v]))) && (!constants.has_any_alu_imm_def || (!|ctrack|::imm_def_live(constants, left_v) && !|ctrack|::imm_def_live(
+        constants,
+        right_v
+    )))
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -404,8 +418,21 @@ machine rewrite_block_instructions_loop(
                             constants.has_any_known = true;
                             constants.known[mov_dst] = true;
                             constants.values[mov_dst] = mov_imm;
-                            constants.clean_bits[mov_dst] = |clean_pass|::unsigned_bits_of_u64(mov_imm);
-                            constants.signed_bits[mov_dst] = |clean_pass|::signed_bits_of_i64_bits(mov_imm);
+                            let mov_ub: u8 = match mov_imm <= 1u64 {
+                                true -> 1u8,
+                                false -> |clean_pass|::unsigned_bits_of_u64(mov_imm)
+                            };
+                            let mov_sb: u8 = match {
+                                mov_imm == 0u64 -> 1u8,
+                                (mov_imm & |clean_pass|::SIGN_BIT_U64) == 0u64 ->
+                                    match mov_ub < 64u8 {
+                                        true -> mov_ub + 1u8,
+                                        false -> 64u8
+                                    },
+                                _ -> |clean_pass|::signed_bits_of_i64_bits(mov_imm)
+                            };
+                            constants.clean_bits[mov_dst] = mov_ub;
+                            constants.signed_bits[mov_dst] = mov_sb;
                         },
                         false -> {}
                     };
@@ -449,11 +476,11 @@ machine rewrite_block_instructions_loop(
                     };
                     rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
                 },
-                raw_op == |selected_ir|::SEL_OP_CMP_RR && !constants.has_live_mat_bool && !constants.has_pending_commuted_cmp && program.instructions[cursor].auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && program.instructions[cursor].shift_amount == 0u8 && (program.instructions[cursor].source_left_vreg as u64) != (program.instructions[cursor].source_right_vreg as u64) && (!constants.has_any_known || (!((program.instructions[cursor].source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && constants.known[program.instructions[cursor].source_left_vreg as u64]) && !((program.instructions[cursor].source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && constants.known[program.instructions[cursor].source_right_vreg as u64]))) && (!constants.has_any_alu_imm_def || (!|ctrack|::imm_def_live(constants, program.instructions[cursor].source_left_vreg as u64) && !|ctrack|::imm_def_live(constants, program.instructions[cursor].source_right_vreg as u64))) -> {
+                raw_op == |selected_ir|::SEL_OP_CMP_RR && is_plain_cmp_rr_fast(@program.instructions[cursor], constants) -> {
                     constants.flags.known = false;
                     rewrite_block_instructions_loop(program, addr_arch, cursor + 1u64, block_end, constants)
                 },
-                |a64fuse|::is_clean_alu_rr_fast(@program.instructions[cursor], constants) -> {
+                raw_op < 64u8 && ((|a64fuse|::CLEAN_ALU_RR_OPCODE_MASK >>(raw_op as u64)) & 1u64) != 0u64 && |a64fuse|::is_clean_alu_rr_fast(@program.instructions[cursor], constants) -> {
                     let is_x64_f: bool8 = addr_arch == |addr_mode|::ARCH_X86_64;
                     let f_left: u64 = (program.instructions[cursor].source_left_vreg as u64);
                     let f_right: u64 = (program.instructions[cursor].source_right_vreg as u64);
@@ -710,7 +737,7 @@ machine rewrite_block_instructions_loop(
                         || constants.has_live_mat_bool || left == right || opcode == |selected_ir|::SEL_OP_CSEL || (opcode == |selected_ir|::SEL_OP_MAT_BOOL
                         && constants.flags.known));
                     let fold_outcome: |cfold|::ConstantFoldOutcome = match might_fold {
-                        true -> |cfold|::try_fold_constant_or_self_cancel(inst, constants),
+                        true -> |cfold|::try_fold_constant_or_self_cancel_flag_free(inst, constants),
                         false -> |cfold|::ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
                     };
                     let simplify_scalar: bool8 = constants.rules.scalar && fold_outcome.kind == 0u8;
@@ -1790,27 +1817,43 @@ machine rewrite_block_instructions_loop(
                                 },
                                 false -> {}
                             };
-                            match (final_inst.destination_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                            let final_dst: u64 = (final_inst.destination_vreg as u64);
+                            let final_op: u8 = final_inst.opcode;
+                            match final_dst < |ctrack|::MAX_REWRITE_VREGS {
                                 true ->
-                                    match final_inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
+                                    match final_op == |selected_ir|::SEL_OP_MOV_IMM64 {
                                         true -> {
-                                            |ctrack|::mark_dirty_vreg(constants, (final_inst.destination_vreg as u64));
+                                            let final_imm: u64 = final_inst.immediate_value;
+                                            let final_ub: u8 = match final_imm <= 1u64 {
+                                                true -> 1u8,
+                                                false -> |clean_pass|::unsigned_bits_of_u64(final_imm)
+                                            };
+                                            let final_sb: u8 = match {
+                                                final_imm == 0u64 -> 1u8,
+                                                (final_imm & |clean_pass|::SIGN_BIT_U64) == 0u64 ->
+                                                    match final_ub < 64u8 {
+                                                        true -> final_ub + 1u8,
+                                                        false -> 64u8
+                                                    },
+                                                _ -> |clean_pass|::signed_bits_of_i64_bits(final_imm)
+                                            };
+                                            |ctrack|::mark_dirty_vreg(constants, final_dst);
                                             constants.has_any_known = true;
-                                            constants.known[(final_inst.destination_vreg as u64)] = true;
-                                            constants.values[(final_inst.destination_vreg as u64)] = final_inst.immediate_value;
-                                            constants.clean_bits[(final_inst.destination_vreg as u64)] = |clean_pass|::unsigned_bits_of_u64(final_inst.immediate_value);
-                                            constants.signed_bits[(final_inst.destination_vreg as u64)] = |clean_pass|::signed_bits_of_i64_bits(final_inst.immediate_value);
+                                            constants.known[final_dst] = true;
+                                            constants.values[final_dst] = final_imm;
+                                            constants.clean_bits[final_dst] = final_ub;
+                                            constants.signed_bits[final_dst] = final_sb;
                                         },
                                         false ->
-                                            match |operands|::writes_destination(final_inst.opcode) {
+                                            match |operands|::writes_destination(final_op) {
                                                 true -> {
                                                     let next_cb: u8 = |cfold|::compute_result_clean_bits(final_inst, constants);
                                                     let next_sb: u8 = |cfold|::compute_result_signed_bits(final_inst, constants, next_cb);
-                                                    |ctrack|::mark_dirty_vreg(constants, (final_inst.destination_vreg as u64));
-                                                    constants.known[(final_inst.destination_vreg as u64)] = false;
-                                                    constants.values[(final_inst.destination_vreg as u64)] = 0u64;
-                                                    constants.clean_bits[(final_inst.destination_vreg as u64)] = next_cb;
-                                                    constants.signed_bits[(final_inst.destination_vreg as u64)] = next_sb;
+                                                    |ctrack|::mark_dirty_vreg(constants, final_dst);
+                                                    constants.known[final_dst] = false;
+                                                    constants.values[final_dst] = 0u64;
+                                                    constants.clean_bits[final_dst] = next_cb;
+                                                    constants.signed_bits[final_dst] = next_sb;
                                                 },
                                                 false -> {}
                                             }
