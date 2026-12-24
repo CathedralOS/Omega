@@ -3091,7 +3091,15 @@ machine mod_below_right(
                         false -> |branch_bounds|::stable_local(program, mod_rhs)
                     };
                     let same_scalar: bool8 = !eff_right_length && !mod_rhs_is_len && (mod_rhs == eff_right || (mod_rhs_local != |lpir|::LOCAL_NONE
-                        && mod_rhs_local == right_local));
+                        && mod_rhs_local == right_local) || (mod_rhs != 0u32 && eff_right != 0u32 && |projection_bounds|::same_path_with_types(
+                        program,
+                        facts,
+                        @workspace.history,
+                        mod_rhs,
+                        eff_right,
+                        0u64,
+                        program.insts.length
+                    )));
                     let same_len: bool8 = mod_rhs_is_len && right_len_target != 0u32 && |index_bounds|::same_collection_source(
                         program,
                         facts,
