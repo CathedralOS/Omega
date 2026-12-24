@@ -144,11 +144,22 @@ public machine test_text_and_data_relocation_envelopes(
             kind: |rel|::REL_KIND_ABSOLUTE64
         }
     ];
-    require_ok(|rel|::validate_final_initialized_data_relocation_envelope(@bufs.data_a[0u64..24u64], @bufs.data_b[0u64..24u64], @data_relocs[..]) == |rel|::REL_OK);
+    mutable span_scratch: [|rel|::SpanEntry; 8];
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @bufs.data_a[0u64..24u64],
+        @bufs.data_b[0u64..24u64],
+        @data_relocs[..],
+        @mutable span_scratch[..]
+    ) == |rel|::REL_OK);
 
     // Mutating byte 8 outside declared slots is rejected.
     bufs.data_b[8u64] = 1u8;
-    require_ok(|rel|::validate_final_initialized_data_relocation_envelope(@bufs.data_a[0u64..24u64], @bufs.data_b[0u64..24u64], @data_relocs[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @bufs.data_a[0u64..24u64],
+        @bufs.data_b[0u64..24u64],
+        @data_relocs[..],
+        @mutable span_scratch[..]
+    ) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
     bufs.data_b[8u64] = 0u8;
 
     // Overlapping and misaligned data slots are rejected.
@@ -166,7 +177,12 @@ public machine test_text_and_data_relocation_envelopes(
             kind: |rel|::REL_KIND_ABSOLUTE64
         }
     ];
-    require_ok(|rel|::validate_final_initialized_data_relocation_envelope(@bufs.data_a[0u64..24u64], @bufs.data_a[0u64..24u64], @dup_relocs[..]) == |rel|::REL_ERR_OVERLAP);
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @bufs.data_a[0u64..24u64],
+        @bufs.data_a[0u64..24u64],
+        @dup_relocs[..],
+        @mutable span_scratch[..]
+    ) == |rel|::REL_ERR_OVERLAP);
 
     // Text envelope: AArch64 Branch26 at offset 4 allows lower 26 bits to change, rejects opcode bit flip.
     zero_buf(@mutable bufs.text_a[..], 0u64);
@@ -178,17 +194,32 @@ public machine test_text_and_data_relocation_envelopes(
     bufs.text_b[20u64] = 255u8;
 
     let text_relocs: [|rel|::RelocationRecord; 1] = [|rel|::RelocationRecord { section: |rel|::SEC_TEXT, offset: 4u64, byte_width: 4u64, kind: |rel|::REL_KIND_AARCH64_BRANCH26 }];
-    require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @text_relocs[..]) == |rel|::REL_OK);
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @bufs.text_a[0u64..16u64],
+        @bufs.text_b[0u64..24u64],
+        @text_relocs[..],
+        @mutable span_scratch[..]
+    ) == |rel|::REL_OK);
 
     // Flipping top opcode bit (bit 31) inside the Branch26 word is rejected!
     bufs.text_b[7u64] = bufs.text_b[7u64] ^ 128u8;
-    require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @text_relocs[..]) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @bufs.text_a[0u64..16u64],
+        @bufs.text_b[0u64..24u64],
+        @text_relocs[..],
+        @mutable span_scratch[..]
+    ) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
 
     // Unknown relocation kind must fail closed instead of authorizing a 4-byte text mutation.
     let bad_geom: |rel|::RelocationFieldGeometry = |rel|::relocation_field_geometry(99u8);
     require_ok(bad_geom.byte_width == 0u64 && bad_geom.mask == 0u64);
     let bad_kind_relocs: [|rel|::RelocationRecord; 1] = [|rel|::RelocationRecord { section: |rel|::SEC_TEXT, offset: 4u64, byte_width: 4u64, kind: 99u8 }];
-    require_ok(|rel|::validate_final_text_relocation_envelope(@bufs.text_a[0u64..16u64], @bufs.text_b[0u64..24u64], @bad_kind_relocs[..]) == |rel|::REL_ERR_ARCH_MISMATCH);
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @bufs.text_a[0u64..16u64],
+        @bufs.text_b[0u64..24u64],
+        @bad_kind_relocs[..],
+        @mutable span_scratch[..]
+    ) == |rel|::REL_ERR_ARCH_MISMATCH);
 }
 
 public machine test_final_image_symbol_addresses(
@@ -796,25 +827,7 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
     scratch[200u64] = 0xaau8;
     mutable state: |db|::DirtyRangeState = |db|::dirty_range_init();
     let payload: [u8; 19] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8,
-        17u8,
-        18u8,
-        19u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8
     ];
     require_ok(|db|::dirty_range_write_bytes(@mutable state, @mutable scratch[..], 4u64, @payload[..]));
     require_ok(state.dirty_end == 23u64 && state.len == 23u64 && scratch[4u64] == 1u8 && scratch[22u64] == 19u8);
@@ -989,30 +1002,8 @@ public machine test_placed_executable_and_data_region_inventories(
     // Symbol pool: "entry" (0..5), "thunk" (5..10), "gdata" (10..15), "slot0" (15..20)
     let sym_pool: [u8; 20] = "entrythunkgdataslot0";
     let text_bytes: [u8; 24] = [
-        0x90u8,
-        0x90u8,
-        0x48u8,
-        0x89u8,
-        0xe5u8,
-        0xc3u8,
-        0x90u8,
-        0x90u8,
-        0xffu8,
-        0x25u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xccu8,
-        0xccu8,
-        0x01u8,
-        0x02u8,
-        0x03u8,
-        0x04u8,
-        0x05u8,
-        0x06u8,
-        0x07u8,
-        0x08u8
+        0x90u8, 0x90u8, 0x48u8, 0x89u8, 0xe5u8, 0xc3u8, 0x90u8, 0x90u8, 0xffu8, 0x25u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0xccu8, 0xccu8, 0x01u8, 0x02u8, 0x03u8,
+        0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8
     ];
 
     mutable fp_dig: [u8; 32];
@@ -1138,22 +1129,7 @@ public machine test_placed_executable_and_data_region_inventories(
     ) == |pri|::INV_OK);
 
     let data_bytes: [u8; 16] = [
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        16u8
+        1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8
     ];
     let data_specs: [|pri|::FinalDataRegionSpec; 2] = [
         |pri|::FinalDataRegionSpec {
