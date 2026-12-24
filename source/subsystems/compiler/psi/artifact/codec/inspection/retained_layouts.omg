@@ -26,6 +26,7 @@ public data Body [copy] {
     crash_exit_count: u64;
     call_obligation_count: u64;
     reference_obligation_count: u64;
+    has_direct_call: bool8;
     has_indirect_call: bool8;
     has_opaque_local_write: bool8;
     has_guarded_call: bool8;
@@ -88,6 +89,7 @@ public machine compact_body(
         crash_exit_count: body.crash_exit_count,
         call_obligation_count: body.call_obligation_count,
         reference_obligation_count: body.reference_obligation_count,
+        has_direct_call: body.has_direct_call,
         has_indirect_call: body.has_indirect_call,
         has_opaque_local_write: body.has_opaque_local_write,
         has_guarded_call: body.has_guarded_call,
@@ -144,6 +146,7 @@ public machine expand_body(
         crash_exit_count: body.crash_exit_count,
         call_obligation_count: body.call_obligation_count,
         reference_obligation_count: body.reference_obligation_count,
+        has_direct_call: body.has_direct_call,
         has_indirect_call: body.has_indirect_call,
         has_opaque_local_write: body.has_opaque_local_write,
         has_guarded_call: body.has_guarded_call,

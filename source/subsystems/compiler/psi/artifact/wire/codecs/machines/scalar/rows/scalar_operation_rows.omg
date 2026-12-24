@@ -186,6 +186,7 @@ public machine admit_operation(
                 true -> {
                     match op.kind != |scalar|::CALL_MACHINE {
                         true -> {
+                            body.has_direct_call = true;
                             body.site_count = body.site_count +| 1;
                         },
                         false -> {}

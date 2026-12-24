@@ -505,6 +505,7 @@ public data ScalarBodyResult [copy] {
     crash_exit_count: u64;
     call_obligation_count: u64;
     reference_obligation_count: u64;
+    has_direct_call: bool8;
     has_indirect_call: bool8;
     has_opaque_local_write: bool8;
     has_guarded_call: bool8;
@@ -1120,7 +1121,9 @@ public machine supports_native_output(
         // The publisher cannot infer an empty frame through a boundary or callable.
         // Preserve the conservative frame. Every resolved call still
         // checks the callee's writes against the caller in covers_call.
-        false -> body.has_empty_write_frame || body.frame.writable || ((body.has_indirect_call || body.has_opaque_local_write) && !body.frame.precise)
+        false ->
+            body.has_empty_write_frame || body.frame.writable || ((body.has_direct_call || body.has_indirect_call || body.has_opaque_local_write)
+                && !body.frame.precise)
     };
     body.ok && frame && (!body.has_safety_obligations || checked_integers)
 }

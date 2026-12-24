@@ -116,3 +116,10 @@ public machine encode_saved_targets(
 ) -> |publisher|::NativePublicationResult {
     |publisher|::encode_saved_targets(workspace, output)
 }
+
+public machine record_diagnostic_step(
+    workspace: @mutable Workspace,
+    step: u8
+) {
+    workspace.diagnostic_step = step;
+}

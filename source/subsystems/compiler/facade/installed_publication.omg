@@ -32,8 +32,14 @@ public machine seal(
     output: @mutable [u8]
 ) -> |canon|::CanonicalPublishResult {
     transition {
-        !|canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) -> |canon|::CanonicalPublishResult { .. },
-        !|canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) -> |canon|::CanonicalPublishResult { .. },
+        !|canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) -> {
+            |driver|::record_diagnostic_step(workspace, 35u8);
+            |canon|::CanonicalPublishResult { .. }
+        },
+        !|canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) -> {
+            |driver|::record_diagnostic_step(workspace, 36u8);
+            |canon|::CanonicalPublishResult { .. }
+        },
         _ -> |driver|::encode_installed_source(workspace, output)
     }
 }
@@ -103,4 +109,11 @@ public machine encode_saved_targets(
     output: @mutable [u8]
 ) -> |canon|::CanonicalPublishResult {
     |driver|::encode_saved_targets(workspace, output)
+}
+
+public machine record_diagnostic_step(
+    workspace: @mutable |driver|::Workspace,
+    step: u8
+) {
+    |driver|::record_diagnostic_step(workspace, step);
 }
