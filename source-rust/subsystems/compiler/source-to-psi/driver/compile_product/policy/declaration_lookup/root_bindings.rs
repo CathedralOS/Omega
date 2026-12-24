@@ -33,6 +33,14 @@ pub fn collect_root_bindings_from_side_tables(
     let mut bindings: Vec<SideTableRootBinding> = Vec::with_capacity(executed.len());
     let mut diagnostics = Vec::new();
     let mut candidates: Vec<(SymbolId, &str, bool)> = Vec::new();
+    let mut machines_by_name = super::RootNameIndex::new();
+    if !executed.is_empty() {
+        for &handle in syntax.root_item_handles() {
+            if let Item::Machine(machine) = syntax.root_item(handle) {
+                machines_by_name.insert(machine.name.as_str(syntax), handle);
+            }
+        }
+    }
 
     for binding in executed {
         let slot = binding.slot.as_str();
@@ -62,10 +70,8 @@ pub fn collect_root_bindings_from_side_tables(
                 )
                 .map(|file| file.source_id);
                 let mut matching_symbols =
-                    syntax
-                        .root_item_handles()
-                        .iter()
-                        .copied()
+                    machines_by_name
+                        .iter_named(expected_name)
                         .filter_map(|handle| {
                             let Item::Machine(machine) = syntax.root_item(handle) else {
                                 return None;
@@ -133,7 +139,7 @@ pub fn collect_root_bindings_from_side_tables(
                     })?;
                 candidates.clear();
                 let mut saw_any_name_match = false;
-                for &handle in syntax.root_item_handles() {
+                for handle in machines_by_name.iter_named(name) {
                     let Item::Machine(machine) = syntax.root_item(handle) else {
                         continue;
                     };

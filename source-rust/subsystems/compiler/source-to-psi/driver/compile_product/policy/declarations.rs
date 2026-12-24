@@ -67,6 +67,35 @@ pub(in super::super) fn find_unique_boundary_trait_in_syntax<'syntax>(
     }
 }
 
+fn find_unique_indexed_boundary_trait<'syntax>(
+    syntax: &'syntax SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    index: &super::declaration_lookup::RootNameIndex,
+    occurrence: source_text::SourceSpan,
+    path: &str,
+) -> Option<(SymbolId, &'syntax syntax_trees::item::TraitDefinition)> {
+    let scope =
+        super::declaration_lookup::SideTableProductScope::new(sources, resolved, occurrence, path);
+    let mut matches = index.iter_named(scope.leaf_name()).filter_map(|handle| {
+        let Item::Trait(definition) = syntax.root_item(handle) else {
+            return None;
+        };
+        let name = definition.name.as_str(syntax);
+        let span = definition.name.source_span();
+        if !scope.contains(sources, name, span, definition.is_public) {
+            return None;
+        }
+        let symbol = resolved.item_symbol(dense_index, handle)?;
+        Some((symbol, definition))
+    });
+    match (matches.next(), matches.next()) {
+        (Some(found), None) => Some(found),
+        _ => None,
+    }
+}
+
 /// Refuses unsupported wire compatibility requests and admits `ServiceAudit` +
 /// `ServiceDescription` declarations over frozen `SyntaxTrees`,
 /// `ResolvedSideTable`, and `SourceMap`.
@@ -91,6 +120,25 @@ pub fn admit_from_side_tables(
                 .with_refusal_kind(DriverRefusalKind::UnsupportedBuildOperation),
         ]);
     }
+    let mut boundary_trait_index: Option<super::declaration_lookup::RootNameIndex> = None;
+    let build_index = || {
+        let mut index = super::declaration_lookup::RootNameIndex::new();
+        for &handle in syntax.root_item_handles() {
+            if let Item::Trait(definition) = syntax.root_item(handle)
+                && definition.is_boundary
+            {
+                let span = definition.name.source_span();
+                if sources.source_is_selected(span.source_id)
+                    && sources.get(span.source_id).is_some_and(|file| {
+                        file.dependency_scope == source_provenance::DependencyScope::Product
+                    })
+                {
+                    index.insert(definition.name.as_str(syntax), handle);
+                }
+            }
+        }
+        index
+    };
     let mut service_audits = Vec::new();
     for event in executed
         .iter()
@@ -117,11 +165,13 @@ pub fn admit_from_side_tables(
                 "service audit requires one exact boundary trait operand",
             ));
         };
-        let Some((symbol, _)) = find_unique_boundary_trait_in_syntax(
+        let index = boundary_trait_index.get_or_insert_with(build_index);
+        let Some((symbol, _)) = find_unique_indexed_boundary_trait(
             syntax,
             dense_index,
             resolved,
             sources,
+            index,
             operand.source_span,
             &operand.path,
         ) else {
@@ -157,11 +207,13 @@ pub fn admit_from_side_tables(
                 "service description requires one exact boundary trait operand",
             ));
         };
-        let Some((symbol, _)) = find_unique_boundary_trait_in_syntax(
+        let index = boundary_trait_index.get_or_insert_with(build_index);
+        let Some((symbol, _)) = find_unique_indexed_boundary_trait(
             syntax,
             dense_index,
             resolved,
             sources,
+            index,
             operand.source_span,
             &operand.path,
         ) else {

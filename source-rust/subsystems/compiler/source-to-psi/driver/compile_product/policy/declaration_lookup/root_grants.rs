@@ -29,11 +29,64 @@ pub struct SideTableAuthoredRootGrant {
     pub source_span: source_text::SourceSpan, // Original Build grant call span.
 }
 
+struct RootGrantIndex {
+    machines_and_conformances: super::RootNameIndex,
+    boundary_traits: super::RootNameIndex,
+}
+
+impl RootGrantIndex {
+    fn new(syntax: &SyntaxTrees, sources: &crate::source_inputs::SourceMap) -> Self {
+        let mut machines_and_conformances = super::RootNameIndex::new();
+        let mut boundary_traits = super::RootNameIndex::new();
+        let is_selected_product = |span: source_text::SourceSpan| {
+            sources.source_is_selected(span.source_id)
+                && sources.get(span.source_id).is_some_and(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Product
+                })
+        };
+        for &handle in syntax.root_item_handles() {
+            match syntax.root_item(handle) {
+                Item::Machine(machine) => {
+                    if is_selected_product(machine.name.source_span()) {
+                        machines_and_conformances.insert(machine.name.as_str(syntax), handle);
+                    }
+                }
+                Item::Trait(definition) if definition.is_boundary => {
+                    if is_selected_product(definition.name.source_span()) {
+                        boundary_traits.insert(definition.name.as_str(syntax), handle);
+                    }
+                }
+                Item::Conformance(conformance) => {
+                    if let Some(alias) = conformance.alias.as_ref()
+                        && is_selected_product(alias.source_span())
+                    {
+                        machines_and_conformances.insert(alias.as_str(syntax), handle);
+                    }
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => {}
+            }
+        }
+        Self {
+            machines_and_conformances,
+            boundary_traits,
+        }
+    }
+}
+
 fn resolve_root_grant_in_syntax(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
     sources: &crate::source_inputs::SourceMap,
+    index: &RootGrantIndex,
     row: &super::authored_requests::SideTableDeclaredRequest<'_>,
 ) -> Result<SideTableAuthoredRootGrant, Vec<Diagnostic>> {
     let request = row.request;
@@ -53,21 +106,16 @@ fn resolve_root_grant_in_syntax(
     };
     let path = operand.path.as_str();
     let scope = super::SideTableProductScope::new(sources, resolved, operand.source_span, path);
-    let mut matches = syntax
-        .root_item_handles()
-        .iter()
-        .copied()
+    let direct_matches = index
+        .machines_and_conformances
+        .iter_named(scope.leaf_name())
         .filter_map(|handle| {
             let symbol = resolved.item_symbol(dense_index, handle)?;
             match syntax.root_item(handle) {
                 Item::Machine(machine) => {
                     let name = machine.name.as_str(syntax);
                     let span = machine.name.source_span();
-                    let file = sources.get(span.source_id)?;
-                    if !sources.source_is_selected(span.source_id)
-                        || file.dependency_scope != source_provenance::DependencyScope::Product
-                        || !scope.contains(sources, name, span, machine.is_public)
-                    {
+                    if !scope.contains(sources, name, span, machine.is_public) {
                         return None;
                     }
                     let subject = if machine.bodyless && machine.boundary {
@@ -83,52 +131,11 @@ fn resolve_root_grant_in_syntax(
                     };
                     Some((handle, subject, &machine.name, None))
                 }
-                Item::Trait(definition) if definition.is_boundary => {
-                    let (owner_path, method_name) =
-                        semantic_vocabulary::SourceLocator::qualified_member(path)?;
-                    let owner_scope = super::SideTableProductScope::new(
-                        sources,
-                        resolved,
-                        operand.source_span,
-                        owner_path,
-                    );
-                    let name = definition.name.as_str(syntax);
-                    let span = definition.name.source_span();
-                    let file = sources.get(span.source_id)?;
-                    if !sources.source_is_selected(span.source_id)
-                        || file.dependency_scope != source_provenance::DependencyScope::Product
-                        || !owner_scope.contains(sources, name, span, definition.is_public)
-                    {
-                        return None;
-                    }
-                    let has_method = syntax
-                        .tables
-                        .items
-                        .state_signatures(definition.machines)
-                        .iter()
-                        .map(|&sig_handle| syntax.tables.items.state_signature(sig_handle))
-                        .any(|signature| signature.name.as_str(syntax) == method_name);
-                    has_method.then(|| {
-                        (
-                            handle,
-                            SideTableRootGrantSubject::BoundaryRequirement {
-                                symbol,
-                                path: path.to_owned(),
-                            },
-                            &definition.name,
-                            Some(method_name),
-                        )
-                    })
-                }
                 Item::Conformance(conformance) => {
                     let alias = conformance.alias.as_ref()?;
                     let name = alias.as_str(syntax);
                     let span = alias.source_span();
-                    let file = sources.get(span.source_id)?;
-                    if !sources.source_is_selected(span.source_id)
-                        || file.dependency_scope != source_provenance::DependencyScope::Product
-                        || !scope.contains(sources, name, span, conformance.is_public)
-                    {
+                    if !scope.contains(sources, name, span, conformance.is_public) {
                         return None;
                     }
                     Some((
@@ -141,9 +148,63 @@ fn resolve_root_grant_in_syntax(
                         None,
                     ))
                 }
-                _ => None,
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_)
+                | Item::Use(_) => None,
             }
         });
+    let owner_member = semantic_vocabulary::SourceLocator::qualified_member(path).map(
+        |(owner_path, method_name)| {
+            let owner_scope = super::SideTableProductScope::new(
+                sources,
+                resolved,
+                operand.source_span,
+                owner_path,
+            );
+            (owner_scope, method_name)
+        },
+    );
+    let trait_matches = owner_member.iter().flat_map(|(owner_scope, method_name)| {
+        index
+            .boundary_traits
+            .iter_named(owner_scope.leaf_name())
+            .filter_map(move |handle| {
+                let symbol = resolved.item_symbol(dense_index, handle)?;
+                let Item::Trait(definition) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let name = definition.name.as_str(syntax);
+                let span = definition.name.source_span();
+                if !owner_scope.contains(sources, name, span, definition.is_public) {
+                    return None;
+                }
+                let has_method = syntax
+                    .tables
+                    .items
+                    .state_signatures(definition.machines)
+                    .iter()
+                    .map(|&sig_handle| syntax.tables.items.state_signature(sig_handle))
+                    .any(|signature| signature.name.as_str(syntax) == *method_name);
+                has_method.then(|| {
+                    (
+                        handle,
+                        SideTableRootGrantSubject::BoundaryRequirement {
+                            symbol,
+                            path: path.to_owned(),
+                        },
+                        &definition.name,
+                        Some(*method_name),
+                    )
+                })
+            })
+    });
+    let mut matches = direct_matches.chain(trait_matches);
     match (matches.next(), matches.next()) {
         (Some((handle, subject, declaration, member)), None) => {
             use crate::compile_product::package_selections::canonicalize_applied_provider_operand_with_graph;
@@ -211,13 +272,15 @@ pub fn collect_product_root_grants_from_side_tables(
         declared,
         BuildOperation::BoundaryAcceptance,
     )?;
+    let index = RootGrantIndex::new(syntax, sources);
     // Validate every authored `BoundaryAcceptance` row up front so unexecuted
     // Build branches still fail closed on invisible or ambiguous grant subjects.
     let mut admitted = authored
         .rows()
         .iter()
         .map(|row| {
-            resolve_root_grant_in_syntax(syntax, dense_index, resolved, sources, row).map(Some)
+            resolve_root_grant_in_syntax(syntax, dense_index, resolved, sources, &index, row)
+                .map(Some)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut grants = Vec::new();
