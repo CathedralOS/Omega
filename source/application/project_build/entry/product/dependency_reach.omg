@@ -469,29 +469,41 @@ machine services(
     requires index <= |ir|::MAX_SERVICE_REACH
     terminates by |ir|::MAX_SERVICE_REACH - index {
     let slot: u64 = call.row;
-    let position: u64 = slot *| |ir|::MAX_SERVICE_REACH +| index;
     transition {
-        slot >= rows.counts.length -> Result::Unresolved,
+        slot >= rows.counts.length || slot >= rows.row_slot.length -> Result::Unresolved,
         index == rows.counts[slot] -> Result::Admitted,
-        index == |ir|::MAX_SERVICE_REACH || position >= rows.symbols.length -> Result::Unresolved,
+        index == |ir|::MAX_SERVICE_REACH -> Result::Unresolved,
         _ -> {
-            let symbol: u64 = rows.symbols[position];
-            transition {
-                symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
-                _ -> {
-                    scratch.name_len = 0;
-                    let name: |storage|::Name = |boundaries|::service_name(resolved, symbol as u32, closure.root.bytes, scratch);
-                    let end: u64 = name.start +| name.len;
-                    transition {
-                        name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
-                        !permits(closure, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
-                            Result::Exceeded {
-                                edge: edge,
-                                service: symbol as u32,
-                                caller: call.caller,
-                                callee: call.callee
-                            },
-                        _ -> services(closure, resolved, rows, scratch, call, edge, alias_offset, index + 1)
+            let one_based: u64 = rows.row_slot[slot] as u64;
+            transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
+                true -> Result::Unresolved,
+                false -> {
+                    let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
+                    let position: u64 = base +| index;
+                    transition position >= rows.symbols.length {
+                        true -> Result::Unresolved,
+                        false -> {
+                            let symbol: u64 = rows.symbols[position];
+                            transition {
+                                symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
+                                _ -> {
+                                    scratch.name_len = 0;
+                                    let name: |storage|::Name = |boundaries|::service_name(resolved, symbol as u32, closure.root.bytes, scratch);
+                                    let end: u64 = name.start +| name.len;
+                                    transition {
+                                        name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
+                                        !permits(closure, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
+                                            Result::Exceeded {
+                                                edge: edge,
+                                                service: symbol as u32,
+                                                caller: call.caller,
+                                                callee: call.callee
+                                            },
+                                        _ -> services(closure, resolved, rows, scratch, call, edge, alias_offset, index + 1)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
