@@ -524,8 +524,15 @@ fn located_discharge_refusal(elaboration: &Elaboration, refused: Refusal) -> Che
                 kind: row.kind,
                 site,
                 cause: UnprovedCause::NoDerivation,
-                detail: refused.detail,
-                statement: describe::unproved(elaboration, machine, tables, id, row.kind, site),
+                detail: std::sync::Arc::from(refused.detail),
+                statement: std::sync::Arc::from(describe::unproved(
+                    elaboration,
+                    machine,
+                    tables,
+                    id,
+                    row.kind,
+                    site,
+                )),
                 consumed: None,
             }],
             unestablished: Vec::new(),
@@ -698,15 +705,15 @@ pub(super) fn conclude(
                 kind: row.kind,
                 site: claim_site.unwrap_or(site),
                 cause,
-                detail,
-                statement: describe::unproved(
+                detail: std::sync::Arc::from(detail),
+                statement: std::sync::Arc::from(describe::unproved(
                     &elaboration,
                     machine,
                     tables,
                     obligation,
                     row.kind,
                     site,
-                ),
+                )),
                 consumed: None,
             });
         }
@@ -758,15 +765,15 @@ pub(super) fn conclude(
                 kind: row.kind,
                 site,
                 cause,
-                detail: refused.detail.clone(),
-                statement: describe::unproved(
+                detail: std::sync::Arc::from(refused.detail.as_str()),
+                statement: std::sync::Arc::from(describe::unproved(
                     &elaboration,
                     machine,
                     tables,
                     consumed.opened_by,
                     row.kind,
                     site,
-                ),
+                )),
                 consumed: Some(ConsumptionSite {
                     at: consumed.at,
                     site: source_of(sources, machine, consumed.at)?,
@@ -801,14 +808,14 @@ pub(super) fn conclude(
                         .get(machine)
                         .and_then(|names| names.declared),
                 ),
-                statement: conflict_statement(
+                statement: std::sync::Arc::from(conflict_statement(
                     &elaboration,
                     machine,
                     tables,
                     site,
                     conflict,
                     &result.conflicts,
-                ),
+                )),
             });
         }
         for used in &result.uses {
@@ -838,7 +845,7 @@ pub(super) fn conclude(
                 machine,
                 at: used.at,
                 site: Some(source_of(sources, machine, used.at)?),
-                detail: refused.detail.clone(),
+                detail: std::sync::Arc::from(refused.detail.as_str()),
                 declared,
             });
         }
@@ -865,7 +872,7 @@ pub(super) fn conclude(
         .map(|(machine, site, statement)| super::RuleViolation {
             machine: *machine,
             site: *site,
-            statement: statement.clone(),
+            statement: std::sync::Arc::from(statement.as_str()),
         })
         .collect();
     if !violations.is_empty()
@@ -990,7 +997,7 @@ pub(super) fn conclude(
                     violations.push(super::diagnostics::RuleViolation {
                         machine,
                         site: located.source_span,
-                        statement: located.detail,
+                        statement: std::sync::Arc::from(located.detail),
                     });
                 }
                 RefusalReason::Unsupported

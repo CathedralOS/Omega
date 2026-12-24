@@ -30,7 +30,7 @@ pub(super) fn prove_family(
     let refused = |case: Option<usize>, detail: String| Failure {
         case,
         cause: UnprovedCause::KernelRefused,
-        detail,
+        detail: std::sync::Arc::from(detail),
         call: None,
     };
     let Some(declared) = extras.families.get(family as usize) else {
@@ -168,9 +168,10 @@ pub(super) fn prove_family(
                 return Err(Failure {
                     case: here,
                     cause: UnprovedCause::NoDerivation,
-                    detail: "what the step of this case requires does not follow from what the \
-                             data requires of the case"
-                        .to_owned(),
+                    detail: std::sync::Arc::from(
+                        "what the step of this case requires does not follow from what the \
+                         data requires of the case",
+                    ),
                     call: None,
                 });
             }
@@ -190,9 +191,10 @@ pub(super) fn prove_family(
                 return Err(Failure {
                     case: here,
                     cause: UnprovedCause::NoDerivation,
-                    detail: "the index the theorem is ranked on is not shown to be smaller at a \
-                             child this case cites the theorem at"
-                        .to_owned(),
+                    detail: std::sync::Arc::from(
+                        "the index the theorem is ranked on is not shown to be smaller at a \
+                         child this case cites the theorem at",
+                    ),
                     call: None,
                 });
             }
@@ -216,9 +218,10 @@ pub(super) fn prove_family(
             return Err(Failure {
                 case: here,
                 cause: UnprovedCause::NoDerivation,
-                detail: "no proof of this case from what the data requires of it and the theorem \
-                         at the children the body cites"
-                    .to_owned(),
+                detail: std::sync::Arc::from(
+                    "no proof of this case from what the data requires of it and the theorem \
+                     at the children the body cites",
+                ),
                 call: None,
             });
         };
@@ -377,12 +380,12 @@ pub(super) fn judged(
         |_| Failure {
             case: None,
             cause: UnprovedCause::KernelRefused,
-            detail: "could not encode the judged mathematical term".to_owned(),
+            detail: std::sync::Arc::from("could not encode the judged mathematical term"),
             call: None,
         },
     )?;
     Ok(LawJudgment {
-        machine: law.machine_name.clone(),
+        machine: std::sync::Arc::from(law.machine_name.as_str()),
         clause: law.clause,
         decision: MathematicalCoreDecision::Judged(receipt),
         proof_evidence: bytes,
@@ -403,7 +406,7 @@ pub(super) fn prove_integers(
     let refused = |detail: String| Failure {
         case: None,
         cause: UnprovedCause::KernelRefused,
-        detail,
+        detail: std::sync::Arc::from(detail),
         call: None,
     };
     let Some(positions) = extras.integers else {
@@ -440,7 +443,9 @@ pub(super) fn prove_integers(
         return Err(Failure {
             case: None,
             cause: UnprovedCause::NoDerivation,
-            detail: "no proof from what the machine requires of its value parameters".to_owned(),
+            detail: std::sync::Arc::from(
+                "no proof from what the machine requires of its value parameters",
+            ),
             call: None,
         });
     };

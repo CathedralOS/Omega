@@ -14,7 +14,7 @@ pub(super) const SEARCH_COMPUTING: u32 = 1 << 20;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LawJudgment {
     /// The machine that states the law, as authored.
-    pub machine: String,
+    pub machine: std::sync::Arc<str>,
     pub clause: u32,
     pub decision: MathematicalCoreDecision,
     /// The proof, its statement and the declarations they depend on.
@@ -41,7 +41,7 @@ pub struct SignatureJudgment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataCarrier {
     /// The data's source type identity text.
-    pub type_identity: String,
+    pub type_identity: std::sync::Arc<str>,
     /// The carrier key the encoding specifies: a closed proof evidence record whose term
     /// and expected type are both the data's type. Its signature is the
     /// declarations up to and including the data's own, the prefix the type
@@ -91,7 +91,7 @@ pub(super) fn carriers(
             ty,
         );
         carriers.push(DataCarrier {
-            type_identity: type_identity.clone(),
+            type_identity: std::sync::Arc::from(type_identity.as_str()),
             carrier_key: terminal_codec::mathematical_carrier_key(arena, &proof_evidence)?,
         });
     }
@@ -103,13 +103,13 @@ pub(super) fn carriers(
 pub struct UnprovedLaw {
     /// The signature declaration that states this obligation, when a law was being proved.
     pub statement_row: Option<u32>,
-    pub machine: String,
+    pub machine: std::sync::Arc<str>,
     /// The case arm that was left unproved, else the law's `ensures` clause.
     pub site: Option<source_text::SourceSpan>,
     pub cause: UnprovedCause,
     /// What was not proved, in the program's own names. Diagnostic text only.
-    pub statement: String,
-    pub detail: String,
+    pub statement: std::sync::Arc<str>,
+    pub detail: std::sync::Arc<str>,
 }
 
 impl UnprovedLaw {
@@ -117,7 +117,7 @@ impl UnprovedLaw {
     #[inline(never)]
     pub fn message(&self) -> String {
         [
-            self.statement.as_str(),
+            self.statement.as_ref(),
             ". (",
             self.cause.describe(),
             ": ",
@@ -157,7 +157,7 @@ impl UnprovedLaw {
 pub(super) struct Failure {
     pub(super) case: Option<usize>,
     pub(super) cause: UnprovedCause,
-    pub(super) detail: String,
+    pub(super) detail: std::sync::Arc<str>,
     /// Where the body wrote the recursive call whose descent is unproved,
     /// when that is what failed: the refusal names that call.
     pub(super) call: Option<source_text::SourceSpan>,
@@ -165,14 +165,17 @@ pub(super) struct Failure {
 
 pub(super) fn failure(case: Option<usize>, error: SearchError) -> Failure {
     let (cause, detail) = match error {
-        SearchError::Budget(limit) => (limit.unproved_cause(), limit.describe()),
+        SearchError::Budget(limit) => (
+            limit.unproved_cause(),
+            std::sync::Arc::from(limit.describe()),
+        ),
         SearchError::NoProof => (
             UnprovedCause::NoDerivation,
-            "no available equality proves the stated Identity".to_owned(),
+            std::sync::Arc::from("no available equality proves the stated Identity"),
         ),
         SearchError::Kernel(error) => (
             UnprovedCause::KernelRefused,
-            format!("mathematical kernel: {error:?}"),
+            std::sync::Arc::from(format!("mathematical kernel: {error:?}")),
         ),
     };
     Failure {
@@ -204,16 +207,22 @@ impl Uncited {
             Self::Premise => Failure {
                 case,
                 cause: UnprovedCause::NoDerivation,
-                detail: "a cited law's premise is not established at its citation".to_owned(),
+                detail: std::sync::Arc::from(
+                    "a cited law's premise is not established at its citation",
+                ),
                 call: None,
             },
             Self::Descent { call, spent } => {
                 let (cause, detail) = match spent {
-                    Some(limit) => (limit.unproved_cause(), limit.describe()),
+                    Some(limit) => (
+                        limit.unproved_cause(),
+                        std::sync::Arc::from(limit.describe()),
+                    ),
                     None => (
                         UnprovedCause::NoDerivation,
-                        "no fact in scope at the call shows its ranked argument strictly below the law's"
-                            .to_owned(),
+                        std::sync::Arc::from(
+                            "no fact in scope at the call shows its ranked argument strictly below the law's",
+                        ),
                     ),
                 };
                 Failure {

@@ -298,7 +298,7 @@ pub(super) fn prove_law(
             return Err(Failure {
                 case: None,
                 cause: UnprovedCause::KernelRefused,
-                detail: "theorem over indexed data read as a plain law".to_owned(),
+                detail: std::sync::Arc::from("theorem over indexed data read as a plain law"),
                 call: None,
             });
         }
@@ -307,7 +307,7 @@ pub(super) fn prove_law(
             return Err(Failure {
                 case: None,
                 cause: UnprovedCause::KernelRefused,
-                detail: "admission claim read as a law to prove".to_owned(),
+                detail: std::sync::Arc::from("admission claim read as a law to prove"),
                 call: None,
             });
         }
@@ -361,11 +361,11 @@ pub(super) fn prove_law(
                 return Err(Failure {
                     case: None,
                     cause: UnprovedCause::NoDerivation,
-                    detail: format!(
+                    detail: std::sync::Arc::from(format!(
                         "the theorem takes {binders} value(s) after the ones it is cited at, \
                          but the needed conclusion is not a statement for every value of \
                          that many binders"
-                    ),
+                    )),
                     call: None,
                 });
             }
@@ -473,7 +473,7 @@ pub(super) fn prove_law(
         let differs = |cause| Failure {
             case: None,
             cause,
-            detail: declared.refusal.clone(),
+            detail: std::sync::Arc::from(declared.refusal.as_str()),
             call: None,
         };
         let mut same = |arena: &mut TermArena, proved, required| {

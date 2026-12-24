@@ -83,10 +83,10 @@ pub struct UnprovedObligation {
     pub site: SourceOrigin,
     pub cause: UnprovedCause,
     /// Detail from the prover or kernel. Diagnostic text only.
-    pub detail: String,
+    pub detail: std::sync::Arc<str>,
     /// Human-readable description of what failed (from `describe`), e.g.
     /// "cannot prove requires contract for call halve from run: count > 1".
-    pub statement: String,
+    pub statement: std::sync::Arc<str>,
     /// Consumption point where an open invariant window failed to re-prove its
     /// data clause. When `Some`, `site` is the write that opened the window
     /// (`wiki/spec/language/dependent_values.md`: "An unclosed window rejects
@@ -128,7 +128,7 @@ impl UnprovedObligation {
             ("", "")
         };
         [
-            self.statement.as_str(),
+            self.statement.as_ref(),
             window,
             suffix,
             consequence,
@@ -192,7 +192,7 @@ pub struct UnestablishedUse {
     /// building a source map; positions are never guessed.
     pub site: Option<SourceOrigin>,
     /// Failure explanation. Diagnostic text only.
-    pub detail: String,
+    pub detail: std::sync::Arc<str>,
     /// The declaration or exclusive recast that opened the establishment window.
     pub declared: Option<SourceOrigin>,
 }
@@ -237,14 +237,14 @@ pub struct RuleViolation {
     /// Source span of the violation, or `None` if the node has no span.
     pub site: Option<source_text::SourceSpan>,
     /// Rule broken and why. Diagnostic text only.
-    pub statement: String,
+    pub statement: std::sync::Arc<str>,
 }
 
 impl RuleViolation {
     #[cold]
     #[inline(never)]
     pub fn message(&self) -> String {
-        self.statement.clone()
+        self.statement.as_ref().to_owned()
     }
 
     /// The `Reject` diagnostic.
@@ -270,7 +270,7 @@ pub struct ExceededReach {
     pub at: Construct,
     pub site: Option<SourceOrigin>,
     /// Diagnostic text only.
-    pub statement: String,
+    pub statement: std::sync::Arc<str>,
 }
 
 impl ExceededReach {
@@ -284,7 +284,7 @@ impl ExceededReach {
             crate::ceilings::Axis::Blocking => " (blocking)",
             crate::ceilings::Axis::Termination => " (termination)",
         };
-        [self.statement.as_str(), suffix].concat()
+        [self.statement.as_ref(), suffix].concat()
     }
 
     /// The `Reject` diagnostic.
@@ -432,7 +432,7 @@ pub(super) fn exceeded_reach(
         machine: excess.machine,
         at: excess.at,
         site,
-        statement,
+        statement: std::sync::Arc::from(statement),
     })
 }
 
@@ -448,14 +448,14 @@ pub struct ConflictingUse {
     /// Source location of the call forming the borrow.
     pub site: SourceOrigin,
     /// Description naming the callee and binding when known. Diagnostic text only.
-    pub statement: String,
+    pub statement: std::sync::Arc<str>,
 }
 
 impl ConflictingUse {
     #[cold]
     #[inline(never)]
     pub fn message(&self) -> String {
-        [self.statement.as_str(), " (conflicting loans)"].concat()
+        [self.statement.as_ref(), " (conflicting loans)"].concat()
     }
 
     /// The `Reject` diagnostic.
@@ -887,7 +887,7 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
                     loan: None,
                     conflict,
                     site,
-                    statement: refused.detail,
+                    statement: std::sync::Arc::from(refused.detail),
                 }],
                 exceeded: Vec::new(),
             })
@@ -905,7 +905,7 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
                 machine,
                 at,
                 site: refused.source_span.map(SourceOrigin::Authored),
-                detail: refused.detail,
+                detail: std::sync::Arc::from(refused.detail),
                 declared: None,
             }],
             conflicts: Vec::new(),
@@ -926,7 +926,7 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
                 machine,
                 at,
                 site: refused.source_span.map(SourceOrigin::Authored),
-                statement: refused.detail,
+                statement: std::sync::Arc::from(refused.detail),
             }],
         }),
         (RefusalReason::Violation, terminal_check_tables::RefusalSite::Machine(machine, _)) => {
@@ -935,7 +935,7 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
                 violations: vec![RuleViolation {
                     machine,
                     site: refused.source_span,
-                    statement: refused.detail,
+                    statement: std::sync::Arc::from(refused.detail),
                 }],
                 unproved: Vec::new(),
                 unestablished: Vec::new(),
