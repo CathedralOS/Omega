@@ -3,9 +3,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/
 // {floating_point/meaning/meaning.rs, bounded_denotation/propositions/float_meaning.rs}` 1:1.
 
-public const EGRAPH_MAX_NODES: u64 = 64u64;
-public const EGRAPH_BUCKET_CAP: u64 = 128u64;
-public const EGRAPH_BUCKET_MASK: u64 = 127u64;
 public const EGRAPH_NOT_FOUND: u64 = 18446744073709551615u64;
 
 public const KEY_KIND_LEAF: u8 = 0u8;
@@ -20,33 +17,10 @@ public data EGraphKey [copy] {
     arg1: u64;
 }
 
-public data EGraphHashcons {
-    node_count: u64;
-    parents: [u64; 64];
-    active_keys: [EGraphKey; 64];
-    key_buckets: [u32; 128];
-    key_count: u64;
-}
-
-public data InsertKeyResult [copy] {
-    had_existing: bool8;
-    existing_id: u64;
-}
-
 public data InternResult [copy] {
     ok: bool8;
     id: u64;
     was_existing: bool8;
-}
-
-public data RepairResult [copy] {
-    merged: bool8;
-    other_id: u64;
-}
-
-public machine egraph_hashcons_new(
-) -> EGraphHashcons {
-    zero_value::<EGraphHashcons>()
 }
 
 public machine egraph_key_eq(
@@ -116,15 +90,6 @@ public machine egraph_root_slices(
     find_root_slice_loop(parents, id, parents.length)
 }
 
-public machine egraph_root(
-    eg: @EGraphHashcons,
-    id: u64
-) -> u64
-    requires id < 64u64
-    ensures result < 64u64 {
-    egraph_root_slices(@eg.parents[..], id)
-}
-
 public machine egraph_canonical_key_slices(
     parents: @[u64],
     raw: EGraphKey
@@ -149,13 +114,6 @@ public machine egraph_canonical_key_slices(
             }
         }
     }
-}
-
-public machine egraph_canonical_key(
-    eg: @EGraphHashcons,
-    raw: EGraphKey
-) -> EGraphKey {
-    egraph_canonical_key_slices(@eg.parents[..], raw)
 }
 
 machine next_bucket_slot(
@@ -223,17 +181,6 @@ public machine egraph_find_key_slices(
             find_key_probe_slices(active_keys, key_buckets, node_count, key, start, key_buckets.length)
         }
     }
-}
-
-public machine egraph_find_key(
-    eg: @EGraphHashcons,
-    key: EGraphKey
-) -> u64 {
-    let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
-        true -> eg.node_count,
-        false -> EGRAPH_MAX_NODES
-    };
-    egraph_find_key_slices(@eg.active_keys[..], @eg.key_buckets[..], n, key)
 }
 
 machine insert_key_probe_slices(
@@ -413,20 +360,6 @@ public machine egraph_remove_key_if_owner_slices(
     }
 }
 
-public machine egraph_remove_key_if_owner(
-    eg: @mutable EGraphHashcons,
-    id: u64
-)
-    requires id < 64u64 {
-    let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
-        true -> eg.node_count,
-        false -> EGRAPH_MAX_NODES
-    };
-    mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: n, key_count: eg.key_count };
-    let _ok: bool8 = egraph_remove_key_if_owner_slices(@eg.active_keys[..], @mutable eg.key_buckets[..], @mutable hdr, id);
-    eg.key_count = hdr.key_count;
-}
-
 public machine egraph_intern_slices(
     parents: @mutable [u64],
     active_keys: @mutable [EGraphKey],
@@ -474,17 +407,6 @@ public machine egraph_intern_slices(
     }
 }
 
-public machine egraph_intern(
-    eg: @mutable EGraphHashcons,
-    raw: EGraphKey
-) -> InternResult {
-    mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: eg.node_count, key_count: eg.key_count };
-    let res: InternResult = egraph_intern_slices(@mutable eg.parents[..], @mutable eg.active_keys[..], @mutable eg.key_buckets[..], @mutable hdr, raw);
-    eg.node_count = hdr.node_count;
-    eg.key_count = hdr.key_count;
-    res
-}
-
 public machine egraph_union_slices(
     parents: @mutable [u64],
     node_count: u64,
@@ -505,15 +427,6 @@ public machine egraph_union_slices(
             }
         }
     }
-}
-
-public machine egraph_union(
-    eg: @mutable EGraphHashcons,
-    a: u64,
-    b: u64
-)
-    requires a < 64u64 && b < 64u64 {
-    let _ok: bool8 = egraph_union_slices(@mutable eg.parents[..], EGRAPH_MAX_NODES, a, b);
 }
 
 // Mirrors `meaning.rs::finish` / `float_meaning.rs::finish` congruence repair step over arbitrary slices.
@@ -555,28 +468,4 @@ public machine egraph_repair_node_slices(
             }
         }
     }
-}
-
-// Mirrors `meaning.rs::finish` / `float_meaning.rs::finish` congruence repair step 1:1.
-public machine egraph_repair_node(
-    eg: @mutable EGraphHashcons,
-    id: u64,
-    raw: EGraphKey
-) -> RepairResult
-    requires id < 64u64 {
-    let n: u64 = match eg.node_count <= EGRAPH_MAX_NODES {
-        true -> eg.node_count,
-        false -> EGRAPH_MAX_NODES
-    };
-    mutable hdr: EGraphSliceHeader = EGraphSliceHeader { node_count: n, key_count: eg.key_count };
-    let res: RepairSliceResult = egraph_repair_node_slices(
-        @mutable eg.parents[..],
-        @mutable eg.active_keys[..],
-        @mutable eg.key_buckets[..],
-        @mutable hdr,
-        id,
-        raw
-    );
-    eg.key_count = hdr.key_count;
-    RepairResult { merged: res.merged, other_id: res.other_id }
 }
