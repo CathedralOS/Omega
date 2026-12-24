@@ -354,10 +354,11 @@ fn check_prepared_machine(
                 failure.detail,
             ),
         })?;
-    let mut knowledge = match reusable_knowledge {
-        Some(index) => index,
-        None => KnowledgeIndex::new(graph, tables)?,
-    };
+    let mut knowledge =
+        super::knowledge_index::PooledKnowledgeGuard::new(match reusable_knowledge {
+            Some(index) => index,
+            None => KnowledgeIndex::checkout_pooled(graph, tables)?,
+        });
     // Loan checking can use index proofs here; lifetime, access, and backing stay structural.
     let (lent, conflicts) = storage.loans_with_index_proof(
         references,

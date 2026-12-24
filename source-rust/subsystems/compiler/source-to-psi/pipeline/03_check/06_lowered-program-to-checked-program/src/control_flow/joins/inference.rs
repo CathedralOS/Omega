@@ -241,11 +241,12 @@ fn infer<'a>(
                         })
                     }));
             if needs_rebuild {
-                cached_knowledge = Some(crate::KnowledgeIndex::rebuild_reusing(
-                    cached_knowledge.take(),
-                    graph,
-                    tables,
-                )?);
+                cached_knowledge = Some(match cached_knowledge.take() {
+                    Some(existing) => {
+                        crate::KnowledgeIndex::rebuild_reusing(Some(existing), graph, tables)?
+                    }
+                    None => crate::KnowledgeIndex::checkout_pooled(graph, tables)?,
+                });
                 dirty_blocks.clear();
             }
         }
@@ -462,6 +463,9 @@ fn infer<'a>(
     Ok(if dirty_blocks.is_empty() {
         cached_knowledge
     } else {
+        if let Some(index) = cached_knowledge {
+            index.return_pooled();
+        }
         None
     })
 }
@@ -2420,18 +2424,67 @@ fn argument_bounds(
     activity: &mut crate::ProofSearchActivity,
 ) -> Vec<Proposition> {
     let mut bounds = Vec::new();
-    let int_args: Vec<ValueId> = join
-        .parameters
-        .iter()
-        .zip(arguments)
-        .filter_map(|(parameter, &argument)| {
-            matches!(parameter.scalar_type, ScalarType::Integer(_)).then_some(argument)
-        })
-        .collect();
-    if int_args.is_empty() {
+    let mut unique_inline = [ValueId::new(1).expect("valid placeholder ValueId"); 16];
+    let mut unique_inline_len = 0usize;
+    let mut unique_overflow = Vec::new();
+    let mut int_param_count = 0usize;
+    for (parameter, &argument) in join.parameters.iter().zip(arguments) {
+        if !matches!(parameter.scalar_type, ScalarType::Integer(_)) {
+            continue;
+        }
+        int_param_count += 1;
+        let already = if unique_overflow.is_empty() {
+            unique_inline[..unique_inline_len].contains(&argument)
+        } else {
+            unique_inline.contains(&argument) || unique_overflow.contains(&argument)
+        };
+        if !already {
+            if unique_overflow.is_empty() && unique_inline_len < unique_inline.len() {
+                unique_inline[unique_inline_len] = argument;
+                unique_inline_len += 1;
+            } else {
+                unique_overflow.push(argument);
+            }
+        }
+    }
+    if int_param_count == 0 {
         return bounds;
     }
-    let mut seen = ArgumentBoundsLookup::with_capacity(int_args.len());
+    let mut seen = ArgumentBoundsLookup::with_capacity(int_param_count);
+    // When an edge carries 2+ distinct integer arguments, prepare one shared
+    // `Prover` over their union component instead of rebuilding `Known::prepare`
+    // separately for every argument.
+    if unique_inline_len >= 2 {
+        let mut combined_buf = Vec::new();
+        let combined: &[ValueId] = if unique_overflow.is_empty() {
+            &unique_inline[..unique_inline_len]
+        } else {
+            combined_buf.reserve(unique_inline_len + unique_overflow.len());
+            combined_buf.extend_from_slice(&unique_inline[..unique_inline_len]);
+            combined_buf.extend_from_slice(&unique_overflow);
+            &combined_buf
+        };
+        if let Ok(known) = knowledge.narrowed_for_values(
+            graph,
+            tables,
+            id,
+            Construct::Edge(edge),
+            at_edge,
+            combined,
+        ) {
+            let mut prover = crate::prove::Prover::from_slice(
+                context,
+                crate::prove::PropositionSlice::Borrowed(&known.assumptions),
+                &known.axioms,
+                &tables.values,
+                activity,
+            );
+            for &argument in combined {
+                let computed = prover.literal_bounds(argument);
+                seen.insert(argument, computed);
+            }
+        }
+    }
     for (parameter, argument) in join.parameters.iter().zip(arguments) {
         let ScalarType::Integer(integer) = parameter.scalar_type else {
             continue;

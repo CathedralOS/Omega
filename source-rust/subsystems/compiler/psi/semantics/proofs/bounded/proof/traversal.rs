@@ -10,24 +10,44 @@ use super::{
 const FLAT_SCOPE_PTR_INLINE_CAP: usize = 16;
 
 // We start inline with 16 slots so small proof DAGs never heap-allocate, and
-// spill to an open-addressed table once a proof exceeds that threshold.
-enum FlatScopePtrSet {
-    Inline {
-        keys: [(u64, usize); FLAT_SCOPE_PTR_INLINE_CAP],
-        len: u8, // Valid entries occupy `keys[..len]`; `len <= FLAT_SCOPE_PTR_INLINE_CAP`.
-    },
-    Table {
-        keys: Vec<(u64, usize)>,
-        buckets: Vec<u32>, // Power-of-two length; 0 means empty, otherwise `stored - 1` indexes `keys`.
-    },
+// spill to a `u32` epoch-stamped open-addressed table once a proof exceeds
+// that threshold so `clear()` is O(1) with zero `memset` or reallocation.
+struct FlatScopePtrSet {
+    inline_keys: [(u64, usize); FLAT_SCOPE_PTR_INLINE_CAP],
+    inline_len: u8, // Valid entries occupy `inline_keys[..inline_len]`.
+    spilled: bool,
+    epoch: u32, // Never 0; wrapped rollover clears `bucket_epochs`.
+    keys: Vec<(u64, usize)>,
+    buckets: Vec<u32>,       // Power-of-two length; stores index into `keys`.
+    bucket_epochs: Vec<u32>, // Matches `buckets.len()`; slot is occupied iff `== epoch`.
 }
 
 impl FlatScopePtrSet {
     #[inline]
     fn new() -> Self {
-        Self::Inline {
-            keys: [(0, 0); FLAT_SCOPE_PTR_INLINE_CAP],
-            len: 0,
+        Self {
+            inline_keys: [(0, 0); FLAT_SCOPE_PTR_INLINE_CAP],
+            inline_len: 0,
+            spilled: false,
+            epoch: 1,
+            keys: Vec::new(),
+            buckets: Vec::new(),
+            bucket_epochs: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.inline_len = 0;
+        if self.spilled {
+            self.spilled = false;
+            self.keys.clear();
+            if self.epoch == u32::MAX {
+                self.epoch = 1;
+                self.bucket_epochs.fill(0);
+            } else {
+                self.epoch += 1;
+            }
         }
     }
 
@@ -40,83 +60,147 @@ impl FlatScopePtrSet {
 
     #[inline]
     fn contains(&self, key: (u64, usize)) -> bool {
-        match self {
-            Self::Inline { keys, len } => keys[..usize::from(*len)].contains(&key),
-            Self::Table { keys, buckets } => {
-                let mask = buckets.len() - 1;
-                let mut slot = Self::hash_key(key) & mask;
-                loop {
-                    let stored = buckets[slot];
-                    if stored == 0 {
-                        return false;
-                    }
-                    if keys[(stored - 1) as usize] == key {
-                        return true;
-                    }
-                    slot = (slot + 1) & mask;
-                }
+        if !self.spilled {
+            return self.inline_keys[..usize::from(self.inline_len)].contains(&key);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            if self.bucket_epochs[slot] != self.epoch {
+                return false;
             }
+            if self.keys[self.buckets[slot] as usize] == key {
+                return true;
+            }
+            slot = (slot + 1) & mask;
         }
     }
 
     fn insert(&mut self, key: (u64, usize)) -> bool {
-        match self {
-            Self::Inline { keys, len } => {
-                let count = usize::from(*len);
-                if keys[..count].contains(&key) {
-                    return false;
-                }
-                if count < FLAT_SCOPE_PTR_INLINE_CAP {
-                    keys[count] = key;
-                    *len = (count + 1) as u8;
-                    return true;
-                }
-                let mut spilled = Vec::with_capacity(FLAT_SCOPE_PTR_INLINE_CAP * 2);
-                spilled.extend_from_slice(keys);
-                spilled.push(key);
-                let buckets = Self::build_buckets(&spilled, 64);
-                *self = Self::Table {
-                    keys: spilled,
-                    buckets,
-                };
-                true
+        if !self.spilled {
+            let count = usize::from(self.inline_len);
+            if self.inline_keys[..count].contains(&key) {
+                return false;
             }
-            Self::Table { keys, buckets } => {
-                // Grow before load crosses 3/4 so linear-probe runs stay short; multiplying
-                // avoids a floating-point or integer division on every insertion.
-                if (keys.len() + 1) * 4 >= buckets.len() * 3 {
-                    let next_cap = buckets.len() * 2;
-                    *buckets = Self::build_buckets(keys, next_cap);
-                }
-                let mask = buckets.len() - 1;
-                let mut slot = Self::hash_key(key) & mask;
-                loop {
-                    let stored = buckets[slot];
-                    if stored == 0 {
-                        keys.push(key);
-                        buckets[slot] = keys.len() as u32;
-                        return true;
-                    }
-                    if keys[(stored - 1) as usize] == key {
-                        return false;
-                    }
-                    slot = (slot + 1) & mask;
-                }
+            if count < FLAT_SCOPE_PTR_INLINE_CAP {
+                self.inline_keys[count] = key;
+                self.inline_len = (count + 1) as u8;
+                return true;
             }
+            self.keys.clear();
+            self.keys.extend_from_slice(&self.inline_keys);
+            self.keys.push(key);
+            let target_cap = self.buckets.len().max(64);
+            self.rebuild_buckets(target_cap);
+            self.spilled = true;
+            return true;
+        }
+        // Grow before load crosses 3/4 so linear-probe runs stay short.
+        if (self.keys.len() + 1) * 4 >= self.buckets.len() * 3 {
+            let next_cap = self.buckets.len() * 2;
+            self.rebuild_buckets(next_cap);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            if self.bucket_epochs[slot] != self.epoch {
+                let entry_index = self.keys.len() as u32;
+                self.keys.push(key);
+                self.buckets[slot] = entry_index;
+                self.bucket_epochs[slot] = self.epoch;
+                return true;
+            }
+            if self.keys[self.buckets[slot] as usize] == key {
+                return false;
+            }
+            slot = (slot + 1) & mask;
         }
     }
 
-    fn build_buckets(keys: &[(u64, usize)], cap: usize) -> Vec<u32> {
-        let mut buckets = vec![0u32; cap];
-        let mask = cap - 1;
-        for (idx, &key) in keys.iter().enumerate() {
+    fn rebuild_buckets(&mut self, cap: usize) {
+        if self.buckets.len() < cap {
+            self.buckets.resize(cap, 0);
+            self.bucket_epochs.resize(cap, 0);
+        }
+        if self.epoch == u32::MAX {
+            self.epoch = 1;
+            self.bucket_epochs.fill(0);
+        } else {
+            self.epoch += 1;
+        }
+        let mask = self.buckets.len() - 1;
+        for (idx, &key) in self.keys.iter().enumerate() {
             let mut slot = Self::hash_key(key) & mask;
-            while buckets[slot] != 0 {
+            while self.bucket_epochs[slot] == self.epoch {
                 slot = (slot + 1) & mask;
             }
-            buckets[slot] = (idx + 1) as u32;
+            self.buckets[slot] = idx as u32;
+            self.bucket_epochs[slot] = self.epoch;
         }
-        buckets
+    }
+}
+
+struct TraversalScratch {
+    scope_stack: Vec<u64>,
+    uses_local_stack: Vec<bool>,
+    verified_in_scope: FlatScopePtrSet,
+}
+
+impl TraversalScratch {
+    fn new() -> Self {
+        Self {
+            scope_stack: Vec::new(),
+            uses_local_stack: Vec::new(),
+            verified_in_scope: FlatScopePtrSet::new(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.scope_stack.clear();
+        self.uses_local_stack.clear();
+        self.verified_in_scope.clear();
+    }
+}
+
+std::thread_local! {
+    static TRAVERSAL_SCRATCH_POOL: std::cell::RefCell<Option<TraversalScratch>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct TraversalScratchGuard {
+    scratch: Option<TraversalScratch>,
+}
+
+impl TraversalScratchGuard {
+    fn acquire() -> Self {
+        let mut scratch = TRAVERSAL_SCRATCH_POOL
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(TraversalScratch::new);
+        scratch.reset();
+        Self {
+            scratch: Some(scratch),
+        }
+    }
+
+    fn get_mut(&mut self) -> &mut TraversalScratch {
+        self.scratch
+            .as_mut()
+            .expect("pooled traversal scratch stays live until drop")
+    }
+}
+
+impl Drop for TraversalScratchGuard {
+    fn drop(&mut self) {
+        if let Some(mut scratch) = self.scratch.take() {
+            scratch.reset();
+            let _ = TRAVERSAL_SCRATCH_POOL.try_with(|slot| {
+                if let Ok(mut cell) = slot.try_borrow_mut()
+                    && cell.is_none()
+                {
+                    *cell = Some(scratch);
+                }
+            });
+        }
     }
 }
 
@@ -181,10 +265,14 @@ pub(super) fn check_node(
     // them inside a branch. Nodes that depend on a local hypothesis stay keyed
     // to their active scope ID. `AcceptanceBuilder` deduplicates recorded sets,
     // so skipping already-verified nodes preserves soundness and premise tracking.
-    let mut scope_stack: Vec<u64> = vec![0];
+    let mut scratch_guard = TraversalScratchGuard::acquire();
+    let scratch = scratch_guard.get_mut();
+    let scope_stack = &mut scratch.scope_stack;
+    scope_stack.push(0);
     let mut next_scope: u64 = 1;
-    let mut verified_in_scope = FlatScopePtrSet::new();
-    let mut uses_local_stack: Vec<bool> = vec![false];
+    let verified_in_scope = &mut scratch.verified_in_scope;
+    let uses_local_stack = &mut scratch.uses_local_stack;
+    uses_local_stack.push(false);
     while let Some(action) = pending.pop() {
         match action {
             Action::Enter(proof) => {
