@@ -259,6 +259,7 @@ public const EMBED_ATOM_RESULT: u8 = 2u8;
 public const EMBED_ATOM_SELF: u8 = 3u8;
 public const EMBED_ATOM_SIZE_OF: u8 = 4u8;
 public const EMBED_ATOM_ALIGN_OF: u8 = 5u8;
+public const EMBED_ATOM_PARAM_LENGTH: u8 = 6u8;
 
 public const EMBED_REL_EQ: u8 = 0u8;
 public const EMBED_REL_LE: u8 = 1u8;

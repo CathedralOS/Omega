@@ -1095,6 +1095,9 @@ machine scan_scalar_result_bounds(
     }
 }
 
+// Follow `ensures result <= param` transitively across chained calls (e.g.
+// `let raw = collect(buf, n); let ec = sort_and_dedup(buf, raw); @buf[..ec]`)
+// using a small bounded worklist so no mutual recursion is needed.
 machine scalar_result_bounded(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1102,32 +1105,146 @@ machine scalar_result_bounded(
     stop: u32,
     collection: u32
 ) -> bool8 {
-    let call: |ir|::LoweredInst = |records|::instruction(program, stop);
-    let callee: u32 = match call.op == |ir|::OP_CALL {
-        true -> |ir|::find_machine_by_spec(program, call.arg_a),
-        false -> 0u32
-    };
-    let owner: u64 = (callee as u64) -| 1u64;
-    transition collection == 0u32 || call.op != |ir|::OP_CALL || callee == 0u32 || callee > program.machine_count || owner >= program.machines.length
-            || owner >= program.residual_ensures.length || program.residual_ensures[owner] || program.machines[owner].return_type != call.type_id {
+    transition collection == 0u32 || stop == 0u32 {
         true -> false,
         false -> {
-            let callee_row: |ir|::LoweredMachine = program.machines[owner];
-            let primary: bool8 = owner < program.result_upper_param.length && owner < program.result_upper_param_is_length.length && scalar_bound_matches_collection(
-                program,
-                facts,
-                machine_idx,
-                call,
-                callee_row,
-                program.result_upper_param[owner],
-                program.result_upper_param_is_length[owner],
-                collection
-            );
-            let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
-                true -> program.result_upper_bound_count,
-                false -> program.result_upper_bounds.length
-            };
-            primary || scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, limit)
+            mutable pending: [u32; 8];
+            pending[0] = stop;
+            walk_scalar_result_chain(program, facts, machine_idx, collection, @mutable pending, 1u64, 16u64)
+        }
+    }
+
+    machine push_if_call(
+        program: @|ir|::LoweredProgram,
+        actual: u32,
+        pending: @mutable [u32; 8],
+        count: u64
+    ) -> u64
+        requires count <= 8u64
+        ensures result <= 8u64 {
+        let act_init: u32 = |bounds|::unique_immutable_init(program, actual);
+        let act_inst: |ir|::LoweredInst = |records|::instruction(program, act_init);
+        transition act_init != 0u32 && act_inst.op == |ir|::OP_CALL && count < 8u64 {
+            true -> {
+                pending[count] = act_init;
+                count + 1u64
+            },
+            false -> count
+        }
+    }
+
+    machine try_enqueue_bound(
+        program: @|ir|::LoweredProgram,
+        call: |ir|::LoweredInst,
+        callee_row: |ir|::LoweredMachine,
+        param_local: u32,
+        is_length: bool8,
+        pending: @mutable [u32; 8],
+        count: u64
+    ) -> u64
+        requires count <= 8u64
+        ensures result <= 8u64 {
+        let p_start: u64 = callee_row.param_start as u64;
+        let p_loc: u64 = param_local as u64;
+        transition is_length || param_local == 0u32 || p_loc <= p_start {
+            true -> count,
+            false -> {
+                let offset: u64 = p_loc - p_start - 1u64;
+                let arg_idx: u64 = (call.arg_b as u64) +| offset;
+                transition offset >= (callee_row.param_count as u64) || offset >= call.imm_u64 || arg_idx >= (program.arg_count as u64) || arg_idx >= program.args.length {
+                    true -> count,
+                    false -> push_if_call(program, program.args[arg_idx], pending, count)
+                }
+            }
+        }
+    }
+
+    machine enqueue_row_bounds(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        call: |ir|::LoweredInst,
+        callee_row: |ir|::LoweredMachine,
+        pending: @mutable [u32; 8],
+        count: u64,
+        remaining: u64
+    ) -> u64
+        requires count <= 8u64 && remaining <= program.result_upper_bounds.length
+        ensures result <= 8u64
+        terminates by remaining {
+        transition remaining == 0u64 || count >= 8u64 {
+            true -> count,
+            false -> {
+                let row: |ir|::ResultUpperBound = program.result_upper_bounds[remaining - 1u64];
+                let next_count: u64 = match row.owner == owner && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 {
+                    true -> try_enqueue_bound(program, call, callee_row, row.param_local, row.is_length, pending, count),
+                    false -> count
+                };
+                enqueue_row_bounds(program, owner, call, callee_row, pending, next_count, remaining - 1u64)
+            }
+        }
+    }
+
+    machine walk_scalar_result_chain(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        machine_idx: u32,
+        collection: u32,
+        pending: @mutable [u32; 8],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 8u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let cur_stop: u32 = pending[next_count];
+                let call: |ir|::LoweredInst = |records|::instruction(program, cur_stop);
+                let callee: u32 = match call.op == |ir|::OP_CALL {
+                    true -> |ir|::find_machine_by_spec(program, call.arg_a),
+                    false -> 0u32
+                };
+                let owner: u64 = (callee as u64) -| 1u64;
+                transition call.op != |ir|::OP_CALL || callee == 0u32 || callee > program.machine_count || owner >= program.machines.length || owner >= program.residual_ensures.length
+                        || program.residual_ensures[owner] || program.machines[owner].return_type != call.type_id {
+                    true -> walk_scalar_result_chain(program, facts, machine_idx, collection, pending, next_count, fuel - 1u64),
+                    false -> {
+                        let callee_row: |ir|::LoweredMachine = program.machines[owner];
+                        let primary: bool8 = owner < program.result_upper_param.length && owner < program.result_upper_param_is_length.length
+                            && scalar_bound_matches_collection(
+                            program,
+                            facts,
+                            machine_idx,
+                            call,
+                            callee_row,
+                            program.result_upper_param[owner],
+                            program.result_upper_param_is_length[owner],
+                            collection
+                        );
+                        let limit: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+                            true -> program.result_upper_bound_count,
+                            false -> program.result_upper_bounds.length
+                        };
+                        transition primary || scan_scalar_result_bounds(program, facts, machine_idx, owner, call, callee_row, collection, limit) {
+                            true -> true,
+                            false -> {
+                                let after_primary: u64 = try_enqueue_bound(
+                                    program,
+                                    call,
+                                    callee_row,
+                                    program.result_upper_param[owner],
+                                    program.result_upper_param_is_length[owner],
+                                    pending,
+                                    next_count
+                                );
+                                let after_rows: u64 = enqueue_row_bounds(program, owner, call, callee_row, pending, after_primary, limit);
+                                walk_scalar_result_chain(program, facts, machine_idx, collection, pending, after_rows, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

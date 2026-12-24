@@ -719,7 +719,15 @@ machine value_to_poly(
                                         let t2: u64 = push_one(stack, t1, row.arg_a, item.negate);
                                         work_loop(program, facts, verdict, machine_idx, stack, t2, acc, fuel - 1u64)
                                     },
-                                    row.op == |ir|::OP_LOAD_LOCAL ->
+                                    row.op == |ir|::OP_COLLECTION_LENGTH -> {
+                                        let recv_local: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+                                        let atom_p: ValPoly = match recv_local != 0u32 {
+                                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: recv_local, field: 0u32 }),
+                                            false -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: raw, field: 0u32 })
+                                        };
+                                        work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, item.negate), fuel - 1u64)
+                                    },
+                                    row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM ->
                                         step_load_local(program, facts, verdict, machine_idx, stack, popped, acc, item.negate, row.arg_a, raw, fuel - 1u64),
                                     row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 ->
                                         step_field_read(
@@ -944,6 +952,31 @@ machine instantiate_atom(
             layout_poly(program, facts, true, q_ty)
         },
         atom.kind == |ir|::EMBED_ATOM_PARAM && mode == 0u8 -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: atom.local, field: atom.field }),
+        atom.kind == |ir|::EMBED_ATOM_PARAM_LENGTH && mode == 0u8 ->
+            val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: atom.local, field: 0u32 }),
+        atom.kind == |ir|::EMBED_ATOM_PARAM_LENGTH && mode == 1u8 -> {
+            let callee_slot: u64 = (callee_id as u64) -| 1u64;
+            let local_u64: u64 = atom.local as u64;
+            transition callee_id == 0u32 || callee_slot >= program.machines.length || local_u64 == 0u64 {
+                true -> ValPoly { valid: false, .. },
+                false -> {
+                    let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                    let p_start: u64 = callee.param_start as u64;
+                    let arg_pos: u64 = (arg_base as u64) + (local_u64 -| (p_start + 1u64));
+                    transition local_u64 <= p_start || local_u64 > p_start + (callee.param_count as u64) || arg_pos >= (program.arg_count as u64)
+                            || arg_pos >= program.args.length {
+                        true -> ValPoly { valid: false, .. },
+                        false -> {
+                            let recv_local: u32 = |bounds|::stable_collection_local(program, facts, program.args[arg_pos]);
+                            match recv_local != 0u32 {
+                                true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: recv_local, field: 0u32 }),
+                                false -> ValPoly { valid: false, .. }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         atom.kind == |ir|::EMBED_ATOM_PARAM && mode == 1u8 -> {
             let callee_slot: u64 = (callee_id as u64) -| 1u64;
             let local_u64: u64 = atom.local as u64;
@@ -2051,7 +2084,9 @@ machine proves_poly_le(
                     true -> {
                         let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
                         let req_diff: ValPoly = instantiate_equation(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, 0u32, empty_inst, row);
-                        proves_poly_zero(val_poly_combine(diff, req_diff, -1i128), active)
+                        let residual: ValPoly = val_poly_combine(diff, req_diff, -1i128);
+                        proves_poly_zero(residual, active) || (residual.valid && residual.term_count == 1u8 && residual.terms[0].first.kind == |flow|::VAL_ATOM_NONE
+                            && residual.terms[0].second.kind == |flow|::VAL_ATOM_NONE && residual.terms[0].coeff <= 0i128)
                     }
                 };
                 transition hit {
@@ -4238,6 +4273,39 @@ public machine proves_record_init(
 }
 
 // Prove `lhs_val <= rhs_val` from active `EmbedEquation`s and dominating branches.
+// Prove mathematical `embed(index_val) + width <= embed(receiver_local.length)`
+// from active `EmbedEquation` facts (e.g. `word_matches` `op=56`).
+public machine proves_index_width_le_length(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    index_val: u32,
+    width: u64,
+    receiver_local: u32
+) -> bool8 {
+    transition receiver_local == 0u32 || width == 0u64 || (program.embed_equation_count == 0u64 && workspace.established_embed_count == 0u64) {
+        true -> false,
+        false -> {
+            let idx_poly: ValPoly = value_to_poly(program, facts, verdict, machine_idx, index_val, 5u64);
+            let width_poly: ValPoly = val_poly_const(width as i128);
+            let end_poly: ValPoly = val_poly_combine(idx_poly, width_poly, 1i128);
+            let len_poly: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: receiver_local, field: 0u32 });
+            let diff: ValPoly = val_poly_combine(end_poly, len_poly, -1i128);
+            transition !diff.valid {
+                true -> false,
+                false -> {
+                    mutable active: ActivePolySet;
+                    collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
+                    proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, @mutable active)
+                }
+            }
+        }
+    }
+}
+
 public machine proves_value_le(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
