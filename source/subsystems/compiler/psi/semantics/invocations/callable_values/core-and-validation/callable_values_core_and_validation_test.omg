@@ -196,12 +196,16 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
     let res_oob: |cv|::ContractLookup = |cv|::callable_storage_contract(@types[..], 1u64, @segs_oob[..]);
     assert_true(!res_oob.found);
 
-    // FormalInputTable: inline-8 -> open-addressed slot promotion and O(1) lookup.
-    mutable table: |cv|::FormalInputTable;
-    insert_formals(@mutable table, 1u64, 12u64);
-    assert_true(table.using_open_slots && table.len == 12u64);
-    let found_first: |cv|::LookupResult = |cv|::formal_input_lookup(
-        @table,
+    // FormalInputSliceMeta: inline-8 -> open-addressed slot promotion and O(1) lookup.
+    mutable meta: |cv|::FormalInputSliceMeta = |cv|::formal_input_slice_meta_init();
+    mutable entries: [|cv|::FormalInputKey; 16];
+    mutable slots: [u64; 32];
+    insert_formals(@mutable meta, @mutable entries[..], @mutable slots[..], 1u64, 12u64);
+    assert_true(meta.using_open_slots && meta.len == 12u64);
+    let found_first: |cv|::LookupResult = |cv|::formal_input_lookup_slices(
+        meta,
+        @entries[..],
+        @slots[..],
         |cv|::FormalInputKey {
             machine_id: 1u64,
             contract_id: 11u64,
@@ -209,8 +213,10 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
             param_pos: 1u64
         }
     );
-    let found_last: |cv|::LookupResult = |cv|::formal_input_lookup(
-        @table,
+    let found_last: |cv|::LookupResult = |cv|::formal_input_lookup_slices(
+        meta,
+        @entries[..],
+        @slots[..],
         |cv|::FormalInputKey {
             machine_id: 12u64,
             contract_id: 22u64,
@@ -218,8 +224,10 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
             param_pos: 0u64
         }
     );
-    let absent: |cv|::LookupResult = |cv|::formal_input_lookup(
-        @table,
+    let absent: |cv|::LookupResult = |cv|::formal_input_lookup_slices(
+        meta,
+        @entries[..],
+        @slots[..],
         |cv|::FormalInputKey {
             machine_id: 99u64,
             contract_id: 109u64,
@@ -232,7 +240,9 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
     assert_true(!absent.found);
 
     machine insert_formals(
-        table: @mutable |cv|::FormalInputTable,
+        meta: @mutable |cv|::FormalInputSliceMeta,
+        entries: @mutable [|cv|::FormalInputKey],
+        slots: @mutable [u64],
         step: u64,
         limit: u64
     )
@@ -252,11 +262,11 @@ public machine test_actuals_cleanup_overlap_and_storage_contract()
                     param_kind: kind,
                     param_pos: step & 3u64
                 };
-                let first: |cv|::LookupResult = |cv|::formal_input_insert(table, key);
-                let second: |cv|::LookupResult = |cv|::formal_input_insert(table, key);
+                let first: |cv|::LookupResult = |cv|::formal_input_insert_slices(meta, entries, slots, key);
+                let second: |cv|::LookupResult = |cv|::formal_input_insert_slices(meta, entries, slots, key);
                 assert_true(first.found && second.found && first.index == second.index);
                 assert_true(first.index == step - 1u64);
-                insert_formals(table, step + 1u64, limit)
+                insert_formals(meta, entries, slots, step + 1u64, limit)
             }
         }
     }
@@ -302,19 +312,24 @@ public machine test_fail_closed_unsorted_unknown_tags_and_corrupt_open_slots()
     assert_true(|cv|::check_cleanup_input_overlap(@bad_actions[..], 0u64).status == |cv|::ERR_RETIRED_BY_CLEANUP);
     assert_true(|cv|::check_cleanup_input_overlap(@bad_actions[..], 1u64).status == |cv|::ERR_RETIRED_BY_CLEANUP);
 
-    // Corrupt open-addressed FormalInputTable: entry_index >= table.len must not match, and full slots must not increment table.len.
-    mutable corrupt: |cv|::FormalInputTable;
-    corrupt.len = 0u64;
-    corrupt.using_open_slots = true;
+    // Corrupt open-addressed formal input slices: entry_index >= meta.len must not match, and full slots must not increment meta.len.
+    mutable corrupt_meta: |cv|::FormalInputSliceMeta = |cv|::FormalInputSliceMeta { len: 0u64, using_open_slots: true };
+    mutable corrupt_entries: [|cv|::FormalInputKey; 16];
+    mutable corrupt_slots: [u64; 32];
     let ghost_key: |cv|::FormalInputKey = |cv|::FormalInputKey {
         machine_id: 0u64,
         contract_id: 0u64,
         param_kind: 0u8,
         param_pos: 0u64
     };
-    assert_true(!|cv|::formal_input_lookup(@corrupt, ghost_key).found);
-    let failed_ins: |cv|::LookupResult = |cv|::formal_input_insert(@mutable corrupt, ghost_key);
-    assert_true(!failed_ins.found && corrupt.len == 0u64);
+    assert_true(!|cv|::formal_input_lookup_slices(corrupt_meta, @corrupt_entries[..], @corrupt_slots[..], ghost_key).found);
+    let failed_ins: |cv|::LookupResult = |cv|::formal_input_insert_slices(
+        @mutable corrupt_meta,
+        @mutable corrupt_entries[..],
+        @mutable corrupt_slots[..],
+        ghost_key
+    );
+    assert_true(!failed_ins.found && corrupt_meta.len == 0u64);
 }
 
 public machine test_formal_input_slices_exceed_legacy_16_cap_prime_100pct_and_fail_closed()

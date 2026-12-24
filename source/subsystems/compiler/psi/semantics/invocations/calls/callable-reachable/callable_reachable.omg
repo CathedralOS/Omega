@@ -4,8 +4,6 @@
 // - Deduplicated incoming-edge tracking (`selected_machines` bitmask, no separate edge set)
 // - Bottom-promotion pass for cyclic formal-parameter chains and final unresolved ceilings
 
-public const MAX_MACHINES: u64 = 32u64;
-public const MAX_SITES: u64 = 32u64;
 public const MAX_MASK_MACHINES: u64 = 64u64;
 public const MAX_UNBOUNDED_SITES: u64 = 1048576u64;
 
@@ -796,39 +794,6 @@ public machine solve_reachable_callables_into(
             }
         }
     }
-}
-
-/// 1:1 port of `reachable_callable_invocations_with_roots` over a compact machine
-/// and call-site graph (each machine `m in 0..num_machines` carries one callable
-/// formal input slot `m`, and each descriptor `m` selects machine `m`).
-///
-/// Writes per-site `out_selected[site_idx]` (bitmask of selected callee machines)
-/// and `out_unresolved[site_idx]` (whether the dynamic call site retains an
-/// unresolved callable ceiling), and returns `ReachSummary`.
-public machine solve_reachable_callables(
-    num_machines: u64,
-    sites: @[CallSiteDesc],
-    initial_roots_mask: u64,
-    out_selected: @mutable [u64],
-    out_unresolved: @mutable [bool8]
-) -> ReachSummary
-    requires num_machines <= MAX_MACHINES && sites.length <= MAX_SITES && out_selected.length >= sites.length && out_unresolved.length >= sites.length {
-    mutable formal_desc: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable formal_inputs: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable formal_active: [bool8; 32] = zero_value::<[bool8; 32]>();
-    mutable formal_ceiling: [bool8; 32] = zero_value::<[bool8; 32]>();
-    let res: ReachSolveResult = solve_reachable_callables_into(
-        num_machines,
-        sites,
-        initial_roots_mask,
-        out_selected,
-        out_unresolved,
-        @mutable formal_desc[..],
-        @mutable formal_inputs[..],
-        @mutable formal_active[..],
-        @mutable formal_ceiling[..]
-    );
-    res.summary
 }
 
 public const NO_INCOMING_EDGE: u32 = 4294967295u32;

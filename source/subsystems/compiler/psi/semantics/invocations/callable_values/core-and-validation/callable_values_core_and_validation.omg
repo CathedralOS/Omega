@@ -685,10 +685,8 @@ machine walk_storage_contract_loop(
     }
 }
 
-// Mirrors `reachable.rs::FormalInputTable`: inline-8 -> open-addressed 32-slot formal input table.
+// Mirrors `reachable.rs::FormalInputTable`: inline-8 -> open-addressed formal input table.
 public const FORMAL_INLINE_LIMIT: u64 = 8u64;
-public const FORMAL_MAX_ENTRIES: u64 = 16u64;
-public const FORMAL_SLOT_COUNT: u64 = 32u64;
 const FORMAL_EMPTY_SLOT: u64 = 18446744073709551615u64;
 
 public data FormalInputKey [copy] {
@@ -701,13 +699,6 @@ public data FormalInputKey [copy] {
 public data FormalInputSliceMeta [copy] {
     len: u64;
     using_open_slots: bool8;
-}
-
-public data FormalInputTable [copy] {
-    entries: [FormalInputKey; 16];
-    len: u64;
-    using_open_slots: bool8;
-    slots: [u64; 32];
 }
 
 public machine formal_input_slice_meta_init(
@@ -937,23 +928,4 @@ public machine formal_input_insert_slices(
             }
         }
     }
-}
-
-public machine formal_input_lookup(
-    table: @FormalInputTable,
-    key: FormalInputKey
-) -> LookupResult {
-    let meta: FormalInputSliceMeta = FormalInputSliceMeta { len: table.len, using_open_slots: table.using_open_slots };
-    formal_input_lookup_slices(meta, @table.entries[..], @table.slots[..], key)
-}
-
-public machine formal_input_insert(
-    table: @mutable FormalInputTable,
-    key: FormalInputKey
-) -> LookupResult {
-    mutable meta: FormalInputSliceMeta = FormalInputSliceMeta { len: table.len, using_open_slots: table.using_open_slots };
-    let result: LookupResult = formal_input_insert_slices(@mutable meta, @mutable table.entries[..], @mutable table.slots[..], key);
-    table.len = meta.len;
-    table.using_open_slots = meta.using_open_slots;
-    result
 }

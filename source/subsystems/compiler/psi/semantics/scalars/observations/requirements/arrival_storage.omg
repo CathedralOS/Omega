@@ -178,27 +178,15 @@ public machine descriptor_parameter_access(
 // 1:1 port of `SeenBlockRoots` + final sort in `arrival_storage.rs`.
 // =========================================================================
 
-public const ARR_SEEN_SLOT_COUNT: u64 = 32u64;
-
 public data BlockRootPair [copy] {
     block_id: u64;
     root_id: u64;
-}
-
-public data SeenBlockRootsTable [copy] {
-    slots: [BlockRootPair; 32];
-    occupied: u64;
 }
 
 public data SeenBlockRootsInsertSliceResult [copy] {
     ok: bool8;
     inserted: bool8;
     occupied: u64;
-}
-
-public machine seen_block_roots_new(
-) -> SeenBlockRootsTable {
-    zero_value::<SeenBlockRootsTable>()
 }
 
 machine block_root_hash(
@@ -268,21 +256,6 @@ public machine seen_block_roots_insert_slices(
                 }
             }
         }
-    }
-}
-
-// Inserts a non-zero `(block_id, root_id)` pair; returns true if newly inserted.
-public machine seen_block_roots_insert(
-    table: @mutable SeenBlockRootsTable,
-    pair: BlockRootPair
-) -> bool8 {
-    let res: SeenBlockRootsInsertSliceResult = seen_block_roots_insert_slices(@mutable table.slots[..], table.occupied, pair);
-    match res.ok && res.inserted {
-        true -> {
-            table.occupied = res.occupied;
-            true
-        },
-        false -> false
     }
 }
 
