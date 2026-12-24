@@ -255,7 +255,11 @@ machine reset_machine_workspace(
         terminates by limit - block_index {
         transition block_index < limit {
             true -> {
-                workspace.dominators[block_index] = Dominators { .. };
+                clear_block_set(@mutable workspace.dominators[block_index].blocks);
+                clear_block_set(@mutable workspace.dominators[block_index].positive);
+                clear_block_set(@mutable workspace.dominators[block_index].negative);
+                workspace.dominators[block_index].effect = 0u32;
+                workspace.dominators[block_index].correlated = false;
                 workspace.block_checked[block_index] = false;
                 workspace.normal_entry[block_index] = false;
                 workspace.normal_exit[block_index] = false;
@@ -312,6 +316,36 @@ machine reset_machine_workspace(
 
 // A block bit records SSA dominance. An edge bit records which outcome
 // of that block's comparison every incoming path has taken.
+
+machine clear_block_set(
+    set: @mutable |branch_bounds|::BlockSet
+) {
+    let old_limit: u64 = set.limit;
+    let clamped: u64 = match old_limit <= MAX_MACHINE_BLOCKS {
+        true -> old_limit,
+        false -> MAX_MACHINE_BLOCKS
+    };
+    let word_count: u64 = (clamped + 63u64) >> 6u64;
+    clear_words(@mutable set.words[..], 0u64, word_count);
+    set.limit = 0u64;
+
+    machine clear_words(
+        words: @mutable [u64],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= words.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                words[index] = 0u64;
+                clear_words(words, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
 data Dominators [copy] {
     blocks: |branch_bounds|::BlockSet;
     positive: |branch_bounds|::BlockSet;

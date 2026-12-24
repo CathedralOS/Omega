@@ -618,6 +618,192 @@ machine narrow_correlated_locals(
     }
 }
 
+const FAST_DOM_BLOCKS: u64 = 64u64;
+
+data FastDom [copy] {
+    ok: bool8;
+    has_seed: bool8;
+    blocks_w0: u64;
+    pos_w0: u64;
+    neg_w0: u64;
+    effect: u32;
+}
+
+// Isolated behind a 1-step recursion barrier so acyclic inlining does not hoist
+// the 1,568 B `Dominators` stack locals into `compute_block_dominators_into`.
+machine compute_block_dominators_large(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_start: u64,
+    block_local_slot: u64,
+    entry_local_slot: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    enter: u8
+)
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && enter <= 1u8
+    terminates by 1u8 - enter {
+    transition enter == 0u8 {
+        true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 1u8),
+        false -> {
+            workspace.dominators[block_local_slot] = compute_block_dominators(program, verdict, block_start, block_local_slot, entry_local_slot, workspace);
+        }
+    }
+}
+
+// Fast 4-register path for machines with <= 64 blocks when no correlated join
+// refinement applies. Falls back cleanly to `compute_block_dominators_large`.
+machine compute_block_dominators_into(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    block_start: u64,
+    block_local_slot: u64,
+    entry_local_slot: u64,
+    block_count: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace
+)
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    transition block_count > FAST_DOM_BLOCKS || block_local_slot >= FAST_DOM_BLOCKS || entry_local_slot >= FAST_DOM_BLOCKS {
+        true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 0u8),
+        false -> {
+            let begin: u64 = workspace.pred_offsets[block_local_slot];
+            let end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
+            let need_corr: bool8 = needs_correlated_refinement(block_local_slot, entry_local_slot, begin, end, workspace);
+            transition need_corr {
+                true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 0u8),
+                false -> {
+                    let seed: FastDom = FastDom { ok: true, .. };
+                    let acc: FastDom = match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                        true -> intersect_fast(begin, end, block_local_slot + 1u64, seed, workspace),
+                        false -> seed
+                    };
+                    transition !acc.ok {
+                        true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 0u8),
+                        false -> {
+                            let new_blocks: u64 = acc.blocks_w0 | (1u64 << block_local_slot);
+                            let block_lim: u64 = match new_blocks == 0u64 {
+                                true -> 0u64,
+                                false -> block_count
+                            };
+                            let pos_lim: u64 = match acc.pos_w0 == 0u64 {
+                                true -> 0u64,
+                                false -> block_count
+                            };
+                            let neg_lim: u64 = match acc.neg_w0 == 0u64 {
+                                true -> 0u64,
+                                false -> block_count
+                            };
+                            workspace.dominators[block_local_slot].blocks.limit = block_lim;
+                            workspace.dominators[block_local_slot].blocks.words[0u64] = new_blocks;
+                            workspace.dominators[block_local_slot].positive.limit = pos_lim;
+                            workspace.dominators[block_local_slot].positive.words[0u64] = acc.pos_w0;
+                            workspace.dominators[block_local_slot].negative.limit = neg_lim;
+                            workspace.dominators[block_local_slot].negative.words[0u64] = acc.neg_w0;
+                            workspace.dominators[block_local_slot].effect = acc.effect;
+                            workspace.dominators[block_local_slot].correlated = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine needs_correlated_refinement(
+        block_local_slot: u64,
+        entry_local_slot: u64,
+        begin: u64,
+        end: u64,
+        workspace: @|check_workspace|::MachineCheckWorkspace
+    ) -> bool8
+        requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+        transition block_local_slot == entry_local_slot || begin >= end || end - begin != 1u64 || begin >= workspace.pred_sources.length || end > |check_workspace|::MAX_MACHINE_EDGES {
+            true -> false,
+            false -> {
+                let mid: u64 = workspace.pred_sources[begin];
+                transition mid == entry_local_slot || mid >= |check_workspace|::MAX_MACHINE_BLOCKS || !workspace.block_checked[mid] {
+                    true -> false,
+                    false -> {
+                        let mid_branch: |branch_bounds|::Branch = workspace.branches[mid];
+                        let destination: u64 = block_local_slot + 1u64;
+                        let is_pos: bool8 = mid_branch.positive == destination;
+                        let is_neg: bool8 = mid_branch.negative == destination;
+                        let usable: bool8 = is_pos != is_neg && (mid_branch.op == |lpir|::OP_CASE_TEST || extract_scalar_branch_fact(mid_branch, is_pos).valid);
+                        transition !usable {
+                            true -> false,
+                            false -> find_correlated_join(mid, entry_local_slot, workspace, 4u64) < |check_workspace|::MAX_MACHINE_BLOCKS
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine intersect_fast(
+        edge_index: u64,
+        pred_end: u64,
+        destination: u64,
+        acc: FastDom,
+        workspace: @|check_workspace|::MachineCheckWorkspace
+    ) -> FastDom
+        requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
+        requires destination > 0u64 && destination <= FAST_DOM_BLOCKS
+        terminates by pred_end - edge_index {
+        transition edge_index < pred_end {
+            false -> acc,
+            true -> {
+                let predecessor: u64 = workspace.pred_sources[edge_index];
+                match predecessor < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[predecessor] {
+                    false -> intersect_fast(edge_index + 1u64, pred_end, destination, acc, workspace),
+                    true -> {
+                        let p_blk_lim: u64 = workspace.dominators[predecessor].blocks.limit;
+                        let p_pos_lim: u64 = workspace.dominators[predecessor].positive.limit;
+                        let p_neg_lim: u64 = workspace.dominators[predecessor].negative.limit;
+                        transition predecessor >= FAST_DOM_BLOCKS || p_blk_lim > FAST_DOM_BLOCKS || p_pos_lim > FAST_DOM_BLOCKS || p_neg_lim > FAST_DOM_BLOCKS {
+                            true -> FastDom { ok: false, .. },
+                            false -> {
+                                let p_blocks: u64 = workspace.dominators[predecessor].blocks.words[0u64];
+                                let p_pos_raw: u64 = workspace.dominators[predecessor].positive.words[0u64];
+                                let p_neg_raw: u64 = workspace.dominators[predecessor].negative.words[0u64];
+                                let p_effect: u32 = workspace.dominators[predecessor].effect;
+                                let br_pos: u64 = workspace.branches[predecessor].positive;
+                                let br_neg: u64 = workspace.branches[predecessor].negative;
+                                let pred_bit: u64 = 1u64 << predecessor;
+                                let p_pos: u64 = match br_pos == destination {
+                                    true -> p_pos_raw | pred_bit,
+                                    false -> p_pos_raw
+                                };
+                                let p_neg: u64 = match br_neg == destination {
+                                    true -> p_neg_raw | pred_bit,
+                                    false -> p_neg_raw
+                                };
+                                let next_acc: FastDom = match acc.has_seed {
+                                    true ->
+                                        FastDom {
+                                            ok: true,
+                                            has_seed: true,
+                                            blocks_w0: acc.blocks_w0 & p_blocks,
+                                            pos_w0: acc.pos_w0 & p_pos,
+                                            neg_w0: acc.neg_w0 & p_neg,
+                                            effect: |projection_bounds|::join(acc.effect, p_effect, destination)
+                                        },
+                                    false -> FastDom {
+                                            ok: true,
+                                            has_seed: true,
+                                            blocks_w0: p_blocks,
+                                            pos_w0: p_pos,
+                                            neg_w0: p_neg,
+                                            effect: p_effect
+                                        }
+                                };
+                                intersect_fast(edge_index + 1u64, pred_end, destination, next_acc, workspace)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine compute_block_dominators(
     program: @|lpir|::LoweredProgram,
     verdict: @|cverdict|::CheckedProgramVerdict,
