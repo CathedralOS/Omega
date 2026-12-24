@@ -5,9 +5,10 @@ use calls/call_helpers.omg as ch;
 use operations.omg as ops_ep;
 
 public data CallHelpersTestBufs {
-    arena: |ch|::InlinePathArena;
-    flat_a: |ch|::InlinePathFlat;
-    flat_b: |ch|::InlinePathFlat;
+    nodes: [|ch|::ExpansionNode; 64];
+    stack: [u32; 64];
+    flat_a: [|ch|::InlinePathEntry; 64];
+    flat_b: [|ch|::InlinePathEntry; 64];
 }
 
 public trait CallHelpersTests {
@@ -50,39 +51,95 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     crashes? Trap {
     let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
     require_true(|ch|::inline_path_is_empty(empty));
-    require_true(|ch|::inline_path_eq(@bufs.arena, empty, empty, @mutable bufs.flat_a, @mutable bufs.flat_b));
+    mutable n: u64 = 0u64;
+    require_true(|ch|::inline_path_eq_slices(@bufs.nodes[..], n, empty, empty, @mutable bufs.stack[..], @mutable bufs.flat_a[..], @mutable bufs.flat_b[..]));
 
-    let p_prefix: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2084u32, 12u32, empty);
-    let p_suffix: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2805u32, 4u32, empty);
+    let p_prefix: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2084u32, 12u32, empty);
+    n = p_prefix.node_count;
+    let p_suffix: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2805u32, 4u32, empty);
+    n = p_suffix.node_count;
     require_true(p_prefix.some && p_suffix.some);
 
     // Left-grouped: (2084,12) -> (2801,4) -> (2805,4).
-    let left_grouped: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2801u32, 4u32, p_suffix.path);
+    let left_grouped: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2801u32, 4u32, p_suffix.path);
+    n = left_grouped.node_count;
     require_true(left_grouped.some && !|ch|::inline_path_is_empty(left_grouped.path));
 
     // Right-grouped with identical execution order.
-    let inner_right: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2801u32, 4u32, p_suffix.path);
-    let right_grouped: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2084u32, 12u32, inner_right.path);
+    let inner_right: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2801u32, 4u32, p_suffix.path);
+    n = inner_right.node_count;
+    let right_grouped: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2084u32, 12u32, inner_right.path);
+    n = right_grouped.node_count;
     require_true(inner_right.some && right_grouped.some);
 
-    |ch|::inline_path_flatten(@bufs.arena, left_grouped.path, @mutable bufs.flat_a);
-    require_true(!bufs.flat_a.overflowed && bufs.flat_a.count == 3u64);
-    require_true(bufs.flat_a.entries[0u64].machine_id == 2084u32 && bufs.flat_a.entries[0u64].operation_id == 12u32);
-    require_true(bufs.flat_a.entries[1u64].machine_id == 2801u32 && bufs.flat_a.entries[1u64].operation_id == 4u32);
-    require_true(bufs.flat_a.entries[2u64].machine_id == 2805u32 && bufs.flat_a.entries[2u64].operation_id == 4u32);
+    let flat_res: |ch|::InlinePathFlattenResult = |ch|::inline_path_flatten_slices(
+        @bufs.nodes[..],
+        n,
+        left_grouped.path,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..]
+    );
+    require_true(!flat_res.overflowed && flat_res.count == 3u64);
+    require_true(bufs.flat_a[0u64].machine_id == 2084u32 && bufs.flat_a[0u64].operation_id == 12u32);
+    require_true(bufs.flat_a[1u64].machine_id == 2801u32 && bufs.flat_a[1u64].operation_id == 4u32);
+    require_true(bufs.flat_a[2u64].machine_id == 2805u32 && bufs.flat_a[2u64].operation_id == 4u32);
 
     // Grouping-independent equality.
-    require_true(|ch|::inline_path_eq(@bufs.arena, left_grouped.path, right_grouped.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+    require_true(|ch|::inline_path_eq_slices(
+        @bufs.nodes[..],
+        n,
+        left_grouped.path,
+        right_grouped.path,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..],
+        @mutable bufs.flat_b[..]
+    ));
 
     // Negative twins: different operation, different machine, dropped suffix, dropped prefix.
-    let diff_op: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2801u32, 18u32, p_suffix.path);
-    let diff_mach: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2805u32, 4u32, p_suffix.path);
-    let drop_suf: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, p_prefix.path, 2801u32, 4u32, empty);
-    let drop_pre: |ch|::OptInlineCallPath = |ch|::inline_path_through(@mutable bufs.arena, empty, 2801u32, 4u32, p_suffix.path);
-    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, diff_op.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
-    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, diff_mach.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
-    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, drop_suf.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
-    require_true(!|ch|::inline_path_eq(@bufs.arena, left_grouped.path, drop_pre.path, @mutable bufs.flat_a, @mutable bufs.flat_b));
+    let diff_op: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2801u32, 18u32, p_suffix.path);
+    n = diff_op.node_count;
+    let diff_mach: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2805u32, 4u32, p_suffix.path);
+    n = diff_mach.node_count;
+    let drop_suf: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, p_prefix.path, 2801u32, 4u32, empty);
+    n = drop_suf.node_count;
+    let drop_pre: |ch|::InlinePathPushResult = |ch|::inline_path_through_slices(@mutable bufs.nodes[..], n, empty, 2801u32, 4u32, p_suffix.path);
+    n = drop_pre.node_count;
+    require_true(!|ch|::inline_path_eq_slices(
+        @bufs.nodes[..],
+        n,
+        left_grouped.path,
+        diff_op.path,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..],
+        @mutable bufs.flat_b[..]
+    ));
+    require_true(!|ch|::inline_path_eq_slices(
+        @bufs.nodes[..],
+        n,
+        left_grouped.path,
+        diff_mach.path,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..],
+        @mutable bufs.flat_b[..]
+    ));
+    require_true(!|ch|::inline_path_eq_slices(
+        @bufs.nodes[..],
+        n,
+        left_grouped.path,
+        drop_suf.path,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..],
+        @mutable bufs.flat_b[..]
+    ));
+    require_true(!|ch|::inline_path_eq_slices(
+        @bufs.nodes[..],
+        n,
+        left_grouped.path,
+        drop_pre.path,
+        @mutable bufs.stack[..],
+        @mutable bufs.flat_a[..],
+        @mutable bufs.flat_b[..]
+    ));
 }
 
 machine build_left_chain_slices(
@@ -150,11 +207,11 @@ public machine test_inline_call_path_unbounded_slices_above_64_nodes(
 )
     satisfies CallHelpersTests::run
     crashes? Trap {
-    let _unused: u64 = bufs.arena.count;
+    let _unused: u32 = bufs.stack[0u64];
     mutable nodes: [|ch|::ExpansionNode; 256];
     let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
 
-    // 1. Build a 96-node left-leaning chain and a 96-node right-leaning chain (> CALL_MAX_INLINE_NODES=64).
+    // 1. Build a 96-node left-leaning chain and a 96-node right-leaning chain (> 64 nodes).
     let left_res: |ch|::InlinePathPushResult = build_left_chain_slices(@mutable nodes[..], 0u64, empty, 0u64, 96u64);
     require_true(left_res.some && left_res.node_count == 96u64);
     require_true(|ops_ep|::ops_inline_path_len_slices(@nodes[..], left_res.node_count, left_res.path) == 96u32);
@@ -218,7 +275,7 @@ public machine test_private_inputs_dynamic_and_tail_call_instantiation(
 )
     satisfies CallHelpersTests::run
     crashes? Trap {
-    let _unused: u64 = bufs.arena.count;
+    let _unused: u32 = bufs.stack[0u64];
     // Build an AArch64 physical model with x0 (id 0, mask 1), x1 (id 1, mask 2),
     // x16 selector (id 16, mask 1<<16), x19 owner (id 19, mask 1<<19), x30 link (mask 1<<30).
     mutable phys: |ch|::PhysicalModel;
