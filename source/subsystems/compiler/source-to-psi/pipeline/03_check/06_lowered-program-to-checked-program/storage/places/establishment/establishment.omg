@@ -1,8 +1,10 @@
-// Stage 06 storage establishment, projected domain-predicate path matching,
-// zero-establishment case/scalar legality, and minted DataDomain completeness.
+// Package entry point for Stage 06 `storage/places/establishment`.
 //
-// 1:1 Omega port of:
-// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/establishment.rs (lines 1-505)
+// Directory map:
+// - `establishment.omg`: storage establishment, projected domain-predicate path matching,
+//   zero-establishment legality, and minted DataDomain completeness (`establishment.rs`).
+// - `entry_cells.omg`: entry-cell unwritten observation dominance rules.
+// - `establishment_test.omg`: Psi + native verification suite.
 
 public const NO_ID: u64 = 18446744073709551615u64;
 public const SELF_PLACE_ID: u64 = 1u64;

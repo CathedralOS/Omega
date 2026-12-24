@@ -5,7 +5,7 @@ use lineage.omg as lin;
 use leaves.omg as lf;
 use projected_callables.omg as pc;
 use bitset.omg as bs;
-use storage_entrypoints.omg as se;
+use places.omg as se;
 
 public trait StorageTests {
     machine run()

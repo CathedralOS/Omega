@@ -3,7 +3,7 @@
 
 use scope.omg as sc;
 use inference.omg as inf;
-use joins_entrypoints.omg as ep;
+use joins.omg as ep;
 
 public trait JoinsScopeTests {
     machine run()

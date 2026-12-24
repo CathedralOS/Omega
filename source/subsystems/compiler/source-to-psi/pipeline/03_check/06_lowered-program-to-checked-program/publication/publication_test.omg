@@ -1,5 +1,4 @@
 use publication.omg;
-use publication_entrypoints.omg as entrypoints;
 
 public trait Stage06PublicationTests {
     machine run()
@@ -203,25 +202,25 @@ public machine test_wired_verdict_publication_entrypoints()
     satisfies Stage06PublicationTests::run
     crashes? Trap {
     // Goal form provision classification positive + negative twins
-    assert_true(|entrypoints|::verdict_classify_goal_form_provision(1u64, true) != 0u64);
-    assert_true(|entrypoints|::verdict_classify_goal_form_provision(1u64, false) == 0u64);
-    assert_true(|entrypoints|::verdict_classify_goal_form_provision(99u64, true) == 0u64);
+    assert_true(|publication|::verdict_classify_goal_form_provision(1u64, true) != 0u64);
+    assert_true(|publication|::verdict_classify_goal_form_provision(1u64, false) == 0u64);
+    assert_true(|publication|::verdict_classify_goal_form_provision(99u64, true) == 0u64);
 
     // Optimization recheck defect reclassification positive + negative twins (SEV_ERROR=0, SEV_WARNING=1)
-    assert_true(|entrypoints|::verdict_reclassifies_optimization_defect(0u64, 0u64, false));
-    assert_true(!|entrypoints|::verdict_reclassifies_optimization_defect(0u64, 0u64, true));
-    assert_true(!|entrypoints|::verdict_reclassifies_optimization_defect(1u64, 0u64, false));
-    assert_true(!|entrypoints|::verdict_reclassifies_optimization_defect(0u64, 1u64, false));
+    assert_true(|publication|::verdict_reclassifies_optimization_defect(0u64, 0u64, false));
+    assert_true(!|publication|::verdict_reclassifies_optimization_defect(0u64, 0u64, true));
+    assert_true(!|publication|::verdict_reclassifies_optimization_defect(1u64, 0u64, false));
+    assert_true(!|publication|::verdict_reclassifies_optimization_defect(0u64, 1u64, false));
 
     // UniformArg lattice transitions positive + negative twins (0=UNSEEN, 1=SINGLE, 2=NON_UNIFORM)
-    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(0u8, 0u64, true, 7u64) == 1u8);
-    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 7u64) == 1u8);
-    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 8u64) == 2u8);
-    assert_true(|entrypoints|::verdict_merge_uniform_arg_state(1u8, 7u64, false, 7u64) == 2u8);
+    assert_true(|publication|::verdict_merge_uniform_arg_state(0u8, 0u64, true, 7u64) == 1u8);
+    assert_true(|publication|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 7u64) == 1u8);
+    assert_true(|publication|::verdict_merge_uniform_arg_state(1u8, 7u64, true, 8u64) == 2u8);
+    assert_true(|publication|::verdict_merge_uniform_arg_state(1u8, 7u64, false, 7u64) == 2u8);
 
-    // Direct module `publication` via facade.
-    assert_true(|entrypoints|::pub_goal_form_provision_code(|publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == 36u64);
-    assert_true(|entrypoints|::pub_goal_form_provision_code(|publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == 0u64);
-    assert_true(|entrypoints|::pub_optimization_recheck_becomes_defect(true, false, 99u8));
-    assert_true(!|entrypoints|::pub_optimization_recheck_becomes_defect(false, false, 99u8));
+    // Direct module `publication`.
+    assert_true(|publication|::goal_form_provision_code(|publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == 36u64);
+    assert_true(|publication|::goal_form_provision_code(|publication|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == 0u64);
+    assert_true(|publication|::optimization_recheck_becomes_defect(true, false, 99u8));
+    assert_true(!|publication|::optimization_recheck_becomes_defect(false, false, 99u8));
 }

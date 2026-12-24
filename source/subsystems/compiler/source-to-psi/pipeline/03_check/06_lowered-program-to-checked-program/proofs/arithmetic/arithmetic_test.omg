@@ -5,7 +5,7 @@ use widths.omg as wd;
 use ranges.omg as rg;
 use linear.omg as lin;
 use bounds_and_images.omg as bi;
-use arithmetic_entrypoints.omg as entry;
+use arithmetic.omg as entry;
 
 public trait ArithmeticTests {
     machine run()

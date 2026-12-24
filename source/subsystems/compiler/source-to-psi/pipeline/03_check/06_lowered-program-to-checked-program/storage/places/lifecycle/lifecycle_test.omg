@@ -4,7 +4,7 @@
 use cleanup.omg as cln;
 use effects.omg as eff;
 use owned_cleanup.omg as owned;
-use lifecycle_entrypoints.omg as ep;
+use lifecycle.omg as ep;
 
 public trait StorageLifecycleTests {
     machine run()

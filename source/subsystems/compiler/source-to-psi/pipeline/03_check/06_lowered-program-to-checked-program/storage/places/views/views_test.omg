@@ -6,7 +6,7 @@ use view_cells.omg as vc;
 use alignment_and_arrivals.omg as aa;
 use backing_and_writes.omg as bw;
 use byte_views_and_predicates.omg as bvp;
-use views_entrypoints.omg as entry;
+use views.omg as entry;
 
 public trait StorageViewsAndStructureTests {
     machine run()

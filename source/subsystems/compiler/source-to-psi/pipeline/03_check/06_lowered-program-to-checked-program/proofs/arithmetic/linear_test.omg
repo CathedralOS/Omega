@@ -6,7 +6,7 @@
 // refusals, and acyclic value-equality filtering.
 
 use linear.omg as linear_prover;
-use arithmetic_entrypoints.omg as arith_ep;
+use arithmetic.omg as arith_ep;
 
 public trait LinearArithmeticTests {
     machine run()

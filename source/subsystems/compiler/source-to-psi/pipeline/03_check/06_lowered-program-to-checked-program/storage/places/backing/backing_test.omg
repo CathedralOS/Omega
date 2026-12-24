@@ -1,7 +1,7 @@
 // Verification tests for Stage 06 storage backing regions and byte views/predicates.
 
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
-use backing_entrypoints.omg as ep;
+use backing.omg as ep;
 use backing_regions.omg as br;
 use byte_views_and_predicates.omg as bvp;
 

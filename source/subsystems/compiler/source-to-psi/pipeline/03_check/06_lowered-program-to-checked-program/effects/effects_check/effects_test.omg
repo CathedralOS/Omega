@@ -5,7 +5,7 @@ use gs_regime.omg as gs;
 use fx_control.omg as fx;
 use operational.omg as op;
 use ceilings_and_crashes.omg as cc;
-use effects_check_entrypoints.omg as ece;
+use effects_check.omg as ece;
 
 public trait Stage06EffectsCheckTests {
     machine run()
@@ -67,22 +67,7 @@ public machine test_gs_regime_syscall_swapgs_diamond_and_violations()
     ];
     mutable states: [u8; 3] = [0u8, 0u8, 0u8];
     mutable worklist: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
 
     let ok_res: |gs|::GsCheckResult = |gs|::validate_gs_regime(3u64, 0u64, true, @blocks[..], @ops[..], @succs[..], @mutable states[..], @mutable worklist[..]);

@@ -2,7 +2,7 @@
 
 use shapes.omg as sh;
 use contents.omg as ct;
-use structure_entrypoints.omg as ep;
+use structure.omg as ep;
 
 public trait Stage06StorageStructureTests {
     machine run()

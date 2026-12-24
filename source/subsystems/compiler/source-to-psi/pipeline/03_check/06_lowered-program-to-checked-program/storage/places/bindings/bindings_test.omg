@@ -3,7 +3,7 @@
 // entry-reads & snapshot rebinding, AtCall, TheoremSubjects, and Returned).
 
 use bindings_and_entry.omg as base;
-use bindings_entrypoints.omg as ep;
+use bindings.omg as ep;
 use call_join_and_returned.omg as cjr;
 
 public trait StorageBindingsTests {
