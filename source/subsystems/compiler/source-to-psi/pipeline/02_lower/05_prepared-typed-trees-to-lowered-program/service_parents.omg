@@ -76,9 +76,21 @@ machine add_rows(
     terminates by n {
     transition {
         n == 0 -> true,
-        n > rows.counts.length -> false,
-        !add_row(graph, @rows.symbols[..], (n - 1) * |ir|::MAX_SERVICE_REACH, rows.counts[n - 1]) -> false,
-        _ -> add_rows(graph, rows, n - 1)
+        n > rows.counts.length || n > rows.row_slot.length -> false,
+        rows.counts[n - 1] == 0 -> add_rows(graph, rows, n - 1),
+        _ -> {
+            let one_based: u64 = rows.row_slot[n - 1] as u64;
+            transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
+                true -> false,
+                false -> {
+                    let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
+                    transition add_row(graph, @rows.symbols[..], base, rows.counts[n - 1]) {
+                        false -> false,
+                        true -> add_rows(graph, rows, n - 1)
+                    }
+                }
+            }
+        }
     }
 
     machine add_row(
@@ -264,22 +276,28 @@ machine close_rows(
     terminates by n {
     transition {
         n == 0 -> true,
-        n > rows.counts.length -> false,
+        n > rows.counts.length || n > rows.row_slot.length -> false,
         rows.counts[n - 1] == 0 -> close_rows(graph, rows, n - 1),
         _ -> {
-            let base: u64 = (n - 1) * |ir|::MAX_SERVICE_REACH;
-            let end: u64 = base + |ir|::MAX_SERVICE_REACH;
-            let size: u64 = rows.counts[n - 1];
-            mutable roots: [u64; |ir|::MAX_SERVICE_REACH];
-            transition {
-                size > roots.length || end > rows.symbols.length -> false,
-                _ -> {
-                    copy(@rows.symbols[base..end], @mutable roots[..], size);
-                    let count: u64 = closure(graph, @roots[..size], @mutable rows.symbols[base..end]);
-                    rows.counts[n - 1] = count;
-                    transition count == 0 {
-                        true -> false,
-                        false -> close_rows(graph, rows, n - 1)
+            let one_based: u64 = rows.row_slot[n - 1] as u64;
+            transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
+                true -> false,
+                false -> {
+                    let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
+                    let end: u64 = base + |ir|::MAX_SERVICE_REACH;
+                    let size: u64 = rows.counts[n - 1];
+                    mutable roots: [u64; |ir|::MAX_SERVICE_REACH];
+                    transition {
+                        size > roots.length || end > rows.symbols.length -> false,
+                        _ -> {
+                            copy(@rows.symbols[base..end], @mutable roots[..], size);
+                            let count: u64 = closure(graph, @roots[..size], @mutable rows.symbols[base..end]);
+                            rows.counts[n - 1] = count;
+                            transition count == 0 {
+                                true -> false,
+                                false -> close_rows(graph, rows, n - 1)
+                            }
+                        }
                     }
                 }
             }
