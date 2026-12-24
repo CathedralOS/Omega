@@ -4550,6 +4550,21 @@ machine build_dominated_sum_and_guard_order_program(
     let l_st_b: u32 = |ir|::append_inst(program, b3_bail, |ir|::OP_LOAD_LOCAL, state_ty, m3_st, 0u32, 0u64);
     |ir|::set_block_terminator(program, b3_bail, |ir|::TERM_RETURN, l_st_b, 0u32, 0u32, 0u32);
 
+    let b3_ovf_early: u32 = match mode == 4u8 {
+        true -> |ir|::append_block(program),
+        false -> 0u32
+    };
+    let v_le2_early: u32 = match mode == 4u8 {
+        true -> {
+            let v_max_e: u32 = |ir|::append_inst(program, b3_ovf_early, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 18446744073709551615u64);
+            let lp_pl2_e: u32 = |ir|::append_inst(program, b3_ovf_early, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_plen, 0u32, 0u64);
+            let v_max_rem_e: u32 = |ir|::append_inst(program, b3_ovf_early, |ir|::OP_SUB, |types|::TYPE_U64, v_max_e, lp_pl2_e, 0u64);
+            let lp_c2_e: u32 = |ir|::append_inst(program, b3_ovf_early, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_cur, 0u32, 0u64);
+            |ir|::append_inst(program, b3_ovf_early, |ir|::OP_LE, |types|::TYPE_BOOL, lp_c2_e, v_max_rem_e, 0u64)
+        },
+        false -> 0u32
+    };
+
     let b3_chk_sub: u32 = |ir|::append_block(program);
     let lp_pe1: u32 = |ir|::append_inst(program, b3_chk_sub, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_pend, 0u32, 0u64);
     let lp_c1: u32 = |ir|::append_inst(program, b3_chk_sub, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_cur, 0u32, 0u64);
@@ -4557,12 +4572,20 @@ machine build_dominated_sum_and_guard_order_program(
     let lp_pl1: u32 = |ir|::append_inst(program, b3_chk_sub, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_plen, 0u32, 0u64);
     let v_le1: u32 = |ir|::append_inst(program, b3_chk_sub, |ir|::OP_LE, |types|::TYPE_BOOL, lp_pl1, v_rem, 0u64);
 
-    let b3_chk_ovf: u32 = |ir|::append_block(program);
-    let v_max: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 18446744073709551615u64);
-    let lp_pl2: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_plen, 0u32, 0u64);
-    let v_max_rem: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_SUB, |types|::TYPE_U64, v_max, lp_pl2, 0u64);
-    let lp_c2: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_cur, 0u32, 0u64);
-    let v_le2: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_LE, |types|::TYPE_BOOL, lp_c2, v_max_rem, 0u64);
+    let b3_chk_ovf: u32 = match mode == 4u8 {
+        true -> b3_ovf_early,
+        false -> |ir|::append_block(program)
+    };
+    let v_le2: u32 = match mode == 4u8 {
+        true -> v_le2_early,
+        false -> {
+            let v_max: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 18446744073709551615u64);
+            let lp_pl2: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_plen, 0u32, 0u64);
+            let v_max_rem: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_SUB, |types|::TYPE_U64, v_max, lp_pl2, 0u64);
+            let lp_c2: u32 = |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_cur, 0u32, 0u64);
+            |ir|::append_inst(program, b3_chk_ovf, |ir|::OP_LE, |types|::TYPE_BOOL, lp_c2, v_max_rem, 0u64)
+        }
+    };
 
     let b3_body: u32 = |ir|::append_block(program);
     let lp_c3: u32 = |ir|::append_inst(program, b3_body, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, m3_cur, 0u32, 0u64);
@@ -4772,6 +4795,16 @@ public machine test_dominated_sum_and_guard_order_admits()
     crashes? Trap {
     mutable program: |ir|::LoweredProgram;
     build_dominated_sum_and_guard_order_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_dominated_sum_earlier_max_guard_slot_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_dominated_sum_and_guard_order_program(@mutable program, 4u8);
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
