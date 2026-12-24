@@ -232,12 +232,52 @@ machine continue_with_services(
             transition !stream.finished {
                 true -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
+                    let saved_operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+                    let saved_facts: u32 = page.fact_count;
+                    mutable handles: [|spans|::PageHandle; 32];
+                    mutable state: |services|::ServiceState;
+                    let result: Result = scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable handles[..], @mutable state);
+                    transition state.overflow {
+                        false -> result,
+                        true -> {
+                            |trees|::rewind_operand(table, saved_operand);
+                            page.fact_count = saved_facts;
+                            continue_with_services_wide(source, stream, cursor, declaration, page, table, stack, context, index, 0u8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine continue_with_services_wide(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    declaration: |syntax|::Machine,
+    page: @mutable |syntax|::ClausePage,
+    table: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    context: ClauseContext,
+    index: u32,
+    enter: u8
+) -> Result
+    terminates by 1u8 -| enter
+    crashes? Trap {
+    transition enter > 0u8 {
+        true -> Result::Incomplete,
+        false -> {
+            transition !stream.finished {
+                true -> continue_with_services_wide(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
+                false -> {
                     mutable pending: |services|::Pending;
                     pending.explicit = false;
                     pending.bound = false;
                     pending.handles.argument_count = 0;
                     pending.invoke_count = 0;
-                    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable pending)
+                    mutable state: |services|::ServiceState;
+                    scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable pending.handles.arguments[..], @mutable state)
                 }
             }
         }
@@ -412,7 +452,8 @@ machine scan(
     stack: @mutable |refs|::Stack,
     context: ClauseContext,
     index: u32,
-    pending: @mutable |services|::Pending
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable |services|::ServiceState
 ) -> Result
     terminates by 4294967295u32 - index
     crashes? Trap {
@@ -447,7 +488,7 @@ machine scan(
                 },
                 false -> {}
             };
-            transition |services|::publish(pending, @mutable item, table) {
+            transition |services|::publish_slice(handles, state, @mutable item, table) {
                 true -> Result::Parsed { declaration: item, rest: cursor },
                 false -> Result::Incomplete
             }
@@ -460,7 +501,7 @@ machine scan(
         (index as u64) >= page.items.length || index == 4294967295u32 -> Result::Incomplete,
         _ -> {
             mutable item: |syntax|::Machine = declaration;
-            let step: Step = take_clause(source, stream, cursor, @mutable item, table, stack, pending, index == first, context);
+            let step: Step = take_clause(source, stream, cursor, @mutable item, table, stack, handles, state, index == first, context);
             transition step {
                 Step::NeedsServices -> Result::Incomplete,
                 Step::Incomplete -> Result::Incomplete,
@@ -540,7 +581,7 @@ machine scan(
                                             };
                                             page.used = index + 1u32;
                                             let following: ClauseContext = after_clause(context, kind, cursor);
-                                            scan(source, stream, next, item, page, table, stack, following, index + 1u32, pending)
+                                            scan(source, stream, next, item, page, table, stack, following, index + 1u32, handles, state)
                                         }
                                     }
                                 }
@@ -710,7 +751,8 @@ machine take_clause(
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack,
-    pending: @mutable |services|::Pending,
+    handles: @mutable [|spans|::PageHandle],
+    state: @mutable |services|::ServiceState,
     first: bool8,
     context: ClauseContext
 ) -> Step
@@ -722,7 +764,7 @@ machine take_clause(
             let word: u32 = |effects|::classify_machine_clause_word(spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition {
-                refinement && word == |effects|::CLAUSE_WORD_REACHES && pending.explicit -> Step::Invalid { issue: Issue::RefinementReaches, at: cursor },
+                refinement && word == |effects|::CLAUSE_WORD_REACHES && state.explicit -> Step::Invalid { issue: Issue::RefinementReaches, at: cursor },
                 refinement && word == |effects|::CLAUSE_WORD_REACHES && |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS_EQUAL ->
                     Step::Invalid { issue: Issue::RefinementBound, at: after },
                 _ -> {
@@ -731,7 +773,7 @@ machine take_clause(
                         word == |effects|::CLAUSE_WORD_INVOKES -> |services|::Clause::Invokes,
                         _ -> |services|::Clause::Reaches
                     };
-                    transition |services|::parse(source, stream, after, item.path.start.generation, table, stack, pending, service) {
+                    transition |services|::parse_slice(source, stream, after, item.path.start.generation, table, stack, handles, state, service) {
                         |services|::Result::Parsed { kind, rest as next } -> Step::Taken { kind: kind, rest: next },
                         |services|::Result::Invalid { issue, site } -> Step::Invalid { issue: Issue::Service { issue: issue }, at: site },
                         |services|::Result::Type { error, site } -> Step::Type { error: error, site: site },
