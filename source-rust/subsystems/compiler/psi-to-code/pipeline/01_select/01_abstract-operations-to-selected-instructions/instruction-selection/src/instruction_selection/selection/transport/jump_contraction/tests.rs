@@ -4326,6 +4326,342 @@ fn thread_boolean_joins_tracks_redirected_predecessor_counts_and_join_origins() 
 }
 
 #[test]
+fn thread_boolean_joins_forwards_live_param_to_matching_branch_and_drops_dead_const() {
+    use crate::instruction_selection::selection::constraints::{instruction, row};
+    use selected_instructions::{
+        SelectedValueTransport, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
+    use std::sync::Arc;
+    use target_vocabulary::ValueBinding;
+
+    let env = register_environment::baseline_target_register_environment(
+        target::NativeTarget::macos_arm64(),
+    )
+    .unwrap();
+    let catalog = env.constraints().clone();
+    let keys = env.selected_keys();
+    let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+        id: VirtualRegisterId(id),
+        scalar_type: u64_ty,
+        class: gpr_class,
+        origin,
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_succ = |block: u32, bindings: Vec<selected_instructions::SelectedValueBinding>| {
+        SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(u64::from(block) + 1).unwrap()),
+            block: SelectedBlockId(block),
+            source_target: BlockId::new(u64::from(block) + 1).unwrap(),
+            bindings,
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        }
+    };
+    let mk_bind = |arg: u32, param: u32| selected_instructions::SelectedValueBinding {
+        semantic: ValueBinding {
+            parameter: ValueId::new(u64::from(param) + 1).unwrap(),
+            argument: ValueId::new(u64::from(arg) + 1).unwrap(),
+            scalar_type: u64_ty,
+        },
+        transport: SelectedValueTransport::Registers {
+            argument: VirtualRegisterId(arg),
+            parameter: VirtualRegisterId(param),
+        },
+    };
+    let build = |extra_use_of_param: bool| {
+        let mut p_true_insts = vec![
+            instruction(
+                SelectedInstructionId(2),
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(1),
+                },
+                keys.materialize_i64,
+                &[VirtualRegisterId(1)],
+                SelectedInstructionProvenance::default(),
+                &catalog,
+            )
+            .unwrap(),
+        ];
+        let mut vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(2),
+                    source_value: ValueId::new(2).unwrap(),
+                },
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(4),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ),
+            mk_vreg(
+                3,
+                VirtualRegisterOrigin::BlockParameter {
+                    block: SelectedBlockId(3),
+                    parameter_index: 0,
+                    source_value: ValueId::new(4).unwrap(),
+                },
+            ),
+            mk_vreg(
+                4,
+                VirtualRegisterOrigin::BlockParameter {
+                    block: SelectedBlockId(4),
+                    parameter_index: 0,
+                    source_value: ValueId::new(5).unwrap(),
+                },
+            ),
+        ];
+        if extra_use_of_param {
+            p_true_insts.push(
+                instruction(
+                    SelectedInstructionId(12),
+                    SelectedInstructionKind::CopyI64,
+                    keys.copy_i64,
+                    &[VirtualRegisterId(3), VirtualRegisterId(5)],
+                    SelectedInstructionProvenance::default(),
+                    &catalog,
+                )
+                .unwrap(),
+            );
+            vregs.push(mk_vreg(
+                5,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(12),
+                    source_value: ValueId::new(6).unwrap(),
+                },
+            ));
+        }
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                local_storage_slots: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vregs,
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![
+                // B0: branches to B1 (const 1) or B2 (const 0)
+                SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: vec![
+                        instruction(
+                            SelectedInstructionId(0),
+                            SelectedInstructionKind::CompareI64Zero,
+                            keys.compare_i64_zero,
+                            &[VirtualRegisterId(0)],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                    ],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: instruction(
+                            SelectedInstructionId(1),
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            keys.conditional_branch,
+                            &[],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        when_nonzero: mk_succ(1, Vec::new()),
+                        when_zero: mk_succ(2, Vec::new()),
+                    },
+                },
+                // B1: passes const 1 (v1) to join B3's param (v3)
+                SelectedBlock {
+                    id: SelectedBlockId(1),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                    instructions: p_true_insts,
+                    terminator: SelectedTerminator::Jump {
+                        instruction: instruction(
+                            SelectedInstructionId(3),
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            &[],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        successor: mk_succ(3, vec![mk_bind(1, 3)]),
+                    },
+                },
+                // B2: passes const 0 (v2) to join B3's param (v3)
+                SelectedBlock {
+                    id: SelectedBlockId(2),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                    instructions: vec![
+                        instruction(
+                            SelectedInstructionId(4),
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(0),
+                            },
+                            keys.materialize_i64,
+                            &[VirtualRegisterId(2)],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                    ],
+                    terminator: SelectedTerminator::Jump {
+                        instruction: instruction(
+                            SelectedInstructionId(5),
+                            SelectedInstructionKind::Jump,
+                            keys.jump,
+                            &[],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        successor: mk_succ(3, vec![mk_bind(2, 3)]),
+                    },
+                },
+                // B3 (join): tests v3 and forwards v3 ONLY on when_nonzero -> B4
+                SelectedBlock {
+                    id: SelectedBlockId(3),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                    instructions: vec![
+                        instruction(
+                            SelectedInstructionId(6),
+                            SelectedInstructionKind::CompareI64Zero,
+                            keys.compare_i64_zero,
+                            &[VirtualRegisterId(3)],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                    ],
+                    terminator: SelectedTerminator::ConditionalBranch {
+                        instruction: instruction(
+                            SelectedInstructionId(7),
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            keys.conditional_branch,
+                            &[],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        when_nonzero: mk_succ(4, vec![mk_bind(3, 4)]),
+                        when_zero: mk_succ(5, Vec::new()),
+                    },
+                },
+                // B4: consumes forwarded boolean v4
+                SelectedBlock {
+                    id: SelectedBlockId(4),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: instruction(
+                            SelectedInstructionId(8),
+                            SelectedInstructionKind::ReturnUnit,
+                            keys.return_unit,
+                            &[],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        psi_return_edge: EdgeId::new(8).unwrap(),
+                    },
+                },
+                // B5: does NOT consume v3
+                SelectedBlock {
+                    id: SelectedBlockId(5),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(6).unwrap()),
+                    instructions: Vec::new(),
+                    terminator: SelectedTerminator::Return {
+                        instruction: instruction(
+                            SelectedInstructionId(9),
+                            SelectedInstructionKind::ReturnUnit,
+                            keys.return_unit,
+                            &[],
+                            SelectedInstructionProvenance::default(),
+                            &catalog,
+                        )
+                        .unwrap(),
+                        psi_return_edge: EdgeId::new(9).unwrap(),
+                    },
+                },
+            ]
+            .into(),
+        }
+    };
+
+    // Positive: B1 keeps const 1 and substitutes v1 into B4's binding; B2 drops const 0 and jumps to B5.
+    let mut ok_fn = build(false);
+    let mut removed = vec![false; ok_fn.blocks.len()];
+    assert!(super::boolean_branch_fusion::thread_boolean_joins(
+        &mut ok_fn,
+        &[],
+        &mut removed,
+    ));
+    assert!(removed[3], "join B3 should be dead after both arms thread");
+    assert_eq!(
+        ok_fn.blocks[1].instructions.len(),
+        1,
+        "B1 must keep const 1 for B4"
+    );
+    match &ok_fn.blocks[1].terminator {
+        SelectedTerminator::Jump { successor, .. } => {
+            assert_eq!(successor.block, SelectedBlockId(4));
+            assert_eq!(successor.bindings.len(), 1);
+            assert_eq!(
+                successor.bindings[0].transport,
+                SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(1),
+                    parameter: VirtualRegisterId(4),
+                }
+            );
+        }
+        other => panic!("expected jump to B4, got {other:?}"),
+    }
+    assert!(
+        ok_fn.blocks[2].instructions.is_empty(),
+        "B2 must drop dead const 0"
+    );
+    match &ok_fn.blocks[2].terminator {
+        SelectedTerminator::Jump { successor, .. } => {
+            assert_eq!(successor.block, SelectedBlockId(5));
+        }
+        other => panic!("expected jump to B5, got {other:?}"),
+    }
+
+    // Negative: extra unrelated use of join parameter blocks threading.
+    let mut blocked_fn = build(true);
+    let mut blocked_removed = vec![false; blocked_fn.blocks.len()];
+    assert!(!super::boolean_branch_fusion::thread_boolean_joins(
+        &mut blocked_fn,
+        &[],
+        &mut blocked_removed,
+    ));
+    assert!(!blocked_removed[3]);
+}
+
+#[test]
 fn jump_contraction_preserves_edge_settlements_and_blocks_parallel_copy_hazards() {
     use crate::instruction_selection::selection::constraints::{instruction, row};
     use selected_instructions::{

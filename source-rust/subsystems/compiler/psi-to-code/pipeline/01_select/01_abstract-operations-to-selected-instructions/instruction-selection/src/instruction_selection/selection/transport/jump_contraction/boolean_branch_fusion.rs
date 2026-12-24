@@ -242,6 +242,8 @@ pub(super) fn thread_boolean_joins(
         param: VirtualRegisterId,      // Sole boolean `BlockParameter` tested by `J`.
         when_true: SelectedSuccessor,  // Successor taken when `param != 0`.
         when_false: SelectedSuccessor, // Successor taken when `param == 0`.
+        when_true_uses_param: bool,    // Whether `when_true.bindings` forwards `param`.
+        when_false_uses_param: bool,   // Whether `when_false.bindings` forwards `param`.
         prov_no_work: SelectedInstructionProvenanceData, // Combined ops/values/edges from `J` (work stored separately).
         work: Vec<operation_evidence::provenance::WorkSettlement>, // Work settlements from `J` to replay on threaded edges.
     }
@@ -397,10 +399,26 @@ pub(super) fn thread_boolean_joins(
         let Some(vreg) = function.virtual_registers.get(cur.0 as usize) else {
             continue;
         };
+        let count_param_uses = |succ: &SelectedSuccessor| -> u32 {
+            let mut count = 0u32;
+            for binding in &succ.bindings {
+                if let SelectedValueTransport::Registers { argument, .. } = binding.transport
+                    && argument == cur
+                {
+                    count = count.saturating_add(1);
+                }
+            }
+            count
+        };
+        let true_param_uses = count_param_uses(when_true);
+        let false_param_uses = count_param_uses(when_false);
+        let expected_uses = 1u32
+            .saturating_add(true_param_uses)
+            .saturating_add(false_param_uses);
         if !matches!(
             vreg.origin,
             VirtualRegisterOrigin::BlockParameter { block: b, .. } if b == block.id
-        ) || uses.get(cur.0 as usize).copied().unwrap_or(2) != 1
+        ) || uses.get(cur.0 as usize).copied().unwrap_or(u32::MAX) != expected_uses
         {
             continue;
         }
@@ -420,6 +438,8 @@ pub(super) fn thread_boolean_joins(
             param: cur,
             when_true: when_true.clone(),
             when_false: when_false.clone(),
+            when_true_uses_param: true_param_uses != 0,
+            when_false_uses_param: false_param_uses != 0,
             prov_no_work,
             work,
         });
@@ -546,9 +566,6 @@ pub(super) fn thread_boolean_joins(
         let Some(mat_idx) = scan.checked_sub(1) else {
             continue;
         };
-        if (max_settlement_idx.get(p_pos).copied().unwrap_or(0) as usize) > mat_idx {
-            continue;
-        }
         let is_true = {
             let mat = &function.blocks[p_pos].instructions[mat_idx];
             let SelectedInstructionKind::MaterializeI64 { value } = mat.kind else {
@@ -590,23 +607,44 @@ pub(super) fn thread_boolean_joins(
             }
         };
 
+        let join = &joins[j_idx];
+        let target_uses_param = if is_true {
+            join.when_true_uses_param
+        } else {
+            join.when_false_uses_param
+        };
+        if !target_uses_param
+            && (max_settlement_idx.get(p_pos).copied().unwrap_or(0) as usize) > mat_idx
+        {
+            continue;
+        }
         let mut removed_ops = Vec::new();
         let mut removed_vals = Vec::new();
         let mut removed_edges = Vec::new();
         let mut removed_work = Vec::new();
-        for inst in function.blocks[p_pos].instructions.drain(mat_idx..) {
-            let data = inst.provenance.into_data();
-            removed_ops.extend(data.operations);
-            removed_vals.extend(data.values);
-            removed_edges.extend(data.edges);
-            removed_work.extend(data.work);
+        if !target_uses_param {
+            for inst in function.blocks[p_pos].instructions.drain(mat_idx..) {
+                let data = inst.provenance.into_data();
+                removed_ops.extend(data.operations);
+                removed_vals.extend(data.values);
+                removed_edges.extend(data.edges);
+                removed_work.extend(data.work);
+            }
         }
-        let join = &joins[j_idx];
         let mut new_succ = if is_true {
             join.when_true.clone()
         } else {
             join.when_false.clone()
         };
+        if target_uses_param {
+            for binding in &mut new_succ.bindings {
+                if let SelectedValueTransport::Registers { argument, .. } = &mut binding.transport
+                    && *argument == join.param
+                {
+                    *argument = arg;
+                }
+            }
+        }
         let target_edge = new_succ.psi_edge;
         let target_work = std::mem::take(&mut new_succ.work);
         new_succ.role = SelectedSuccessorRole::Semantic;
