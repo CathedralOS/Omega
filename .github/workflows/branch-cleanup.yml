@@ -16,6 +16,7 @@ name: Branch cleanup
 #
 # Protected branches (PROTECTED and PROTECTED_PREFIXES in that file):
 #   main               the default branch (whatever the API reports is also kept)
+#   release            the current verified release branch
 #   work/claims        the claims registry written by `./target/release/xtask claims`
 #   gh-pages           conventional Pages branch; pages.yml deploys from Actions
 #   gh-readonly-queue/ GitHub merge-queue branches

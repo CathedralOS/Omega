@@ -33,17 +33,17 @@ You can compile Omega programs to native code, run them in the interpreter, or e
 
 ### Quick install
 
-The Omega package includes the compiler and standard library. You don’t need Rust or an external C linker.
+> `main` is active daily development — use the **`release`** branch or [GitHub Releases](https://github.com/CathedralOS/Omega/releases).
 
 ```sh
 # macOS (Apple Silicon) and Linux (x64 / ARM64)
 brew install cathedralos/omega/omega
 
-# Windows x64 (or download the latest ZIP from GitHub Releases)
+# Windows x64
 winget install CathedralOS.Omega
 ```
 
-Then verify with `omega --version` and follow the [installation and first native program guide](wiki/installation.md) (or grab an archive directly from [GitHub Releases](https://github.com/CathedralOS/Omega/releases)).
+Until the compiler stabilizes, we recommend building the latest release from source — see the [installation guide](wiki/installation.md) for source-build steps, direct archives, checksums, and your first native program.
 
 <a id="language-overview"></a>
 <p align="center">
@@ -542,6 +542,7 @@ development hosts.
 
 | If you want to… | Start here |
 | --- | --- |
+| Install or build Omega from source | [Installation guide](wiki/installation.md) · [CLI contract](wiki/spec/build/command_line.md) |
 | Learn the language | [Language guide](wiki/language_guide/language_guide.md) |
 | Look up an exact rule | [Language and toolchain specification](wiki/README.md) |
 | Explore programs and library code | [Samples](samples) · [Bundled library](source/library) |
@@ -549,56 +550,6 @@ development hosts.
 | Read the self-hosted compiler sources | [Product source](source/README.md) |
 | Understand bootstrap and trust | [Bootstrap](bootstrap/README.md) |
 | Discuss a language change | [Proposals](wiki/proposals/README.md) · [GitHub Issues](https://github.com/CathedralOS/Omega/issues) |
-
-### Installation &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
-
-- **macOS (Apple Silicon) and Linux (x64 / ARM64):** `brew install cathedralos/omega/omega`
-- **Windows x64 (WinGet):** `winget install CathedralOS.Omega`
-- **Direct archives (all four hosts):** [GitHub Releases](https://github.com/CathedralOS/Omega/releases)
-
-See [installation, a first native program, and upgrades](wiki/installation.md)
-for supported hosts, checksum verification, and a working native Hello World.
-
-### Building from source &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
-
-Install Rust with `rustup`, clone this repository, and run from its root.
-The checked-in toolchain file selects the required Rust version.
-
-Start with a small precondition-checking case:
-
-```sh
-cargo run -p omega -- --check tests/fixtures/pass/constraints/scalar_requires_satisfied_by_literal/main.omg
-```
-
-It should succeed: its call passes `5` to a machine requiring a positive value.
-This only checks source: no native program is built or run, and no debug
-dumps are written. Add `--timings` to print stage durations and total time on
-stderr; no timing file is written.
-
-To limit the files the root build may read, list them (same syntax in
-PowerShell and a POSIX shell):
-
-```text
-omega --build-input build.omg --build-input main.omg --build-input templates --optional-build-input local.cfg main.omg
-```
-
-Paths are exact UTF-8 `/`-separated names relative to the root source directory,
-not host paths. A directory includes everything under it. List every root source
-file the build reads; missing required, duplicate or nested entries are
-rejected. Missing optional entries stay absent. Package preparation copies
-the editable project without changing its permissions; dependencies keep their
-own inputs.
-The options apply to compilation, `--check`, `omega packages audit`, and new
-package install/update commands, not `run`. Pass the same list to review, audit,
-and compilation. A pending review keeps its list; `--resume` uses it
-without repeating or overriding the input flags. Audit never changes acceptance.
-Without these options, package inputs behave as before. They grant no
-extra host access and publish no companion outputs. A changed build policy
-still needs ordinary package acceptance.
-
-For a full application, start with the [CLI example](samples/programs/basics/cli_mvp/README.md).
-The [command-line contract](wiki/spec/build/command_line.md) defines
-subsystem routing, optional source rewriting and independent validator selection.
 
 ### License &nbsp;<img src="wiki/assets/readme/sec-streak-dark.svg#gh-dark-mode-only" width="112" align="absmiddle" alt=""><img src="wiki/assets/readme/sec-streak-light.svg#gh-light-mode-only" width="112" align="absmiddle" alt="">
 

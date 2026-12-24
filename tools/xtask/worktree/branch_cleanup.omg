@@ -70,10 +70,10 @@ public machine is_protected_branch_base(
     default_branch: @[u8]
 ) -> bool8
     reaches none {
-    |bytes|::slice_equal(name, "main") || |bytes|::slice_equal(name, "work/claims") || |bytes|::slice_equal(name, "gh-pages") || |bytes|::slice_equal(
+    |bytes|::slice_equal(name, "main") || |bytes|::slice_equal(name, "release") || |bytes|::slice_equal(name, "work/claims") || |bytes|::slice_equal(
         name,
-        default_branch
-    ) || |bytes|::starts_with(name, "gh-readonly-queue/")
+        "gh-pages"
+    ) || |bytes|::slice_equal(name, default_branch) || |bytes|::starts_with(name, "gh-readonly-queue/")
 }
 
 public machine is_protected_branch_name(

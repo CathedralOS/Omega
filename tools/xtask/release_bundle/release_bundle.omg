@@ -510,26 +510,7 @@ machine push_decimal_u64(
     crashes? Trap
     crashes? Abort {
     mutable digits: [u8; 20] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     transition number_value == 0u64 {
         true -> |page_arena|::arena_push_byte(move arena, 48u8),
@@ -960,7 +941,7 @@ machine execute_release_bundle(
     crashes? Abort {
     transition validate_release_version(version) {
         false -> {
-            |stderr|::ErrorConsole::write_line("release-bundle: expected a version such as 0.1.0-alpha.7");
+            |stderr|::ErrorConsole::write_line("release-bundle: expected a version such as 0.1.0");
             ReleaseStepOutcome::Failed
         },
         true ->
@@ -1907,7 +1888,7 @@ machine build_release_compiler_and_stage(
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let build_status: ReleaseStepOutcome = blocks? invoke_mbx_release_build(repo_root, is_windows_host, version, commit_sha, library_tree_sha256);
+    let build_status: ReleaseStepOutcome = blocks? invoke_cargo_release_build(repo_root, is_windows_host, version, commit_sha, library_tree_sha256);
     transition build_status {
         ReleaseStepOutcome::Failed -> {
             close_manifest_lists(move lists);
@@ -1954,7 +1935,7 @@ machine build_release_compiler_and_stage(
             }
     }
 
-    machine invoke_mbx_release_build(
+    machine invoke_cargo_release_build(
         repo_root: @[u8],
         is_windows_host: bool8,
         version: @[u8],
@@ -1998,12 +1979,12 @@ machine build_release_compiler_and_stage(
                                                         |page_arena|::text_list_close(move kept);
                                                         ReleaseStepOutcome::Failed
                                                     },
-                                                    |page_arena|::TextListOutcome::Ready { list as mbx_args } -> {
-                                                        let capture: CleanCommandCapture = match blocks? |repository|::discover_tool_path("mbx") {
+                                                    |page_arena|::TextListOutcome::Ready { list as cargo_args } -> {
+                                                        let capture: CleanCommandCapture = match blocks? |repository|::discover_tool_path("cargo") {
                                                             |page_arena|::ArenaOpenOutcome::Failed ->
                                                                 blocks? run_clean_env_command(
-                                                                    "mbx",
-                                                                    @mbx_args,
+                                                                    "cargo",
+                                                                    @cargo_args,
                                                                     repo_root,
                                                                     is_windows_host,
                                                                     library_tree_sha256,
@@ -2011,10 +1992,10 @@ machine build_release_compiler_and_stage(
                                                                     commit_sha,
                                                                     1800000u64
                                                                 ),
-                                                            |page_arena|::ArenaOpenOutcome::Ready { arena as mbx_path } -> {
+                                                            |page_arena|::ArenaOpenOutcome::Ready { arena as cargo_path } -> {
                                                                 let captured: CleanCommandCapture = blocks? run_clean_env_command(
-                                                                    arena_slice(@mbx_path),
-                                                                    @mbx_args,
+                                                                    arena_slice(@cargo_path),
+                                                                    @cargo_args,
                                                                     repo_root,
                                                                     is_windows_host,
                                                                     library_tree_sha256,
@@ -2022,14 +2003,14 @@ machine build_release_compiler_and_stage(
                                                                     commit_sha,
                                                                     1800000u64
                                                                 );
-                                                                |page_arena|::arena_close(move mbx_path);
+                                                                |page_arena|::arena_close(move cargo_path);
                                                                 move captured
                                                             }
                                                         };
-                                                        |page_arena|::text_list_close(move mbx_args);
+                                                        |page_arena|::text_list_close(move cargo_args);
                                                         match move capture {
                                                             CleanCommandCapture::Failed -> {
-                                                                |stderr|::ErrorConsole::write_line("release-bundle: mbx build --locked --release -p omega failed to spawn");
+                                                                |stderr|::ErrorConsole::write_line("release-bundle: cargo build --locked --release -p omega failed to spawn");
                                                                 ReleaseStepOutcome::Failed
                                                             },
                                                             CleanCommandCapture::Completed { result } -> {
