@@ -91,9 +91,9 @@ public machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> walk(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -114,7 +114,7 @@ machine u8_range_eq(
 ) -> bool8 {
     match |rv|::range_valid(ra, pool_a.length) && |rv|::range_valid(rb, pool_b.length) {
         true -> |tp|::bytes_eq(@pool_a[ra.start..ra.end], @pool_b[rb.start..rb.end]),
-        _ -> false
+        false -> false
     }
 }
 

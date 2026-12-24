@@ -49,17 +49,17 @@ public machine object_target_policy(
                 section_family: SECT_FAMILY_INVALID,
                 text_section_alignment: 0u64
             },
-        _ ->
+        false ->
             match arch == ARCH_WASM32 || arch == ARCH_WASM64 || format == FMT_WASM_MODULE || format == FMT_WASM_COMPONENT {
                 true -> ObjectTargetPolicy {
                         entry_symbol: ENTRY_START,
                         section_family: SECT_FAMILY_DOT,
                         text_section_alignment: 1u64
                     },
-                _ -> {
+                false -> {
                     let align: u64 = match arch == ARCH_AARCH64 {
                         true -> 4u64,
-                        _ -> 16u64
+                        false -> 16u64
                     };
                     match format == FMT_MACHO {
                         true -> ObjectTargetPolicy {
@@ -67,7 +67,7 @@ public machine object_target_policy(
                                 section_family: SECT_FAMILY_MACHO,
                                 text_section_alignment: align
                             },
-                        _ -> ObjectTargetPolicy {
+                        false -> ObjectTargetPolicy {
                                 entry_symbol: ENTRY_MAIN,
                                 section_family: SECT_FAMILY_DOT,
                                 text_section_alignment: align
@@ -91,7 +91,7 @@ machine copy_bytes(
             dst[i] = src[i];
             copy_bytes(dst, src, i + 1u64)
         },
-        _ -> done()
+        false -> done()
     }
 
     machine done() {
@@ -107,7 +107,7 @@ public machine write_literal(
             copy_bytes(out, src, 0u64);
             WriteNameResult { ok: true, len: src.length }
         },
-        _ -> WriteNameResult { ok: false, len: 0u64 }
+        false -> WriteNameResult { ok: false, len: 0u64 }
     }
 }
 
@@ -199,9 +199,9 @@ public machine bytes_eq(
             true ->
                 match a[i] == b[i] {
                     true -> eq_loop(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }

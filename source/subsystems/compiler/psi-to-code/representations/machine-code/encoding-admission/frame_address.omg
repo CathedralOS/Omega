@@ -42,7 +42,7 @@ machine is_pow2_u16(
 ) -> bool8 {
     match v == 0u16 {
         true -> false,
-        _ -> (v & (v - 1u16)) == 0u16
+        false -> (v & (v - 1u16)) == 0u16
     }
 }
 
@@ -53,7 +53,7 @@ public machine reserved_size_bytes(
 ) -> u64 {
     let extra: u64 = match alignment_bytes > abi_stack_alignment_bytes {
         true -> (alignment_bytes - abi_stack_alignment_bytes) as u64,
-        _ -> 0u64
+        false -> 0u64
     };
     (size_bytes as u64) + extra
 }
@@ -65,7 +65,7 @@ public machine frame_displacement(
     let disp: |lg|::OptI64 = |lg|::byte_displacement(frame_offset_bytes, red_zone_resident_bytes);
     match disp.some && disp.value >= -2147483648i64 && disp.value <= 2147483647i64 {
         true -> disp,
-        _ -> |lg|::OptI64 { some: false, value: 0i64 }
+        false -> |lg|::OptI64 { some: false, value: 0i64 }
     }
 }
 
@@ -79,17 +79,17 @@ public machine resolve_incoming_displacement(
 ) -> |lg|::OptI64 {
     match red_zone_resident_bytes > frame_size_bytes {
         true -> |lg|::OptI64 { some: false, value: 0i64 },
-        _ -> {
+        false -> {
             let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
             match return_address_bytes > 18446744073709551615u64 - committed {
                 true -> |lg|::OptI64 { some: false, value: 0i64 },
-                _ -> {
+                false -> {
                     let base: u64 = committed + return_address_bytes;
                     let off_sum: u64 = (abi_stack_byte_offset as u64) + (byte_offset as u64);
                     let total_extra: u64 = off_sum + (byte_size as u64);
                     match base > 2147483647u64 || total_extra > 2147483647u64 - base {
                         true -> |lg|::OptI64 { some: false, value: 0i64 },
-                        _ -> |lg|::OptI64 { some: true, value: (base + off_sum) as i64 }
+                        false -> |lg|::OptI64 { some: true, value: (base + off_sum) as i64 }
                     }
                 }
             }
@@ -125,27 +125,27 @@ public machine check_address_loan(
                                 let v: u32 = loans[mid];
                                 match v == target {
                                     true -> true,
-                                    _ ->
+                                    false ->
                                         match v < target {
                                             true -> {
                                                 let right_lo: u64 = mid + 1u64;
                                                 let right_span: u64 = rem - 1u64;
                                                 match right_lo <= loans.length && right_span <= loans.length - right_lo && right_span < span {
                                                     true -> bsearch_loan(loans, right_lo, right_span, target),
-                                                    _ -> false
+                                                    false -> false
                                                 }
                                             },
-                                            _ -> bsearch_loan(loans, lo, half, target)
+                                            false -> bsearch_loan(loans, lo, half, target)
                                         }
                                 }
                             },
-                            _ -> false
+                            false -> false
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -160,29 +160,29 @@ public machine validate_frame_layout_with_scratch(
     match spec.outgoing_byte_size > spec.frame_size_bytes || spec.red_zone_resident_bytes > spec.frame_size_bytes || (spec.outgoing_shadow_bytes as u64) > spec.outgoing_byte_size
             || spec.abi_stack_alignment_bytes == 0u16 || !is_pow2_u16(spec.abi_stack_alignment_bytes) {
         true -> FRAME_ERR_BOUNDS,
-        _ ->
+        false ->
             match locals.length > sorted_ids_scratch.length {
                 true -> FRAME_ERR_CAPACITY,
-                _ -> {
+                false -> {
                     let saved_end_res: SavedEndRes = compute_saved_end(callee_saves, 0u64, spec.saved_link_end);
                     match !saved_end_res.ok {
                         true -> FRAME_ERR_CALLEE_SAVE,
-                        _ -> {
+                        false -> {
                             let initial_local_end: u64 = match spec.low_preservation && saved_end_res.end > spec.outgoing_byte_size {
                                 true -> saved_end_res.end,
-                                _ -> spec.outgoing_byte_size
+                                false -> spec.outgoing_byte_size
                             };
                             let loc_res: LocalWalkRes = walk_locals(spec, locals, sorted_ids_scratch, 0u64, initial_local_end, 0u64, 0u64);
                             match loc_res.status != FRAME_OK {
                                 true -> loc_res.status,
-                                _ -> {
+                                false -> {
                                     let loan_status: u8 = check_loans(loans, @sorted_ids_scratch[..], locals.length);
                                     match loan_status != FRAME_OK {
                                         true -> loan_status,
-                                        _ -> {
+                                        false -> {
                                             let save_floor: u64 = match spec.low_preservation {
                                                 true -> spec.outgoing_byte_size,
-                                                _ -> loc_res.local_end
+                                                false -> loc_res.local_end
                                             };
                                             check_callee_saves(callee_saves, 0u64, save_floor, spec.frame_size_bytes)
                                         }
@@ -207,17 +207,17 @@ public machine validate_frame_layout_with_scratch(
                 let save_slot: CalleeSaveSlot = saves[save_index];
                 match save_slot.size_bytes > 18446744073709551615u64 - save_slot.frame_offset_bytes {
                     true -> SavedEndRes { ok: false, end: 0u64 },
-                    _ -> {
+                    false -> {
                         let slot_end: u64 = save_slot.frame_offset_bytes + save_slot.size_bytes;
                         let next_end: u64 = match slot_end > accumulated_end {
                             true -> slot_end,
-                            _ -> accumulated_end
+                            false -> accumulated_end
                         };
                         compute_saved_end(saves, save_index + 1u64, next_end)
                     }
                 }
             },
-            _ -> SavedEndRes { ok: true, end: accumulated_end }
+            false -> SavedEndRes { ok: true, end: accumulated_end }
         }
     }
 
@@ -260,7 +260,7 @@ public machine validate_frame_layout_with_scratch(
                 ids[position] = ids[position - 1u64];
                 shift_ids(ids, slot_index, position - 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -280,17 +280,17 @@ public machine validate_frame_layout_with_scratch(
                 let local_slot: LocalSlotSpec = locals[local_index];
                 match local_slot.size_bytes == 0u32 || local_slot.alignment_bytes == 0u16 || !is_pow2_u16(local_slot.alignment_bytes) {
                     true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
-                    _ -> {
+                    false -> {
                         let is_duplicate: bool8 = match local_index == 0u64 || sorted_ids[local_index - 1u64] < local_slot.id {
                             true -> {
                                 sorted_ids[local_index] = local_slot.id;
                                 false
                             },
-                            _ -> {
+                            false -> {
                                 let slot_index: u64 = find_id_slot(@sorted_ids[..], 0u64, local_index, local_slot.id);
                                 match slot_index < local_index && sorted_ids[slot_index] == local_slot.id {
                                     true -> true,
-                                    _ -> {
+                                    false -> {
                                         shift_ids(sorted_ids, slot_index, local_index);
                                         sorted_ids[slot_index] = local_slot.id;
                                         false
@@ -300,10 +300,10 @@ public machine validate_frame_layout_with_scratch(
                         };
                         match is_duplicate {
                             true -> LocalWalkRes { status: FRAME_ERR_DUPLICATE_LOCAL, local_end: 0u64 },
-                            _ -> {
+                            false -> {
                                 let effective_alignment: u64 = match local_slot.alignment_bytes < spec.abi_stack_alignment_bytes {
                                     true -> local_slot.alignment_bytes as u64,
-                                    _ -> spec.abi_stack_alignment_bytes as u64
+                                    false -> spec.abi_stack_alignment_bytes as u64
                                 };
                                 let reserved_size: u64 = reserved_size_bytes(local_slot.size_bytes, local_slot.alignment_bytes, spec.abi_stack_alignment_bytes);
                                 let pad_check: PaddingUseResult = check_padding_use(
@@ -315,28 +315,28 @@ public machine validate_frame_layout_with_scratch(
                                 );
                                 match pad_check.status != FRAME_OK {
                                     true -> LocalWalkRes { status: pad_check.status, local_end: 0u64 },
-                                    _ ->
+                                    false ->
                                         match pad_check.used {
                                             true -> walk_locals(spec, locals, sorted_ids, local_index + 1u64, local_end, gap_start, pad_check.next_gap_end),
-                                            _ ->
+                                            false ->
                                                 match (local_slot.frame_offset_bytes & (effective_alignment - 1u64)) != 0u64 || local_slot.frame_offset_bytes < local_end
                                                         || (local_slot.frame_offset_bytes - local_end) >= effective_alignment {
                                                     true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
-                                                    _ ->
+                                                    false ->
                                                         match reserved_size > 18446744073709551615u64 - local_slot.frame_offset_bytes {
                                                             true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
-                                                            _ -> {
+                                                            false -> {
                                                                 let next_end: u64 = local_slot.frame_offset_bytes + reserved_size;
                                                                 match next_end > spec.frame_size_bytes {
                                                                     true -> LocalWalkRes { status: FRAME_ERR_BOUNDS, local_end: 0u64 },
-                                                                    _ -> {
+                                                                    false -> {
                                                                         let next_gap_start: u64 = match local_slot.frame_offset_bytes > local_end {
                                                                             true -> local_end,
-                                                                            _ -> gap_start
+                                                                            false -> gap_start
                                                                         };
                                                                         let next_gap_end: u64 = match local_slot.frame_offset_bytes > local_end {
                                                                             true -> local_slot.frame_offset_bytes,
-                                                                            _ -> gap_end
+                                                                            false -> gap_end
                                                                         };
                                                                         walk_locals(
                                                                             spec,
@@ -359,7 +359,7 @@ public machine validate_frame_layout_with_scratch(
                     }
                 }
             },
-            _ -> LocalWalkRes { status: FRAME_OK, local_end: local_end }
+            false -> LocalWalkRes { status: FRAME_OK, local_end: local_end }
         }
     }
 
@@ -372,14 +372,14 @@ public machine validate_frame_layout_with_scratch(
         requires id_count <= sorted_ids.length {
         match loans.length == 0u64 {
             true -> FRAME_OK,
-            _ -> {
+            false -> {
                 let ordered: bool8 = check_strict_order(loans, 0u64);
                 match !ordered {
                     true -> FRAME_ERR_LOAN_ORDER,
-                    _ ->
+                    false ->
                         match loans.length > id_count {
                             true -> FRAME_ERR_UNKNOWN_LOAN,
-                            _ -> merge_subset(loans, 0u64, sorted_ids, 0u64, id_count)
+                            false -> merge_subset(loans, 0u64, sorted_ids, 0u64, id_count)
                         }
                 }
             }
@@ -395,9 +395,9 @@ public machine validate_frame_layout_with_scratch(
                 true ->
                     match loans[loan_index] < loans[loan_index + 1u64] {
                         true -> check_strict_order(loans, loan_index + 1u64),
-                        _ -> false
+                        false -> false
                     },
-                _ -> true
+                false -> true
             }
         }
 
@@ -414,17 +414,17 @@ public machine validate_frame_layout_with_scratch(
                 true ->
                     match id_index < id_count {
                         false -> FRAME_ERR_UNKNOWN_LOAN,
-                        _ ->
+                        true ->
                             match ids[id_index] < loans[loan_index] {
                                 true -> merge_subset(loans, loan_index, ids, id_index + 1u64, id_count),
-                                _ ->
+                                false ->
                                     match ids[id_index] == loans[loan_index] {
                                         true -> merge_subset(loans, loan_index + 1u64, ids, id_index + 1u64, id_count),
-                                        _ -> FRAME_ERR_UNKNOWN_LOAN
+                                        false -> FRAME_ERR_UNKNOWN_LOAN
                                     }
                             }
                     },
-                _ -> FRAME_OK
+                false -> FRAME_OK
             }
         }
     }
@@ -442,10 +442,10 @@ public machine validate_frame_layout_with_scratch(
                 let save_slot: CalleeSaveSlot = saves[save_index];
                 match save_slot.frame_offset_bytes < floor || save_slot.size_bytes > 18446744073709551615u64 - save_slot.frame_offset_bytes || save_slot.frame_offset_bytes + save_slot.size_bytes > limit {
                     true -> FRAME_ERR_CALLEE_SAVE,
-                    _ -> check_callee_saves(saves, save_index + 1u64, floor, limit)
+                    false -> check_callee_saves(saves, save_index + 1u64, floor, limit)
                 }
             },
-            _ -> FRAME_OK
+            false -> FRAME_OK
         }
     }
 }
@@ -492,14 +492,14 @@ public machine check_padding_use(
     let gap_len: u64 = gap_end - gap_start;
     match size > gap_len || ((gap_end - size) % alignment) != 0u64 {
         true -> PaddingUseResult { status: FRAME_OK, used: false, next_gap_end: gap_end },
-        _ ->
+        false ->
             match offset < gap_start || size > 18446744073709551615u64 - offset || (offset + size) != gap_end {
                 true -> PaddingUseResult {
                         status: FRAME_ERR_LOCAL_ALIGNMENT,
                         used: false,
                         next_gap_end: gap_end
                     },
-                _ -> PaddingUseResult { status: FRAME_OK, used: true, next_gap_end: offset }
+                false -> PaddingUseResult { status: FRAME_OK, used: true, next_gap_end: offset }
             }
     }
 }

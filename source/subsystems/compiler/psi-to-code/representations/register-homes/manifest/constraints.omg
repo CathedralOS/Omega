@@ -130,7 +130,7 @@ machine feed_u16_slice(
                 |dde|::dde_u16(enc, values[i]);
                 walk(enc, values, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -145,7 +145,7 @@ machine feed_u16_range(
 ) {
     match |rv|::range_valid(r, pool.length) {
         true -> feed_u16_slice(enc, @pool[r.start..r.end]),
-        _ -> |dde|::dde_len(enc, 0u64)
+        false -> |dde|::dde_len(enc, 0u64)
     }
 }
 
@@ -171,7 +171,7 @@ machine feed_classes_slice(
                 feed_u16_range(enc, rows[i].unconstrained_views, view_pool);
                 walk(enc, rows, view_pool, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -195,9 +195,9 @@ machine all_class_ranges_valid(
         true ->
             match |rv|::range_valid(rows[i].unconstrained_views, view_pool_len) {
                 true -> all_class_ranges_valid(rows, view_pool_len, i + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -304,7 +304,7 @@ public machine count_legality_virtual_registers(
 ) -> u64 {
     match |rv|::range_valid(plan.functions, functions.length) {
         true -> walk(@functions[plan.functions.start..plan.functions.end], vreg_pool_len, 0u64, 0u64),
-        _ -> 0u64
+        false -> 0u64
     }
 
     machine walk(
@@ -320,15 +320,15 @@ public machine count_legality_virtual_registers(
                 let r: |rv|::SliceRange = rows[i].virtual_registers;
                 let n: u64 = match |rv|::range_valid(r, vreg_pool_len) {
                     true -> r.end - r.start,
-                    _ -> 0u64
+                    false -> 0u64
                 };
                 let next_acc: u64 = match acc <= 18446744073709551615u64 - n {
                     true -> acc + n,
-                    _ -> 18446744073709551615u64
+                    false -> 18446744073709551615u64
                 };
                 walk(rows, vreg_pool_len, i + 1u64, next_acc)
             },
-            _ -> acc
+            false -> acc
         }
     }
 }

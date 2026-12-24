@@ -577,39 +577,37 @@ pub fn prepare_process_exit(
             .instructions
             .last()
             .ok_or(Error::NonReturnControlEffect(instruction.id))?;
-        if rows.next().is_some()
-            || checked.next().is_some()
-            || match (foreign, checked_call, &call.kind) {
-                (
-                    Some(row),
-                    None,
-                    SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal },
-                ) => row.instruction != call.id
-                    || row.call.boundary != *boundary
-                    || function.normalized_foreign_calls.get(*ordinal as usize) != Some(row)
-                    || selected_instructions::calls::normalized_foreign::return_transport::resolve(
+        let valid_external_call = match (foreign, checked_call, &call.kind) {
+            (
+                Some(row),
+                None,
+                SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal },
+            ) => {
+                row.instruction == call.id
+                    && row.call.boundary == *boundary
+                    && function.normalized_foreign_calls.get(*ordinal as usize) == Some(row)
+                    && selected_instructions::calls::normalized_foreign::return_transport::resolve(
                         function, block, row,
                     )
-                    .is_none(),
-                (None, Some(row), SelectedInstructionKind::CallUnit { target }) => {
-                    row.instruction != call.id
-                        || *target
-                            != selected_instructions::SelectedCallTarget::from_native(
-                                row.call.target,
-                            )
-                        || row.call.result_placement.is_some()
-                        || row.call.structural_result.is_some()
-                        || !row.call.crash_continuations.is_empty()
-                        || !matches!(
-                            row.call.source,
-                            target_vocabulary::NativeCallOrigin::InstalledProvider { .. }
-                        )
-                        || row.call.validate_source(&[]).is_err()
-                        || call.provenance.edges != [completion_edge]
-                }
-                _ => true,
+                    .is_some()
             }
-        {
+            (None, Some(row), SelectedInstructionKind::CallUnit { target }) => {
+                row.instruction == call.id
+                    && *target
+                        == selected_instructions::SelectedCallTarget::from_native(row.call.target)
+                    && row.call.result_placement.is_none()
+                    && row.call.structural_result.is_none()
+                    && row.call.crash_continuations.is_empty()
+                    && matches!(
+                        row.call.source,
+                        target_vocabulary::NativeCallOrigin::InstalledProvider { .. }
+                    )
+                    && row.call.validate_source(&[]).is_ok()
+                    && call.provenance.edges == [completion_edge]
+            }
+            _ => false,
+        };
+        if rows.next().is_some() || checked.next().is_some() || !valid_external_call {
             return Err(Error::NonReturnControlEffect(instruction.id));
         }
         return prepare_trap(physical, instruction, machine).map(ProcessExitRequirements::Trap);

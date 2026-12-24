@@ -125,7 +125,7 @@ public machine validate_extent_value_layout(
     match shape_eq(layout.shape, record) && layout.base.role == EXTENT_FIELD_BASE && layout.base.byte_offset == 0u16 && shape_eq(layout.base.shape, scalar)
             && layout.length.role == EXTENT_FIELD_LENGTH && layout.length.byte_offset == 8u16 && shape_eq(layout.length.shape, scalar) {
         true -> SIG_OK,
-        _ -> SIG_INVALID_EXTENT_LAYOUT
+        false -> SIG_INVALID_EXTENT_LAYOUT
     }
 }
 
@@ -166,10 +166,10 @@ public machine validate_entry_signature(
             text.length
         ) || !result_valid {
         true -> SIG_INVALID_CONTRACT,
-        _ ->
+        false ->
             match params.length != expected_params.length {
                 true -> SIG_ARGUMENTS_MISMATCH,
-                _ -> check_params(header.slot.schema, expected_params, params, text, 0)
+                false -> check_params(header.slot.schema, expected_params, params, text, 0)
             }
     }
 
@@ -189,27 +189,27 @@ public machine validate_entry_signature(
                 let e: ExpectedSlotParam = exp[i];
                 match p.visible_parameter_index != i || p.role != e.role {
                     true -> SIG_ARGUMENTS_MISMATCH,
-                    _ -> {
+                    false -> {
                         let role_ok: bool8 = p.role >= ROLE_IMAGE && p.role <= ROLE_PROCESS_ARGUMENTS;
                         let s8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
                         let s16: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
                         let layout_ok: bool8 = match schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP {
                             true -> !p.has_extent && shape_eq(p.value_shape, s16),
-                            _ ->
+                            false ->
                                 match schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE {
                                     true -> !p.has_extent && shape_eq(p.value_shape, s8),
-                                    _ -> p.has_extent && validate_extent_value_layout(p.extent) == SIG_OK && shape_eq(p.extent.shape, p.value_shape)
+                                    false -> p.has_extent && validate_extent_value_layout(p.extent) == SIG_OK && shape_eq(p.extent.shape, p.value_shape)
                                 }
                         };
                         match !role_ok || p.type_identity.len == 0 || !span_in_bounds(p.type_identity, t.length) || p.value_shape.byte_size == 0u32
                                 || !is_power_of_two_u16(p.value_shape.alignment) || p.is_const || p.is_mutable || !layout_ok {
                             true -> SIG_INVALID_PARAMETER,
-                            _ -> check_params(schema, exp, ps, t, i + 1)
+                            false -> check_params(schema, exp, ps, t, i + 1)
                         }
                     }
                 }
             },
-            _ -> SIG_OK
+            false -> SIG_OK
         }
     }
 }
@@ -217,46 +217,8 @@ public machine validate_entry_signature(
 machine signature_schema_domain(
 ) -> [u8; 40] {
     [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        112u8,
-        114u8,
-        111u8,
-        103u8,
-        114u8,
-        97u8,
-        109u8,
-        45u8,
-        101u8,
-        110u8,
-        116u8,
-        114u8,
-        121u8,
-        46u8,
-        115u8,
-        111u8,
-        117u8,
-        114u8,
-        99u8,
-        101u8,
-        45u8,
-        115u8,
-        105u8,
-        103u8,
-        110u8,
-        97u8,
-        116u8,
-        117u8,
-        114u8,
-        101u8,
-        46u8,
-        118u8,
-        52u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 112u8, 114u8, 111u8, 103u8, 114u8, 97u8, 109u8, 45u8, 101u8, 110u8, 116u8, 114u8, 121u8, 46u8, 115u8, 111u8,
+        117u8, 114u8, 99u8, 101u8, 45u8, 115u8, 105u8, 103u8, 110u8, 97u8, 116u8, 117u8, 114u8, 101u8, 46u8, 118u8, 52u8, 0u8
     ]
 }
 
@@ -267,7 +229,7 @@ machine dde_span(
 ) {
     match s.start <= text.length && s.len <= text.length - s.start && s.start <= U64_MAX - s.len {
         true -> |de|::dde_bytes(enc, @text[s.start..s.start + s.len]),
-        _ -> |de|::dde_u64(enc, 0)
+        false -> |de|::dde_u64(enc, 0)
     }
 }
 
@@ -282,7 +244,7 @@ machine dde_optional_span(
             |de|::dde_byte(enc, 1u8);
             dde_span(enc, s, text);
         },
-        _ -> |de|::dde_byte(enc, 0u8)
+        false -> |de|::dde_byte(enc, 0u8)
     }
 }
 
@@ -294,6 +256,8 @@ machine dde_shape(
     |de|::dde_u16(enc, shape.alignment);
 }
 
+const SCHEMA_WIRE_TAG_UNKNOWN: u8 = 0u8;
+
 machine schema_wire_tag(
     schema: u8
 ) -> u8 {
@@ -302,7 +266,7 @@ machine schema_wire_tag(
         1u8 -> 2u8, // ProgramStorageApplication
         3u8 -> 3u8, // UefiPhysicalImage
         2u8 -> 4u8, // LinuxCliApplication
-        _ -> 0u8
+        _ -> SCHEMA_WIRE_TAG_UNKNOWN
     }
 }
 
@@ -321,9 +285,9 @@ machine expected_params_are_identity_projection(
             true ->
                 match es[i].requirement_parameter == i {
                     true -> scan(es, i + 1),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -347,7 +311,7 @@ public machine compute_signature_identity(
     dde_optional_span(@mutable enc, header.slot.has_physical_arrival_requirement, header.slot.physical_arrival_requirement, text);
     match header.slot.physical_contract_package == 0u8 {
         true -> |de|::dde_byte(@mutable enc, 0u8),
-        _ -> {
+        false -> {
             |de|::dde_byte(@mutable enc, 1u8);
             |de|::dde_bytes(@mutable enc, |ec|::entry_pkg_manifest_identity(header.slot.physical_contract_package));
         }
@@ -357,10 +321,10 @@ public machine compute_signature_identity(
     |de|::dde_byte(@mutable enc, header.slot.semantic_calling_convention);
     match expected_params.length == 0 {
         true -> |de|::dde_byte(@mutable enc, 1u8),
-        _ ->
+        false ->
             match expected_params_are_identity_projection(expected_params) {
                 true -> |de|::dde_byte(@mutable enc, 2u8),
-                _ -> {
+                false -> {
                     |de|::dde_byte(@mutable enc, 3u8);
                     |de|::dde_u64(@mutable enc, expected_params.length);
                     hash_expected_ordinals(@mutable enc, expected_params, 0);
@@ -392,7 +356,7 @@ public machine compute_signature_identity(
                 |de|::dde_u64(e, exp[i].requirement_parameter);
                 hash_expected_ordinals(e, exp, i + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -423,11 +387,11 @@ public machine compute_signature_identity(
                         |de|::dde_u16(e, p.extent.length.byte_offset);
                         dde_shape(e, p.extent.length.shape);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 hash_params(e, ps, t, i + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

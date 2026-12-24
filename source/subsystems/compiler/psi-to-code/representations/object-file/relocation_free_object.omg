@@ -122,13 +122,15 @@ machine is_reserved_entry_name(
     |tm|::bytes_eq(name, @m1[..]) || |tm|::bytes_eq(name, @m2[..])
 }
 
+const FOREIGN_FIELD_WIDTH_UNKNOWN: u8 = 0u8;
+
 machine foreign_field_byte_width(
     kind: u8
 ) -> u8 {
     match kind {
         0u8 -> 4u8,
         1u8 -> 4u8,
-        _ -> 0u8
+        _ -> FOREIGN_FIELD_WIDTH_UNKNOWN
     }
 }
 
@@ -143,35 +145,35 @@ machine check_requirements_and_images(
         0u8 ->
             match hdr.relocation_record_count != 0u64 || imports_len != 0u64 || foreign_calls_len != 0u64 || fixed_activations_len != 0u64 || image_addrs.length != 0u64 {
                 true -> ERR_RELOCATIONS_PRESENT,
-                _ -> ERR_OK
+                false -> ERR_OK
             },
         1u8 ->
             match foreign_calls_len == 0u64 || imports_len == 0u64 {
                 true -> ERR_UNRESOLVED_FOREIGN_CALLS_MISSING,
-                _ ->
+                false ->
                     match image_addrs.length != 0u64 || fixed_activations_len != 0u64 {
                         true -> ERR_RELOCATIONS_PRESENT,
-                        _ ->
+                        false ->
                             match hdr.relocation_record_count != foreign_calls_len {
                                 true -> ERR_RELOCATION_COUNT_MISMATCH,
-                                _ -> ERR_OK
+                                false -> ERR_OK
                             }
                     }
             },
         2u8 ->
             match image_addrs.length == 0u64 && fixed_activations_len == 0u64 {
                 true -> ERR_IMAGE_ADDRESSES_MISSING,
-                _ ->
+                false ->
                     match (foreign_calls_len == 0u64) != (imports_len == 0u64) {
                         true -> ERR_UNRESOLVED_FOREIGN_CALLS_MISSING,
-                        _ -> {
+                        false -> {
                             match foreign_calls_len <= U64_MAX - image_addrs.length && (foreign_calls_len + image_addrs.length) <= U64_MAX - fixed_activations_len {
                                 false -> ERR_LENGTH_OVERFLOW,
                                 true -> {
                                     let expected_count: u64 = foreign_calls_len + image_addrs.length + fixed_activations_len;
                                     match hdr.relocation_record_count != expected_count {
                                         true -> ERR_RELOCATION_COUNT_MISMATCH,
-                                        _ -> check_images(image_addrs, hdr.text_byte_count, 0u64)
+                                        false -> check_images(image_addrs, hdr.text_byte_count, 0u64)
                                     }
                                 }
                             }
@@ -193,10 +195,10 @@ machine check_requirements_and_images(
                 let off: u64 = addrs[i].max_patch_offset;
                 match off <= U64_MAX - 4u64 && (off + 4u64) <= text_len {
                     true -> check_images(addrs, text_len, i + 1u64),
-                    _ -> ERR_IMAGE_FIELD_OUTSIDE_TEXT_SECTION
+                    false -> ERR_IMAGE_FIELD_OUTSIDE_TEXT_SECTION
                 }
             },
-            _ -> ERR_OK
+            false -> ERR_OK
         }
     }
 }
@@ -221,9 +223,9 @@ machine check_symbols(
             true ->
                 match syms[j].machine_id == target_m {
                     true -> true,
-                    _ -> has_dup_machine(syms, target_m, j + 1u64, limit)
+                    false -> has_dup_machine(syms, target_m, j + 1u64, limit)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -244,12 +246,12 @@ machine check_symbols(
                     true ->
                         match |tm|::bytes_eq(@pool[s.name_start..s.name_start + s.name_len], cur_name) {
                             true -> true,
-                            _ -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
+                            false -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
                         },
-                    _ -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
+                    false -> has_dup_name(syms, pool, cur_name, j + 1u64, limit)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -269,51 +271,51 @@ machine check_symbols(
                 let ordinal: u64 = i + 1u64;
                 match sym.symbol_id != ordinal {
                     true -> ERR_NON_CANONICAL_SYMBOL_ID,
-                    _ ->
+                    false ->
                         match sym.source_function_index != i {
                             true -> ERR_NON_CANONICAL_SOURCE_FUNCTION_INDEX,
-                            _ ->
+                            false ->
                                 match has_dup_machine(syms, sym.machine_id, 0u64, i) {
                                     true -> ERR_DUPLICATE_MACHINE,
-                                    _ ->
+                                    false ->
                                         match sym.name_start <= pool.length && sym.name_len <= pool.length - sym.name_start && sym.name_start <= U64_MAX - sym.name_len {
                                             false -> ERR_NON_CANONICAL_SYMBOL_NAME,
                                             true -> {
                                                 let sym_name: @[u8] = @pool[sym.name_start..sym.name_start + sym.name_len];
                                                 match has_dup_name(syms, pool, sym_name, 0u64, i) {
                                                     true -> ERR_DUPLICATE_SYMBOL_NAME,
-                                                    _ ->
+                                                    false ->
                                                         match !|nm|::matches_canonical_private_machine_symbol_name(sym_name, sym.machine_id) {
                                                             true -> ERR_NON_CANONICAL_SYMBOL_NAME,
-                                                            _ ->
+                                                            false ->
                                                                 match is_reserved_entry_name(sym_name) {
                                                                     true -> ERR_RESERVED_PROCESS_ENTRY_NAME,
-                                                                    _ ->
+                                                                    false ->
                                                                         match sym.section_offset != cursor {
                                                                             true -> ERR_NON_DENSE_SYMBOL_INTERVAL,
-                                                                            _ ->
+                                                                            false ->
                                                                                 match sym.byte_count > U64_MAX - cursor {
                                                                                     true -> ERR_SYMBOL_INTERVAL_OVERFLOW,
-                                                                                    _ -> {
+                                                                                    false -> {
                                                                                         let next_cursor: u64 = cursor + sym.byte_count;
                                                                                         match next_cursor > hdr.text_byte_count {
                                                                                             true -> ERR_SYMBOL_OUTSIDE_TEXT_SECTION,
-                                                                                            _ -> {
+                                                                                            false -> {
                                                                                                 let is_entry: bool8 = sym.machine_id == hdr.semantic_entry;
                                                                                                 let expected_role: u8 = match is_entry {
                                                                                                     true -> ROLE_SEMANTIC_ENTRY_V1,
-                                                                                                    _ -> ROLE_PRIVATE_FUNCTION_V1
+                                                                                                    false -> ROLE_PRIVATE_FUNCTION_V1
                                                                                                 };
                                                                                                 match sym.role != expected_role {
                                                                                                     true -> ERR_WRONG_SEMANTIC_ENTRY_ROLE,
-                                                                                                    _ ->
+                                                                                                    false ->
                                                                                                         match is_entry && sym.symbol_id != hdr.semantic_entry_symbol {
                                                                                                             true -> ERR_WRONG_SEMANTIC_ENTRY_SYMBOL,
-                                                                                                            _ -> {
+                                                                                                            false -> {
                                                                                                                 let next_entries: u64 = match is_entry
                                                                                                                         && entry_count < U64_MAX {
                                                                                                                     true -> entry_count + 1u64,
-                                                                                                                    _ -> entry_count
+                                                                                                                    false -> entry_count
                                                                                                                 };
                                                                                                                 scan(
                                                                                                                     hdr,
@@ -340,10 +342,10 @@ machine check_symbols(
                         }
                 }
             },
-            _ ->
+            false ->
                 match cursor != hdr.text_byte_count {
                     true -> ERR_NON_DENSE_SYMBOL_INTERVAL,
-                    _ ->
+                    false ->
                         match entry_count {
                             0u64 -> ERR_MISSING_SEMANTIC_ENTRY,
                             1u64 -> ERR_OK,
@@ -367,11 +369,11 @@ machine check_imports_and_calls(
     let imp_err: u8 = scan_imports(symbols_len, imports, name_pool, 0u64, false, 0u64, 0u32);
     match imp_err != ERR_OK {
         true -> imp_err,
-        _ -> {
+        false -> {
             let fix_err: u8 = check_fixed(hdr, fixed_activations, 0u64);
             match fix_err != ERR_OK {
                 true -> fix_err,
-                _ -> {
+                false -> {
                     clear_used(used_scratch, imports.length, 0u64);
                     scan_calls(hdr.text_byte_count, symbols_len, imports, foreign_calls, used_scratch, 0u64, 0u64)
                 }
@@ -399,18 +401,18 @@ machine check_imports_and_calls(
                         let imp: RelocationFreeImportView = imps[i];
                         match imp.symbol_id != expected_id {
                             true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ID,
-                            _ -> {
+                            false -> {
                                 let ordered_ok: bool8 = !has_last || imp.boundary_id > last_b || (imp.boundary_id == last_b && imp.ordinal > last_o);
                                 match !ordered_ok {
                                     true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ORDER,
-                                    _ ->
+                                    false ->
                                         match imp.name_start <= pool.length && imp.name_len <= pool.length - imp.name_start && imp.name_start <= U64_MAX - imp.name_len {
                                             false -> ERR_NON_CANONICAL_FOREIGN_IMPORT_NAME,
                                             true -> {
                                                 let imp_name: @[u8] = @pool[imp.name_start..imp.name_start + imp.name_len];
                                                 match !|nm|::matches_canonical_foreign_import_symbol_name(imp_name, imp.boundary_id, imp.ordinal) {
                                                     true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_NAME,
-                                                    _ -> scan_imports(base_len, imps, pool, i + 1u64, true, imp.boundary_id, imp.ordinal)
+                                                    false -> scan_imports(base_len, imps, pool, i + 1u64, true, imp.boundary_id, imp.ordinal)
                                                 }
                                             }
                                         }
@@ -420,7 +422,7 @@ machine check_imports_and_calls(
                     }
                 }
             },
-            _ -> ERR_OK
+            false -> ERR_OK
         }
     }
 
@@ -443,10 +445,10 @@ machine check_imports_and_calls(
                     && f.addend == 0i64 && f.callback_count == 0u64 && f.field_section_offset <= U64_MAX - 4u64 && (f.field_section_offset + 4u64) <= hdr.text_byte_count;
                 match ok {
                     true -> check_fixed(hdr, fixed, i + 1u64),
-                    _ -> ERR_INVALID_FIXED_ACTIVATION_FIELD
+                    false -> ERR_INVALID_FIXED_ACTIVATION_FIELD
                 }
             },
-            _ -> ERR_OK
+            false -> ERR_OK
         }
     }
 
@@ -463,7 +465,7 @@ machine check_imports_and_calls(
                 buf[i] = false;
                 clear_used(buf, len, i + 1u64)
             },
-            _ -> done()
+            false -> done()
         }
     }
 
@@ -493,25 +495,25 @@ machine check_imports_and_calls(
                                 let imp: RelocationFreeImportView = imps[idx];
                                 match imp.boundary_id != c.boundary_id || imp.ordinal != c.ordinal {
                                     true -> ERR_FOREIGN_IMPORT_COORDINATE_MISMATCH,
-                                    _ -> {
+                                    false -> {
                                         let next_used: u64 = match used[idx] {
                                             true -> used_count,
-                                            _ -> {
+                                            false -> {
                                                 used[idx] = true;
                                                 match used_count < U64_MAX {
                                                     true -> used_count + 1u64,
-                                                    _ -> used_count
+                                                    false -> used_count
                                                 }
                                             }
                                         };
                                         let expected_width: u8 = foreign_field_byte_width(c.kind);
                                         match expected_width == 0u8 || c.field_byte_width != expected_width {
                                             true -> ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH,
-                                            _ -> {
+                                            false -> {
                                                 let w: u64 = c.field_byte_width as u64;
                                                 match c.field_section_offset <= U64_MAX - w && (c.field_section_offset + w) <= text_len {
                                                     true -> scan_calls(text_len, base_len, imps, calls, used, i + 1u64, next_used),
-                                                    _ -> ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION
+                                                    false -> ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION
                                                 }
                                             }
                                         }
@@ -522,10 +524,10 @@ machine check_imports_and_calls(
                     }
                 }
             },
-            _ ->
+            false ->
                 match used_count != imps.length {
                     true -> ERR_UNUSED_FOREIGN_IMPORT,
-                    _ -> ERR_OK
+                    false -> ERR_OK
                 }
         }
     }
@@ -550,19 +552,19 @@ public machine validate_relocation_free_object(
     let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(hdr.arch, hdr.object_format);
     match hdr.arch > 3u8 || hdr.object_format > 4u8 || hdr.pointer_size != 8u64 || hdr.pointer_alignment != 8u64 {
         true -> ERR_NON_CANONICAL_TARGET,
-        _ ->
+        false ->
             match !|tm|::text_section_name_matches_policy(hdr.arch, hdr.object_format, text_section_name) {
                 true -> ERR_WRONG_TEXT_SECTION_NAME,
-                _ ->
+                false ->
                     match hdr.text_alignment != policy.text_section_alignment {
                         true -> ERR_WRONG_TEXT_SECTION_ALIGNMENT,
-                        _ ->
+                        false ->
                             match hdr.actual_text_bytes_len != hdr.text_byte_count {
                                 true -> ERR_TEXT_SECTION_LENGTH_MISMATCH,
-                                _ ->
+                                false ->
                                     match symbols.length == 0u64 {
                                         true -> ERR_EMPTY_SYMBOL_TABLE,
-                                        _ -> {
+                                        false -> {
                                             let req_err: u8 = check_requirements_and_images(
                                                 hdr,
                                                 imports.length,
@@ -572,11 +574,11 @@ public machine validate_relocation_free_object(
                                             );
                                             match req_err != ERR_OK {
                                                 true -> req_err,
-                                                _ -> {
+                                                false -> {
                                                     let sym_err: u8 = check_symbols(hdr, symbols, name_pool);
                                                     match sym_err != ERR_OK {
                                                         true -> sym_err,
-                                                        _ ->
+                                                        false ->
                                                             check_imports_and_calls(
                                                                 hdr,
                                                                 symbols.length,

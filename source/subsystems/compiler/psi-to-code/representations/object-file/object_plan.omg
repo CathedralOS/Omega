@@ -91,7 +91,7 @@ public machine function_unwind_plan_is_frameless(
             let end_index: u64 = plan.frame.prologue_start + plan.frame.prologue_len;
             |fu|::unwind_is_frameless(@prologue_steps[plan.frame.prologue_start..end_index])
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -179,7 +179,7 @@ public machine invocation_relocation_origin(
                         symbol_handle: symbol,
                         identity: site_id
                     },
-                _ -> RelocationOrigin {
+                false -> RelocationOrigin {
                         kind: RELOC_ORIGIN_INVALID,
                         symbol_handle: INVALID_SYMBOL_HANDLE,
                         identity: 0u64
@@ -218,13 +218,13 @@ public machine digest32_cmp(
             true ->
                 match a[i] < b[i] {
                     true -> -1i8,
-                    _ ->
+                    false ->
                         match a[i] > b[i] {
                             true -> 1i8,
-                            _ -> walk(a, b, i + 1u64)
+                            false -> walk(a, b, i + 1u64)
                         }
                 },
-            _ -> 0i8
+            false -> 0i8
         }
     }
 }
@@ -246,9 +246,9 @@ machine digest32_eq(
             true ->
                 match a[i] == b[i] {
                     true -> walk(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -267,11 +267,11 @@ machine copy_digests_is_sorted(
             dst[i] = src[i];
             let next_sorted: bool8 = match sorted && i > 0u64 {
                 true -> digest32_cmp(@src[i - 1u64], @src[i]) <= 0i8,
-                _ -> sorted
+                false -> sorted
             };
             copy_digests_is_sorted(dst, src, i + 1u64, next_sorted)
         },
-        _ -> sorted
+        false -> sorted
     }
 }
 
@@ -368,7 +368,7 @@ machine digests_equal_and_strictly_increasing(
 ) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -385,16 +385,16 @@ machine digests_equal_and_strictly_increasing(
                     true -> {
                         let strictly_inc: bool8 = match i > 0u64 {
                             true -> digest32_cmp(@a[i - 1u64], @a[i]) < 0i8,
-                            _ -> true
+                            false -> true
                         };
                         match strictly_inc {
                             false -> false,
-                            _ -> walk(a, b, i + 1u64)
+                            true -> walk(a, b, i + 1u64)
                         }
                     },
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -405,7 +405,7 @@ machine u64_slices_eq(
 ) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
-        _ -> false
+        false -> false
     }
 
     machine walk(
@@ -420,9 +420,9 @@ machine u64_slices_eq(
             true ->
                 match a[i] == b[i] {
                     true -> walk(a, b, i + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -437,9 +437,9 @@ machine u64s_is_sorted(
         true ->
             match src[item_index] <= src[item_index + 1u64] {
                 true -> u64s_is_sorted(src, item_index + 1u64),
-                _ -> false
+                false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -456,7 +456,7 @@ machine copy_u64s(
             dst[item_index] = src[item_index];
             copy_u64s(dst, src, item_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -564,12 +564,12 @@ public machine check_bindings(
                 1u64 ->
                     match digest32_eq(@encoded_import_digests[0u64], @symbol_import_digests[0u64]) {
                         true -> BINDINGS_OK,
-                        _ -> BINDINGS_ERR_IMPORTS_MISMATCH
+                        false -> BINDINGS_ERR_IMPORTS_MISMATCH
                     },
                 _ ->
                     match digests_equal_and_strictly_increasing(encoded_import_digests, symbol_import_digests) {
                         true -> BINDINGS_OK,
-                        _ ->
+                        false ->
                             match n_imp <= scratch_enc.length && n_imp <= scratch_sym.length {
                                 false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
                                 true -> {
@@ -579,17 +579,17 @@ public machine check_bindings(
                                         true -> {
                                             sort_digests(@mutable scratch_enc[0u64..n_imp]);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match !sym_sorted {
                                         true -> {
                                             sort_digests(@mutable scratch_sym[0u64..n_imp]);
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     match digests_equal_and_strictly_increasing(@scratch_enc[0u64..n_imp], @scratch_sym[0u64..n_imp]) {
                                         true -> BINDINGS_OK,
-                                        _ -> BINDINGS_ERR_IMPORTS_MISMATCH
+                                        false -> BINDINGS_ERR_IMPORTS_MISMATCH
                                     }
                                 }
                             }
@@ -613,10 +613,10 @@ public machine check_bindings(
             true ->
                 match u64_slices_eq(function_ref_hashes, expected_private_refs) {
                     true -> BINDINGS_OK,
-                    _ ->
+                    false ->
                         match u64s_is_sorted(function_ref_hashes, 0u64) {
                             true -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
-                            _ ->
+                            false ->
                                 match n_ref <= scratch_refs.length {
                                     false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
                                     true -> {
@@ -624,7 +624,7 @@ public machine check_bindings(
                                         sort_u64s(@mutable scratch_refs[0u64..n_ref]);
                                         match u64_slices_eq(@scratch_refs[0u64..n_ref], expected_private_refs) {
                                             true -> BINDINGS_OK,
-                                            _ -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH
+                                            false -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH
                                         }
                                     }
                                 }
@@ -692,7 +692,7 @@ public machine emit_import_relocations(
                                             false ->
                                                 match !imp_opt.some || imp_opt.value >= 4294967295u64 {
                                                     true -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: next_written },
-                                                    _ -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: next_written }
+                                                    false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: next_written }
                                                 },
                                             true -> {
                                                 out_records[next_written] = RelocationRecord {
@@ -723,7 +723,7 @@ public machine emit_import_relocations(
                     }
                 }
             },
-            _ -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
+            false -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
         }
     }
 
@@ -801,7 +801,7 @@ public machine emit_import_relocations(
                     }
                 }
             },
-            _ -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
+            false -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
         }
     }
 }

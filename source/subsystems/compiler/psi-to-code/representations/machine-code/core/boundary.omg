@@ -128,7 +128,7 @@ public machine provider_execution_record_new(
     };
     match plan_id != 0u64 && exec_id != 0u64 && exec_fp != 0u64 && root_id != 0u64 && contract_fp != 0u64 {
         true -> OptProviderExecutionRecord { found: true, value: rec },
-        _ -> OptProviderExecutionRecord { found: false, value: rec }
+        false -> OptProviderExecutionRecord { found: false, value: rec }
     }
 }
 
@@ -152,10 +152,10 @@ public machine derive_completion_provider_custody(
         true ->
             match receipts.length > out_bindings.length {
                 true -> CustodyDeriveResult { ok: false, count: 0u64 },
-                _ -> {
+                false -> {
                     let use_binary_search: bool8 = match receipts.length > 1u64 && sources.length > 8u64 {
                         true -> sources_sorted_by_claim(sources, 1u64),
-                        _ -> false
+                        false -> false
                     };
                     walk(provider_exec, sources, receipts, out_bindings, use_binary_search, 0u64)
                 }
@@ -172,9 +172,9 @@ public machine derive_completion_provider_custody(
             true ->
                 match sources[source_index - 1u64].claim_id <= sources[source_index].claim_id {
                     true -> sources_sorted_by_claim(sources, source_index + 1u64),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -194,7 +194,7 @@ public machine derive_completion_provider_custody(
                 let claim_id: u64 = receipts[receipt_index].claim_id;
                 let hit: |lay|::OptIndex = match use_binary_search {
                     true -> find_first_source_bsearch(sources, claim_id, 0u64, sources.length),
-                    _ -> find_source(sources, claim_id, 0u64)
+                    false -> find_source(sources, claim_id, 0u64)
                 };
                 match hit.found && hit.index < sources.length {
                     false -> CustodyDeriveResult { ok: false, count: 0u64 },
@@ -208,7 +208,7 @@ public machine derive_completion_provider_custody(
                     }
                 }
             },
-            _ -> CustodyDeriveResult { ok: true, count: receipts.length }
+            false -> CustodyDeriveResult { ok: true, count: receipts.length }
         }
     }
 
@@ -227,19 +227,19 @@ public machine derive_completion_provider_custody(
                     true ->
                         match sources[mid].claim_id < claim_id {
                             true -> find_first_source_bsearch(sources, claim_id, mid + 1u64, hi),
-                            _ -> find_first_source_bsearch(sources, claim_id, lo, mid)
+                            false -> find_first_source_bsearch(sources, claim_id, lo, mid)
                         },
-                    _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                    false -> |lay|::OptIndex { found: false, index: 0u64 }
                 }
             },
-            _ ->
+            false ->
                 match lo < sources.length {
                     true ->
                         match sources[lo].claim_id == claim_id {
                             true -> |lay|::OptIndex { found: true, index: lo },
-                            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                            false -> |lay|::OptIndex { found: false, index: 0u64 }
                         },
-                    _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                    false -> |lay|::OptIndex { found: false, index: 0u64 }
                 }
         }
     }
@@ -255,9 +255,9 @@ public machine derive_completion_provider_custody(
             true ->
                 match sources[source_index].claim_id == claim_id {
                     true -> |lay|::OptIndex { found: true, index: source_index },
-                    _ -> find_source(sources, claim_id, source_index + 1u64)
+                    false -> find_source(sources, claim_id, source_index + 1u64)
                 },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            false -> |lay|::OptIndex { found: false, index: 0u64 }
         }
     }
 }
@@ -290,11 +290,11 @@ public machine cpu_origins_find_unique_function(
                     true ->
                         match found_one {
                             true -> |lay|::OptIndex { found: false, index: 0u64 },
-                            _ -> scan(functions, machine, i + 1u64, true, i)
+                            false -> scan(functions, machine, i + 1u64, true, i)
                         },
-                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                    false -> scan(functions, machine, i + 1u64, found_one, found_idx)
                 },
-            _ -> |lay|::OptIndex { found: found_one, index: found_idx }
+            false -> |lay|::OptIndex { found: found_one, index: found_idx }
         }
     }
 }
@@ -321,14 +321,14 @@ public machine boundary_settlements_find_unique_function(
                     true ->
                         match found_one {
                             true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_DUPLICATE, index: 0u64 },
-                            _ -> scan(functions, machine, i + 1u64, true, i)
+                            false -> scan(functions, machine, i + 1u64, true, i)
                         },
-                    _ -> scan(functions, machine, i + 1u64, found_one, found_idx)
+                    false -> scan(functions, machine, i + 1u64, found_one, found_idx)
                 },
-            _ ->
+            false ->
                 match found_one {
                     true -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_OK, index: found_idx },
-                    _ -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_MISSING, index: 0u64 }
+                    false -> |cl|::UniqueFunctionResult { status: |cl|::UNIQUE_FN_MISSING, index: 0u64 }
                 }
         }
     }
@@ -347,22 +347,22 @@ machine origin_key_cmp(
 ) -> i8 {
     match row.machine < key.machine {
         true -> -1i8,
-        _ ->
+        false ->
             match row.machine > key.machine {
                 true -> 1i8,
-                _ ->
+                false ->
                     match row.block < key.block {
                         true -> -1i8,
-                        _ ->
+                        false ->
                             match row.block > key.block {
                                 true -> 1i8,
-                                _ ->
+                                false ->
                                     match row.instruction < key.instruction {
                                         true -> -1i8,
-                                        _ ->
+                                        false ->
                                             match row.instruction > key.instruction {
                                                 true -> 1i8,
-                                                _ -> 0i8
+                                                false -> 0i8
                                             }
                                     }
                             }
@@ -385,10 +385,10 @@ public machine image_address_origins_require(
             let row: ImageAddressOrigin = rows[hit.index];
             match row.operation != key.operation || row.ref_kind != key.ref_kind || row.ref_id != key.ref_id {
                 true -> IMG_ORIGIN_ERR_SELECTION_MISMATCH,
-                _ ->
+                false ->
                     match check_result && row.result_scalar_type != expected_result {
                         true -> IMG_ORIGIN_ERR_RESULT_TYPE_MISMATCH,
-                        _ -> IMG_ORIGIN_OK
+                        false -> IMG_ORIGIN_OK
                     }
             }
         }
@@ -420,16 +420,16 @@ public machine image_address_origins_require(
                                     false -> |lay|::OptIndex { found: false, index: 0u64 }
                                 }
                             },
-                            _ ->
+                            false ->
                                 match cmp > 0i8 {
                                     true -> bsearch(rows, key, low_index, half_span),
-                                    _ -> |lay|::OptIndex { found: true, index: mid }
+                                    false -> |lay|::OptIndex { found: true, index: mid }
                                 }
                         }
                     }
                 }
             },
-            _ -> |lay|::OptIndex { found: false, index: 0u64 }
+            false -> |lay|::OptIndex { found: false, index: 0u64 }
         }
     }
 }

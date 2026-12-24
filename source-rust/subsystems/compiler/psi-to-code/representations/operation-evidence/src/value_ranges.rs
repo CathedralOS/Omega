@@ -1112,10 +1112,10 @@ impl ProvedValueRanges {
                 );
             }
         }
-        match self.fact_transport.as_deref() {
-            Some(table) => table.verify_canonical_identities(),
-            None => Ok(()),
+        if let Some(table) = self.fact_transport.as_deref() {
+            table.verify_canonical_identities()?;
         }
+        Ok(())
     }
 
     #[cfg(test)]

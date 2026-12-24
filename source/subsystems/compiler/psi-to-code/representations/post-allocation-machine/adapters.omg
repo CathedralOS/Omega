@@ -107,7 +107,7 @@ public machine reg_bit(
 ) -> u64 {
     match reg < 64u8 {
         true -> 1u64 << (reg as u64),
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -142,7 +142,7 @@ machine eff_read(
         true -> {
             e.used_state_mask = e.used_state_mask | STATE_BIT_STACK_POINTER;
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -155,7 +155,7 @@ machine eff_write(
         true -> {
             e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_STACK_POINTER;
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -167,17 +167,17 @@ machine eff_stack(
     e.used_state_mask = e.used_state_mask | STATE_BIT_STACK_POINTER;
     match arch == |tp|::ARCH_X86_64 {
         true -> eff_read(e, REG_X86_RSP),
-        _ -> {}
+        false -> {}
     };
     match write {
         true -> {
             e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_STACK_POINTER;
             match arch == |tp|::ARCH_X86_64 {
                 true -> eff_write(e, REG_X86_RSP),
-                _ -> {}
+                false -> {}
             };
         },
-        _ -> {}
+        false -> {}
     };
 }
 
@@ -201,7 +201,7 @@ public machine needs_address_register(
             let s: u32 = size as u32;
             (offset % s != 0u32) || (offset > 4095u32 * s)
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -215,41 +215,41 @@ public machine aarch64_constant_needs_movk(
     let c3: u16 = ((value >> 48u64) & 65535u64) as u16;
     let nz0: u8 = match c0 != 0u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let nz1: u8 = match c1 != 0u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let nz2: u8 = match c2 != 0u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let nz3: u8 = match c3 != 0u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let no0: u8 = match c0 != 65535u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let no1: u8 = match c1 != 65535u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let no2: u8 = match c2 != 65535u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let no3: u8 = match c3 != 65535u16 {
         true -> 1u8,
-        _ -> 0u8
+        false -> 0u8
     };
     let nonzero: u8 = nz0 + nz1 + nz2 + nz3;
     let non_ones: u8 = no0 + no1 + no2 + no3;
     let best: u8 = match nonzero < non_ones {
         true -> nonzero,
-        _ -> non_ones
+        false -> non_ones
     };
     best > 1u8
 }
@@ -406,7 +406,7 @@ public machine adapter_operation_record_effects(
 ) {
     match arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 {
         true -> eff_fail_closed(e),
-        _ -> record_known_arch_effects(op, arch, e)
+        false -> record_known_arch_effects(op, arch, e)
     }
 
     machine record_known_arch_effects(
@@ -423,10 +423,10 @@ public machine adapter_operation_record_effects(
                             true -> {
                                 e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                     },
-                    _ -> {}
+                    false -> {}
                 },
             1u8 -> { // ADAPTER_FRAME_MEMORY
                 eff_stack(e, arch, false);
@@ -435,22 +435,22 @@ public machine adapter_operation_record_effects(
                         eff_write(e, op.scratch);
                         eff_read(e, op.scratch);
                     },
-                    _ -> {}
+                    false -> {}
                 };
                 match op.flag {
                     true -> eff_write(e, op.reg_a),
-                    _ -> eff_read(e, op.reg_a)
+                    false -> eff_read(e, op.reg_a)
                 };
             },
             2u8 -> { // ADAPTER_POINTER_MEMORY
                 eff_read(e, op.reg_b);
                 match needs_address_register(arch, op.offset, op.size) {
                     true -> eff_write(e, op.reg_b),
-                    _ -> {}
+                    false -> {}
                 };
                 match op.flag {
                     true -> eff_write(e, op.reg_a),
-                    _ -> eff_read(e, op.reg_a)
+                    false -> eff_read(e, op.reg_a)
                 };
             },
             3u8 -> { // ADAPTER_FRAME_ADDRESS
@@ -458,7 +458,7 @@ public machine adapter_operation_record_effects(
                 eff_write(e, op.reg_a);
                 match arch == |tp|::ARCH_AARCH64 && (((op.offset >> 12u32) > 4095u32) || (op.offset >= 4096u32 && (op.offset & 4095u32) != 0u32)) {
                     true -> eff_read(e, op.reg_a),
-                    _ -> {}
+                    false -> {}
                 };
             },
             4u8 -> { // ADAPTER_ALIGNED_FRAME_ADDRESS
@@ -469,14 +469,14 @@ public machine adapter_operation_record_effects(
                     true -> {
                         e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
                     },
-                    _ -> {}
+                    false -> {}
                 };
             },
             5u8 -> { // ADAPTER_CONSTANT
                 eff_write(e, op.reg_a);
                 match arch == |tp|::ARCH_AARCH64 && aarch64_constant_needs_movk(op.value) {
                     true -> eff_read(e, op.reg_a),
-                    _ -> {}
+                    false -> {}
                 };
             },
             6u8 -> { // ADAPTER_SIGN_EXTEND
@@ -486,14 +486,14 @@ public machine adapter_operation_record_effects(
             7u8 -> { // ADAPTER_CALL
                 match arch == |tp|::ARCH_X86_64 {
                     true -> eff_stack(e, arch, true),
-                    _ -> eff_write(e, REG_AARCH64_X30)
+                    false -> eff_write(e, REG_AARCH64_X30)
                 };
                 e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
             },
             8u8 -> { // ADAPTER_RETURN
                 match arch == |tp|::ARCH_X86_64 {
                     true -> eff_stack(e, arch, true),
-                    _ -> eff_read(e, REG_AARCH64_X30)
+                    false -> eff_read(e, REG_AARCH64_X30)
                 };
                 e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
             },
@@ -507,7 +507,7 @@ public machine adapter_operation_record_effects(
                 eff_stack(e, arch, true);
                 match op.flag {
                     true -> eff_write(e, op.reg_a),
-                    _ -> eff_read(e, op.reg_a)
+                    false -> eff_read(e, op.reg_a)
                 };
             },
             12u8 -> { // ADAPTER_X86_ADJUST_STACK
@@ -575,7 +575,7 @@ public machine adapter_instructions_effects(
                 adapter_operation_record_effects(ops[i], arch, e);
                 walk(arch, ops, e, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

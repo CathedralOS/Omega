@@ -1054,24 +1054,24 @@ fn invalidates_location(
         }
         // Conservative fail-closed alias fallback: any other AbstractOperation
         // that mutates the same root is assumed to potentially overlap.
-        #[allow(clippy::wildcard_enum_match_arm)]
-        match operation {
+        if !matches!(
+            operation,
             AbstractOperation::StructuralScalarFieldStore { .. }
-            | AbstractOperation::AtomicEvent { .. } => {
-                let complete;
-                let path = if let Some(field) = mutation.field {
-                    let Some(path) = field_projection(mutation.place, mutation.path, field) else {
-                        return true;
-                    };
-                    complete = path;
-                    complete.as_slice()
-                } else {
-                    mutation.path
-                };
-                carrier_paths_may_overlap(path, &location.path)
-            }
-            _ => true,
+                | AbstractOperation::AtomicEvent { .. }
+        ) {
+            return true;
         }
+        let complete;
+        let path = if let Some(field) = mutation.field {
+            let Some(path) = field_projection(mutation.place, mutation.path, field) else {
+                return true;
+            };
+            complete = path;
+            complete.as_slice()
+        } else {
+            mutation.path
+        };
+        carrier_paths_may_overlap(path, &location.path)
     })
 }
 

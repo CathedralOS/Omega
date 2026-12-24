@@ -59,10 +59,10 @@ public machine sort_branch_spans_by_instruction(
 ) {
     transition rows.length <= 1u64 {
         true -> {},
-        _ -> {
+        false -> {
             transition is_sorted(rows, 1u64) {
                 true -> {},
-                _ -> {
+                false -> {
                     let row_count: u64 = rows.length;
                     build_heap(rows, row_count, row_count / 2u64);
                     extract_heap(rows, row_count)
@@ -81,10 +81,10 @@ public machine sort_branch_spans_by_instruction(
             true -> {
                 transition buf[i - 1u64].instruction <= buf[i].instruction {
                     true -> is_sorted(buf, i + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -117,10 +117,10 @@ public machine sort_branch_spans_by_instruction(
                         buf[largest_child] = tmp;
                         sift_down(buf, heap_len, largest_child)
                     },
-                    _ -> {}
+                    false -> {}
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -137,7 +137,7 @@ public machine sort_branch_spans_by_instruction(
                 sift_down(buf, count, node_index);
                 build_heap(buf, count, node_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -156,7 +156,7 @@ public machine sort_branch_spans_by_instruction(
                 sift_down(buf, last_index, 0u64);
                 extract_heap(buf, last_index)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -166,7 +166,7 @@ machine branch_spans_strictly_sorted(
 ) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
-        _ -> scan(rows, 1u64)
+        false -> scan(rows, 1u64)
     }
 
     machine scan(
@@ -180,7 +180,7 @@ machine branch_spans_strictly_sorted(
             true ->
                 match xs[idx - 1u64].instruction < xs[idx].instruction {
                     true -> scan(xs, idx + 1u64),
-                    _ -> false
+                    false -> false
                 }
         }
     }
@@ -198,10 +198,10 @@ public machine checked_branches_contains(
                 true -> {
                     transition rows[instruction].instruction == instruction {
                         true -> true,
-                        _ -> bsearch(rows, instruction, 0u64, rows.length)
+                        false -> bsearch(rows, instruction, 0u64, rows.length)
                     }
                 },
-                _ -> bsearch(rows, instruction, 0u64, rows.length)
+                false -> bsearch(rows, instruction, 0u64, rows.length)
             }
         }
     }
@@ -225,18 +225,18 @@ public machine checked_branches_contains(
                         let cur: u64 = buf[mid].instruction;
                         transition cur == target {
                             true -> true,
-                            _ -> {
+                            false -> {
                                 transition cur < target {
                                     true -> bsearch(buf, target, mid + 1u64, span_m1 - half),
-                                    _ -> bsearch(buf, target, lo, half)
+                                    false -> bsearch(buf, target, lo, half)
                                 }
                             }
                         }
                     },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -256,7 +256,7 @@ public machine checked_branches_verify_bytes(
         true -> {
             transition actual.length < body_length {
                 true -> VERIFY_BYTES_ERR_LENGTH,
-                _ -> {
+                false -> {
                     let expected_padding_len: u64 = expected_pool.length - padding_start;
                     let actual_padding_len: u64 = actual.length - body_length;
                     transition actual_padding_len == expected_padding_len {
@@ -294,10 +294,10 @@ public machine checked_branches_verify_bytes(
             true -> {
                 transition expected[exp_start + byte_index] == actual_buf[act_start + byte_index] {
                     true -> bytes_match(expected, exp_start, actual_buf, act_start, len, byte_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -321,16 +321,16 @@ public machine checked_branches_verify_bytes(
                             true -> {
                                 transition bytes_match(pool, row.checked_start, body_buf, row.offset, span_len, 0u64) {
                                     true -> check_rows(spans, pool, branch_pool_limit, body_buf, row_index + 1u64),
-                                    _ -> VERIFY_BYTES_ERR_MISMATCH
+                                    false -> VERIFY_BYTES_ERR_MISMATCH
                                 }
                             },
-                            _ -> VERIFY_BYTES_ERR_MISMATCH
+                            false -> VERIFY_BYTES_ERR_MISMATCH
                         }
                     },
-                    _ -> VERIFY_BYTES_ERR_INVALID_SPAN
+                    false -> VERIFY_BYTES_ERR_INVALID_SPAN
                 }
             },
-            _ -> VERIFY_BYTES_OK
+            false -> VERIFY_BYTES_OK
         }
     }
 }
