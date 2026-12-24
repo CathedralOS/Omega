@@ -6287,6 +6287,8 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
         ..
     };
     bufs.input.structural_type_count = 3;
+    bufs.input.structural_fields[0] = |canon|::PublishedStructuralField { id: 1, relevance: |sfield|::TAG_RELEVANCE_RELEVANT, .. };
+    bufs.input.structural_field_count = 1;
     bufs.input.struct_ids[0] = 1;
     bufs.input.struct_id_count = 1;
     bufs.input.record_field_inits[fields - 1] = |canon|::PublishedRecordFieldInit {
