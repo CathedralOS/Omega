@@ -8508,6 +8508,8 @@ public machine test_strict_length_bound_mutated_field_index_refuses()
 //   mode 1 (negative): non-strict `s.depth - 1 <= stack.length` -> REFUSES PRECONDITION
 //   mode 2 (negative): delta 2 (`s.depth >= 2 && s.depth - 2 < stack.length`) -> REFUSES PRECONDITION
 //   mode 3 (negative): callee requires strict `LengthBound(s.depth, stack, strict: true)` -> REFUSES PRECONDITION
+//   mode 4 (positive): `@mutable` param (`is_mutable = true`) unmodified before indexing -> ADMITS
+//   mode 5 (negative): `@mutable` param (`is_mutable = true`) field written before indexing -> REFUSES INDEX_OUT_OF_BOUNDS
 machine build_shifted_length_bound_program(
     program: @mutable |ir|::LoweredProgram,
     mode: u8
@@ -8530,10 +8532,11 @@ machine build_shifted_length_bound_program(
     program.fields[0] = |ir|::SourceField { symbol: 183u32, type_id: |types|::TYPE_U64, .. };
     program.field_count = 1u64;
 
-    let m0_s: u32 = |ir|::append_local(program, 1120u32, mut_state_ty, true, false);
-    let m0_stack: u32 = |ir|::append_local(program, 1121u32, mut_slice_ty, true, false);
-    let m1_s: u32 = |ir|::append_local(program, 1122u32, mut_state_ty, true, false);
-    let m1_stack: u32 = |ir|::append_local(program, 1123u32, mut_slice_ty, true, false);
+    let mut_param: bool8 = mode == 4u8 || mode == 5u8;
+    let m0_s: u32 = |ir|::append_local(program, 1120u32, mut_state_ty, true, mut_param);
+    let m0_stack: u32 = |ir|::append_local(program, 1121u32, mut_slice_ty, true, mut_param);
+    let m1_s: u32 = |ir|::append_local(program, 1122u32, mut_state_ty, true, mut_param);
+    let m1_stack: u32 = |ir|::append_local(program, 1123u32, mut_slice_ty, true, mut_param);
 
     program.guards[0] = |ir|::EntryGuard {
         machine_id: 2u32,
@@ -8598,6 +8601,14 @@ machine build_shifted_length_bound_program(
     let b1: u32 = |ir|::append_block(program);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_state_ty, m1_s, 0u32, 0u64);
     _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_slice_ty, m1_stack, 0u32, 0u64);
+    match mode == 5u8 {
+        true -> {
+            let w_s: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, mut_state_ty, m1_s, 0u32, 0u64);
+            let w_val: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 100u64);
+            _ = |ir|::append_inst(program, b1, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, w_s, w_val, 0u64);
+        },
+        false -> {}
+    };
     let m1_ls: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, mut_state_ty, m1_s, 0u32, 0u64);
     let m1_d: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, |types|::TYPE_U64, m1_ls, 0u32, 0u64);
     let m1_one: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 1u64);
@@ -8678,6 +8689,26 @@ public machine test_shifted_length_bound_strict_callee_refuses()
     mutable verdict: |checks|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_shifted_length_bound_mut_ref_param_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_shifted_length_bound_program(@mutable program, 4u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_shifted_length_bound_mut_ref_param_written_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_shifted_length_bound_program(@mutable program, 5u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
 
 machine build_case_ensures_program(
