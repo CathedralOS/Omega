@@ -1867,8 +1867,11 @@ pub fn lower_side_table_declaration_forms_for_sources(
                         id: width_val,
                         scalar_type: ScalarType::Integer(u64_type),
                     };
-                    let const_bindings =
-                        vec![(width_param_name, width_term, ScalarType::Integer(u64_type))];
+                    let const_bindings = vec![(
+                        std::sync::Arc::from(width_param_name),
+                        width_term,
+                        ScalarType::Integer(u64_type),
+                    )];
                     if let Ok(clauses) = contracts::lower_domain_entry_clauses(
                         &context,
                         entry_id,

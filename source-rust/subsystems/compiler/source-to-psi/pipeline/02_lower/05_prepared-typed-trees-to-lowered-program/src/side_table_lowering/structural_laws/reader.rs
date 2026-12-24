@@ -40,7 +40,7 @@ pub(super) fn proof_facts(
     Some(facts)
 }
 
-impl Reader<'_, '_> {
+impl Reader<'_, '_, '_> {
     pub(super) fn variant(&self, expression: ExpressionHandle) -> Option<(u32, u32)> {
         let symbol = self
             .context
@@ -193,7 +193,7 @@ impl Reader<'_, '_> {
                         return None;
                     };
                     return Some(Value::Term(Operand::Field(
-                        Box::new(recv_op),
+                        std::sync::Arc::new(recv_op),
                         field_idx,
                         field_names.len(),
                     )));
@@ -579,7 +579,7 @@ impl Reader<'_, '_> {
                     return Some(Value::Term(Operand::Formal(*slot)));
                 }
                 let slot = self.binders.len();
-                self.binders.push(function.name.as_str(syntax).to_owned());
+                self.binders.push(function.name.as_str(syntax));
                 self.applications
                     .push((span, arguments, Some(slot), result_type));
                 Some(Value::Term(Operand::Formal(slot)))

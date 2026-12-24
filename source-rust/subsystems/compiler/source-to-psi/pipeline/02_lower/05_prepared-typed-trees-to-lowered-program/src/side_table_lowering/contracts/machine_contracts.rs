@@ -100,7 +100,7 @@ pub(crate) fn lower_machine_contracts_with_signatures(
             if matches!(type_param.kind, TypeParameterKind::Value { .. })
                 && !is_theorem_type_parameter(context, type_param)
             {
-                let name = type_param.name.as_str(context.syntax).to_owned();
+                let name: Arc<str> = Arc::from(type_param.name.as_str(context.syntax));
                 requires_scope.formal_names.push(name.clone());
                 ensures_scope.formal_names.push(name);
             }
@@ -730,27 +730,27 @@ pub(crate) fn format_domain_membership_statement(
     if facts.is_empty() {
         return format!("domain `{qualified_name}`");
     }
-    let const_param_names: Vec<String> = syntax
+    let const_param_names: Vec<Arc<str>> = syntax
         .items
         .type_parameters(definition.type_parameters)
         .iter()
-        .map(|param| param.name.as_str(syntax).to_owned())
+        .map(|param| Arc::from(param.name.as_str(syntax)))
         .collect();
     let width_param_name = domain_width_param_name(context, definition);
     let mut effective_arguments: Vec<String> = Vec::with_capacity(const_param_names.len());
     let mut explicit_cursor = 0usize;
     for param_name in &const_param_names {
-        if width_param_name.as_deref() == Some(param_name.as_str()) {
+        if width_param_name.as_deref() == Some(param_name.as_ref()) {
             if let Some(width_label) = &carrier_width_label {
                 effective_arguments.push(width_label.to_owned());
             } else {
-                effective_arguments.push(param_name.clone());
+                effective_arguments.push(param_name.as_ref().to_owned());
             }
         } else if let Some(arg) = const_arguments.get(explicit_cursor) {
             effective_arguments.push(arg.clone());
             explicit_cursor += 1;
         } else {
-            effective_arguments.push(param_name.clone());
+            effective_arguments.push(param_name.as_ref().to_owned());
         }
     }
     let rendered_facts: Vec<String> = facts
@@ -766,7 +766,7 @@ pub(crate) fn format_domain_membership_statement(
                         if let Some(arg) = effective_arguments.get(*position) {
                             rendered.push_str(arg);
                         } else if let Some(param_name) = const_param_names.get(*position) {
-                            rendered.push_str(param_name);
+                            rendered.push_str(param_name.as_ref());
                         }
                     }
                 }
@@ -782,8 +782,8 @@ pub(crate) fn format_domain_membership_statement(
 
 pub(super) fn clause_text_from_proof_fact(
     syntax: &syntax_trees::SyntaxTrees,
-    formal_names: &[String],
-    const_bindings: &[(String, ScalarTerm, ScalarType)],
+    formal_names: &[Arc<str>],
+    const_bindings: &[(Arc<str>, ScalarTerm, ScalarType)],
     evidence_bindings: &[(String, String)],
     is_ensures: bool,
     fact: &ProofFact,
@@ -829,8 +829,8 @@ pub(super) fn clause_text_from_proof_fact(
 
 pub(super) fn write_clause_text_from_syntax(
     syntax: &syntax_trees::SyntaxTrees,
-    formal_names: &[String],
-    const_bindings: &[(String, ScalarTerm, ScalarType)],
+    formal_names: &[Arc<str>],
+    const_bindings: &[(Arc<str>, ScalarTerm, ScalarType)],
     evidence_bindings: &[(String, String)],
     is_ensures: bool,
     handle: syntax_trees::expression::ExpressionHandle,
@@ -849,12 +849,16 @@ pub(super) fn write_clause_text_from_syntax(
             if let [single] = parts {
                 let name = single.as_str(syntax);
                 if !(is_ensures && name == "result")
-                    && let Some(position) = formal_names.iter().position(|formal| formal == name)
+                    && let Some(position) = formal_names
+                        .iter()
+                        .position(|formal| formal.as_ref() == name)
                 {
                     out.pieces.push(crate::Piece::Formal(position));
                     return;
                 }
-                if let Some((_, term, _)) = const_bindings.iter().find(|(n, _, _)| n == name) {
+                if let Some((_, term, _)) =
+                    const_bindings.iter().find(|(n, _, _)| n.as_ref() == name)
+                {
                     match term {
                         ScalarTerm::Integer {
                             value: IntegerValue::Unsigned(v),
@@ -1389,7 +1393,11 @@ pub(crate) fn lower_state_signature_contracts_with_signatures(
     if let Some((formals, clauses)) = boundary_text
         && origins.iter().any(|(_, text)| text.is_some())
     {
-        *formals = requires_scope.formal_names;
+        *formals = requires_scope
+            .formal_names
+            .iter()
+            .map(|name| name.as_ref().to_owned())
+            .collect();
         for (position, (_, text)) in origins.iter_mut().enumerate() {
             clauses.push(text.take().unwrap_or_else(|| {
                 crate::ClauseText::from(vec![crate::Piece::Text(format!(

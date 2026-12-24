@@ -27,7 +27,7 @@ pub(crate) fn build_side_table_dependency_calls(
         |span: source_text::SourceSpan| (span.source_id.0, span.span.start, span.span.end);
     let mut calls_by_span: Vec<((usize, usize, usize), &str)> = collected_calls
         .iter()
-        .map(|call| (span_key(call.span), call.path.as_str()))
+        .map(|call| (span_key(call.span), call.path.as_ref()))
         .collect();
     calls_by_span.sort_unstable();
     calls_by_span.dedup();

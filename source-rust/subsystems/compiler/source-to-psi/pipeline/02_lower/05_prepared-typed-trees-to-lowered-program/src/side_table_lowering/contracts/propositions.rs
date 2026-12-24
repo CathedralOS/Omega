@@ -778,7 +778,7 @@ fn lower_match_proposition(
                             ));
                         }
                         arm_scope.pattern_place_bindings.push((
-                            idents[0].as_str(context.syntax).to_owned(),
+                            Arc::from(idents[0].as_str(context.syntax)),
                             subject_place,
                             subject_path.clone(),
                             ValueType::record(subject_record_id),
@@ -870,7 +870,7 @@ fn lower_match_proposition(
                             match &field.action {
                                 MatchFieldAction::Bind(ident) => {
                                     arm_scope.pattern_place_bindings.push((
-                                        ident.as_str(context.syntax).to_owned(),
+                                        Arc::from(ident.as_str(context.syntax)),
                                         subject_place,
                                         field_path,
                                         record_field.value_type,
@@ -1088,14 +1088,14 @@ pub(super) fn infer_operand_scalar_hint(
                     .pattern_place_bindings
                     .iter()
                     .rev()
-                    .find(|(binding_name, _, _, _)| binding_name == name)
+                    .find(|(binding_name, _, _, _)| binding_name.as_ref() == name)
                 {
                     return field_ty.scalar();
                 }
                 if let Some((_, _, ty)) = scope
                     .const_bindings
                     .iter()
-                    .find(|(binding_name, _, _)| binding_name == name)
+                    .find(|(binding_name, _, _)| binding_name.as_ref() == name)
                 {
                     return Some(*ty);
                 }
@@ -1112,7 +1112,7 @@ pub(super) fn infer_operand_scalar_hint(
                 if let Some((_, _, ty)) = scope
                     .const_bindings
                     .iter()
-                    .find(|(binding_name, _, _)| binding_name == name)
+                    .find(|(binding_name, _, _)| binding_name.as_ref() == name)
                 {
                     return Some(*ty);
                 }
@@ -1297,7 +1297,7 @@ pub(super) fn lower_scalar_term(
             if let Some((_, term, ty)) = scope
                 .const_bindings
                 .iter()
-                .find(|(binding_name, _, _)| binding_name == name)
+                .find(|(binding_name, _, _)| binding_name.as_ref() == name)
             {
                 return Ok((term.clone(), *ty));
             }
@@ -1305,7 +1305,7 @@ pub(super) fn lower_scalar_term(
                 .pattern_place_bindings
                 .iter()
                 .rev()
-                .find(|(binding_name, _, _, _)| binding_name == name)
+                .find(|(binding_name, _, _, _)| binding_name.as_ref() == name)
                 && let Some(scalar_type) = field_ty.scalar()
             {
                 return Ok((
@@ -1975,7 +1975,7 @@ pub(super) fn resolve_contract_place(
                 .pattern_place_bindings
                 .iter()
                 .rev()
-                .find(|(binding_name, _, _, _)| binding_name == name)
+                .find(|(binding_name, _, _, _)| binding_name.as_ref() == name)
             {
                 return Some((*place_id, path.clone(), *field_ty));
             }
@@ -2402,7 +2402,7 @@ pub(super) fn const_bindings_from_type_params(
     context: &SideTableContext<'_>,
     type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
     spec_type_args: &[u32],
-) -> Vec<(String, ScalarTerm, ScalarType)> {
+) -> Vec<(Arc<str>, ScalarTerm, ScalarType)> {
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
     for (param_idx, (param, &raw_arg)) in params.iter().zip(spec_type_args.iter()).enumerate() {
@@ -2436,7 +2436,7 @@ pub(super) fn const_bindings_from_type_params(
                 ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(override_val))
             {
                 bindings.push((
-                    param.name.as_str(context.syntax).to_owned(),
+                    Arc::from(param.name.as_str(context.syntax)),
                     term,
                     ScalarType::Integer(int_ty),
                 ));
@@ -2449,7 +2449,7 @@ pub(super) fn const_bindings_from_type_params(
                     scalar_term_from_prepared_const(const_val, carrier_from_param)
             {
                 bindings.push((
-                    param.name.as_str(context.syntax).to_owned(),
+                    Arc::from(param.name.as_str(context.syntax)),
                     term,
                     scalar_ty,
                 ));
@@ -2473,7 +2473,7 @@ pub(super) fn const_bindings_from_type_params(
             };
             if let Ok(term) = ScalarTerm::integer_literal(int_ty, value_big) {
                 bindings.push((
-                    param.name.as_str(context.syntax).to_owned(),
+                    Arc::from(param.name.as_str(context.syntax)),
                     term,
                     ScalarType::Integer(int_ty),
                 ));
@@ -2496,7 +2496,7 @@ pub(super) fn const_bindings_from_type_params(
             };
             if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(raw_arg)) {
                 bindings.push((
-                    param.name.as_str(context.syntax).to_owned(),
+                    Arc::from(param.name.as_str(context.syntax)),
                     term,
                     ScalarType::Integer(int_ty),
                 ));
@@ -2510,7 +2510,7 @@ pub(super) fn composite_const_bindings_from_type_params(
     context: &SideTableContext<'_>,
     type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
     spec_type_args: &[u32],
-) -> Vec<(String, prepared_source::side_table::ConstValueId)> {
+) -> Vec<(Arc<str>, prepared_source::side_table::ConstValueId)> {
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
     for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
@@ -2526,7 +2526,7 @@ pub(super) fn composite_const_bindings_from_type_params(
                 Some(prepared_source::side_table::PreparedConstValue::EvaluatedRef { .. })
             )
         {
-            bindings.push((param.name.as_str(context.syntax).to_owned(), const_id));
+            bindings.push((Arc::from(param.name.as_str(context.syntax)), const_id));
         }
     }
     bindings
@@ -2554,7 +2554,7 @@ pub(super) fn try_lower_composite_const_member(
     let &(_, const_id) = scope
         .composite_const_bindings
         .iter()
-        .find(|(name, _)| name == param_name)?;
+        .find(|(name, _)| name.as_ref() == param_name)?;
     let field_val = context.prepared.const_record_field(const_id, member_name)?;
     scalar_term_from_prepared_const(field_val, expected_scalar)
 }
@@ -2582,7 +2582,7 @@ pub(super) fn try_lower_composite_const_indexed(
     let &(_, const_id) = scope
         .composite_const_bindings
         .iter()
-        .find(|(name, _)| name == param_name)?;
+        .find(|(name, _)| name.as_ref() == param_name)?;
     let index_val = match context.syntax.expressions.expression(index_expr) {
         ExpressionNode::Integer(lit) => lit.value_u64().and_then(|v| usize::try_from(v).ok()),
         _ => None,

@@ -75,11 +75,13 @@ use crate::body::{
 };
 use crate::{SourceOrigin, Unserved, refuse};
 
+use std::sync::Arc;
+
 /// Source call-site `(machine, path, span)` captured during side-table body lowering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableCallSite {
     pub machine: MachineId,
-    pub path: String,
+    pub path: Arc<str>,
     pub span: source_text::SourceSpan,
 }
 
@@ -955,15 +957,15 @@ pub(crate) struct SlotScope {
     homed_slots: Vec<bool>, // Scalar/record locals that need addressable stack storage.
     mutable_slots: Vec<bool>,
     erased_slots: Vec<bool>, // Proof/erased bindings; runtime reads outside `erased_context` are rejected.
-    slot_lifetimes: Vec<Option<String>>,
+    slot_lifetimes: Vec<Option<Arc<str>>>,
     slot_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>,
     // Sparse side-lists keyed by slot index.
     markers: Vec<(usize, domain_indices::Marker)>,
     openings: Vec<(usize, crate::read::field_openings::FieldOpening)>,
-    implementation_regions: Vec<(usize, Vec<String>)>,
+    implementation_regions: Vec<(usize, Vec<Arc<str>>)>,
     // Append-only lexical lookup stacks; scanned in reverse so inner bindings shadow outer ones.
     symbol_slots: Vec<(u32, usize)>,
-    name_slots: Vec<(String, usize)>,
+    name_slots: Vec<(Arc<str>, usize)>,
 }
 
 impl SlotScope {
@@ -1001,13 +1003,13 @@ impl SlotScope {
         self.name_slots.clear();
     }
 
-    fn bind_formal(&mut self, slot: usize, symbol_id: Option<u32>, name: String) {
+    fn bind_formal(&mut self, slot: usize, symbol_id: Option<u32>, name: impl Into<Arc<str>>) {
         if let Some(symbol_id) = symbol_id
             && symbol_id != 0
         {
             self.symbol_slots.push((symbol_id, slot));
         }
-        self.name_slots.push((name, slot));
+        self.name_slots.push((name.into(), slot));
     }
 
     fn slot_names(&self) -> Vec<String> {
@@ -1016,7 +1018,7 @@ impl SlotScope {
             if let Some(entry) = names.get_mut(*slot)
                 && entry.is_empty()
             {
-                *entry = name.clone();
+                *entry = name.as_ref().to_owned();
             }
         }
         names
@@ -1026,7 +1028,7 @@ impl SlotScope {
         &mut self,
         value_type: ValueType,
         symbol_id: Option<u32>,
-        name: String,
+        name: impl Into<Arc<str>>,
     ) -> usize {
         let slot = self.slots.len();
         self.slots.push(value_type);
@@ -1051,9 +1053,9 @@ impl SlotScope {
         }
     }
 
-    fn set_lifetime(&mut self, slot: usize, lifetime: Option<String>) {
+    fn set_lifetime(&mut self, slot: usize, lifetime: Option<impl Into<Arc<str>>>) {
         if let Some(entry) = self.slot_lifetimes.get_mut(slot) {
-            *entry = lifetime;
+            *entry = lifetime.map(Into::into);
         }
     }
 
@@ -1072,7 +1074,7 @@ impl SlotScope {
     pub(super) fn name_for_slot(&self, slot: usize) -> Option<&str> {
         self.name_slots
             .iter()
-            .find_map(|(name, bound)| (*bound == slot).then_some(name.as_str()))
+            .find_map(|(name, bound)| (*bound == slot).then_some(name.as_ref()))
     }
 
     fn set_domain(
@@ -1137,7 +1139,7 @@ impl SlotScope {
         self.name_slots
             .iter()
             .rev()
-            .find_map(|(bound_name, slot)| (bound_name == name).then_some(*slot))
+            .find_map(|(bound_name, slot)| (bound_name.as_ref() == name).then_some(*slot))
     }
 }
 

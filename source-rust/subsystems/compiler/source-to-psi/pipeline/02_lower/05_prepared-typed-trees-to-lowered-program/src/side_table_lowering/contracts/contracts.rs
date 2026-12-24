@@ -91,13 +91,14 @@ use super::context::SideTableContext;
 use super::declarations::substitute_generic_param_type;
 use crate::body::{Regions, Signature, StorageShape, ValueType};
 use crate::{Unserved, refuse};
+use std::sync::Arc;
 
 /// Read-only binding scope for lowering a `requires`, `ensures`, or `data ... requires` clause.
 #[derive(Clone)]
 struct ClauseScope<'a> {
     machine_id: MachineId, // Owning machine used to anchor refusals and canonicalize propositions.
     spec_type_args: &'a [u32], // Active Stage 04 specialization type/const arguments for this machine.
-    formal_names: Vec<String>, // Parallel with `formal_types`, `formal_values`, `formal_places`, `formal_is_borrowed`.
+    formal_names: Vec<Arc<str>>, // Parallel with `formal_types`, `formal_values`, `formal_places`, `formal_is_borrowed`.
     formal_types: Vec<ValueType>, // Lowered value type of each source formal parameter.
     formal_domains: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>, // Semantic domain symbol for each formal, when constrained by a domain type.
     formal_values: Vec<Option<ValueId>>, // `Some` for runtime scalar formals; `None` for places and erased formals.
@@ -113,19 +114,19 @@ struct ClauseScope<'a> {
     )>, // Active `self` storage root, projection path, and type during `data requires` lowering.
     self_data_definition: Option<&'a DataDefinition>, // Source `DataDefinition` backing `self_structural`, when known.
     self_scalar: Option<(ScalarTerm, ScalarType)>, // Active scalar `self` binding during domain-entry predicate lowering.
-    const_bindings: Vec<(String, ScalarTerm, ScalarType)>, // Named const-parameter bindings visible to scalar expression lowering.
-    composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>, // Named composite constant bindings resolved from Stage 04.
+    const_bindings: Vec<(Arc<str>, ScalarTerm, ScalarType)>, // Named const-parameter bindings visible to scalar expression lowering.
+    composite_const_bindings: Vec<(Arc<str>, prepared_source::side_table::ConstValueId)>, // Named composite constant bindings resolved from Stage 04.
     type_param_bindings: Vec<(symbol_resolved_trees::side_table::SymbolId, TypeId)>, // Concrete `TypeId` substitutions for generic type parameters in scope.
-    relation_bindings: Vec<(String, symbol_resolved_trees::side_table::SymbolId)>, // Trait relation parameters (`R: C -> C -> |proof|::Type`) bound to mathematical definitions.
+    relation_bindings: Vec<(Arc<str>, symbol_resolved_trees::side_table::SymbolId)>, // Trait relation parameters (`R: C -> C -> |proof|::Type`) bound to mathematical definitions.
     active_case: Option<StructuralCaseId>, // Sum-type case currently narrowed by an enclosing match/guard.
     place_version: ContentPlaceVersion, // Selects pre-call (`Entry`) vs. post-call (`Current`) storage state in `ensures`.
     conformance: Option<syntax_trees::item::ItemHandle>, // Enclosing conformance item when lowering a trait-conformance member contract.
     is_state_signature: bool, // True when lowering a bodyless state/theorem signature rather than a machine state.
     is_boundary_ensures: bool, // True when lowering `ensures` on a boundary declaration.
-    arg_substitutions: Vec<(String, ExpressionHandle, usize)>, // Current inline call's `(param_name, arg_expr, caller_frame_depth)` bindings.
+    arg_substitutions: Vec<(Arc<str>, ExpressionHandle, usize)>, // Current inline call's `(param_name, arg_expr, caller_frame_depth)` bindings.
     parent_substitutions: SubstitutionFrames, // Saved caller substitution frames for nested inline contract expansions.
     pattern_place_bindings: Vec<(
-        String,
+        Arc<str>,
         PlaceId,
         Vec<CanonicalStructuralPathSegment>,
         ValueType,
@@ -141,7 +142,7 @@ struct ClauseScope<'a> {
 /// allocations when cloning `ClauseScope` across inline contract expansions.
 #[derive(Clone, Default)]
 struct SubstitutionFrames {
-    entries: Vec<(String, ExpressionHandle, usize)>, // Contiguous pool of `(param_name, arg_expr, eval_depth)` across all pushed frames.
+    entries: Vec<(Arc<str>, ExpressionHandle, usize)>, // Contiguous pool of `(param_name, arg_expr, eval_depth)` across all pushed frames.
     frame_starts: Vec<(u32, usize)>, // `(start_offset_in_entries, saved_const_bindings_len)` for each pushed frame.
 }
 
@@ -150,7 +151,7 @@ impl SubstitutionFrames {
         self.frame_starts.len()
     }
 
-    fn push_frame(&mut self, frame: &[(String, ExpressionHandle, usize)], constants: usize) {
+    fn push_frame(&mut self, frame: &[(Arc<str>, ExpressionHandle, usize)], constants: usize) {
         let start = u32::try_from(self.entries.len()).expect("substitution frame pool fits in u32");
         self.frame_starts.push((start, constants));
         self.entries.extend_from_slice(frame);
@@ -159,7 +160,7 @@ impl SubstitutionFrames {
     fn pop_to_depth(
         &mut self,
         target_depth: usize,
-    ) -> Option<Vec<(String, ExpressionHandle, usize)>> {
+    ) -> Option<Vec<(Arc<str>, ExpressionHandle, usize)>> {
         if self.frame_starts.len() <= target_depth {
             return None;
         }
@@ -196,7 +197,7 @@ impl<'a> ClauseScope<'a> {
                 .enumerate()
             {
                 let param = context.syntax.items.state_parameter(param_handle);
-                formal_names.push(param.name.as_str(context.syntax).to_owned());
+                formal_names.push(Arc::from(param.name.as_str(context.syntax)));
                 formal_domains
                     .push(context.semantic_domain_for_type_reference(param.type_reference));
                 if let Some(ValueType::Scalar(_, qual)) = formal_types.get_mut(position)
@@ -326,7 +327,7 @@ impl<'a> ClauseScope<'a> {
             let param = context.syntax.items.state_parameter(param_handle);
             scope
                 .formal_names
-                .push(param.name.as_str(context.syntax).to_owned());
+                .push(Arc::from(param.name.as_str(context.syntax)));
         }
         scope.const_bindings = const_bindings_from_type_params(
             context,
@@ -343,7 +344,7 @@ impl<'a> ClauseScope<'a> {
             {
                 scope
                     .formal_names
-                    .push(parameter.name.as_str(context.syntax).to_owned());
+                    .push(Arc::from(parameter.name.as_str(context.syntax)));
             }
         }
         scope.is_state_signature = true;
@@ -398,7 +399,7 @@ impl<'a> ClauseScope<'a> {
         machine_id: MachineId,
         spec_type_args: &'a [u32],
         scalar_type: ScalarType,
-        const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+        const_bindings: Vec<(Arc<str>, ScalarTerm, ScalarType)>,
     ) -> Self {
         Self {
             machine_id,
@@ -469,7 +470,7 @@ impl<'a> ClauseScope<'a> {
         next
     }
 
-    fn push_arg_substitutions(&self, bindings: Vec<(String, ExpressionHandle)>) -> Option<Self> {
+    fn push_arg_substitutions(&self, bindings: Vec<(Arc<str>, ExpressionHandle)>) -> Option<Self> {
         if self.inline_depth >= 128 {
             return None;
         }
@@ -485,10 +486,15 @@ impl<'a> ClauseScope<'a> {
         Some(next)
     }
 
-    fn push_local_substitution(&self, name: String, expr: ExpressionHandle) -> Option<Self> {
+    fn push_local_substitution(
+        &self,
+        name: impl Into<Arc<str>>,
+        expr: ExpressionHandle,
+    ) -> Option<Self> {
         if self.inline_depth >= 128 {
             return None;
         }
+        let name: Arc<str> = name.into();
         let current_depth = self.parent_substitutions.depth();
         let mut next = self.clone();
         next.parent_substitutions
@@ -504,7 +510,7 @@ impl<'a> ClauseScope<'a> {
         let (expr, eval_depth) = self
             .arg_substitutions
             .iter()
-            .find_map(|(param, expr, depth)| (param == name).then_some((*expr, *depth)))?;
+            .find_map(|(param, expr, depth)| (param.as_ref() == name).then_some((*expr, *depth)))?;
         let mut eval_scope = self.clone();
         // Value arguments are evaluated in the caller's constant environment; callee
         // const bindings are prepended, so draining the `added` prefix restores the caller's slice.
@@ -518,7 +524,9 @@ impl<'a> ClauseScope<'a> {
     }
 
     fn lookup_formal(&self, name: &str) -> Option<usize> {
-        self.formal_names.iter().position(|entry| entry == name)
+        self.formal_names
+            .iter()
+            .position(|entry| entry.as_ref() == name)
     }
 }
 
@@ -740,7 +748,7 @@ fn bind_value_indices(
             if let Some(slot) = scope
                 .formal_names
                 .iter()
-                .position(|formal| formal == spelling)
+                .position(|formal| formal.as_ref() == spelling)
             {
                 if scope.formal_types.get(slot) != Some(&field.value_type) {
                     return Err(invalid());
@@ -758,7 +766,7 @@ fn bind_value_indices(
             if let Some((_, bound_term, bound_scalar)) = scope
                 .const_bindings
                 .iter()
-                .find(|(bound, _, _)| bound == spelling)
+                .find(|(bound, _, _)| bound.as_ref() == spelling)
                 && *bound_scalar == scalar
             {
                 return Ok(bound_term.clone());

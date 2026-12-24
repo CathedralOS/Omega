@@ -2246,7 +2246,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         let span = self.context.syntax.expressions.source_span(expr_handle);
                         self.collected_calls.push(SideTableCallSite {
                             machine: self.machine_id,
-                            path: name,
+                            path: std::sync::Arc::from(name),
                             span,
                         });
                         let call_expr = Expression {

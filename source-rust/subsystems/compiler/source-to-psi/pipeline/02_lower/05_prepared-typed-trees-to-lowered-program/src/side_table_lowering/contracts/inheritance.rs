@@ -135,19 +135,20 @@ pub(super) fn inherit_satisfies_trait_contracts(
         }
         let mut sat_req_scope = requires_scope.clone();
         let mut sat_ens_scope = ensures_scope.clone();
-        let mut sig_param_names: Vec<String> = context
+        let mut sig_param_names: Vec<Arc<str>> = context
             .syntax
             .items
             .state_parameters(state_sig.parameters)
             .iter()
             .map(|&param_handle| {
-                context
-                    .syntax
-                    .items
-                    .state_parameter(param_handle)
-                    .name
-                    .as_str(context.syntax)
-                    .to_owned()
+                Arc::from(
+                    context
+                        .syntax
+                        .items
+                        .state_parameter(param_handle)
+                        .name
+                        .as_str(context.syntax),
+                )
             })
             .collect();
         sig_param_names.extend(
@@ -157,7 +158,7 @@ pub(super) fn inherit_satisfies_trait_contracts(
                 .type_parameters(state_sig.type_parameters)
                 .iter()
                 .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
-                .map(|parameter| parameter.name.as_str(context.syntax).to_owned()),
+                .map(|parameter| Arc::from(parameter.name.as_str(context.syntax))),
         );
         let bindings = const_bindings_from_type_params(
             context,
@@ -608,19 +609,20 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                             sat_ens_scope.type_param_bindings.extend(sig_types);
                         }
                     }
-                    let mut sig_param_names: Vec<String> = context
+                    let mut sig_param_names: Vec<Arc<str>> = context
                         .syntax
                         .items
                         .state_parameters(state_sig.parameters)
                         .iter()
                         .map(|&param_handle| {
-                            context
-                                .syntax
-                                .items
-                                .state_parameter(param_handle)
-                                .name
-                                .as_str(context.syntax)
-                                .to_owned()
+                            Arc::from(
+                                context
+                                    .syntax
+                                    .items
+                                    .state_parameter(param_handle)
+                                    .name
+                                    .as_str(context.syntax),
+                            )
                         })
                         .collect();
                     sig_param_names.extend(
@@ -632,7 +634,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                             .filter(|parameter| {
                                 matches!(parameter.kind, TypeParameterKind::Value { .. })
                             })
-                            .map(|parameter| parameter.name.as_str(context.syntax).to_owned()),
+                            .map(|parameter| Arc::from(parameter.name.as_str(context.syntax))),
                     );
                     if sig_param_names.len() == signature.parameters.len() {
                         sat_req_scope.formal_names = sig_param_names.clone();
@@ -641,7 +643,8 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                     for (trait_param, &arg_handle) in
                         trait_params.iter().zip(trait_args_handles.iter())
                     {
-                        let param_name = trait_param.name.as_str(context.syntax).to_owned();
+                        let param_name: Arc<str> =
+                            Arc::from(trait_param.name.as_str(context.syntax));
                         bind_trait_argument(
                             context,
                             trait_param,
@@ -656,7 +659,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 if let Some((_, term, ty)) = caller_const_bindings
                                     .iter()
                                     .chain(sat_req_scope.const_bindings.iter())
-                                    .find(|(n, _, _)| n == arg_name)
+                                    .find(|(n, _, _)| n.as_ref() == arg_name)
                                     .cloned()
                                     .or_else(|| {
                                         lookup_const_item_scalar(
@@ -666,7 +669,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                                 .resolved
                                                 .type_symbol(context.dense_index, arg_handle)?,
                                         )
-                                        .map(|(t, ty)| (String::new(), t, ty))
+                                        .map(|(t, ty)| (Arc::from(""), t, ty))
                                     })
                                 {
                                     sat_req_scope.const_bindings.push((
@@ -683,7 +686,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                 if let Some(&(_, const_id)) = caller_composite_bindings
                                     .iter()
                                     .chain(sat_req_scope.composite_const_bindings.iter())
-                                    .find(|(n, _)| n == arg_name)
+                                    .find(|(n, _)| n.as_ref() == arg_name)
                                 {
                                     sat_req_scope
                                         .composite_const_bindings
@@ -731,7 +734,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     let arg_name = last_ident.as_str(context.syntax);
                                     if let Some((_, term, ty)) = caller_const_bindings
                                         .iter()
-                                        .find(|(n, _, _)| n == arg_name)
+                                        .find(|(n, _, _)| n.as_ref() == arg_name)
                                         .cloned()
                                     {
                                         sat_req_scope.const_bindings.push((
@@ -748,7 +751,7 @@ pub(crate) fn propagate_conformance_trait_bound_contracts(
                                     if let Some(&(_, const_id)) = caller_composite_bindings
                                         .iter()
                                         .chain(sat_req_scope.composite_const_bindings.iter())
-                                        .find(|(n, _)| n == arg_name)
+                                        .find(|(n, _)| n.as_ref() == arg_name)
                                     {
                                         sat_req_scope
                                             .composite_const_bindings
@@ -958,19 +961,20 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
     }
     let mut sat_req_scope = requires_scope.clone();
     let mut sat_ens_scope = ensures_scope.clone();
-    let sig_param_names: Vec<String> = context
+    let sig_param_names: Vec<Arc<str>> = context
         .syntax
         .items
         .state_parameters(state_sig.parameters)
         .iter()
         .map(|&param_handle| {
-            context
-                .syntax
-                .items
-                .state_parameter(param_handle)
-                .name
-                .as_str(context.syntax)
-                .to_owned()
+            Arc::from(
+                context
+                    .syntax
+                    .items
+                    .state_parameter(param_handle)
+                    .name
+                    .as_str(context.syntax),
+            )
         })
         .collect();
     if sig_param_names.len() == sat_req_scope.formal_names.len() {
@@ -1012,7 +1016,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
         .type_references
         .type_reference_handles(conf.trait_arguments);
     for (trait_param, &arg_handle) in trait_params.iter().zip(trait_args.iter()) {
-        let param_name = trait_param.name.as_str(context.syntax).to_owned();
+        let param_name: Arc<str> = Arc::from(trait_param.name.as_str(context.syntax));
         bind_trait_argument(
             context,
             trait_param,
@@ -1049,7 +1053,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
         }
         let arg_name_opt = match context.syntax.type_references.type_reference(arg_handle) {
             syntax_trees::types::TypeReferenceNode::Named(arg_ident) => {
-                Some(arg_ident.as_str(context.syntax).to_owned())
+                Some(arg_ident.as_str(context.syntax))
             }
             syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
                 if let Ok((term, ty)) =
@@ -1070,7 +1074,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
                         .expressions
                         .identifier_path_members(*members)
                         .last()
-                        .map(|ident| ident.as_str(context.syntax).to_owned())
+                        .map(|ident| ident.as_str(context.syntax))
                 } else {
                     None
                 }
@@ -1081,7 +1085,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             if let Some((_, term, ty)) = requires_scope
                 .const_bindings
                 .iter()
-                .find(|(name, _, _)| name == &arg_name)
+                .find(|(name, _, _)| name.as_ref() == arg_name)
                 .cloned()
             {
                 sat_req_scope
@@ -1094,7 +1098,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
             if let Some(&(_, const_id)) = requires_scope
                 .composite_const_bindings
                 .iter()
-                .find(|(name, _)| name == &arg_name)
+                .find(|(name, _)| name.as_ref() == arg_name)
             {
                 sat_req_scope
                     .composite_const_bindings
@@ -1173,7 +1177,7 @@ pub(super) fn inherit_enclosing_conformance_trait_contracts(
                 .render(&|position| {
                     names
                         .get(position)
-                        .cloned()
+                        .map(|name| name.as_ref().to_owned())
                         .unwrap_or_else(|| format!("argument {}", position + 1))
                 });
             return Err(crate::reject(
