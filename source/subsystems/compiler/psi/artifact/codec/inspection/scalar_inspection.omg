@@ -29,6 +29,7 @@ use inspection/module_inspection.omg as mod_insp;
 use inspection/module_psi_report.omg as report;
 use publication/closed_module.omg as closed;
 
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use inspection/retained_layouts.omg as retained;
 
 public data MachineSummary [copy] {
@@ -365,7 +366,7 @@ machine close_scalar(
                     InspectionStatus::UnsupportedShape,
                 !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, @scratch.tables, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
                     InspectionStatus::UnsupportedShape,
-                !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable links.heads[..], @mutable row_scratch.body, 0, 0, 0, 0) ->
+                !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable links.heads[..], @mutable links.wrappers[..], @mutable row_scratch.body, 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], @mutable links.formals[..]) ->
                     InspectionStatus::UnsupportedShape,
@@ -407,6 +408,7 @@ machine bodies(
     arguments: @mutable [u64],
     summary: @mutable ScalarProgram,
     heads: @mutable [u64],
+    wrappers: @mutable [PureWrapper],
     body: @mutable |scalar|::ScalarBodyResult,
     machine_index: u64,
     first_parameter: u64,
@@ -489,6 +491,17 @@ machine bodies(
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
                             };
+                            match machine_index < wrappers.length {
+                                true -> {
+                                    wrappers[machine_index] = classify_pure_wrapper(
+                                        body,
+                                        @summary.blocks,
+                                        @parameters[first_parameter..first_parameter + body.parameter_count],
+                                        @operations[first_operation..first_operation + body.operation_count]
+                                    );
+                                },
+                                false -> {}
+                            };
                             bodies(
                                 bytes,
                                 qualifications,
@@ -507,6 +520,7 @@ machine bodies(
                                 arguments,
                                 summary,
                                 heads,
+                                wrappers,
                                 body,
                                 machine_index + 1,
                                 first_parameter + body.parameter_count,
@@ -701,6 +715,7 @@ machine linked(
         machine_index == graph.count -> true,
         machine_index >= summary.machines.length -> false,
         _ -> {
+            links.saved.count = 0u64;
             transition load_machine_into(summary, machine_index, row) && row.body.ok && (row.body.requirements.count == 0 || !matches_entry(
                     summary.entry,
                     row.id
@@ -804,8 +819,18 @@ machine check_calls(
     requires operation_index <= caller.body.operation_count
     terminates by caller.body.operation_count - operation_index {
     transition {
-        operation_index == caller.body.operation_count ->
-            |inputs|::complete(@origins) && |scalar|::proves_normal_bound(bytes, @caller.body, @summary.blocks, caller_params, @caller_ops[..], arguments),
+        operation_index == caller.body.operation_count -> {
+            let caller_ok: bool8 = |inputs|::complete(@origins) && |scalar|::proves_normal_bound(
+                bytes,
+                @caller.body,
+                @summary.blocks,
+                caller_params,
+                @caller_ops[..],
+                arguments
+            );
+            restore_saved_wrappers(caller_ops, @mutable links.saved);
+            caller_ok
+        },
         operation_index >= caller_ops.length -> false,
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.
@@ -960,6 +985,20 @@ machine check_calls(
                                     );
                                     caller_ops[operation_index] = linked;
                                     caller_ops[operation_index].callable_argument = callee.callable_parameter;
+                                    apply_pure_wrapper(
+                                        bytes,
+                                        @caller.body,
+                                        @mutable summary.blocks,
+                                        caller_params,
+                                        caller_ops,
+                                        arguments,
+                                        operation_index,
+                                        recursive,
+                                        target,
+                                        @links.wrappers[..],
+                                        @mutable links.saved,
+                                        op
+                                    );
                                     check_calls(
                                         bytes,
                                         graph,
@@ -1072,12 +1111,171 @@ machine link_result(
     }
 }
 
+data PureWrapper [copy] {
+    kind: u8;
+    constant: u64;
+    swapped: bool8;
+    valid: bool8;
+}
+
+data SavedWrapper [copy] {
+    op_index: u64;
+    kind: u8;
+    left: u64;
+    right: u64;
+    constant: u64;
+}
+
+data SavedWrappers {
+    count: u64;
+    rows: [SavedWrapper; 128];
+}
+
+machine is_pure_wrapper_op(
+    op: |scalar|::ScalarOperation
+) -> bool8 {
+    op.kind == |scalar|::INTEGER_LESS_OR_EQUAL || op.kind == |scalar|::INTEGER_LESS_THAN || op.kind == |scalar|::INTEGER_EQUAL || op.kind == |structural|::OP_EXACT_INTEGER_ADD
+        || op.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT || (op.kind == |structural|::OP_TRAPPING_INTEGER && (op.constant == |structural|::TRAPPING_ADD as u64
+        || op.constant == |structural|::TRAPPING_SUBTRACT as u64))
+}
+
+machine classify_pure_wrapper(
+    body: @|scalar|::ScalarBodyResult,
+    blocks: @|scalar|::ScalarBlocks,
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation]
+) -> PureWrapper {
+    transition {
+        body.block_count != 1u64 || body.parameter_count != 2u64 || body.operation_count != 1u64 || body.requirements.count != 0u64 || body.layout.parameters.span.count != 0 || body.record_result.storage != 0u64 || body.first_block >= blocks.rows.length || params.length != 2u64 || ops.length != 1u64 ->
+            PureWrapper { .. },
+        _ -> {
+            let inner: |scalar|::ScalarOperation = ops[0];
+            let p0: u64 = params[0].id;
+            let p1: u64 = params[1].id;
+            let returns_inner: bool8 = match blocks.rows[body.first_block].exit {
+                |scalar|::ScalarExit::Return { edge as _, value } -> value == inner.result.id,
+                _ -> false
+            };
+            transition {
+                !returns_inner || !is_pure_wrapper_op(inner) || p0 == 0u64 || p1 == 0u64 || p0 == p1 -> PureWrapper { .. },
+                inner.left == p0 && inner.right == p1 -> PureWrapper {
+                        kind: inner.kind,
+                        constant: inner.constant,
+                        swapped: false,
+                        valid: true
+                    },
+                inner.left == p1 && inner.right == p0 -> PureWrapper {
+                        kind: inner.kind,
+                        constant: inner.constant,
+                        swapped: true,
+                        valid: true
+                    },
+                _ -> PureWrapper { .. }
+            }
+        }
+    }
+}
+
+machine apply_pure_wrapper(
+    bytes: @[u8],
+    caller_body: @|scalar|::ScalarBodyResult,
+    blocks: @mutable |scalar|::ScalarBlocks,
+    caller_params: @[|scalar|::ScalarValue],
+    caller_ops: @mutable [|scalar|::ScalarOperation],
+    arguments: @[u64],
+    operation_index: u64,
+    recursive: bool8,
+    target: u64,
+    wrappers: @[PureWrapper],
+    saved: @mutable SavedWrappers,
+    op: |scalar|::ScalarOperation
+) {
+    transition {
+        recursive || target >= wrappers.length || !wrappers[target].valid || op.argument_count != 2u64 -> {},
+        op.argument_start >= arguments.length || arguments.length - op.argument_start < 2u64 -> {},
+        saved.count >= saved.rows.length || operation_index >= caller_ops.length || op.argument_start +| 1u64 >= arguments.length -> {},
+        _ -> {
+            let wrapper: PureWrapper = wrappers[target];
+            let save_slot: u64 = saved.count;
+            saved.rows[save_slot] = SavedWrapper {
+                op_index: operation_index,
+                kind: caller_ops[operation_index].kind,
+                left: caller_ops[operation_index].left,
+                right: caller_ops[operation_index].right,
+                constant: caller_ops[operation_index].constant
+            };
+            saved.count = save_slot + 1u64;
+            let arg_first: u64 = arguments[op.argument_start];
+            let arg_second_slot: u64 = op.argument_start +| 1u64;
+            let arg_second: u64 = arguments[arg_second_slot];
+            caller_ops[operation_index].kind = wrapper.kind;
+            caller_ops[operation_index].left = match wrapper.swapped {
+                true -> arg_second,
+                false -> arg_first
+            };
+            caller_ops[operation_index].right = match wrapper.swapped {
+                true -> arg_first,
+                false -> arg_second
+            };
+            caller_ops[operation_index].constant = wrapper.constant;
+            match operation_index < blocks.intervals.rows.length {
+                true -> {
+                    blocks.intervals.rows[operation_index] = |scalar|::result_interval(
+                        bytes,
+                        caller_body,
+                        blocks,
+                        arguments,
+                        caller_params,
+                        @caller_ops[..operation_index],
+                        caller_ops[operation_index]
+                    );
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+machine restore_saved_wrappers(
+    caller_ops: @mutable [|scalar|::ScalarOperation],
+    saved: @mutable SavedWrappers
+) {
+    restore_loop(caller_ops, saved, saved.count);
+    saved.count = 0u64;
+
+    machine restore_loop(
+        caller_ops: @mutable [|scalar|::ScalarOperation],
+        saved: @SavedWrappers,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining == 0u64 || remaining > saved.rows.length {
+            true -> {},
+            false -> {
+                let row: SavedWrapper = saved.rows[remaining - 1u64];
+                match row.op_index < caller_ops.length {
+                    true -> {
+                        caller_ops[row.op_index].kind = row.kind;
+                        caller_ops[row.op_index].left = row.left;
+                        caller_ops[row.op_index].right = row.right;
+                        caller_ops[row.op_index].constant = row.constant;
+                    },
+                    false -> {}
+                };
+                restore_loop(caller_ops, saved, remaining - 1u64)
+            }
+        }
+    }
+}
+
 data CallLinks {
     loans: |inputs|::LoanLinks;
     heads: [u64; |scalar|::MAX_BLOCKS];
     // The last caller, one-based, to fold blocks of each machine.
     folded_by: [u64; |catalog|::MAX_MACHINES];
     formals: [|callbacks|::Formal; |catalog|::MAX_MACHINES];
+    wrappers: [PureWrapper; |catalog|::MAX_MACHINES];
+    saved: SavedWrappers;
     components: |components|::CallComponents;
 }
 

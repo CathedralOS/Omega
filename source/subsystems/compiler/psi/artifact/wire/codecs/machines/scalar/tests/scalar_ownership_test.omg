@@ -1128,3 +1128,59 @@ public machine test_record_inputs_shared_borrow_element_projection_twins()
     table.rows[0].projection.position = 4u64;
     |fixtures|::require_true(!|inputs|::matches(@table, actual_span, formal_span));
 }
+
+public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 5, bit: 1, place_start: 0, count: 1, width: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 1, count: 1, width: 1, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 2,
+        storage: 1,
+        case_count: 2,
+        selected_case: 5,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    locals.first_member[0] = 0;
+    locals.member_count = 2;
+    locals.members[0] = |homes|::Member { identity: 7, storage: 4, first: 0, width: 1, next: 1, .. };
+    locals.members[1] = |homes|::Member { identity: 8, storage: 5, first: 1, width: 1, next: 2, .. };
+
+    mutable path: |places|::StructuralPathList;
+    path.len = 2;
+    path.segments[0].tag = |places|::SEG_CASE;
+    path.segments[0].u64_a = 5;
+    path.segments[1].tag = |places|::SEG_FIELD;
+    path.segments[1].field_index = 7;
+
+    locals.closed = true;
+    // Positive: live local affine sum with an active case permits copying a copyable payload member even when locals.closed is true.
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @path).storage == 4);
+    // Negative twin: clearing live root ownership on the affine sum refuses the copy.
+    locals.roots = |sets|::PlaceSet { .. };
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1u64, @path).storage == 0);
+    locals.roots = |sets|::single(1);
+
+    // Positive: 1D fixed record array element (extent != 0, record_element != 0) can pass by shared borrow.
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 1,
+        extent: 2,
+        record_element: 1,
+        storage: 7,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+    // Negative twin: non-record-element extent array (rank == 0, record_element == 0) remains refused.
+    locals.slots[0].record_element = 0;
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1u64, |tags|::ACCESS_SHARED_BORROW));
+}

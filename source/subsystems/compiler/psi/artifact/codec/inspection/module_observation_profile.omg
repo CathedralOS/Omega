@@ -1697,7 +1697,6 @@ public machine derive_and_encode_observation_profile(
     let sv_count: u64 = counts.service_count;
     transition {
         has_invocation_scope -> fail_profile(PROFILE_ERR_NON_PORTABLE),
-        counts.access_view_plan_count > 0u64 || counts.access_lifecycle_plan_count > 0u64 -> fail_profile(PROFILE_ERR_GOVERNED_ACCESS),
         out.length < |obs|::OBS_HEADER_LEN -> fail_profile(PROFILE_ERR_CAPACITY),
         id_count > identities.length || mc_count > tables.machines.length || bm_count > tables.boundary_machines.length || sv_count > tables.services.length ->
             fail_profile(PROFILE_ERR_MALFORMED_MODULE),
