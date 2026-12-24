@@ -167,6 +167,8 @@ public machine test_owner_loans_and_shared_view_carriers()
     };
     require_true(|ol|::is_shared_byte_view(p_byte_view, @decls[0u64..4u64]));
 
+    mutable stack_scratch: [|ol|::CarrierFrame; 8];
+    mutable visit_state_scratch: [u8; 8];
     let p_carrier_ok: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
         structural_type: 2u64,
         access: |stc|::ACCESS_SHARED_BORROW,
@@ -174,7 +176,13 @@ public machine test_owner_loans_and_shared_view_carriers()
         projected_qual_count: 0u32,
         all_projected_are_element_membership: true
     };
-    require_true(|ol|::is_shared_view_carrier_loan(p_carrier_ok, @decls[0u64..4u64], @fields[0u64..4u64]));
+    require_true(|ol|::is_shared_view_carrier_loan_with_scratch(
+        p_carrier_ok,
+        @decls[0u64..4u64],
+        @fields[0u64..4u64],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[..]
+    ));
 
     // Self-recursive record (id=4) must be rejected by cycle detection.
     let p_carrier_cycle: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
@@ -184,7 +192,13 @@ public machine test_owner_loans_and_shared_view_carriers()
         projected_qual_count: 0u32,
         all_projected_are_element_membership: true
     };
-    require_true(!|ol|::is_shared_view_carrier_loan(p_carrier_cycle, @decls[0u64..4u64], @fields[0u64..4u64]));
+    require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(
+        p_carrier_cycle,
+        @decls[0u64..4u64],
+        @fields[0u64..4u64],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[..]
+    ));
 }
 
 public machine test_address_joins_and_referent_access()
@@ -849,6 +863,8 @@ public machine test_fail_closed_tags_and_uniqueness()
 
     // Invalid scalar code (99) rejected in storage_projection and owner_loans.
     require_true(|sp|::structural_storage_projection(@decls[..], @fields[..], @cases[..], 4u64, @p_field2[..]).kind == |sp|::PROJ_NONE);
+    mutable stack_scratch: [|ol|::CarrierFrame; 8];
+    mutable visit_state_scratch: [u8; 8];
     let p_bad_scalar: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
         structural_type: 4u64,
         access: |stc|::ACCESS_SHARED_BORROW,
@@ -856,7 +872,13 @@ public machine test_fail_closed_tags_and_uniqueness()
         projected_qual_count: 0u32,
         all_projected_are_element_membership: true
     };
-    require_true(!|ol|::is_shared_view_carrier_loan(p_bad_scalar, @decls[..], @fields[..]));
+    require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(
+        p_bad_scalar,
+        @decls[..],
+        @fields[..],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[..]
+    ));
 
     // Non-erased FIELD_ERASED rejected in owner_loans.
     let p_bad_erased: |sch|::StructuralParamDesc = |sch|::StructuralParamDesc {
@@ -866,7 +888,13 @@ public machine test_fail_closed_tags_and_uniqueness()
         projected_qual_count: 0u32,
         all_projected_are_element_membership: true
     };
-    require_true(!|ol|::is_shared_view_carrier_loan(p_bad_erased, @decls[..], @fields[..]));
+    require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(
+        p_bad_erased,
+        @decls[..],
+        @fields[..],
+        @mutable stack_scratch[..],
+        @mutable visit_state_scratch[..]
+    ));
 
     // Duplicate field identity fails closed in storage_projection.
     require_true(|sp|::structural_storage_projection(@decls[..], @fields[..], @cases[..], 6u64, @p_field1[..]).kind == |sp|::PROJ_NONE);
@@ -979,9 +1007,6 @@ public machine test_owner_loans_unbounded_scratch_exceeds_legacy_caps()
     };
     mutable stack_scratch: [|ol|::CarrierFrame; 70];
     mutable visit_state_scratch: [u8; 70];
-
-    // Negative twin: legacy fixed-16/64 wrapper refuses the 70-deep chain.
-    require_true(!|ol|::is_shared_view_carrier_loan(root_param, @decls[..], @fields[..]));
 
     // Negative twins: undersized stack (69) and undersized visit state (69) fail closed.
     require_true(!|ol|::is_shared_view_carrier_loan_with_scratch(

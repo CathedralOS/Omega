@@ -4,8 +4,6 @@
 use {structural_storage}/structural_type_catalog.omg as stc;
 use schema.omg as sch;
 
-public const MAX_ACTIVE_DEPTH: u64 = 16u64;
-
 public machine is_bounded_owner_loan(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
@@ -125,16 +123,6 @@ public machine is_shared_view_carrier_loan_with_scratch(
                 }
             }
     }
-}
-
-public machine is_shared_view_carrier_loan(
-    param: |sch|::StructuralParamDesc,
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc]
-) -> bool8 {
-    mutable stack: [CarrierFrame; 16];
-    mutable visit_state: [u8; 64];
-    is_shared_view_carrier_loan_with_scratch(param, decls, fields, @mutable stack[..], @mutable visit_state[..])
 }
 
 // Tail-recursive 3-color memoized DFS over nested record/mixed carriers with O(1) cycle detection.
