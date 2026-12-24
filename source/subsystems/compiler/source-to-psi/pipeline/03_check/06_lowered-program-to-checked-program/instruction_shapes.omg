@@ -1439,7 +1439,7 @@ machine valid_stored_contract(
                 let position: u64 = target.param_start as u64;
                 transition {
                     target.param_count != 1 || position >= program.locals.length || position >= (program.local_count as u64) -> false,
-                    !program.locals[position].is_param || !scalar(facts, program.locals[position].type_id) || program.locals[position].entry_multiple != 0 ->
+                    !program.locals[position].is_param || !scalar(facts, program.locals[position].type_id) || |lpir|::local_entry_multiple_at(program, position) != 0 ->
                         false,
                     _ ->
                         match bound_for_local(program, facts, program.locals[local - 1]) {
@@ -1553,7 +1553,7 @@ machine valid_stored_contract(
         transition {
             remaining == 0 -> true,
             first >= program.locals.length || first >= (program.local_count as u64) -> false,
-            program.locals[first].entry_multiple != 0 || !(|lpir|::local_entry_range_at(program, first) in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id) ->
+            |lpir|::local_entry_multiple_at(program, first) != 0 || !(|lpir|::local_entry_range_at(program, first) in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id) ->
                 false,
             _ -> unrestricted(program, facts, first + 1, remaining - 1)
         }

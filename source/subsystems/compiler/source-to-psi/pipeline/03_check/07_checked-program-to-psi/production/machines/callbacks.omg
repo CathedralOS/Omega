@@ -151,7 +151,7 @@ public machine collect(
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[slot];
             let ok: bool8 = match (inst.op == |ir|::OP_MACHINE_VALUE) {
-    true -> {
+                true -> {
                     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
                     match id > 0 && id <= bindings.selected.length && named(typed, program, inst) != 0 {
                         true -> {
@@ -167,39 +167,41 @@ public machine collect(
                         false -> false
                     }
                 },
-    false -> match (inst.op == |ir|::OP_STORE_LOCAL && signature(typed, inst.type_id) != 0) {
-    true -> {
-                    let local: u64 = inst.arg_a as u64;
-                    let value: u64 = inst.arg_b as u64;
-                    match {
-                        local == 0 || local > bindings.target.length || local > program.local_count as u64 || bindings.target [local - 1] != 0 -> false,
-                        value == 0 || value > slot || program.locals[local - 1].is_mutable || program.locals[local - 1].is_param -> false,
-                        signature(typed, inst.type_id) != signature(typed, program.insts[value - 1].type_id) -> false,
-                        _ -> {
-                            let target: u32 = named(typed, program, program.insts[value - 1]);
-                            bindings.target [local - 1] = target;
-                            match local > bindings.dirty_locals {
+                false ->
+                    match (inst.op == |ir|::OP_STORE_LOCAL && signature(typed, inst.type_id) != 0) {
+                        true -> {
+                            let local: u64 = inst.arg_a as u64;
+                            let value: u64 = inst.arg_b as u64;
+                            match {
+                                local == 0 || local > bindings.target.length || local > program.local_count as u64 || bindings.target [local - 1] != 0 -> false,
+                                value == 0 || value > slot || program.locals[local - 1].is_mutable || program.locals[local - 1].is_param -> false,
+                                signature(typed, inst.type_id) != signature(typed, program.insts[value - 1].type_id) -> false,
+                                _ -> {
+                                    let target: u32 = named(typed, program, program.insts[value - 1]);
+                                    bindings.target [local - 1] = target;
+                                    match local > bindings.dirty_locals {
+                                        true -> {
+                                            bindings.dirty_locals = local;
+                                        },
+                                        false -> {}
+                                    };
+                                    target != 0 && accepts_target(typed, program, program.locals[local - 1], target)
+                                }
+                            }
+                        },
+                        false ->
+                            match (inst.op == |ir|::OP_CALL && inst.imm_u64 != 0) {
                                 true -> {
-                                    bindings.dirty_locals = local;
+                                    let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                    match id > 0 && id <= program.machines.length {
+                                        true -> bind_arguments(typed, program, bindings, slot, program.machines[id - 1], inst, 0),
+                                        false -> false
+                                    }
                                 },
-                                false -> {}
-                            };
-                            target != 0 && accepts_target(typed, program, program.locals[local - 1], target)
-                        }
+                                false -> true
+                            }
                     }
-                },
-    false -> match (inst.op == |ir|::OP_CALL && inst.imm_u64 != 0) {
-    true -> {
-                    let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
-                    match id > 0 && id <= program.machines.length {
-                        true -> bind_arguments(typed, program, bindings, slot, program.machines[id - 1], inst, 0),
-                        false -> false
-                    }
-                },
-    false -> true
-}
-}
-};
+            };
             transition ok {
                 true -> collect(typed, program, bindings, slot + 1),
                 false -> false
@@ -332,7 +334,7 @@ machine bound_matches_target(
                 !contract.service_reach_is_explicit || scope == 0 || scope > |ir|::MAX_RECORD_SYMBOLS || scope > typed.sym_types.length -> false,
                 typed.sym_types[scope - 1] != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
                     false,
-                !program.locals[position].is_param || program.locals[position].entry_multiple != 0 -> false,
+                !program.locals[position].is_param || |ir|::local_entry_multiple_at(program, position) != 0 -> false,
                 _ -> {
                     let range: |ir|::EntryRange = |ir|::local_entry_range_at(program, position);
                     match |ir|::callable_bound_at(program, scope - 1u64) {

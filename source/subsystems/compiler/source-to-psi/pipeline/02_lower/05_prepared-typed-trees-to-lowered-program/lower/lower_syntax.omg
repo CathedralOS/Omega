@@ -4150,14 +4150,17 @@ machine retain_origin(
     initializer: u32,
     suspension_position: bool8
 ) {
-    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && site.span.start < site.span.end && site.source_id <= 4294967295u64
-            && site.span.start <= 4294967295u64 && site.span.end <= 4294967295u64 {
+    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && site.span.start < site.span.end && site.source_id <= 65535u64
+            && site.span.start <= 4294967295u64 && site.span.end - site.span.start <= 65535u64 {
         true -> {
             program.origins[(emitted - 1) as u64] = |lpir|::OperationOrigin {
-                source_id: site.source_id as u32,
                 start: site.span.start as u32,
-                end: site.span.end as u32,
-                initializer: initializer
+                source_id: site.source_id as u16,
+                span_len: (site.span.end - site.span.start) as u16
+            };
+            match initializer != |lpir|::LOCAL_NONE {
+                true -> |lpir|::set_origin_initializer(program, (emitted - 1) as u64, initializer),
+                false -> {}
             };
             match suspension_position {
                 true -> |lpir|::set_origin_suspension(program, (emitted - 1) as u64, true),

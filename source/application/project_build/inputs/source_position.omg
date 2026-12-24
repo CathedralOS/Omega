@@ -49,7 +49,8 @@ public machine position(
                 },
                 id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length -> {
                     let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
-                    match origin.source_id == 0u32 && origin.start < origin.end && (origin.end as u64) <= source.length {
+                    let origin_end: u64 = (origin.start as u64) + (origin.span_len as u64);
+                    match origin.source_id == 0u16 && origin.span_len > 0u16 && origin_end <= source.length {
                         true -> {
                             location.length = |src|::format_source_position(source, origin.start as u64, @mutable location.bytes[..]);
                         },
