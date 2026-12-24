@@ -6,7 +6,7 @@ pub(crate) const MAXIMUM_PACKET_BYTES: usize = 16 * 1024 * 1024;
 pub trait Duplex: Read + Write {}
 impl<T: Read + Write> Duplex for T {}
 
-pub(crate) fn send(stream: &mut dyn Duplex, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn send<S: Duplex + ?Sized>(stream: &mut S, bytes: &[u8]) -> io::Result<()> {
     if bytes.len() > MAXIMUM_PACKET_BYTES {
         return Err(invalid("worker packet exceeds sponsor's byte budget"));
     }
@@ -14,7 +14,7 @@ pub(crate) fn send(stream: &mut dyn Duplex, bytes: &[u8]) -> io::Result<()> {
     stream.write_all(bytes)?;
     stream.flush()
 }
-pub(crate) fn receive(stream: &mut dyn Read) -> io::Result<Vec<u8>> {
+pub(crate) fn receive<S: Read + ?Sized>(stream: &mut S) -> io::Result<Vec<u8>> {
     let mut length = [0; 4];
     stream.read_exact(&mut length)?;
     let length = u32::from_le_bytes(length) as usize;
@@ -26,7 +26,7 @@ pub(crate) fn receive(stream: &mut dyn Read) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 /// Exchange one bounded frame on a channel the caller already owns.
-pub fn exchange(stream: &mut dyn Duplex, bytes: &[u8]) -> io::Result<Vec<u8>> {
+pub fn exchange<S: Duplex + ?Sized>(stream: &mut S, bytes: &[u8]) -> io::Result<Vec<u8>> {
     send(stream, bytes)?;
     let mut response = receive(stream)?;
     let (is_ok, payload_len) = {

@@ -432,7 +432,6 @@ impl TerminalExecution<'_> {
                 encoding::unsigned_byte_scalar((tag >> bit_shift) as u8)
             }
             PrimitiveStorageEndpoint::RepresentationByte(byte) => {
-                use crate::storage::byte_sequences::read::RepresentationByteReader;
                 let value = self.read_representation_byte(&byte.view, byte.index)?;
                 encoding::unsigned_byte_scalar(value)
             }

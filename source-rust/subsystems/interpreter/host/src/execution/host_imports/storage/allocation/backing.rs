@@ -41,8 +41,9 @@ impl AllocationStorage {
         base: u64,
         length: u64,
     ) -> Result<Option<TerminalProviderStorageSupply>, TerminalEffectRejection> {
-        let reject =
-            |error: &dyn std::fmt::Display| TerminalEffectRejection::new(error.to_string());
+        fn reject(error: impl std::fmt::Display) -> TerminalEffectRejection {
+            TerminalEffectRejection::new(error.to_string())
+        }
         if base.checked_add(length).is_none() {
             return Err(TerminalEffectRejection::new(
                 "allocation backing request overflows",

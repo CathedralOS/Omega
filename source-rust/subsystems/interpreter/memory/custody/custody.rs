@@ -367,7 +367,7 @@ pub(crate) fn require_owned_value_claims<'claims>(
     live_claims: impl Iterator<Item = &'claims LiveClaim> + Clone,
     root_type: StructuralTypeId,
     argument: &StructuralArgument,
-    selected_case: &dyn Fn(&[StructuralPathSegment], semantic_vocabulary::StructuralCaseId) -> bool,
+    selected_case: &impl Fn(&[StructuralPathSegment], semantic_vocabulary::StructuralCaseId) -> bool,
 ) -> Result<(), TerminalInterpretError> {
     if argument.access != StructuralAccess::Owned {
         return Ok(());

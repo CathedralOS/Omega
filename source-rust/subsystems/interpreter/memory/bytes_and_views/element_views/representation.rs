@@ -8,7 +8,6 @@ use crate::boundary::values::{
 };
 use crate::engine::custody::resolve_single_structural_argument;
 use crate::engine::execution::TerminalExecution;
-use crate::storage::byte_sequences::read::RepresentationByteReader;
 use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
 use semantic_vocabulary::{
     ClosedScalarType, IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, PlaceId, ScalarType,
@@ -688,8 +687,8 @@ impl TerminalExecution<'_> {
     }
 }
 
-impl RepresentationByteReader for TerminalExecution<'_> {
-    fn read_representation_byte(
+impl TerminalExecution<'_> {
+    pub(crate) fn read_representation_byte(
         &self,
         view: &ElementView,
         index: usize,

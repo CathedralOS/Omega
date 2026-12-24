@@ -12,17 +12,9 @@ enum ByteStorage<'storage> {
     Zeroed(usize), // Materializes zeros on demand without allocating a backing buffer.
     Cells(&'storage [ScalarCell]),
     Representation {
-        reader: &'storage dyn RepresentationByteReader, // Decouples read views from `TerminalExecution` so callers outside the engine can inspect bytes.
+        reader: &'storage TerminalExecution<'storage>,
         view: &'storage crate::storage::element_views::ElementView,
     },
-}
-
-pub(crate) trait RepresentationByteReader {
-    fn read_representation_byte(
-        &self,
-        view: &crate::storage::element_views::ElementView,
-        index: usize,
-    ) -> Result<u8, TerminalInterpretError>;
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +60,7 @@ impl Eq for TerminalByteRead<'_> {}
 
 impl<'storage> TerminalByteRead<'storage> {
     pub(crate) fn representation(
-        reader: &'storage dyn RepresentationByteReader,
+        reader: &'storage TerminalExecution<'storage>,
         view: &'storage crate::storage::element_views::ElementView,
     ) -> Self {
         Self {

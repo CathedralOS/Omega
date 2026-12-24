@@ -170,7 +170,7 @@ pub struct TerminalExternalCompletionDemand {
 pub struct TerminalCallableAnalysis<'program, 'artifact> {
     pub(crate) program: &'program crate::TerminalProgram<'artifact>,
     module: &'program terminal_psi::TerminalModule,
-    analyses: Box<dyn PreparedAnalyses + 'program>,
+    analyses: PreparedAnalyses<'program>,
     /// The installation's provider bodies, or `None` when they could not
     /// be read. Only this step depends on the installation, so a reusing
     /// check reads the providers again, which raises its own error, and
@@ -188,7 +188,7 @@ impl<'program, 'artifact> TerminalCallableAnalysis<'program, 'artifact> {
         Self {
             program,
             module,
-            analyses: Box::new(module_analyses(module)),
+            analyses: PreparedAnalyses::Owned(Box::new(module_analyses(module))),
             implementations: boundary_implementations(&program.program, installation).ok(),
         }
     }
@@ -201,7 +201,7 @@ impl<'program, 'artifact> TerminalCallableAnalysis<'program, 'artifact> {
         Self {
             program,
             module: analyses.module(),
-            analyses: Box::new(SharedPreparedAnalyses(analyses)),
+            analyses: PreparedAnalyses::Shared(analyses),
             implementations: boundary_implementations(&program.program, installation).ok(),
         }
     }
@@ -219,51 +219,26 @@ impl<'program, 'artifact> TerminalCallableAnalysis<'program, 'artifact> {
     }
 }
 
-type CheckResult = Result<TerminalExecutionRequirements, TerminalInterpretError>;
-
 /// A module's analyses, or the refusal of a module that has none.
 type PreparedBundle<'module> = Result<ModuleAnalyses<'module>, TerminalInterpretError>;
 
-/// Lends a prepared `ModuleAnalyses` to one check without naming the
-/// bundle's module lifetime. The bundle is invariant in that lifetime,
-/// and callers rely on `TerminalCallableAnalysis` shortening its
-/// `'program` lifetime as the projection it replaced allowed.
-trait PreparedAnalyses: Send + Sync {
-    fn check(
-        &self,
-        check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
-    ) -> CheckResult;
-
-    fn warm(&self);
+enum PreparedAnalyses<'program> {
+    Owned(Box<PreparedBundle<'program>>),
+    Shared(&'program ModuleAnalyses<'program>),
 }
 
-impl PreparedAnalyses for PreparedBundle<'_> {
-    fn check(
-        &self,
-        check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
-    ) -> CheckResult {
-        check(self.as_ref())
+impl<'program> PreparedAnalyses<'program> {
+    fn as_ref(&self) -> Result<&ModuleAnalyses<'program>, &TerminalInterpretError> {
+        match self {
+            Self::Owned(bundle) => bundle.as_ref().as_ref(),
+            Self::Shared(analyses) => Ok(analyses),
+        }
     }
 
     fn warm(&self) {
         if let Ok(analyses) = self.as_ref() {
             let _ = analyses.callable_values();
         }
-    }
-}
-
-struct SharedPreparedAnalyses<'a, 'm>(&'a ModuleAnalyses<'m>);
-
-impl PreparedAnalyses for SharedPreparedAnalyses<'_, '_> {
-    fn check(
-        &self,
-        check: &mut dyn FnMut(Result<&ModuleAnalyses<'_>, &TerminalInterpretError>) -> CheckResult,
-    ) -> CheckResult {
-        check(Ok(self.0))
-    }
-
-    fn warm(&self) {
-        let _ = self.0.callable_values();
     }
 }
 
@@ -360,7 +335,7 @@ pub(crate) fn check_with_import_paths(
     private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
     scalar_scope: Option<&psi_scalar_applications::ScalarScopeInputs>,
     analysis: Option<&TerminalCallableAnalysis<'_, '_>>,
-    mut paths: Option<&mut TerminalImportPaths>,
+    paths: Option<&mut TerminalImportPaths>,
 ) -> Result<TerminalExecutionRequirements, TerminalInterpretError> {
     let entry = program.resolve_entry(installation)?;
     if private_entry_ram.iter().any(|recipe| {
@@ -414,18 +389,16 @@ pub(crate) fn check_with_import_paths(
             if !std::ptr::eq(analysis.module, module) {
                 return Err(malformed());
             }
-            analysis.analyses.check(&mut |analyses| {
-                check_reach(
-                    program,
-                    installation,
-                    private_entry_ram,
-                    scalar_scope,
-                    entry,
-                    CheckAnalyses::Borrowed(analyses),
-                    Some(&analysis.implementations),
-                    paths.as_deref_mut(),
-                )
-            })
+            check_reach(
+                program,
+                installation,
+                private_entry_ram,
+                scalar_scope,
+                entry,
+                CheckAnalyses::Borrowed(analysis.analyses.as_ref()),
+                Some(&analysis.implementations),
+                paths,
+            )
         }
     }
 }
