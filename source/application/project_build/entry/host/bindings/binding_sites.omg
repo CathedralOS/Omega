@@ -58,34 +58,38 @@ machine site_valid(
 
 machine sift_down_sites(
     calls: @mutable [|requests|::Site],
-    heap_len: u64,
-    root: u64,
-    steps_left: u64
+    heap_length: u64,
+    root_index: u64
 )
-    requires heap_len <= calls.length
-    requires root < heap_len
-    terminates by steps_left {
-    match steps_left == 0 {
-        true -> {},
-        false -> {
-            let left: u64 = (root +| root) +| 1;
-            match left >= heap_len {
-                true -> {},
-                false -> {
-                    let right: u64 = left +| 1;
-                    let best: u64 = match right < heap_len && site_less(calls[left], calls[right]) {
-                        true -> right,
-                        false -> left
-                    };
-                    match site_less(calls[root], calls[best]) {
-                        false -> {},
-                        true -> {
-                            let tmp: |requests|::Site = calls[root];
-                            calls[root] = calls[best];
-                            calls[best] = tmp;
-                            sift_down_sites(calls, heap_len, best, steps_left - 1)
-                        }
+    requires heap_length <= calls.length
+    requires root_index < heap_length
+    terminates by heap_length - root_index {
+    let tail_count: u64 = heap_length - root_index;
+    transition tail_count > root_index + 1 {
+        false -> {},
+        true -> {
+            let remaining_after_left: u64 = tail_count - (root_index + 1);
+            let left_child_index: u64 = heap_length - remaining_after_left;
+            let best_child_index: u64 = match remaining_after_left > 1 {
+                true -> {
+                    let right_child_index: u64 = heap_length - (remaining_after_left - 1);
+                    match site_less(calls[left_child_index], calls[right_child_index]) {
+                        true -> right_child_index,
+                        false -> left_child_index
                     }
+                },
+                false -> left_child_index
+            };
+            transition best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && site_less(
+                    calls[root_index],
+                    calls[best_child_index]
+                ) {
+                false -> {},
+                true -> {
+                    let saved_site: |requests|::Site = calls[root_index];
+                    calls[root_index] = calls[best_child_index];
+                    calls[best_child_index] = saved_site;
+                    sift_down_sites(calls, heap_length, best_child_index)
                 }
             }
         }
@@ -94,37 +98,37 @@ machine sift_down_sites(
 
 machine heapify_sites_loop(
     calls: @mutable [|requests|::Site],
-    heap_len: u64,
-    rem: u64
+    heap_length: u64,
+    remaining_roots: u64
 )
-    requires heap_len <= calls.length
-    requires rem <= heap_len
-    terminates by rem {
-    match rem == 0 {
+    requires heap_length <= calls.length
+    requires remaining_roots <= heap_length
+    terminates by remaining_roots {
+    match remaining_roots == 0 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1;
-            sift_down_sites(calls, heap_len, idx, heap_len);
-            heapify_sites_loop(calls, heap_len, idx)
+            let root_index: u64 = remaining_roots - 1;
+            sift_down_sites(calls, heap_length, root_index);
+            heapify_sites_loop(calls, heap_length, root_index)
         }
     }
 }
 
 machine heapsort_sites_extract_loop(
     calls: @mutable [|requests|::Site],
-    end: u64
+    heap_end: u64
 )
-    requires end <= calls.length
-    terminates by end {
-    match end <= 1 {
+    requires heap_end <= calls.length
+    terminates by heap_end {
+    match heap_end <= 1 {
         true -> {},
         false -> {
-            let last: u64 = end - 1;
-            let top: |requests|::Site = calls[0];
-            calls[0] = calls[last];
-            calls[last] = top;
-            sift_down_sites(calls, last, 0, last);
-            heapsort_sites_extract_loop(calls, last)
+            let last_index: u64 = heap_end - 1;
+            let top_site: |requests|::Site = calls[0];
+            calls[0] = calls[last_index];
+            calls[last_index] = top_site;
+            sift_down_sites(calls, last_index, 0);
+            heapsort_sites_extract_loop(calls, last_index)
         }
     }
 }
