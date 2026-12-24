@@ -2636,7 +2636,7 @@ pub(crate) fn formed_observation_axioms<'a>(
 /// conjunct resolves in O(1) expected time and shares a single `Arc<ProofNode>`
 /// for every enclosing `Conjunction` premise instead of re-scanning premises
 /// and cloning parent conjunctions per conjunct.
-fn try_direct_proof(
+pub(super) fn try_direct_proof(
     context: &PropositionContext,
     goal: &Proposition,
     assumptions: PropositionSlice<'_>,
