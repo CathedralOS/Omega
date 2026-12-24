@@ -429,6 +429,7 @@ public machine compare_float(
                                     let narrowed: bool8 = narrow(
                                         resolved,
                                         typed,
+                                        prepared,
                                         machine_row,
                                         machine_index,
                                         postcondition,
@@ -763,6 +764,7 @@ public data ParameterBound [copy] {
 public machine narrow(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     target: |ir|::LoweredMachine,
     owner: u64,
     returned: bool8,
@@ -804,7 +806,8 @@ public machine narrow(
                     }
                 },
                 !length -> parameter.type_id as u32,
-                variable >= typed.expr_types.length || parameter.type_id != typed.expr_types[variable] -> |tside|::TYPE_NONE,
+                variable >= typed.expr_types.length || parameter.type_id != |pb_root|::substituted_expr_type(resolved, typed, prepared, target, typed.expr_types[variable]) ->
+                    |tside|::TYPE_NONE,
                 _ -> |tside|::TYPE_U64
             };
             let ty: u32 = |tside|::runtime_carrier(typed, raw_ty);

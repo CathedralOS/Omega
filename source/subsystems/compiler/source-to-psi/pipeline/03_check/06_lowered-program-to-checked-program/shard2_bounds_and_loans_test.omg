@@ -1,0 +1,353 @@
+use fixture_types.omg;
+use check_lowered.omg as checker;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+
+public trait Shard2BoundsAndLoansTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine init_bytes_slice_type(
+    facts: @mutable |types|::LoweredTypes
+) -> u32 {
+    |fixture_types|::seed(facts);
+    let slice_ty: u32 = |fixture_types|::intern_type(@mutable facts.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    |fixture_types|::intern_type(@mutable facts.pool, |types|::TY_KIND_REFERENCE, slice_ty, |types|::REF_ACCESS_SHARED, 0u32)
+}
+
+// Equal-length slice parameter peer propagation:
+//   requires stored.length == text.length
+//   let size: u64 = stored.length;
+//   transition size >= threshold -> read(text, offset, width)
+machine build_equal_length_peer_program(
+    program: @mutable |ir|::LoweredProgram,
+    add_eq: bool8,
+    threshold: u64,
+    use_tail_sub: bool8,
+    width: u64
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let stored_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
+    let text_loc: u32 = |ir|::append_local(program, 2u32, ref_ty, true, false);
+    let size_loc: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_U64, false, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let p_stored: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_ty, stored_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_ty, text_loc, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, p_stored, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, size_loc, v_len, 0u64);
+    let v_size: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, size_loc, 0u32, 0u64);
+    let v_thr: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, threshold);
+    let v_cond: u32 = |ir|::append_inst(program, b0, |ir|::OP_GE, |types|::TYPE_BOOL, v_size, v_thr, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_cond, 0u32, b1, b2);
+
+    |ir|::begin_block_insts(program, b1);
+    let v_text: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, ref_ty, text_loc, 0u32, 0u64);
+    let v_idx: u32 = match use_tail_sub {
+        true -> {
+            let v_s: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, size_loc, 0u32, 0u64);
+            let v_w: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, width);
+            |ir|::append_inst(program, b1, |ir|::OP_SUB, |types|::TYPE_U64, v_s, v_w, 0u64)
+        },
+        false -> |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64)
+    };
+    let v_res: u32 = match width == 8u64 {
+        true -> |ir|::append_inst(program, b1, |ir|::OP_BYTE_WORD_READ, |types|::TYPE_U64, v_text, v_idx, 0u64),
+        false -> {
+            let v_byte: u32 = |ir|::append_inst(program, b1, |ir|::OP_INDEX_READ, |types|::TYPE_U8, v_text, v_idx, 0u64);
+            |ir|::append_inst(program, b1, |ir|::OP_CAST, |types|::TYPE_U64, v_byte, 0u32, 0u64)
+        }
+    };
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_res, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_zero: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 2u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    match add_eq {
+        true -> {
+            require_ok(|ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: 0u64,
+                    carrier: |types|::TYPE_U64,
+                    left: stored_loc,
+                    right: text_loc,
+                    left_length: true,
+                    right_length: true,
+                    relation: |ir|::ParameterRelation::Equal
+                },
+                1u32
+            ));
+        },
+        false -> {}
+    };
+}
+
+// Unsigned division of length by constant >= 2 under length > 0 guard.
+machine build_div_of_length_program(
+    program: @mutable |ir|::LoweredProgram,
+    use_peer: bool8,
+    add_eq: bool8,
+    guard_pos: bool8,
+    divisor: u64
+)
+    crashes? Trap {
+    |ir|::init_lowered_program(program);
+    let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let stored_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
+    let text_loc: u32 = |ir|::append_local(program, 2u32, ref_ty, true, false);
+    let size_loc: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_U64, false, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    let p_stored: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_ty, stored_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_ty, text_loc, 0u32, 0u64);
+    let v_len: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, p_stored, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_STORE_LOCAL, |types|::TYPE_U64, size_loc, v_len, 0u64);
+    match guard_pos {
+        true -> {
+            let v_size: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, size_loc, 0u32, 0u64);
+            let v_zero: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+            let v_cond: u32 = |ir|::append_inst(program, b0, |ir|::OP_GT, |types|::TYPE_BOOL, v_size, v_zero, 0u64);
+            |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_cond, 0u32, b1, b2);
+        },
+        false -> {
+            |ir|::set_block_terminator(program, b0, |ir|::TERM_JUMP, 0u32, 0u32, b1, 0u32);
+        }
+    };
+
+    |ir|::begin_block_insts(program, b1);
+    let target_loc: u32 = match use_peer {
+        true -> text_loc,
+        false -> stored_loc
+    };
+    let v_col: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, ref_ty, target_loc, 0u32, 0u64);
+    let v_s: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, size_loc, 0u32, 0u64);
+    let v_div: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, divisor);
+    let v_idx: u32 = |ir|::append_inst(program, b1, |ir|::OP_DIV, |types|::TYPE_U64, v_s, v_div, 0u64);
+    let v_byte: u32 = |ir|::append_inst(program, b1, |ir|::OP_INDEX_READ, |types|::TYPE_U8, v_col, v_idx, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, v_byte, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_ret0: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U8, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_ret0, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 2u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U8,
+        entry_block: b0,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    match add_eq {
+        true -> {
+            require_ok(|ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: 0u64,
+                    carrier: |types|::TYPE_U64,
+                    left: stored_loc,
+                    right: text_loc,
+                    left_length: true,
+                    right_length: true,
+                    relation: |ir|::ParameterRelation::Equal
+                },
+                1u32
+            ));
+        },
+        false -> {}
+    };
+}
+
+// Dominating short-circuit branches `buf.length >= k` and
+// `pos <= buf.length - k && pos <= u64::MAX - 16`, followed by
+// `load_u64_le(buf, pos + 8)`.
+machine build_base_le_len_sub_const_program(
+    program: @mutable |ir|::LoweredProgram,
+    sub_const: u64,
+    include_len_ge: bool8
+) {
+    |ir|::init_lowered_program(program);
+    let ref_ty: u32 = init_bytes_slice_type(@mutable program.types);
+    let buf_loc: u32 = |ir|::append_local(program, 1u32, ref_ty, true, false);
+    let pos_loc: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    let b1: u32 = |ir|::append_block(program);
+    let b2: u32 = |ir|::append_block(program);
+    let b3: u32 = |ir|::append_block(program);
+
+    |ir|::begin_block_insts(program, b0);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, ref_ty, buf_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, |types|::TYPE_U64, pos_loc, 0u32, 0u64);
+    match include_len_ge {
+        true -> {
+            let v_buf0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, ref_ty, buf_loc, 0u32, 0u64);
+            let v_len0: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_buf0, 0u32, 0u64);
+            let v_k0: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, sub_const);
+            let v_ge: u32 = |ir|::append_inst(program, b0, |ir|::OP_GE, |types|::TYPE_BOOL, v_len0, v_k0, 0u64);
+            |ir|::set_block_terminator(program, b0, |ir|::TERM_BRANCH, v_ge, 0u32, b1, b3);
+        },
+        false -> {
+            |ir|::set_block_terminator(program, b0, |ir|::TERM_JUMP, 0u32, 0u32, b1, 0u32);
+        }
+    };
+
+    |ir|::begin_block_insts(program, b1);
+    let v_buf1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, ref_ty, buf_loc, 0u32, 0u64);
+    let v_pos1: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, pos_loc, 0u32, 0u64);
+    let v_len1: u32 = |ir|::append_inst(program, b1, |ir|::OP_COLLECTION_LENGTH, |types|::TYPE_U64, v_buf1, 0u32, 0u64);
+    let v_k1: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, sub_const);
+    let v_lim: u32 = |ir|::append_inst(program, b1, |ir|::OP_SUB, |types|::TYPE_U64, v_len1, v_k1, 0u64);
+    let v_le: u32 = |ir|::append_inst(program, b1, |ir|::OP_LE, |types|::TYPE_BOOL, v_pos1, v_lim, 0u64);
+    let v_max: u32 = |ir|::append_inst(program, b1, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 18446744073709551599u64);
+    let v_cap: u32 = |ir|::append_inst(program, b1, |ir|::OP_LE, |types|::TYPE_BOOL, v_pos1, v_max, 0u64);
+    let v_and: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, v_le, v_cap, 0u64);
+    |ir|::set_block_terminator(program, b1, |ir|::TERM_BRANCH, v_and, 0u32, b2, b3);
+
+    |ir|::begin_block_insts(program, b2);
+    let v_buf: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, ref_ty, buf_loc, 0u32, 0u64);
+    let v_p: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, pos_loc, 0u32, 0u64);
+    let v_eight: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 8u64);
+    let v_off: u32 = |ir|::append_inst(program, b2, |ir|::OP_ADD, |types|::TYPE_U64, v_p, v_eight, 0u64);
+    let v_word: u32 = |ir|::append_inst(program, b2, |ir|::OP_BYTE_WORD_READ, |types|::TYPE_U64, v_buf, v_off, 0u64);
+    |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, v_word, 0u32, 0u32, 0u32);
+
+    |ir|::begin_block_insts(program, b3);
+    let v_zero: u32 = |ir|::append_inst(program, b3, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b3, |ir|::TERM_RETURN, v_zero, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 2u32,
+        local_count: 2u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b0,
+        block_count: 4u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_equal_length_peer_const_and_tail_word_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    // Positive: stored.length == text.length, size >= 1 -> text[0]
+    build_equal_length_peer_program(@mutable program, true, 1u64, false, 1u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative: missing stored.length == text.length -> text[0] refuses
+    build_equal_length_peer_program(@mutable program, false, 1u64, false, 1u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Positive: stored.length == text.length, size >= 8 -> load_u64_le(text, 0)
+    build_equal_length_peer_program(@mutable program, true, 8u64, false, 8u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative: size >= 7 -> load_u64_le(text, 0) refuses
+    build_equal_length_peer_program(@mutable program, true, 7u64, false, 8u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Positive: stored.length == text.length, size >= 8 -> load_u64_le(text, size - 8)
+    build_equal_length_peer_program(@mutable program, true, 8u64, true, 8u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_div_of_length_below_length_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    // Positive: size > 0 -> stored[size / 2]
+    build_div_of_length_program(@mutable program, false, false, true, 2u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Positive: stored.length == text.length, size > 0 -> text[size / 2]
+    build_div_of_length_program(@mutable program, true, true, true, 2u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative: divisor 1 -> stored[size / 1] refuses
+    build_div_of_length_program(@mutable program, false, false, true, 1u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Negative: missing size > 0 -> stored[size / 2] refuses
+    build_div_of_length_program(@mutable program, false, false, false, 2u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Negative: missing stored.length == text.length -> text[size / 2] refuses
+    build_div_of_length_program(@mutable program, true, false, true, 2u64);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_base_le_len_sub_const_word_read_twins()
+    satisfies Shard2BoundsAndLoansTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+
+    // Positive: buf.length >= 16 && pos <= buf.length - 16 -> load_u64_le(buf, pos + 8)
+    build_base_le_len_sub_const_program(@mutable program, 16u64, true);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative: buf.length >= 15 && pos <= buf.length - 15 -> delta=15 not < 15 -> refuses
+    build_base_le_len_sub_const_program(@mutable program, 15u64, true);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Negative: missing buf.length >= 16 -> unproved exact sub -> refuses
+    build_base_le_len_sub_const_program(@mutable program, 16u64, false);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted);
+}

@@ -20,6 +20,7 @@ public machine retain_embedding(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     owner: u64,
     generation: u32,
     lhs: u64,
@@ -58,7 +59,7 @@ public machine retain_embedding(
                     let prior: u32 = program.result_embeddings[owner];
                     transition {
                         id == 0 || id > program.locals.length || id >(program.local_count as u64) || (prior != 0 && prior != parameter) -> false,
-                        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != typed.expr_types[input - 1] ->
+                        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != |pb_root|::substituted_expr_type(resolved, typed, prepared, row, typed.expr_types[input - 1]) ->
                             false,
                         _ -> {
                             program.result_embeddings[owner] = parameter;
@@ -710,7 +711,7 @@ machine retain_boolean_subject(
                                 && |ir|::append_param_field_bound(program, bound)
                         }
                     },
-                _ -> narrow_bool_subject(tables, resolved, typed, machine_index, postcondition, slot, expected, program)
+                _ -> narrow_bool_subject(tables, resolved, typed, prepared, machine_index, postcondition, slot, expected, program)
             }
         },
         _ -> false
@@ -721,6 +722,7 @@ machine narrow_bool_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     machine_index: u64,
     postcondition: bool8,
     subject: u64,
@@ -747,6 +749,7 @@ machine narrow_bool_subject(
                     |pb_flt|::narrow(
                         resolved,
                         typed,
+                        prepared,
                         machine_row,
                         machine_index,
                         postcondition,
@@ -830,6 +833,7 @@ public machine retain_machine_domain(
                                     let narrowed: bool8 = |pb_flt|::narrow(
                                         resolved,
                                         typed,
+                                        prepared,
                                         machine_row,
                                         machine_index,
                                         postcondition,
