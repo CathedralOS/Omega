@@ -7,13 +7,12 @@
 | spec/ | Current contracts, organized by subject. |
 | [benchmarks/](benchmarks/README.md) | Latest per-host compiler cost and generated-code runtime benchmarks. |
 | [proposals/](proposals/README.md) | Proposed changes, not current rules. |
-| [drafts/](drafts/README.md) | Temporary investigations and implementation plans. |
 
 The specification uses grammar, definitions, rules, tables and examples where
 useful; it is not claimed to be fully formalized. Implementation details belong
 beside code. Accepted language and required guarantees are independent of compiler
-delivery. Put gaps in the existing owning task on [TASKS.md](../TASKS.md), not a
-parallel progress ledger. Keep normative limits, trust assumptions and evidence
+delivery. Track open gaps in GitHub issues, not a parallel progress ledger in the
+spec. Keep normative limits, trust assumptions and evidence
 requirements in the spec; they are not implementation status to delete.
 
 ## Current rules, not historical layers
@@ -33,9 +32,9 @@ selected-provider identity and contracted runtime replacement are live correctne
 mechanisms, not historical baggage. The [encoding contract](../source-rust/subsystems/compiler/psi/artifact/wire/encoding.md)
 owns these requirements.
 
-A missing implementation, test or difficult repair stays with its owning task.
-Escalate a genuinely unresolved language, architecture or trust choice to
-[OWNER_QUESTIONS.md](../OWNER_QUESTIONS.md), naming the customer and the contracts
+A missing implementation, test or difficult repair belongs in a GitHub issue.
+Surface a genuinely unresolved language, architecture or trust choice directly
+to the owners or open a GitHub issue naming the customer and the contracts
 checked. Do not reopen a settled rule because its implementation is unfinished.
 
 ## Guide and specification
@@ -185,11 +184,7 @@ and phased workspaces for library authors.
 
 Bootstrap contracts live beside the chain; start at
 [edge contracts](../bootstrap/CONTRACT.md) and
-[minimization](../bootstrap/MINIMIZATION.md). Alternative-chain tradeoffs are
-[reference notes](drafts/reference/bootstrap_chain_alternatives.md), not a replacement proposal.
+[minimization](../bootstrap/MINIMIZATION.md).
 
 For AI researchers curating corpora, designing RL verifiers, or evaluating
 models on Omega, see the [AI training guide](development/ai_training_guide.md).
-
-[Execution tasks](../TASKS.md) track implementation;
-[owner questions](../OWNER_QUESTIONS.md) hold unresolved decisions.
