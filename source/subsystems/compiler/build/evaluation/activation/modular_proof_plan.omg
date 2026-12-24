@@ -1,6 +1,6 @@
 // Tier 6A modular proof DAG planning over frozen Section 6 v2 summaries.
-// Reuses `omega_arena` (`epoch_marks`, `csr_table`, `direct_probe`) and
-// `psi_artifact_wire` v2 row-digest helpers with zero bitsets and zero `Unsafe`.
+// Reuses `omega_arena` (`epoch_marks`, `csr_table`, `direct_probe`)
+// with zero bitsets and zero `Unsafe`.
 //
 // Fail-closed contract:
 // - Any `declarations_equal == false` or contract `abi_hash` mismatch marks every
@@ -24,9 +24,7 @@
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/direct_probe.omg as probe;
 use {omega_arena}/epoch_marks.omg as marks;
-use {psi_artifact_wire}/interface_summary.omg as sec6;
 use {wire}/codec_bytes.omg as cb;
-use {wire}/hashes/digest_encoder.omg as de;
 
 public const MODULAR_OK: u8 = 0u8;
 public const MODULAR_ERR_ZERO_MACHINE_ID: u8 = 1u8;
@@ -982,23 +980,4 @@ public machine modular_proof_row_needs_recheck(
     row_index: u32
 ) -> bool8 {
     |marks|::epoch_marks_is_marked(dirty_header, dirty_marks, row_index)
-}
-
-// Re-exports Section 6 v2 row digest computation using `psi_artifact_wire` domains.
-public machine modular_proof_machine_row_abi_v2(
-    enc: @mutable |de|::DomainDigestEncoder,
-    machine_header: @[u8],
-    reaches_mask: u64,
-    write_frame: u64,
-    crashes_mask: u32,
-    flags: u32
-) -> u64 {
-    |sec6|::compute_machine_row_abi_hash(enc, machine_header, reaches_mask, write_frame, crashes_mask, flags)
-}
-
-public machine modular_proof_machine_row_content_v2(
-    enc: @mutable |de|::DomainDigestEncoder,
-    machine_body: @[u8]
-) -> [u8; 32] {
-    |sec6|::compute_machine_row_content_sha256(enc, machine_body)
 }

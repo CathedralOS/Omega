@@ -468,6 +468,56 @@ machine permits_non_compiler_provider(
     }
 }
 
+machine permits_facade_modular_proof_pipeline(
+    consumer: @[u8],
+    input: @[u8],
+    owner: @[u8],
+    file: @[u8],
+    has_imported: bool8,
+    imported: @[u8]
+) -> bool8
+    reaches none {
+    transition |byte_buffers|::slice_equal(consumer, "facade") {
+        false -> false,
+        true ->
+            (|byte_buffers|::slice_equal(input, "build/evaluation/activation") && (reads_from(
+                owner,
+                file,
+                has_imported,
+                imported,
+                "/tier6a_modular_proof_pipeline.omg",
+                "activation.omg"
+            ) || reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline.omg", "modular_proof_plan.omg") || reads_from(
+                owner,
+                file,
+                has_imported,
+                imported,
+                "/tier6a_modular_proof_pipeline_test.omg",
+                "modular_proof_plan.omg"
+            ))) || (|byte_buffers|::slice_equal(input, "build/publication") && (reads_from(
+                owner,
+                file,
+                has_imported,
+                imported,
+                "/tier6a_modular_proof_pipeline.omg",
+                "psi_section_stream.omg"
+            ) || reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline_test.omg", "psi_section_stream.omg"))) || (|byte_buffers|::slice_equal(
+                input,
+                publish_path()
+            ) && (reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline.omg", "machine_summary_v2.omg") || reads_from(
+                owner,
+                file,
+                has_imported,
+                imported,
+                "/tier6a_modular_proof_pipeline.omg",
+                "publish_canonical_psiart.omg"
+            ) || reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline_test.omg", "machine_summary_v2.omg"))) || (|byte_buffers|::slice_equal(
+                input,
+                "source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program"
+            ) && reads_from(owner, file, has_imported, imported, "/tier6a_modular_proof_pipeline_test.omg", "proof_read_deps.omg"))
+    }
+}
+
 machine permits_facade_installed_entry(
     consumer: @[u8],
     input: @[u8],
@@ -723,22 +773,24 @@ machine permits_compiler_pair_part_one(
         input,
         "psi/types/structural/queries"
     ) && reads_two(has_imported, imported, "fields.omg", "queries.omg")) || (|byte_buffers|::slice_equal(input, "psi/semantics/supply/module-analyses")
-        && reads_two(has_imported, imported, "machine_slots.omg", "module_analyses.omg")))) || permits_facade_installed_entry(
+        && reads_two(has_imported, imported, "machine_slots.omg", "module_analyses.omg")))) || permits_facade_modular_proof_pipeline(
         consumer,
         input,
+        owner,
+        file,
         has_imported,
         imported
-    ) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(input, "source-to-psi") && (reads_from(
+    ) || permits_facade_installed_entry(consumer, input, has_imported, imported) || (|byte_buffers|::slice_equal(consumer, "facade") && |byte_buffers|::slice_equal(
+        input,
+        "source-to-psi"
+    ) && (reads_from(owner, file, has_imported, imported, "/rewrite.omg", "source_to_psi_envelope.omg") || reads_from(
         owner,
         file,
         has_imported,
         imported,
         "/rewrite.omg",
-        "source_to_psi_envelope.omg"
-    ) || reads_from(owner, file, has_imported, imported, "/rewrite.omg", "driver/source_batch/rewrite/analysis.omg"))) || (|byte_buffers|::slice_equal(
-        consumer,
-        "source-to-psi"
-    ) && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
+        "driver/source_batch/rewrite/analysis.omg"
+    ))) || (|byte_buffers|::slice_equal(consumer, "source-to-psi") && |byte_buffers|::slice_equal(input, "psi/identities/applications") && (reads_from(
         owner,
         file,
         has_imported,
