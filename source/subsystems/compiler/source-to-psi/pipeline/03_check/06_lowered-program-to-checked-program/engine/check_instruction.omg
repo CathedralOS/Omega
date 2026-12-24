@@ -2270,6 +2270,137 @@ machine sub_or_field_guard_proves_cast_fits(
     }
 }
 
+// Prove unsigned `lhs >= rhs` from a dominating branch (unpacking positive
+// `OP_LOG_AND` / negated `OP_LOG_OR`): either `lhs >= M` (or `> M - 1`) with
+// `rhs.maximum <= M`, or `lhs > other` with `rhs.maximum <= 1` and `other >= 0`.
+machine branch_proves_unsigned_ge_rhs(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    lhs: u32,
+    rhs: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let rhs_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, rhs).range;
+    transition !rhs_iv.known || rhs_iv.minimum < 0i128 || rhs_iv.maximum < 0i128 {
+        true -> false,
+        false -> scan_ge(program, facts, verdict, lhs, rhs_iv.maximum, branches, dominators, 0u64)
+    }
+
+    machine cmp_ge_max(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        lhs: u32,
+        rhs_max: i128,
+        op: u8,
+        cmp_l: u32,
+        cmp_r: u32,
+        yes: bool8,
+        no: bool8
+    ) -> bool8 {
+        let ord_fwd: |branch_bounds|::Order = |branch_bounds|::order(op, yes, true);
+        let ord_rev: |branch_bounds|::Order = |branch_bounds|::order(op, yes, false);
+        let fwd_ok: bool8 = yes != no && same_step_base(program, facts, verdict, lhs, cmp_l) && !ord_fwd.less && (ord_fwd.greater || ord_fwd.equal);
+        let rev_ok: bool8 = yes != no && same_step_base(program, facts, verdict, lhs, cmp_r) && !ord_rev.less && (ord_rev.greater || ord_rev.equal);
+        let other: u32 = match {
+            fwd_ok -> cmp_r,
+            rev_ok -> cmp_l,
+            _ -> 0u32
+        };
+        let strict: bool8 = match {
+            fwd_ok -> ord_fwd.greater && !ord_fwd.equal,
+            rev_ok -> ord_rev.greater && !ord_rev.equal,
+            _ -> false
+        };
+        let other_iv: |cverdict|::Interval = match other != 0u32 {
+            true -> |branch_bounds|::operand(program, facts, verdict, other).range,
+            false -> |cverdict|::Interval { .. }
+        };
+        let strict_inc: i128 = match strict {
+            true -> 1i128,
+            false -> 0i128
+        };
+        other != 0u32 && ((other_iv.known && other_iv.minimum >= 0i128 && (other_iv.minimum >= rhs_max || (strict && other_iv.minimum >= rhs_max - 1i128)))
+            || (strict && rhs_max <= 1i128 && other_iv.known && other_iv.minimum + strict_inc >= rhs_max))
+    }
+
+    machine drain_ge(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        lhs: u32,
+        rhs_max: i128,
+        work_ids: @mutable [u32; 16],
+        yes: bool8,
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
+                let rid: u64 = raw as u64;
+                transition rid == 0u64 || rid > program.insts.length {
+                    true -> drain_ge(program, facts, verdict, lhs, rhs_max, work_ids, yes, next_count, fuel - 1u64),
+                    false -> {
+                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                        transition {
+                            cmp_ge_max(program, facts, verdict, lhs, rhs_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                work_ids[next_count] = row.arg_a;
+                                work_ids[next_count + 1u64] = row.arg_b;
+                                drain_ge(program, facts, verdict, lhs, rhs_max, work_ids, yes, next_count + 2u64, fuel - 1u64)
+                            },
+                            _ -> drain_ge(program, facts, verdict, lhs, rhs_max, work_ids, yes, next_count, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_ge(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        lhs: u32,
+        rhs_max: i128,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> false,
+            false -> {
+                let branch: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                let direct: bool8 = cmp_ge_max(program, facts, verdict, lhs, rhs_max, branch.op, branch.left_value, branch.right_value, yes, no);
+                let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                    true -> {
+                        mutable work_ids: [u32; 16];
+                        work_ids[0] = branch.left_value;
+                        work_ids[1] = branch.right_value;
+                        drain_ge(program, facts, verdict, lhs, rhs_max, @mutable work_ids, yes, 2u64, 32u64)
+                    },
+                    false -> false
+                };
+                transition direct || unpacked {
+                    true -> true,
+                    false -> scan_ge(program, facts, verdict, lhs, rhs_max, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine step_const_margin_fits_sum(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -3872,6 +4003,14 @@ machine check_instruction(
                                             false,
                                             inst.arg_a,
                                             false
+                                        ) || branch_proves_unsigned_ge_rhs(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            inst.arg_a,
+                                            inst.arg_b,
+                                            @workspace.branches[..],
+                                            @workspace.dominators[block_local_slot]
                                         )) {
                                         true -> |branch_bounds|::Order {
                                                 less: false,
@@ -5867,6 +6006,138 @@ machine propagate_boundary_result_length(
     };
 }
 
+// Transitive window field bound: `offset <= peer && peer <= win.length` where
+// `win` is an `OP_COLLECTION_WINDOW` starting at `start_val`.
+machine window_field_peer_bound_sum(
+    program: @|lpir|::LoweredProgram,
+    history: @|projection_bounds|::History,
+    start_val: u32,
+    offset_val: u32
+) -> u32 {
+    let offset_init: u32 = |branch_bounds|::unique_immutable_init(program, offset_val);
+    let producer: u32 = |record_limits|::result_projection(program, offset_init);
+    transition producer == 0u32 || start_val == 0u32 {
+        true -> 0u32,
+        false -> {
+            let call: |lpir|::LoweredInst = |record_limits|::instruction(program, producer);
+            let cid: u64 = |lpir|::find_machine_by_spec(program, call.arg_a) as u64;
+            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                    || program.residual_ensures[cid - 1u64] {
+                true -> 0u32,
+                false -> {
+                    let callee_slot: u64 = cid - 1u64;
+                    let callee: |lpir|::LoweredMachine = program.machines[callee_slot];
+                    let field: u32 = |record_limits|::instruction(program, offset_init).arg_b;
+                    let limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+                        true -> program.ensures_field_bound_count,
+                        false -> program.ensures_field_bounds.length
+                    };
+                    match callee.return_type == call.type_id {
+                        true -> scan_peers(program, history, callee_slot, callee, call, field, start_val, 0u64, limit),
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_peers(
+        program: @|lpir|::LoweredProgram,
+        history: @|projection_bounds|::History,
+        callee_slot: u64,
+        callee: |lpir|::LoweredMachine,
+        call: |lpir|::LoweredInst,
+        field: u32,
+        start_val: u32,
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> 0u32,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let is_peer: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64
+                    && row.prefix_offsets[0] == field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && row.value_param == 0u32
+                    && !row.value_param_is_length && row.result_peer != 0u32;
+                let win_id: u32 = match is_peer {
+                    false -> 0u32,
+                    true -> scan_len_for_peer(program, history, callee_slot, callee, call, row.result_peer - 1u32, start_val, 0u64, limit)
+                };
+                transition win_id != 0u32 {
+                    true -> win_id,
+                    false -> scan_peers(program, history, callee_slot, callee, call, field, start_val, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine scan_len_for_peer(
+        program: @|lpir|::LoweredProgram,
+        history: @|projection_bounds|::History,
+        callee_slot: u64,
+        callee: |lpir|::LoweredMachine,
+        call: |lpir|::LoweredInst,
+        peer_field: u32,
+        start_val: u32,
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> 0u32,
+            false -> {
+                let row: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let ok_row: bool8 = row.guard_field == 0u32 && row.owner == callee_slot && row.param_local == 0u32 && row.prefix_depth == 1u64
+                    && row.prefix_offsets[0] == peer_field && !row.has_index && row.suffix_depth == 0u64 && row.upper && !row.lower && !row.strict
+                    && row.value_param != 0u32 && row.value_param_is_length && row.result_peer == 0u32;
+                let win_id: u32 = match ok_row {
+                    false -> 0u32,
+                    true -> matched_win(program, history, callee, call, row.value_param, start_val)
+                };
+                transition win_id != 0u32 {
+                    true -> win_id,
+                    false -> scan_len_for_peer(program, history, callee_slot, callee, call, peer_field, start_val, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine matched_win(
+        program: @|lpir|::LoweredProgram,
+        history: @|projection_bounds|::History,
+        callee: |lpir|::LoweredMachine,
+        call: |lpir|::LoweredInst,
+        formal: u32,
+        start_val: u32
+    ) -> u32 {
+        let p_slot: u64 = (formal as u64) -| 1u64;
+        let p_start: u64 = callee.param_start as u64;
+        let p_count: u64 = callee.param_count as u64;
+        let pos: u64 = (call.arg_b as u64) +| (p_slot -| p_start);
+        transition formal == 0u32 || p_slot < p_start || p_slot -| p_start >= p_count || pos >= (program.arg_count as u64) || pos >= program.args.length {
+            true -> 0u32,
+            false -> {
+                let win_id: u32 = |branch_bounds|::unique_immutable_init(program, program.args[pos]);
+                let win: |lpir|::LoweredInst = |record_limits|::instruction(program, win_id);
+                match win_id != 0u32 && win.op == |lpir|::OP_COLLECTION_WINDOW && win.arg_b != 0u32 && |projection_bounds|::same_path(
+                        program,
+                        history,
+                        start_val,
+                        win.arg_b,
+                        0u64,
+                        program.insts.length
+                    ) {
+                    true -> win_id,
+                    false -> 0u32
+                }
+            }
+        }
+    }
+}
+
 machine window_field_sum_ok(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -5875,9 +6146,17 @@ machine window_field_sum_ok(
     arg_b: u32
 ) -> bool8 {
     let win_a: u32 = |collection_bounds|::window_field_bound_sum(program, facts, @workspace.history, arg_a, arg_b);
-    let win_id: u32 = match win_a != 0u32 {
+    let win_b: u32 = match win_a != 0u32 {
         true -> win_a,
         false -> |collection_bounds|::window_field_bound_sum(program, facts, @workspace.history, arg_b, arg_a)
+    };
+    let win_c: u32 = match win_b != 0u32 {
+        true -> win_b,
+        false -> window_field_peer_bound_sum(program, @workspace.history, arg_a, arg_b)
+    };
+    let win_id: u32 = match win_c != 0u32 {
+        true -> win_c,
+        false -> window_field_peer_bound_sum(program, @workspace.history, arg_b, arg_a)
     };
     win_id != 0u32 && |check_workspace|::collection_length_at(workspace, (win_id as u64) - 1u64).known
 }

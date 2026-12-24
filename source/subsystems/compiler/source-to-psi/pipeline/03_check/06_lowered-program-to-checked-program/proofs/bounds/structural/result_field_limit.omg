@@ -1768,6 +1768,12 @@ data LowerWork [copy] {
 
 // Prove result.field >= parameter (or > when strict) on every normal exit path,
 // walking backward through OP_BLOCK_PARAM joins to each checked predecessor.
+data LowerScalarWork [copy] {
+    id: u32;
+    block: u64;
+    strict: bool8;
+}
+
 public machine proves_lower(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1869,7 +1875,19 @@ public machine proves_lower(
                                     false,
                                     verdict
                                 );
-                                transition ctor_ok {
+                                let scalar_ok: bool8 = ctor_ok || (field_val != 0u32 && owner_id != 0u32 && param_inst != 0u32 && scalar_lower_holds(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    verdict,
+                                    owner,
+                                    owner_id,
+                                    goal.value_param,
+                                    field_val,
+                                    item_block,
+                                    goal.strict
+                                ));
+                                transition scalar_ok {
                                     true -> visit_lower(program, facts, workspace, verdict, owner, goal, pending, slot, remaining - 1u64),
                                     false -> false
                                 }
@@ -1889,6 +1907,335 @@ public machine proves_lower(
                                     ) {
                                     true -> visit_lower(program, facts, workspace, verdict, owner, goal, pending, slot, remaining - 1u64),
                                     false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scalar_lower_holds(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        workspace: @|flow|::MachineCheckWorkspace,
+        verdict: @|checks|::CheckedProgramVerdict,
+        owner: |ir|::LoweredMachine,
+        owner_id: u32,
+        param_local: u32,
+        root_val: u32,
+        root_block: u64,
+        strict: bool8
+    ) -> bool8 {
+        mutable work: [LowerScalarWork; 64];
+        work[0] = LowerScalarWork { id: root_val, block: root_block, strict: strict };
+        drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, @mutable work, 1u64, 128u64)
+
+        machine drain_scalar_lower(
+            program: @|ir|::LoweredProgram,
+            facts: @|types|::LoweredTypes,
+            workspace: @|flow|::MachineCheckWorkspace,
+            verdict: @|checks|::CheckedProgramVerdict,
+            owner: |ir|::LoweredMachine,
+            owner_id: u32,
+            param_local: u32,
+            work: @mutable [LowerScalarWork; 64],
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 64u64
+            terminates by fuel {
+            transition {
+                count == 0u64 -> true,
+                fuel == 0u64 -> false,
+                _ -> {
+                    let slot: u64 = count - 1u64;
+                    let item: LowerScalarWork = work[slot];
+                    let raw_id: u32 = |bounds|::unique_immutable_init(program, item.id);
+                    let id: u64 = raw_id as u64;
+                    let block_local: u64 = item.block;
+                    let param_inst: u32 = |preconditions|::find_entry_param_inst(program, owner_id, param_local);
+                    let raw_block: u64 = (owner.block_start as u64) +| block_local +| 1u64;
+                    let eval_block_id: u32 = match raw_block <= 4294967295u64 {
+                        true -> raw_block as u32,
+                        false -> 0u32
+                    };
+                    let rel: |ir|::ParameterRelation = match item.strict {
+                        true -> |ir|::ParameterRelation::Less,
+                        false -> |ir|::ParameterRelation::LessOrEqual
+                    };
+                    transition id == 0u64 || id > program.insts.length || id >(program.inst_count as u64) || block_local >= workspace.dominators.length {
+                        true -> false,
+                        false -> {
+                            let inst: |ir|::LoweredInst = program.insts[id - 1u64];
+                            let direct_param: bool8 = !item.strict && |bounds|::stable_local(program, item.id) == param_local;
+                            let direct_cmp: bool8 = param_inst != 0u32 && |preconditions|::comparison_holds(
+                                program,
+                                facts,
+                                workspace,
+                                owner_id,
+                                eval_block_id,
+                                block_local,
+                                |types|::TYPE_U64,
+                                rel,
+                                param_inst,
+                                false,
+                                item.id,
+                                false,
+                                verdict
+                            );
+                            let branch_ok: bool8 = scalar_branch_lower(
+                                program,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local],
+                                raw_id,
+                                param_local,
+                                item.strict,
+                                0u64
+                            );
+                            transition {
+                                direct_param || direct_cmp || branch_ok ->
+                                    drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, slot, fuel - 1u64),
+                                inst.op == |ir|::OP_BLOCK_PARAM -> {
+                                    let def_block: u64 = |flow|::val_def_block_at(workspace, id - 1u64) as u64;
+                                    transition def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
+                                        false -> false,
+                                        true -> {
+                                            let next_count: u64 = push_scalar_inputs(program, workspace, owner, def_block, id, item.strict, work, slot, 0u64);
+                                            transition next_count > slot {
+                                                true ->
+                                                    drain_scalar_lower(
+                                                        program,
+                                                        facts,
+                                                        workspace,
+                                                        verdict,
+                                                        owner,
+                                                        owner_id,
+                                                        param_local,
+                                                        work,
+                                                        next_count,
+                                                        fuel - 1u64
+                                                    ),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                inst.op == |ir|::OP_CALL -> {
+                                    let cid: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                    let lim: u64 = match program.result_lower_bound_count <= program.result_lower_bounds.length {
+                                        true -> program.result_lower_bound_count,
+                                        false -> program.result_lower_bounds.length
+                                    };
+                                    let forwarded: u32 = match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length
+                                            && cid <= program.residual_ensures.length && !program.residual_ensures[cid - 1u64] {
+                                        true -> find_callee_lower_arg(program, cid - 1u64, inst, 0u64, lim),
+                                        false -> 0u32
+                                    };
+                                    transition forwarded != 0u32 {
+                                        true -> {
+                                            work[slot] = LowerScalarWork { id: forwarded, block: block_local, strict: item.strict };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                inst.op == |ir|::OP_ADD && inst.type_id == |types|::TYPE_U64 && inst.imm_u64 == 0u64 && (id - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1u64] -> {
+                                    let a_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, inst.arg_a).range;
+                                    let b_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, inst.arg_b).range;
+                                    let b_ok: bool8 = b_iv.known && b_iv.minimum >= 0i128;
+                                    let a_ok: bool8 = a_iv.known && a_iv.minimum >= 0i128;
+                                    transition {
+                                        b_ok && (b_iv.minimum >= 1i128 || !item.strict) -> {
+                                            work[slot] = LowerScalarWork { id: inst.arg_a, block: block_local, strict: false };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        a_ok && (a_iv.minimum >= 1i128 || !item.strict) -> {
+                                            work[slot] = LowerScalarWork { id: inst.arg_b, block: block_local, strict: false };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        b_ok -> {
+                                            work[slot] = LowerScalarWork { id: inst.arg_a, block: block_local, strict: item.strict };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        a_ok -> {
+                                            work[slot] = LowerScalarWork { id: inst.arg_b, block: block_local, strict: item.strict };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        _ -> false
+                                    }
+                                },
+                                inst.op == |ir|::OP_SUB && inst.type_id == |types|::TYPE_U64 && inst.imm_u64 == 0u64 && !item.strict && (id - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1u64] -> {
+                                    let b_iv: |checks|::Interval = |bounds|::operand(program, facts, verdict, inst.arg_b).range;
+                                    transition b_iv.known && b_iv.minimum >= 0i128 && b_iv.maximum <= 1i128 {
+                                        true -> {
+                                            work[slot] = LowerScalarWork { id: inst.arg_a, block: block_local, strict: true };
+                                            drain_scalar_lower(program, facts, workspace, verdict, owner, owner_id, param_local, work, count, fuel - 1u64)
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_callee_lower_arg(
+            program: @|ir|::LoweredProgram,
+            callee_slot: u64,
+            call: |ir|::LoweredInst,
+            index: u64,
+            limit: u64
+        ) -> u32
+            requires callee_slot < program.machines.length && index <= limit && limit <= program.result_lower_bounds.length
+            terminates by limit - index {
+            transition index >= limit {
+                true -> 0u32,
+                false -> {
+                    let row: |ir|::ResultLowerBound = program.result_lower_bounds[index];
+                    let callee: |ir|::LoweredMachine = program.machines[callee_slot];
+                    let p_slot: u64 = (row.param_local as u64) -| 1u64;
+                    let p_start: u64 = callee.param_start as u64;
+                    let pos: u64 = (call.arg_b as u64) +| (p_slot -| p_start);
+                    let matched: bool8 = row.owner == callee_slot && row.param_local != 0u32 && !row.allow_zero_param && p_slot >= p_start && p_slot -| p_start < (callee.param_count as u64)
+                        && pos < (program.arg_count as u64) && pos < program.args.length;
+                    transition matched {
+                        true -> program.args[pos],
+                        false -> find_callee_lower_arg(program, callee_slot, call, index + 1u64, limit)
+                    }
+                }
+            }
+        }
+
+        machine push_scalar_inputs(
+            program: @|ir|::LoweredProgram,
+            workspace: @|flow|::MachineCheckWorkspace,
+            owner: |ir|::LoweredMachine,
+            block: u64,
+            id: u64,
+            strict: bool8,
+            work: @mutable [LowerScalarWork; 64],
+            count: u64,
+            incoming: u64
+        ) -> u64
+            requires block > 0u64 && block <= |flow|::MAX_MACHINE_BLOCKS && count <= 64u64 && incoming <= |flow|::MAX_MACHINE_EDGES
+            ensures result <= 64u64
+            terminates by |flow|::MAX_MACHINE_EDGES - incoming {
+            let edge: u64 = workspace.pred_offsets[block - 1u64] +| incoming;
+            let end: u64 = workspace.pred_offsets[block];
+            transition {
+                edge == end -> count,
+                incoming == |flow|::MAX_MACHINE_EDGES || edge >= end || edge >= workspace.pred_sources.length || end > workspace.pred_sources.length -> 0u64,
+                _ -> {
+                    let source: u64 = workspace.pred_sources[edge];
+                    let slot: u64 = (owner.block_start as u64) +| source;
+                    transition source < (owner.block_count as u64) && source < |flow|::MAX_MACHINE_BLOCKS && workspace.block_checked[source] && slot < program.blocks.length {
+                        false -> 0u64,
+                        true -> {
+                            let jump: |ir|::LoweredBlock = program.blocks[slot];
+                            transition {
+                                jump.terminator_kind != |ir|::TERM_JUMP || (jump.term_target_true as u64) != (owner.block_start as u64) +| block -> 0u64,
+                                !workspace.normal_exit[source] -> push_scalar_inputs(program, workspace, owner, block, id, strict, work, count, incoming + 1u64),
+                                count >= 64u64 || jump.term_val_a == 0u32 || (jump.term_val_a as u64) >= id -> 0u64,
+                                _ -> {
+                                    work[count] = LowerScalarWork { id: jump.term_val_a, block: source, strict: strict };
+                                    push_scalar_inputs(program, workspace, owner, block, id, strict, work, count + 1u64, incoming + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scalar_branch_lower(
+            program: @|ir|::LoweredProgram,
+            branches: @[|bounds|::Branch],
+            path: @|flow|::Dominators,
+            val_id: u32,
+            param_local: u32,
+            strict: bool8,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot {
+            transition slot >= branches.length || (slot >= path.positive.limit && slot >= path.negative.limit) {
+                true -> false,
+                false -> {
+                    let branch: |bounds|::Branch = branches[slot];
+                    let yes: bool8 = |bounds|::has_block(@path.positive, slot);
+                    let no: bool8 = |bounds|::has_block(@path.negative, slot);
+                    let direct: bool8 = cmp_branch_lower(program, val_id, param_local, strict, branch.op, branch.left_value, branch.right_value, yes, no);
+                    let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |ir|::OP_LOG_AND) || (no && branch.op == |ir|::OP_LOG_OR)) {
+                        true -> {
+                            mutable work_ids: [u32; 16];
+                            work_ids[0] = branch.left_value;
+                            work_ids[1] = branch.right_value;
+                            drain_branch_lower(program, val_id, param_local, strict, @mutable work_ids, yes, 2u64, 32u64)
+                        },
+                        false -> false
+                    };
+                    transition direct || unpacked {
+                        true -> true,
+                        false -> scalar_branch_lower(program, branches, path, val_id, param_local, strict, slot + 1u64)
+                    }
+                }
+            }
+
+            machine cmp_branch_lower(
+                program: @|ir|::LoweredProgram,
+                val_id: u32,
+                param_local: u32,
+                strict: bool8,
+                op: u8,
+                lhs: u32,
+                rhs: u32,
+                yes: bool8,
+                no: bool8
+            ) -> bool8 {
+                let ord_fwd: |bounds|::Order = |bounds|::order(op, yes, true);
+                let ord_rev: |bounds|::Order = |bounds|::order(op, yes, false);
+                let fwd_ok: bool8 = yes != no && !ord_fwd.greater && (!strict || !ord_fwd.equal) && |bounds|::stable_local(program, lhs) == param_local
+                    && |bounds|::unique_immutable_init(program, rhs) == val_id;
+                let rev_ok: bool8 = yes != no && !ord_rev.greater && (!strict || !ord_rev.equal) && |bounds|::stable_local(program, rhs) == param_local
+                    && |bounds|::unique_immutable_init(program, lhs) == val_id;
+                fwd_ok || rev_ok
+            }
+
+            machine drain_branch_lower(
+                program: @|ir|::LoweredProgram,
+                val_id: u32,
+                param_local: u32,
+                strict: bool8,
+                work_ids: @mutable [u32; 16],
+                yes: bool8,
+                count: u64,
+                fuel: u64
+            ) -> bool8
+                requires count <= 16u64
+                terminates by fuel {
+                transition count == 0u64 || fuel == 0u64 {
+                    true -> false,
+                    false -> {
+                        let next_count: u64 = count - 1u64;
+                        let raw: u32 = |bounds|::unique_immutable_init(program, work_ids[next_count]);
+                        let rid: u64 = raw as u64;
+                        transition rid == 0u64 || rid > program.insts.length {
+                            true -> drain_branch_lower(program, val_id, param_local, strict, work_ids, yes, next_count, fuel - 1u64),
+                            false -> {
+                                let row: |ir|::LoweredInst = program.insts[rid - 1u64];
+                                transition {
+                                    cmp_branch_lower(program, val_id, param_local, strict, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                                    ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                        work_ids[next_count] = row.arg_a;
+                                        work_ids[next_count + 1u64] = row.arg_b;
+                                        drain_branch_lower(program, val_id, param_local, strict, work_ids, yes, next_count + 2u64, fuel - 1u64)
+                                    },
+                                    _ -> drain_branch_lower(program, val_id, param_local, strict, work_ids, yes, next_count, fuel - 1u64)
                                 }
                             }
                         }
