@@ -17,130 +17,30 @@ machine assert_true(
     }
 }
 
-machine zero64(
-) -> [u8; 64] {
-    [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ]
-}
-
 public machine test_lexically_canonical_unix_path_zero_alloc()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap {
-    mutable p: [u8; 64] = zero64();
     // "" and "/" are canonical
-    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 0u64));
-    p[0u64] = 47u8;
-    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 1u64));
+    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice(""));
+    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice("/"));
 
     // "/usr/bin/git" (12 bytes) is canonical
-    p[1u64] = 117u8;
-    p[2u64] = 115u8;
-    p[3u64] = 114u8;
-    p[4u64] = 47u8;
-    p[5u64] = 98u8;
-    p[6u64] = 105u8;
-    p[7u64] = 110u8;
-    p[8u64] = 47u8;
-    p[9u64] = 103u8;
-    p[10u64] = 105u8;
-    p[11u64] = 116u8;
-    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 12u64));
+    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice("/usr/bin/git"));
 
     // Trailing slash "/usr/bin/git/" rejected
-    p[12u64] = 47u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 13u64));
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice("/usr/bin/git/"));
 
     // Double slash "/usr//in/git" rejected
-    p[5u64] = 47u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 12u64));
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice("/usr//in/git"));
 
-    // CurDir "/usr/./git" (10 bytes) rejected
-    p[5u64] = 46u8;
-    p[6u64] = 47u8;
-    p[7u64] = 103u8;
-    p[8u64] = 105u8;
-    p[9u64] = 116u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 10u64));
+    // CurDir "/usr/./git" rejected
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice("/usr/./git"));
 
-    // ParentDir "/usr/../git" (11 bytes) rejected
-    p[6u64] = 46u8;
-    p[7u64] = 47u8;
-    p[8u64] = 103u8;
-    p[9u64] = 105u8;
-    p[10u64] = 116u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 11u64));
+    // ParentDir "/usr/../git" rejected
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice("/usr/../git"));
 
-    // Hidden segment "/usr/..a/git" (12 bytes) allowed
-    p[7u64] = 97u8;
-    p[8u64] = 47u8;
-    p[9u64] = 103u8;
-    p[10u64] = 105u8;
-    p[11u64] = 116u8;
-    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 12u64));
+    // Hidden segment "/usr/..a/git" allowed
+    assert_true(|ger|::is_lexically_canonical_unix_bytes_slice("/usr/..a/git"));
 }
 
 public machine test_resolver_backend_open_canonical_skip_and_phases()
@@ -194,13 +94,8 @@ public machine test_exact_revision_selection_and_fetch_decision_matrix()
 public machine test_fail_closed_nul_path_unknown_phase_and_mode()
     satisfies GitExecutionAndExactRevisionTests::run
     crashes? Trap {
-    mutable p: [u8; 64] = zero64();
-    p[0u64] = 47u8;
-    p[1u64] = 97u8;
-    p[2u64] = 0u8;
-    p[3u64] = 98u8;
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 4u64));
-    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 65u64));
+    let p: [u8; 4] = [47u8, 97u8, 0u8, 98u8];
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes_slice(@p[..]));
 
     assert_true(|ger|::phase_root_kind(0u64) == |ger|::ROOT_INVALID);
     assert_true(|ger|::phase_root_kind(99u64) == |ger|::ROOT_INVALID);

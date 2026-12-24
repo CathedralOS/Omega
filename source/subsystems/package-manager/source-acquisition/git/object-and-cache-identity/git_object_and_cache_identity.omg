@@ -51,38 +51,8 @@ public data CacheMetaResult [copy] {
 machine zero32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -124,26 +94,7 @@ public machine format_decimal_u64(
     value: u64
 ) -> Decimal20 {
     mutable buf: [u8; 20] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let start: u64 = format_dec_loop(@mutable buf, 20u64, value);
     transition (start <= 20u64) {
@@ -215,16 +166,6 @@ public machine git_object_algorithm_slice(
                 false -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 }
             }
         }
-    }
-}
-
-public machine git_object_algorithm(
-    oid: @[u8; 64],
-    len: u64
-) -> AlgResult {
-    transition (len > 64u64) {
-        true -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 },
-        false -> git_object_algorithm_slice(@oid[0u64..len])
     }
 }
 
@@ -340,22 +281,6 @@ public machine decode_git_object_id_slice(
     }
 }
 
-public machine decode_git_object_id(
-    oid: @[u8; 64],
-    oid_len: u64,
-    algorithm: u64
-) -> DecodeOidResult {
-    transition (oid_len > 64u64) {
-        true -> DecodeOidResult {
-                err: ERR_INVALID_SPELLING,
-                bytes: zero32(),
-                byte_len: 0u64,
-                passes: 1u64
-            },
-        false -> decode_git_object_id_slice(@oid[0u64..oid_len], algorithm)
-    }
-}
-
 machine bytes_eq_slice_loop(
     a: @[u8],
     b: @[u8],
@@ -416,27 +341,6 @@ public machine verify_git_object_identity_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine verify_git_object_identity(
-    expected_oid: @[u8; 64],
-    expected_len: u64,
-    computed_oid: @[u8; 64],
-    payload_len: u64,
-    algorithm: u64,
-    sha1_collision: bool8
-) -> VerifyObjectResult {
-    transition (expected_len > 64u64) {
-        true -> VerifyObjectResult {
-                err: ERR_INVALID_SPELLING,
-                header_len_digits: 0u64,
-                heap_allocs: 0u64
-            },
-        false -> {
-            let cmp_len: u64 = expected_hex_len(algorithm);
-            verify_git_object_identity_slice(@expected_oid[0u64..expected_len], @computed_oid[0u64..cmp_len], payload_len, algorithm, sha1_collision)
         }
     }
 }

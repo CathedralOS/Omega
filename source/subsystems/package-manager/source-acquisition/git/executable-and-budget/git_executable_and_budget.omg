@@ -163,16 +163,6 @@ public machine is_direct_windows_git_executable_slice(
     }
 }
 
-public machine is_direct_windows_git_executable(
-    basename: @[u8; 16],
-    len: u64
-) -> bool8 {
-    transition (len <= 16u64) {
-        true -> is_direct_windows_git_executable_slice(@basename[0u64..len]),
-        false -> false
-    }
-}
-
 public machine verify_explicit_git_selection_slice(
     is_absolute: bool8,
     raw_in_excluded: bool8,
@@ -244,31 +234,4 @@ public machine verify_explicit_git_selection_slice(
             }
         }
     }
-}
-
-public machine verify_explicit_git_selection(
-    is_absolute: bool8,
-    raw_in_excluded: bool8,
-    canonical_in_excluded: bool8,
-    root_canonical_equals_raw: bool8,
-    is_regular_file: bool8,
-    is_windows: bool8,
-    unix_mode: u64,
-    basename: @[u8; 16],
-    basename_len: u64
-) -> ExplicitSelectionOutcome {
-    let eff_len: u64 = match basename_len <= 16u64 {
-        true -> basename_len,
-        false -> 0u64
-    };
-    verify_explicit_git_selection_slice(
-        is_absolute,
-        raw_in_excluded,
-        canonical_in_excluded,
-        root_canonical_equals_raw,
-        is_regular_file,
-        is_windows,
-        unix_mode,
-        @basename[0u64..eff_len]
-    )
 }

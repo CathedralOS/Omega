@@ -108,16 +108,6 @@ public machine is_lexically_canonical_unix_bytes_slice(
     }
 }
 
-public machine is_lexically_canonical_unix_bytes(
-    buf: @[u8; 64],
-    len: u64
-) -> bool8 {
-    transition (len > 64u64) {
-        true -> false,
-        false -> is_lexically_canonical_unix_bytes_slice(@buf[0u64..len])
-    }
-}
-
 public machine phase_root_kind(
     phase: u64
 ) -> u64 {

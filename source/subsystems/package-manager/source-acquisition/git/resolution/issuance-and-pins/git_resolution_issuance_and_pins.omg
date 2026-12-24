@@ -84,16 +84,6 @@ public machine trim_rev_parse_in_place_slice(
     TrimResult { start: start, len: end - start, extra_heap_allocs: 0u64 }
 }
 
-public machine trim_rev_parse_in_place(
-    buf: @[u8; 64],
-    len: u64
-) -> TrimResult {
-    transition (len > 64u64) {
-        true -> TrimResult { start: 0u64, len: 0u64, extra_heap_allocs: 0u64 },
-        false -> trim_rev_parse_in_place_slice(@buf[0u64..len])
-    }
-}
-
 public machine select_rev_parse_target(
     has_expected_commit: bool8,
     fetched_remote: bool8
