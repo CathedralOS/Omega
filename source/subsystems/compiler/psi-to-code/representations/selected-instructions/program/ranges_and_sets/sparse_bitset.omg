@@ -3,9 +3,6 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/program/blocks.rs` 1:1
 // with O(1) dense direct-index word lookup (`find_word`) shared by `test` and `word_and_rank`.
 
-public const BITSET_MAX_WORDS: u64 = 128u64;
-public const BITSET_MAX_DENSE_WORDS: u64 = 64u64;
-
 public data SparseWord [copy] {
     word: u32;
     bits: u64;
@@ -18,17 +15,6 @@ public data SparseBitSetHeader [copy] {
 public data BitSetBuilderHeader [copy] {
     dense_len: u64;
     overflow_len: u64;
-}
-
-public data SparseBitSet {
-    len: u64;
-    words: [SparseWord; 128];
-}
-
-public data BitSetBuilder {
-    dense_len: u64;
-    dense: [u64; 64];
-    overflow: SparseBitSet;
 }
 
 public data WordAndRank [copy] {
@@ -64,19 +50,6 @@ public machine popcount_u64(
             false -> acc
         }
     }
-}
-
-public machine sparse_bitset_init(
-    s: @mutable SparseBitSet
-) {
-    s.len = 0u64;
-}
-
-public machine bitset_builder_init(
-    b: @mutable BitSetBuilder
-) {
-    b.dense_len = 0u64;
-    b.overflow.len = 0u64;
 }
 
 machine bsearch_word(
@@ -188,16 +161,6 @@ public machine sparse_bitset_set_slice(
     }
 }
 
-public machine sparse_bitset_set(
-    s: @mutable SparseBitSet,
-    id: u32
-) -> bool8 {
-    mutable header: SparseBitSetHeader = SparseBitSetHeader { len: s.len };
-    let ok: bool8 = sparse_bitset_set_slice(@mutable header, @mutable s.words[..], id);
-    s.len = header.len;
-    ok
-}
-
 public machine sparse_bitset_find_word_slice(
     words: @[SparseWord],
     len: u64,
@@ -237,13 +200,6 @@ public machine sparse_bitset_find_word_slice(
     }
 }
 
-public machine sparse_bitset_find_word(
-    s: @SparseBitSet,
-    word: u32
-) -> OptionalU64 {
-    sparse_bitset_find_word_slice(@s.words[..], s.len, word)
-}
-
 public machine sparse_bitset_test_slice(
     words: @[SparseWord],
     len: u64,
@@ -258,13 +214,6 @@ public machine sparse_bitset_test_slice(
         },
         false -> false
     }
-}
-
-public machine sparse_bitset_test(
-    s: @SparseBitSet,
-    id: u32
-) -> bool8 {
-    sparse_bitset_test_slice(@s.words[..], s.len, id)
 }
 
 public machine sparse_bitset_word_and_rank_slice(
@@ -291,13 +240,6 @@ public machine sparse_bitset_word_and_rank_slice(
     }
 }
 
-public machine sparse_bitset_word_and_rank(
-    s: @SparseBitSet,
-    id: u32
-) -> WordAndRank {
-    sparse_bitset_word_and_rank_slice(@s.words[..], s.len, id)
-}
-
 public machine sparse_bitset_max_word_count_slice(
     words: @[SparseWord],
     len: u64
@@ -306,12 +248,6 @@ public machine sparse_bitset_max_word_count_slice(
         true -> (words[len - 1u64].word as u64) + 1u64,
         false -> 0u64
     }
-}
-
-public machine sparse_bitset_max_word_count(
-    s: @SparseBitSet
-) -> u64 {
-    sparse_bitset_max_word_count_slice(@s.words[..], s.len)
 }
 
 machine zero_u64_range(
@@ -363,17 +299,6 @@ public machine bitset_builder_set_slice(
             ok
         }
     }
-}
-
-public machine bitset_builder_set(
-    b: @mutable BitSetBuilder,
-    id: u32
-) -> bool8 {
-    mutable header: BitSetBuilderHeader = BitSetBuilderHeader { dense_len: b.dense_len, overflow_len: b.overflow.len };
-    let ok: bool8 = bitset_builder_set_slice(@mutable header, @mutable b.dense[..], @mutable b.overflow.words[..], id);
-    b.dense_len = header.dense_len;
-    b.overflow.len = header.overflow_len;
-    ok
 }
 
 // Compacts dense and overflow builder slices into `out_words` and `out_header`.
@@ -455,16 +380,6 @@ public machine bitset_builder_finish_slice(
             false -> true
         }
     }
-}
-
-public machine bitset_builder_finish(
-    b: @BitSetBuilder,
-    out: @mutable SparseBitSet
-) {
-    let header: BitSetBuilderHeader = BitSetBuilderHeader { dense_len: b.dense_len, overflow_len: b.overflow.len };
-    mutable out_header: SparseBitSetHeader = SparseBitSetHeader { len: 0u64 };
-    let _ok: bool8 = bitset_builder_finish_slice(header, @b.dense[..], @b.overflow.words[..], @mutable out_header, @mutable out.words[..]);
-    out.len = out_header.len;
 }
 
 public machine register_span_at(

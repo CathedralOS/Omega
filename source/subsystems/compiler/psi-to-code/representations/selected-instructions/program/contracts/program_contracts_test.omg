@@ -314,10 +314,11 @@ public machine test_wired_all_selected_program_entrypoints(
     require_true(ds.has_local_place && ds.place_id == 99u64);
 
     // 6. value_ranges
-    mutable vr_ok: |vr|::SelectedValueRanges;
-    require_true(|prog_ep|::prog_value_ranges_verify_invariants(@vr_ok) == |vr|::SVR_OK);
-    vr_ok.block_entry_count = 1u64;
-    require_true(|prog_ep|::prog_value_ranges_verify_invariants(@vr_ok) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
+    let empty_regs: [|vr|::RegisterRangeEntry; 0] = [];
+    let empty_offs: [u32; 0] = [];
+    let one_entry: [|vr|::RegisterRangeEntry; 1] = [|vr|::RegisterRangeEntry { register: 0u32, range: |vr|::ValueRange { min: |vr|::i128_from_i64(0i64), max: |vr|::i128_from_i64(0i64) } }];
+    require_true(|prog_ep|::prog_value_ranges_verify_invariants_slices(@empty_regs[..], 0u64, @empty_offs[..], 0u64, @one_entry[..], 0u64) == |vr|::SVR_OK);
+    require_true(|prog_ep|::prog_value_ranges_verify_invariants_slices(@empty_regs[..], 0u64, @empty_offs[..], 0u64, @one_entry[..], 1u64) == |vr|::SVR_ERR_BLOCK_ENTRIES_WITHOUT_OFFSETS);
 }
 
 machine init_unbounded_abi_roster(

@@ -6,11 +6,6 @@
 // Uses exact two's-complement 128-bit signed integers (`I128`) matching Rust
 // `i128` intervals bit-for-bit.
 
-public const SVR_MAX_REGISTERS: u64 = 64u64;
-public const SVR_MAX_BLOCKS: u64 = 32u64;
-public const SVR_MAX_BLOCK_OFFSETS: u64 = 33u64;
-public const SVR_MAX_BLOCK_ENTRIES: u64 = 64u64;
-
 public const SVR_OK: u8 = 0u8;
 public const SVR_ERR_CAPACITY_EXCEEDED: u8 = 1u8;
 public const SVR_ERR_INVERTED_BOUNDS: u8 = 2u8;
@@ -47,23 +42,6 @@ public data RegisterRangeEntry [copy] {
 public data BlockRangeSpan [copy] {
     start: u64;
     end: u64;
-}
-
-public data SelectedValueRanges {
-    register_ranges: [RegisterRangeEntry; 64];
-    register_range_count: u64;
-    block_offsets: [u32; 33];
-    block_offset_count: u64;
-    block_entries: [RegisterRangeEntry; 64];
-    block_entry_count: u64;
-}
-
-public data SelectedFunctionBounds {
-    ids_are_positions: bool8;
-    virtual_register_ids: [u32; 64];
-    virtual_register_count: u64;
-    block_ids: [u32; 32];
-    block_count: u64;
 }
 
 public machine i128_from_i64(
@@ -158,12 +136,6 @@ public machine value_range_eq(
     i128_eq(a.min, b.min) && i128_eq(a.max, b.max)
 }
 
-public machine is_empty(
-    ranges: @SelectedValueRanges
-) -> bool8 {
-    ranges.register_range_count == 0u64 && ranges.block_entry_count == 0u64
-}
-
 machine empty_opt_value_range(
 ) -> OptValueRange {
     OptValueRange {
@@ -235,16 +207,6 @@ public machine register_range_slice(
     }
 }
 
-public machine register_range(
-    ranges: @SelectedValueRanges,
-    register: u32
-) -> OptValueRange {
-    match ranges.register_range_count <= SVR_MAX_REGISTERS {
-        false -> empty_opt_value_range(),
-        true -> register_range_slice(@ranges.register_ranges[..], ranges.register_range_count, register)
-    }
-}
-
 // Unbounded slice-backed CSR lookup mirroring `SelectedValueRanges::block_refinements`.
 public machine block_refinements_slices(
     block_offsets: @[u32],
@@ -270,16 +232,6 @@ public machine block_refinements_slices(
                 }
             }
         }
-    }
-}
-
-public machine block_refinements(
-    ranges: @SelectedValueRanges,
-    block_id: u32
-) -> BlockRangeSpan {
-    match ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS && ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES {
-        false -> BlockRangeSpan { start: 0u64, end: 0u64 },
-        true -> block_refinements_slices(@ranges.block_offsets[..], ranges.block_offset_count, ranges.block_entry_count, block_id)
     }
 }
 
@@ -316,27 +268,6 @@ public machine range_at_block_slices(
                 false -> base_range
             },
         false -> refinement
-    }
-}
-
-public machine range_at_block(
-    ranges: @SelectedValueRanges,
-    register: u32,
-    block_id: u32
-) -> OptValueRange {
-    match ranges.register_range_count <= SVR_MAX_REGISTERS && ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS && ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES {
-        false -> empty_opt_value_range(),
-        true ->
-            range_at_block_slices(
-                @ranges.register_ranges[..],
-                ranges.register_range_count,
-                @ranges.block_offsets[..],
-                ranges.block_offset_count,
-                @ranges.block_entries[..],
-                ranges.block_entry_count,
-                register,
-                block_id
-            )
     }
 }
 
@@ -448,23 +379,6 @@ public machine verify_invariants_slices(
                 }
             }
         }
-    }
-}
-
-public machine verify_invariants(
-    ranges: @SelectedValueRanges
-) -> u8 {
-    match ranges.register_range_count <= SVR_MAX_REGISTERS && ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS && ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES {
-        false -> SVR_ERR_CAPACITY_EXCEEDED,
-        true ->
-            verify_invariants_slices(
-                @ranges.register_ranges[..],
-                ranges.register_range_count,
-                @ranges.block_offsets[..],
-                ranges.block_offset_count,
-                @ranges.block_entries[..],
-                ranges.block_entry_count
-            )
     }
 }
 
@@ -674,34 +588,5 @@ public machine verify_for_function_slices(
                     true -> check_entries_declared(entries, count, ids_are_positions, vregs_sorted, virtual_register_ids, virtual_register_count, idx + 1u64)
                 }
         }
-    }
-}
-
-public machine verify_for_function(
-    ranges: @SelectedValueRanges,
-    function: @SelectedFunctionBounds
-) -> u8 {
-    let inv: u8 = verify_invariants(ranges);
-    match inv == SVR_OK {
-        false -> inv,
-        true ->
-            match function.virtual_register_count <= SVR_MAX_REGISTERS && function.block_count <= SVR_MAX_BLOCKS && ranges.register_range_count <= SVR_MAX_REGISTERS
-                    && ranges.block_offset_count <= SVR_MAX_BLOCK_OFFSETS && ranges.block_entry_count <= SVR_MAX_BLOCK_ENTRIES {
-                false -> SVR_ERR_CAPACITY_EXCEEDED,
-                true ->
-                    verify_for_function_slices(
-                        @ranges.register_ranges[..],
-                        ranges.register_range_count,
-                        @ranges.block_offsets[..],
-                        ranges.block_offset_count,
-                        @ranges.block_entries[..],
-                        ranges.block_entry_count,
-                        function.ids_are_positions,
-                        @function.virtual_register_ids[..],
-                        function.virtual_register_count,
-                        @function.block_ids[..],
-                        function.block_count
-                    )
-            }
     }
 }
