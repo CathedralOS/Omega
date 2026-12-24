@@ -895,7 +895,13 @@ machine is_generic_callable_symbol(
         kind == |rside|::KIND_MACHINE -> true,
         kind == |rside|::KIND_STATE -> {
             let parent: u64 = resolved.symbol_parent[id - 1u64] as u64;
-            parent > 0u64 && parent <= |primitives|::MAX_SYMBOLS && (resolved.symbol_kind[parent - 1u64] == |rside|::KIND_MACHINE || resolved.symbol_kind[parent - 1u64] == |rside|::KIND_STATE)
+            match parent > 0u64 && parent <= |primitives|::MAX_SYMBOLS {
+                false -> false,
+                true -> {
+                    let parent_kind: u8 = resolved.symbol_kind[parent - 1u64];
+                    parent_kind == |rside|::KIND_MACHINE || parent_kind == |rside|::KIND_STATE || (parent_kind == |rside|::KIND_TRAIT && resolved.symbol_is_boundary_trait[parent - 1u64])
+                }
+            }
         },
         _ -> false
     }
