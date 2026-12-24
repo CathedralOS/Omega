@@ -340,14 +340,24 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
     // Alias-aware written-place expansion and immutability.
     let aliases: [|hpc|::DescriptorAlias; 1] = [|hpc|::DescriptorAlias { access_place: 11u32, root_place: 10u32 }];
     mutable written_places: [u32; 4] = [11u32, 0u32, 0u32, 0u32];
-    let expanded_count: u64 = |hpc|::expand_aliased_written_places(@aliases[..], @mutable written_places[..], 1u64, false);
+    let expanded_count: u64 = |hpc|::expand_aliased_written_places_sorted(@aliases[..], @mutable written_places[..], 1u64, false);
     require_true(expanded_count == 2u64);
     let written_slots: [u32; 1] = [5u32];
-    require_true(!|hpc|::is_descriptor_function_immutable(10u32, false, 0u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(|hpc|::is_descriptor_function_immutable(12u32, false, 0u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(!|hpc|::is_descriptor_function_immutable(12u32, true, 4u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(|hpc|::is_descriptor_function_immutable(12u32, true, 4u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
-    require_true(!|hpc|::is_descriptor_function_immutable(12u32, true, 5u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(!|hpc|::is_descriptor_function_immutable_sorted(
+        10u32,
+        false,
+        0u32,
+        false,
+        false,
+        @written_places[..],
+        expanded_count,
+        @written_slots[..],
+        1u64
+    ));
+    require_true(|hpc|::is_descriptor_function_immutable_sorted(12u32, false, 0u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(!|hpc|::is_descriptor_function_immutable_sorted(12u32, true, 4u32, false, true, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(|hpc|::is_descriptor_function_immutable_sorted(12u32, true, 4u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
+    require_true(!|hpc|::is_descriptor_function_immutable_sorted(12u32, true, 5u32, false, false, @written_places[..], expanded_count, @written_slots[..], 1u64));
 }
 
 public machine test_pure_cse_cross_call_fp_and_substitutions()
@@ -606,14 +616,16 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
         |fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 },
         |fch|::LoopFpInst { is_machine_call: false, def_mask: 4u64, use_mask: 2u64 }
     ];
+    mutable param_mask_by_block: [u64; 3];
     mutable live_in: [u64; 3];
     mutable live_out: [u64; 3];
-    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks(
+    let peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
         @loop_blocks[..],
         @fp_insts[..],
+        @mutable param_mask_by_block[..],
         @mutable live_in[..],
         @mutable live_out[..]
     );
@@ -643,12 +655,13 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             inst_count: 1u32
         }
     ];
-    let masked_peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks(
+    let masked_peaks: |fch|::PeakFpLiveness = |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(
         @blocks[..],
         @succ_pool[..],
         @in_loop[..],
         @masked_loop_blocks[..],
         @fp_insts[..],
+        @mutable param_mask_by_block[..],
         @mutable live_in[..],
         @mutable live_out[..]
     );
@@ -690,8 +703,9 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
             dest_register: 12u32
         }
     ];
+    mutable order_scratch: [u64; 3];
     mutable actions: [|fch|::FloatHoistAction; 3];
-    let action_count: u64 = |fch|::select_hoisted_float_constants(@candidates[..], 1u64, @mutable actions[..]);
+    let action_count: u64 = |fch|::select_hoisted_float_constants_with_order(@candidates[..], 1u64, @mutable order_scratch[..], @mutable actions[..]);
     require_true(action_count == 2u64);
     require_true(actions[0u64].action_kind == |fch|::ACTION_HOIST && actions[0u64].candidate_index == 1u64);
     require_true(actions[1u64].action_kind == |fch|::ACTION_REUSE && actions[1u64].candidate_index == 2u64 && actions[1u64].reuse_register == 11u32);
@@ -854,12 +868,12 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
         |hpc|::DescriptorAlias { access_place: 20u32, root_place: 1u32 }
     ];
     mutable written: [u32; 4] = [10u32, 0u32, 0u32, 0u32];
-    let w_count: u64 = |hpc|::expand_aliased_written_places(@aliases[..], @mutable written[..], 1u64, false);
+    let w_count: u64 = |hpc|::expand_aliased_written_places_sorted(@aliases[..], @mutable written[..], 1u64, false);
     let no_slots: [u32; 1] = [0u32];
     require_true(w_count == 3u64);
-    require_true(!|hpc|::is_descriptor_function_immutable(1u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
-    require_true(!|hpc|::is_descriptor_function_immutable(20u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
-    require_true(|hpc|::is_descriptor_function_immutable(30u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(!|hpc|::is_descriptor_function_immutable_sorted(1u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(!|hpc|::is_descriptor_function_immutable_sorted(20u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(|hpc|::is_descriptor_function_immutable_sorted(30u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
 
     // 3. scan_block_pure_cse honors is_call_barrier even if block_has_call == false,
     //    and refuses to count reuse when destination_register >= substitutions.length.
@@ -1099,7 +1113,7 @@ public machine test_wired_all_view_descriptor_loads_entrypoints()
     crashes? Trap {
     require_true(|entry|::view_descriptor_loads_popcount_u64(11u64) == 3u64);
     let no_u32: [u32; 0] = [];
-    require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable(1u32, false, 0u32, false, false, @no_u32[..], 0u64, @no_u32[..], 0u64));
+    require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(1u32, false, 0u32, false, false, @no_u32[..], 0u64, @no_u32[..], 0u64));
     require_true(|entry|::view_descriptor_loads_callee_saved_fp_registers(|vdl|::ARCH_AARCH64, 0u8, true) == 8u64);
 }
 
@@ -1144,12 +1158,12 @@ public machine test_select_hoisted_float_constants_beyond_32()
     // 2 HOIST + 14 REUSE = 16 actions total.
     mutable candidates: [|fch|::FloatConstCandidate; 40];
     fill_40_float_candidates(@mutable candidates[..], 0u64);
-    mutable visited: [bool8; 40];
+    mutable order_scratch: [u64; 40];
     mutable actions: [|fch|::FloatHoistAction; 40];
-    let count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_scratch(
+    let count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
         @candidates[..],
         2u64,
-        @mutable visited[..],
+        @mutable order_scratch[..],
         @mutable actions[..]
     );
     require_true(count == 16u64);
@@ -1159,10 +1173,10 @@ public machine test_select_hoisted_float_constants_beyond_32()
     require_true(actions[9u64].action_kind == |fch|::ACTION_REUSE && actions[9u64].reuse_register == 101u32);
 
     // Negative twin: zero budget hoists or reuses nothing.
-    let zero_count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_scratch(
+    let zero_count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
         @candidates[..],
         0u64,
-        @mutable visited[..],
+        @mutable order_scratch[..],
         @mutable actions[..]
     );
     require_true(zero_count == 0u64);
@@ -1288,22 +1302,106 @@ machine fill_48_float_candidates(
     }
 }
 
-machine actions_match_exact(
-    a: @[|fch|::FloatHoistAction],
-    b: @[|fch|::FloatHoistAction],
-    count: u64,
+machine action_order_ok(
+    cands: @[|fch|::FloatConstCandidate],
+    actions: @[|fch|::FloatHoistAction],
     idx: u64
 ) -> bool8
-    requires count <= a.length && count <= b.length && idx <= count
+    requires idx < actions.length {
+    let cur_idx: u64 = actions[idx].candidate_index;
+    transition cur_idx < cands.length {
+        false -> false,
+        true ->
+            match idx == 0u64 {
+                true -> true,
+                false -> {
+                    let prev_idx: u64 = actions[idx - 1u64].candidate_index;
+                    transition prev_idx < cands.length {
+                        false -> false,
+                        true -> {
+                            let prev_c: |fch|::FloatConstCandidate = cands[prev_idx];
+                            let cur_c: |fch|::FloatConstCandidate = cands[cur_idx];
+                            !|fch|::candidate_has_higher_priority(cur_c, prev_c) && (|fch|::candidate_has_higher_priority(prev_c, cur_c) || prev_idx < cur_idx)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_hoist_actions_invariants(
+    cands: @[|fch|::FloatConstCandidate],
+    actions: @[|fch|::FloatHoistAction],
+    count: u64,
+    hoisted_cands: @mutable [u64],
+    hoist_count: u64,
+    reuse_count: u64,
+    idx: u64
+) -> bool8
+    requires count <= actions.length && idx <= count
+    requires hoist_count <= hoisted_cands.length
+    requires hoist_count <= idx && reuse_count <= idx
     terminates by count - idx {
     transition idx < count {
-        false -> true,
+        false -> hoist_count == 4u64 && reuse_count == 20u64,
         true -> {
-            let ea: |fch|::FloatHoistAction = a[idx];
-            let eb: |fch|::FloatHoistAction = b[idx];
-            match ea.action_kind == eb.action_kind && ea.candidate_index == eb.candidate_index && ea.reuse_register == eb.reuse_register {
-                true -> actions_match_exact(a, b, count, idx + 1u64),
-                false -> false
+            let act: |fch|::FloatHoistAction = actions[idx];
+            transition act.candidate_index < cands.length && action_order_ok(cands, actions, idx) {
+                false -> false,
+                true -> {
+                    let cur_c: |fch|::FloatConstCandidate = cands[act.candidate_index];
+                    let prev_hoist: u64 = find_hoisted_key(cands, @hoisted_cands[..], hoist_count, cur_c, 0u64);
+                    match act.action_kind == |fch|::ACTION_HOIST {
+                        true ->
+                            match prev_hoist == hoist_count && act.reuse_register == 0u32 && hoist_count < hoisted_cands.length {
+                                false -> false,
+                                true -> {
+                                    hoisted_cands[hoist_count] = act.candidate_index;
+                                    verify_hoist_actions_invariants(cands, actions, count, hoisted_cands, hoist_count + 1u64, reuse_count, idx + 1u64)
+                                }
+                            },
+                        false ->
+                            match act.action_kind == |fch|::ACTION_REUSE && prev_hoist < hoist_count {
+                                false -> false,
+                                true -> {
+                                    let h_idx: u64 = hoisted_cands[prev_hoist];
+                                    transition h_idx < cands.length && act.reuse_register == cands[h_idx].dest_register {
+                                        false -> false,
+                                        true ->
+                                            verify_hoist_actions_invariants(cands, actions, count, hoisted_cands, hoist_count, reuse_count + 1u64, idx + 1u64)
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_hoisted_key(
+        cands: @[|fch|::FloatConstCandidate],
+        hoisted: @[u64],
+        hoist_count: u64,
+        cand: |fch|::FloatConstCandidate,
+        pos: u64
+    ) -> u64
+        requires hoist_count <= hoisted.length && pos <= hoist_count
+        ensures result <= hoist_count
+        terminates by hoist_count - pos {
+        transition pos < hoist_count {
+            false -> hoist_count,
+            true -> {
+                let h_idx: u64 = hoisted[pos];
+                transition h_idx < cands.length {
+                    false -> find_hoisted_key(cands, hoisted, hoist_count, cand, pos + 1u64),
+                    true -> {
+                        let hc: |fch|::FloatConstCandidate = cands[h_idx];
+                        match hc.format_tag == cand.format_tag && hc.bits == cand.bits && hc.class_and_type_tag == cand.class_and_type_tag {
+                            true -> pos,
+                            false -> find_hoisted_key(cands, hoisted, hoist_count, cand, pos + 1u64)
+                        }
+                    }
+                }
             }
         }
     }
@@ -1315,21 +1413,19 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     mutable cands: [|fch|::FloatConstCandidate; 48];
     fill_48_float_candidates(@mutable cands[..], 0u64);
     mutable order_scratch: [u64; 48];
-    mutable visited: [bool8; 48];
     mutable actions_heap: [|fch|::FloatHoistAction; 48];
-    mutable actions_ref: [|fch|::FloatHoistAction; 48];
+    mutable hoisted_cands: [u64; 4];
 
-    // 1. Heapsort-backed selector agrees 1:1 with reference selector on 48 unsorted candidates (> 32 cap).
+    // 1. Heapsort-backed selector on 48 unsorted candidates (> 32 cap) hoists 4 keys and reuses 20 duplicates in priority order.
     let n_heap: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
         @cands[..],
         4u64,
         @mutable order_scratch[..],
         @mutable actions_heap[..]
     );
-    let n_ref: u64 = |fch|::select_hoisted_float_constants_with_scratch(@cands[..], 4u64, @mutable visited[..], @mutable actions_ref[..]);
     // 4 hoisted keys out of 8 distinct keys, each key appears 6 times -> 24 total actions (4 HOIST + 20 REUSE).
-    require_true(n_heap == 24u64 && n_heap == n_ref);
-    require_true(actions_match_exact(@actions_heap[..], @actions_ref[..], 24u64, 0u64));
+    require_true(n_heap == 24u64);
+    require_true(verify_hoist_actions_invariants(@cands[..], @actions_heap[..], 24u64, @mutable hoisted_cands[..], 0u64, 0u64, 0u64));
 
     // 2. Zero budget hits O(1) early exit cleanly (negative twin).
     let n_zero: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_order(
