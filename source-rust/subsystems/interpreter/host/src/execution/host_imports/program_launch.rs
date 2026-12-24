@@ -59,7 +59,7 @@ fn search_grant(grants: &[RuntimeProgramGrant], logical_path: &str) -> Result<us
     let Some(first) = grants.first() else {
         return Err(0);
     };
-    match first.logical_path.as_str().cmp(logical_path) {
+    match first.logical_path.as_ref().cmp(logical_path) {
         std::cmp::Ordering::Equal => return Ok(0),
         std::cmp::Ordering::Greater => return Err(0),
         std::cmp::Ordering::Less => {}
@@ -68,7 +68,7 @@ fn search_grant(grants: &[RuntimeProgramGrant], logical_path: &str) -> Result<us
     if last_index == 0 {
         return Err(1);
     }
-    match grants[last_index].logical_path.as_str().cmp(logical_path) {
+    match grants[last_index].logical_path.as_ref().cmp(logical_path) {
         std::cmp::Ordering::Equal => return Ok(last_index),
         std::cmp::Ordering::Less => return Err(grants.len()),
         std::cmp::Ordering::Greater => {}
@@ -77,7 +77,7 @@ fn search_grant(grants: &[RuntimeProgramGrant], logical_path: &str) -> Result<us
         return Err(1);
     }
     match grants[1..last_index]
-        .binary_search_by(|grant| grant.logical_path.as_str().cmp(logical_path))
+        .binary_search_by(|grant| grant.logical_path.as_ref().cmp(logical_path))
     {
         Ok(offset) => Ok(offset + 1),
         Err(offset) => Err(offset + 1),
@@ -250,8 +250,8 @@ impl FlatBytePaths {
 
 #[derive(Clone, Debug)]
 pub struct RuntimeProgramGrant {
-    logical_path: String,
-    canonical_path: PathBuf,
+    logical_path: Arc<str>,
+    canonical_path: Arc<Path>,
     pinned_identity: (u64, u64), // OS file identity captured at pin time and re-checked before launch.
     pinned_digest: [u8; 32], // BLAKE3 content digest verified before every launch against tampering.
     _pinned_handle: Arc<File>, // Held open so the OS cannot recycle the file identity while granted.
@@ -259,7 +259,7 @@ pub struct RuntimeProgramGrant {
     write_paths: FlatBytePaths,
     default_timeout_ms: u64, // Used when guest passes `timeout_ms == 0`.
     max_timeout_ms: u64,     // Per-grant ceiling in 1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS.
-    artifact_store_base: Option<PathBuf>,
+    artifact_store_base: Option<Arc<Path>>,
 }
 
 impl RuntimeProgramGrant {
@@ -313,8 +313,8 @@ impl RuntimeProgramGrant {
             .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
 
         Ok(Self {
-            logical_path,
-            canonical_path,
+            logical_path: Arc::from(logical_path),
+            canonical_path: Arc::from(canonical_path),
             pinned_identity,
             pinned_digest,
             _pinned_handle: Arc::new(file),
@@ -348,7 +348,7 @@ impl RuntimeProgramGrant {
                 canonical.display()
             ));
         }
-        self.artifact_store_base = Some(canonical);
+        self.artifact_store_base = Some(Arc::from(canonical));
         Ok(self)
     }
 
@@ -956,7 +956,7 @@ fn resolve_mapped_executable_grant(
     )
 }
 
-struct MountedLinksCleanup(Vec<PathBuf>);
+struct MountedLinksCleanup(Vec<Arc<Path>>);
 
 impl Drop for MountedLinksCleanup {
     fn drop(&mut self) {
@@ -1053,7 +1053,7 @@ fn expose_mapped_directories_in_work_dir(
             })?;
         }
         link_mapped_directory(&target_in_work, mapping.backing().host_root())?;
-        links.0.push(target_in_work);
+        links.0.push(Arc::from(target_in_work));
     }
     Ok(())
 }
@@ -1152,13 +1152,13 @@ fn execute_grant(
         _scratch = Some(scratch);
     }
 
-    let mut command = Command::new(&grant.canonical_path);
+    let mut command = Command::new(&*grant.canonical_path);
     command
         .args(&arg_strings)
         .current_dir(&child_working_dir)
         .env_clear();
     if let Some(store_base) = &grant.artifact_store_base {
-        command.env("OMEGA_ARTIFACT_STORE_BASE", store_base);
+        command.env("OMEGA_ARTIFACT_STORE_BASE", store_base.as_ref());
     } else if let Some(host_store_base) = std::env::var_os("OMEGA_ARTIFACT_STORE_BASE")
         && let Ok(canonical_store) = fs::canonicalize(&host_store_base)
         && canonical_store.is_dir()

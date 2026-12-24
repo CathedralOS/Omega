@@ -116,7 +116,7 @@ pub(crate) struct Worker {
     adapters: Vec<Adapter>, // @Leak: retained through `std::process::exit` so atexit/TLS callbacks never see unloaded code.
     pub(crate) homes: Vec<SharedBacking>, // Indexed 1-based by home ordinal (`occurrence_index`).
     provider_references: Vec<Option<ProviderReference>>, // Indexed 1-based; released slots become `None` and are never reused.
-    directory: PathBuf, // Private sponsor directory holding adapter images and backing files.
+    directory: std::sync::Arc<Path>, // Private sponsor directory holding adapter images and backing files.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     guest_errno: libc::c_int, // Restored into the live POSIX errno TLS slot around native entry.
     #[cfg(windows)]
@@ -200,7 +200,7 @@ pub fn run_worker_if_requested() {
             adapters: Vec::new(),
             homes: Vec::new(),
             provider_references: Vec::new(),
-            directory: directory.into(),
+            directory: std::sync::Arc::from(PathBuf::from(directory)),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             guest_errno: 0,
             #[cfg(windows)]

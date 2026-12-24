@@ -68,9 +68,9 @@ pub(in crate::execution::host_imports) struct WasmHostState<'host> {
     pub(super) input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'host>>>>,
     pub(super) clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
     pub(super) filesystem: FilesystemContext,
-    pub(super) host_directory: Option<PathBuf>, // Uncontained host root; `None` in contained runs.
+    pub(super) host_directory: Option<Arc<Path>>, // Uncontained host root; `None` in contained runs.
     pub(super) mapped_directories: Option<DirectoryMappings>,
-    pub(super) guest_arguments: Vec<String>,
+    pub(super) guest_arguments: Vec<Arc<str>>,
     pub(super) allocations: Arc<Mutex<AllocationValues>>,
     cabi_cursor: u32, // Monotonic bump pointer within `CABI_HEAP_BASE..=CABI_HEAP_LIMIT`.
     cabi_allocs: Vec<(u32, Vec<u8>)>, // Sorted by base address; @Leak bump-allocated for the instance lifetime.
@@ -84,7 +84,7 @@ enum OpenEntry {
     PreopenRoot,
     PrivateFd(i32),
     HostDir {
-        rel_path: PathBuf,
+        rel_path: Arc<Path>,
     },
     HostFile {
         file: File,
@@ -96,7 +96,7 @@ enum OpenEntry {
 }
 
 struct DirStreamState {
-    entries: Vec<(String, u8)>,
+    entries: Vec<(Arc<str>, u8)>,
     cursor: usize,
 }
 
@@ -106,9 +106,9 @@ impl<'host> WasmHostState<'host> {
         input: Option<Arc<Mutex<crate::execution::TerminalStandardInput<'host>>>>,
         clock: Option<Arc<Mutex<TerminalClockEnvironment>>>,
         filesystem: &FilesystemContext,
-        host_directory: Option<PathBuf>,
+        host_directory: Option<Arc<Path>>,
         mapped_directories: Option<DirectoryMappings>,
-        guest_arguments: Vec<String>,
+        guest_arguments: Vec<Arc<str>>,
         allocations: Arc<Mutex<AllocationValues>>,
     ) -> Self {
         let preopen = if filesystem.private().is_some()
@@ -345,7 +345,7 @@ impl<'host> WasmHostState<'host> {
         Ok(fd)
     }
 
-    fn alloc_dir_stream(&mut self, entries: Vec<(String, u8)>) -> Result<u32, i32> {
+    fn alloc_dir_stream(&mut self, entries: Vec<(Arc<str>, u8)>) -> Result<u32, i32> {
         let state = DirStreamState { entries, cursor: 0 };
         if let Some(slot_index) = self.dir_streams.iter().position(Option::is_none) {
             self.dir_streams[slot_index] = Some(state);
@@ -720,7 +720,7 @@ pub(super) fn host_resolve_path(
     }
     let rel_dir = match state.fd_entry(dir_fd) {
         Some(OpenEntry::PreopenRoot) => PathBuf::new(),
-        Some(OpenEntry::HostDir { rel_path }) => rel_path.clone(),
+        Some(OpenEntry::HostDir { rel_path }) => rel_path.to_path_buf(),
         _ => return Err(wasi_p1::WASI_EBADF),
     };
     let normalized = normalize_rel_path(raw_path)?;
@@ -732,13 +732,13 @@ pub(super) fn host_resolve_path(
     };
     if let Some(root) = state.host_directory.as_ref() {
         let host_path = if combined.as_os_str().is_empty() {
-            root.clone()
+            Arc::clone(root)
         } else {
-            root.join(&combined)
+            Arc::from(root.join(&combined))
         };
         return Ok(ResolvedFsTarget::Host {
             host_path,
-            rel_path: combined,
+            rel_path: Arc::from(combined),
         });
     }
     if let Some(mappings) = state.mapped_directories.as_ref() {
@@ -757,8 +757,8 @@ pub(super) fn host_resolve_path(
             return Err(wasi_p1::WASI_EACCES);
         }
         return Ok(ResolvedFsTarget::Mapped {
-            guest_path: combined_guest,
-            rel_path: combined,
+            guest_path: Arc::from(combined_guest),
+            rel_path: Arc::from(combined),
         });
     }
     Err(wasi_p1::WASI_ENOTCAPABLE)
@@ -770,12 +770,12 @@ pub(super) enum ResolvedFsTarget {
         c_path: std::ffi::CString,
     },
     Host {
-        host_path: PathBuf,
-        rel_path: PathBuf,
+        host_path: Arc<Path>,
+        rel_path: Arc<Path>,
     },
     Mapped {
-        guest_path: String,
-        rel_path: PathBuf,
+        guest_path: Arc<str>,
+        rel_path: Arc<Path>,
     },
 }
 

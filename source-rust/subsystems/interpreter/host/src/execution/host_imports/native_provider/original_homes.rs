@@ -29,7 +29,7 @@ pub(in super::super) fn rejection(reason: impl Into<String>) -> TerminalEffectRe
 pub(super) struct Sponsor {
     command: Option<native_provider_runtime::NativeProviderCommand>, // Consumed on lazy first worker start.
     process: Option<NativeProviderProcess>,
-    failure: Option<String>, // Latched terminal error; blocks further IPC and prevents relaunching a stale incarnation.
+    failure: Option<Arc<str>>, // Latched terminal error; blocks further IPC and prevents relaunching a stale incarnation.
     references: Rc<super::provider_results::LeaseRegistry>, // Non-zero active count blocks retirement in `finish`.
 }
 
@@ -39,7 +39,7 @@ impl Sponsor {
         f: impl FnOnce(&mut NativeProviderProcess) -> Result<T, NativeProviderError>,
     ) -> Result<T, TerminalEffectRejection> {
         if let Some(reason) = &self.failure {
-            return Err(rejection(reason.clone()));
+            return Err(rejection(reason.as_ref()));
         }
         if self.process.is_none() {
             // Release earlier incarnations that have since been reaped.
@@ -51,25 +51,28 @@ impl Sponsor {
             match command.start(Duration::from_secs(30)) {
                 Ok(process) => self.process = Some(process),
                 Err(error) => {
-                    self.failure = Some(error.to_string());
-                    return Err(rejection(error.to_string()));
+                    let message: Arc<str> = Arc::from(error.to_string());
+                    self.failure = Some(Arc::clone(&message));
+                    return Err(rejection(message.as_ref()));
                 }
             }
         }
         self.drain_released().map_err(|error| {
-            self.failure = Some(error.to_string());
-            rejection(error.to_string())
+            let message: Arc<str> = Arc::from(error.to_string());
+            self.failure = Some(Arc::clone(&message));
+            rejection(message.as_ref())
         })?;
         f(self.process.as_mut().unwrap()).map_err(|error| {
-            self.failure = Some(error.to_string());
-            rejection(error.to_string())
+            let message: Arc<str> = Arc::from(error.to_string());
+            self.failure = Some(Arc::clone(&message));
+            rejection(message.as_ref())
         })
     }
 
     fn existing(&mut self) -> Result<&mut NativeProviderProcess, NativeProviderError> {
         if let Some(reason) = &self.failure {
             return Err(NativeProviderError {
-                reason: reason.clone(),
+                reason: reason.as_ref().to_owned(),
                 status: None,
             });
         }
@@ -93,7 +96,7 @@ impl Sponsor {
         if self.failure.is_none()
             && let Err(error) = &result
         {
-            self.failure = Some(error.to_string());
+            self.failure = Some(Arc::from(error.to_string()));
         }
         result
     }

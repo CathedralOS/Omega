@@ -148,7 +148,7 @@ mod windows {
     };
 
     pub struct PreparedChannel {
-        pub name: String, // Unique local pipe name passed to the child; PID check supplies auth.
+        pub name: std::sync::Arc<str>, // Unique local pipe name passed to the child; PID check supplies auth.
         pipe: Channel,
     }
     pub struct Channel {
@@ -203,7 +203,7 @@ mod windows {
             )
         })?;
         Ok(PreparedChannel {
-            name,
+            name: std::sync::Arc::from(name),
             pipe: Channel { handle, timeout },
         })
     }

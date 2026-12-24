@@ -320,11 +320,15 @@ impl TerminalEffectHandler for HostedProcessIdentityImport {
 
 const MODELED_WINDOWS_CMDLINE: &str = "omega-program.exe";
 
-fn format_windows_cmdline(guest_arguments: &[String]) -> String {
-    let extra_bytes: usize = guest_arguments.iter().map(|arg| arg.len() + 3).sum();
+fn format_windows_cmdline<S: AsRef<str>>(guest_arguments: &[S]) -> String {
+    let extra_bytes: usize = guest_arguments
+        .iter()
+        .map(|arg| arg.as_ref().len() + 3)
+        .sum();
     let mut line = String::with_capacity(MODELED_WINDOWS_CMDLINE.len() + extra_bytes);
     line.push_str(MODELED_WINDOWS_CMDLINE);
     for arg in guest_arguments {
+        let arg = arg.as_ref();
         line.push(' ');
         let needs_quotes =
             arg.is_empty() || arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"');
@@ -465,7 +469,7 @@ impl WindowsCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        guest_arguments: &[String],
+        guest_arguments: &[std::sync::Arc<str>],
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) = WindowsCommandLineOperation::from_binding(binding)? else {
             return Ok(None);
@@ -689,30 +693,30 @@ fn clamped_sysctl_old_capacity(oldlen_bytes: [u8; 8], buffer_byte_size: u32) -> 
     requested.min(buffer_limit)
 }
 
-fn format_linux_proc_cmdline(guest_arguments: &[String]) -> Vec<u8> {
+fn format_linux_proc_cmdline<S: AsRef<str>>(guest_arguments: &[S]) -> Vec<u8> {
     let capacity = MODELED_POSIX_ARGV0.len()
         + 1
         + guest_arguments
             .iter()
-            .map(|arg| arg.len() + 1)
+            .map(|arg| arg.as_ref().len() + 1)
             .sum::<usize>();
     let mut bytes = Vec::with_capacity(capacity);
     bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
     bytes.push(0);
     for arg in guest_arguments {
-        bytes.extend_from_slice(arg.as_bytes());
+        bytes.extend_from_slice(arg.as_ref().as_bytes());
         bytes.push(0);
     }
     bytes
 }
 
-fn format_macos_procargs2(guest_arguments: &[String]) -> Vec<u8> {
+fn format_macos_procargs2<S: AsRef<str>>(guest_arguments: &[S]) -> Vec<u8> {
     let argc = u32::try_from(1 + guest_arguments.len()).unwrap_or(u32::MAX);
     let capacity = 4
         + (MODELED_POSIX_ARGV0.len() + 1) * 2
         + guest_arguments
             .iter()
-            .map(|arg| arg.len() + 1)
+            .map(|arg| arg.as_ref().len() + 1)
             .sum::<usize>();
     let mut bytes = Vec::with_capacity(capacity);
     bytes.extend_from_slice(&argc.to_le_bytes());
@@ -721,7 +725,7 @@ fn format_macos_procargs2(guest_arguments: &[String]) -> Vec<u8> {
     bytes.extend_from_slice(MODELED_POSIX_ARGV0.as_bytes());
     bytes.push(0);
     for arg in guest_arguments {
-        bytes.extend_from_slice(arg.as_bytes());
+        bytes.extend_from_slice(arg.as_ref().as_bytes());
         bytes.push(0);
     }
     bytes
@@ -774,7 +778,7 @@ impl LinuxCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        guest_arguments: Option<&[String]>,
+        guest_arguments: Option<&[std::sync::Arc<str>]>,
         files: Arc<LinuxArgumentFiles>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) =
@@ -1138,7 +1142,7 @@ impl MacosCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        guest_arguments: Option<&[String]>,
+        guest_arguments: Option<&[std::sync::Arc<str>]>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) =
             MacosCommandLineOperation::from_binding(program, declaration, binding)
