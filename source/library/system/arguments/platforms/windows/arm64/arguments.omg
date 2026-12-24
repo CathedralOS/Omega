@@ -44,11 +44,7 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             requires cmd_ptr != 0, cap > 0, cap == out_line.length
             ensures result <= out_line.length
             reaches |process|::ProcessArguments {
-            let total: u64 = copy_loop(out_line, cmd_ptr, 0, cap, cap);
-            transition total <= out_line.length {
-                true -> total,
-                false -> out_line.length
-            }
+            copy_loop(out_line, cmd_ptr, 0, cap, cap)
         }
 
         machine copy_loop(

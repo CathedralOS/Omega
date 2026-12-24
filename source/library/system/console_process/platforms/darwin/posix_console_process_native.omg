@@ -22,8 +22,6 @@ public const FIONREAD: u64 = 0x4004667fu64;
 
 const PATH_BUF_CAP: u64 = 4096;
 const SLAB_CAP: u64 = 32768;
-const MAX_ARGV: u64 = 128;
-const MAX_ENVP: u64 = 64;
 const DARWIN_F_SETFD: i32 = 2;
 const DARWIN_FD_CLOEXEC: i64 = 1;
 const DARWIN_WNOHANG: i32 = 1;

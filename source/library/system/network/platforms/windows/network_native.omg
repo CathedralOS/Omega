@@ -9,7 +9,6 @@ use network/platforms/windows/network_host.omg as raw_net;
 use {omega}/language/core/authority/network_authority.omg as authority;
 
 const INVALID_SOCKET: u64 = 18446744073709551615;
-const SOCKET_ERROR: i32 = -1;
 const SOL_SOCKET: i32 = 65535;
 const SO_REUSEADDR: i32 = 4;
 const WSA_VERSION_2_2: u16 = 514;

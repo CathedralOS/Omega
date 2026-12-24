@@ -903,36 +903,35 @@ machine wasi64_fs_readdir_step(
         dtype: u8
     ) -> |filesystem|::DirEntryResult
         requires name_start <= 1024u64, namelen <= 1024u64 - name_start {
-        let capped: u64 = match namelen > 765u64 {
-            true -> 765u64,
-            false -> namelen
-        };
         mutable entry: |filesystem|::DirEntry;
-        entry.name_len = capped;
         entry.is_dir = dtype == 3u8;
         entry.is_file = dtype == 4u8;
-        transition capped <= 1024u64 - name_start {
+        let name: @[u8] = @records[name_start..name_start + namelen];
+        match name.length > 765u64 {
             true -> {
-                copy_entry_name(records, name_start, @mutable entry, 0u64, capped);
-                |filesystem|::DirEntryResult::Ok { entry: entry }
+                entry.name_len = 765u64;
+                copy_entry_name(name, @mutable entry, 0u64, 765u64);
             },
-            false -> (|filesystem|::DirEntryResult::Ok { entry: entry })
-        }
+            false -> {
+                entry.name_len = name.length;
+                copy_entry_name(name, @mutable entry, 0u64, name.length);
+            }
+        };
+        |filesystem|::DirEntryResult::Ok { entry: entry }
     }
 
     machine copy_entry_name(
-        records: @mutable [u8; 1024],
-        src_start: u64,
+        src: @[u8],
         entry: @mutable |filesystem|::DirEntry,
         i: u64,
         limit: u64
     )
-        requires i <= limit, limit <= 765u64, src_start <= 1024u64, limit <= 1024u64 - src_start
+        requires i <= limit, limit <= 765u64, limit <= src.length
         terminates by limit - i {
         transition i < limit {
             true -> {
-                entry.name[i] = records[src_start + i];
-                copy_entry_name(records, src_start, entry, i + 1u64, limit)
+                entry.name[i] = src[i];
+                copy_entry_name(src, entry, i + 1u64, limit)
             },
             false -> {}
         }

@@ -24,9 +24,7 @@ public LinuxPosixConsoleProcessTarget satisfies |raw_cp|::PosixConsoleProcessTar
 
 const PATH_BUF_CAP: u64 = 4096;
 const SLAB_CAP: u64 = 32768;
-const MAX_ARGV: u64 = 128; // argv[0] + up to 127 args; slot 128 is NULL
 const MAX_ENVP: u64 = 64; // up to 64 explicit env entries
-const INHERITED_ENV_SLAB_CAP: u64 = 65536;
 const INHERITED_ENV_READ_LIMIT: u64 = 65535;
 const MAX_INHERITED_ENVP: u64 = 512; // up to 512 inherited env entries; slot 512 is NULL
 public const O_CLOEXEC: i32 = 524288;

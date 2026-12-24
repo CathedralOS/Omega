@@ -292,11 +292,6 @@ machine darwin_name_too_long_i32(
     -63
 }
 
-machine darwin_name_too_long_i64(
-) -> i64 {
-    -63
-}
-
 machine macos_arm64_posix_open(
     path: @[u8] in |paths|::Path,
     flags: i32
