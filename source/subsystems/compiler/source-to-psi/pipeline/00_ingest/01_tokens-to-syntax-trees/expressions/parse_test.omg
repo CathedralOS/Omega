@@ -359,6 +359,65 @@ machine test_static_type_uses_no_expression_path_or_qualifier_slots()
     check(pending.count == 0 && pending.depth == 0 && table.static_count == 0);
 }
 
+machine test_applied_static_type_with_domain_suspends_as_type()
+    satisfies ExpressionListTests::run
+    crashes? Trap {
+    // Generic argument followed by `in <domain>` must suspend to the type parser
+    // rather than failing inside the inline selection parser (e.g. allocation/run.omg).
+    let source: @[u8] = "::<Item<T> in Live>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 7u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 9u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 10u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 11u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_WHITESPACE, 13u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 14u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 18u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 19u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 20u32));
+    |tokens|::stream_finish(@mutable stream);
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    mutable table: |values|::ExpressionTable;
+    mutable pending: |static_calls|::Pending;
+    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+    match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
+        |static_calls|::Result::TypeArgument { operand } -> check(!operand.as_value && operand.cursor.pos == 2),
+        _ -> check(false)
+    };
+    check(pending.count == 0 && pending.depth == 0 && table.static_count == 0);
+}
+
+machine test_applied_static_argument_without_domain_stays_inline()
+    satisfies ExpressionListTests::run
+    crashes? Trap {
+    let source: @[u8] = "::<Item<T>>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 3u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS, 7u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 8u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 9u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER, 10u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 11u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 12u32));
+    |tokens|::stream_finish(@mutable stream);
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    mutable table: |values|::ExpressionTable;
+    mutable pending: |static_calls|::Pending;
+    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+    match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
+        |static_calls|::Result::Call { items,.. } -> check(items.arguments.count == 1),
+        _ -> check(false)
+    };
+}
+
 machine test_evidence_projection_fits_a_full_path_page()
     satisfies ExpressionListTests::run
     crashes? Trap {

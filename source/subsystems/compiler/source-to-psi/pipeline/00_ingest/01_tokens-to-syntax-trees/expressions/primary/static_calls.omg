@@ -428,7 +428,8 @@ machine path_route(
             transition {
                 single_member && (tail == GREATER || tail == |input|::PUNCT_COMMA) && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "bool") ->
                     Route::Type,
-                tail == GREATER || tail == |input|::PUNCT_COMMA || tail == LESS -> Route::Inline,
+                tail == GREATER || tail == |input|::PUNCT_COMMA -> Route::Inline,
+                tail == LESS -> selection_tail_route(source, stream, rest, generation, |tokens|::COMPACT_MAX_TOKENS),
                 single_member && tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT -> {
                     // A complete evidence projection needs no path members.
                     let member: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
@@ -441,9 +442,12 @@ machine path_route(
                 at_expression_arguments(stream, rest) -> {
                     transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
                         |input|::StaticArgumentEnd::Closed { closing, rest as after } -> {
-                            match application_starts_value(stream, rest, closing, after, generation) {
-                                true -> Route::Value,
-                                false -> Route::Inline
+                            let after_code: u8 = |input|::cursor_code(stream, after);
+                            transition {
+                                after_code == |input|::PUNCT_LEFT_BRACKET || |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64))), "in") ->
+                                    Route::Type,
+                                application_starts_value(stream, rest, closing, after, generation) -> Route::Value,
+                                _ -> Route::Inline
                             }
                         },
                         _ -> Route::Inline
@@ -452,6 +456,54 @@ machine path_route(
                 tail == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
                 |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "in") -> Route::Type,
                 _ -> Route::Value
+            }
+        }
+    }
+}
+
+// Mirror postfix.rs::try_parse_static_argument after parse_measured_selection:
+// a generic application followed by `in` or `[` is a type argument, and a
+// follower other than `,` or `>` is a value expression.
+machine selection_tail_route(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    remaining: u64
+) -> Route
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> Route::Inline,
+        false -> {
+            transition |input|::after_static_argument_list(stream, cursor) {
+                |input|::StaticArgumentEnd::Unclosed -> Route::Inline,
+                |input|::StaticArgumentEnd::Closed { rest as after,.. } -> {
+                    let after_code: u8 = |input|::cursor_code(stream, after);
+                    transition {
+                        after_code == GREATER || after_code == |input|::PUNCT_COMMA -> Route::Inline,
+                        after_code == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
+                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64))), "in") -> Route::Type,
+                        after_code == |input|::PUNCT_COLON_COLON && |input|::at_path_member(stream, after) -> {
+                            transition after_static_path(stream, |input|::cursor_advance(stream, after), generation) {
+                                PathEnd::Invalid -> Route::Value,
+                                PathEnd::Found { rest as member_rest,.. } -> {
+                                    let member_code: u8 = |input|::cursor_code(stream, member_rest);
+                                    transition {
+                                        member_code == GREATER || member_code == |input|::PUNCT_COMMA -> Route::Inline,
+                                        member_code == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
+                                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (member_rest.pos as u64))), "in") ->
+                                            Route::Type,
+                                        member_code == LESS -> selection_tail_route(source, stream, member_rest, generation, remaining - 1),
+                                        at_expression_arguments(stream, member_rest) ->
+                                            selection_tail_route(source, stream, |input|::cursor_advance(stream, member_rest), generation, remaining - 1),
+                                        _ -> Route::Value
+                                    }
+                                }
+                            }
+                        },
+                        _ -> Route::Value
+                    }
+                }
             }
         }
     }
