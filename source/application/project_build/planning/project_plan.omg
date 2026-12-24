@@ -25,6 +25,7 @@ use commands/packages/toolchain_snapshot.omg as toolchain;
 use {source_admission}/custody.omg;
 use project_build/planning/provider_declarations.omg as providers;
 use arguments/build_inputs.omg as capture;
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use {pm_bundled_build_store}/member.omg;
 use {build_entry}/activation/returned_product.omg as returned;
@@ -375,7 +376,8 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> Handoff
     terminates?
     crashes? Trap {
@@ -414,9 +416,10 @@ public machine advance<'source, 'catalog, 'library, 'entries, 'plan, 'candidates
                                 frontend_workspace,
                                 publication,
                                 artifact,
-                                runtime
+                                runtime,
+                                vm
                             );
-                            advance(next, origin, Supply::None, target, chain, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime)
+                            advance(next, origin, Supply::None, target, chain, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
                         },
                         |build_sources|::Successor::Refused { reason } ->
                             Handoff::Stop {
@@ -443,7 +446,8 @@ public machine evaluate_child(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> BuildInputResult
     terminates?
     crashes? Trap {
@@ -462,7 +466,7 @@ public machine evaluate_child(
         true -> BuildInputResult::InvalidSelection,
         false -> {
             let retained: |batch|::BatchResult = |build_sources|::retain_child(path, file, bytes, entries, @mutable frontend_workspace.parsed, inputs, slabs);
-            evaluate_retained(retained, path, target, Supply::None, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime)
+            evaluate_retained(retained, path, target, Supply::None, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
         }
     }
 }
@@ -478,13 +482,14 @@ machine evaluate_retained<'library, 'entries, 'plan, 'candidates>(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> BuildInputResult
     terminates?
     crashes? Trap {
     transition retained {
         |batch|::BatchResult::Complete { .. } ->
-            evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime),
+            evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm),
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
@@ -501,7 +506,8 @@ machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> BuildInputResult
     terminates?
     crashes? Trap {
@@ -515,7 +521,7 @@ machine evaluate_captured<'library, 'entries, 'plan, 'candidates>(
             let stage: |planner|::SelectedStage = |facade|::select_target_stage(roots, path, target, request);
             transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
                 false -> BuildInputResult::InvalidSelection,
-                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime)
+                true -> evaluate_stage(@stage, path, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime, vm)
             }
         }
     }
@@ -531,7 +537,8 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
+    runtime: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> BuildInputResult
     terminates?
     crashes? Trap {
@@ -555,7 +562,7 @@ machine evaluate_stage<'library, 'entries, 'plan, 'candidates>(
                                     BuildInputResult::Activation {
                                         machine_id: machine_id,
                                         written: written,
-                                        result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
+                                        result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime, vm)
                                     }
                                 }
                             }

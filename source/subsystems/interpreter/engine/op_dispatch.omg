@@ -1,5 +1,6 @@
 // Top-level operation payload dispatch across scalar, atomic, byte/element, and structural rooms.
 use engine/byte_and_elem_ops.omg as elem_ops;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -64,7 +65,7 @@ machine exec_op_payload(
     fidx: u64,
     site: |operations|::Operation
 ) -> |eng|::OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
     let tag: u8 = site.tag;
     let sres_id: u64 = site.scalar.identity;
     let has_sres: bool8 = sres_id != 0;
@@ -332,11 +333,17 @@ machine exec_op_payload(
         },
         // 40: EstablishByteSequenceLiteral
         40u8 -> {
-            let index: u64 = vm.frames[fidx].machine_idx;
-            transition {
-                has_sres || has_pres || index >= summary.counts.machine_count || index >= tables.machines.length ->
-                    |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
-                _ -> |scalar_ops|::establish_literal(r, semantic, tables.machines[index].body, stypes, vm)
+            let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+            transition fidx < frames_ro.length {
+                false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
+                true -> {
+                    let index: u64 = frames_ro[fidx].machine_idx;
+                    transition {
+                        has_sres || has_pres || index >= summary.counts.machine_count || index >= tables.machines.length ->
+                            |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
+                        _ -> |scalar_ops|::establish_literal(r, semantic, tables.machines[index].body, stypes, vm)
+                    }
+                }
             }
         },
         // 37: EstablishTrivialAffineLocal, 94: EstablishZeroedStructural, 103: EstablishStructuralLocal
@@ -540,10 +547,11 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_case: bool8 = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let owner: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0);
-                    let ok_fields: bool8 = match owner.found && owner.index < vm.zero_shapes.length {
+                    let shapes_ro: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+                    let ok_fields: bool8 = match owner.found && owner.index < shapes_ro.length {
                         false -> false,
                         true -> {
-                            let shape: |st|::ZeroShape = vm.zero_shapes[owner.index];
+                            let shape: |st|::ZeroShape = shapes_ro[owner.index];
                             let common: u64 = shape.payload_start -| shape.fields_start;
                             common <= (fcnt.value as u64) && |struct_ops|::exec_record_fields_loop(
                                 r,

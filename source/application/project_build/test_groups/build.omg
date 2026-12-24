@@ -7,13 +7,16 @@ use planning/preflight_test.omg as engines;
 use reporting/comparison_diagnostic_test.omg as comparison;
 use reporting/counts_test.omg as counts;
 use {omega}/build/dependency.omg;
+use {system}/virtual_memory/virtual_memory.omg as vmem;
 use admission/admission_test.omg as tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "application_test_groups" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../entry" }));
+    let memory_services: [BoundaryServiceReference; 1] = [Build::service::<|vmem|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @memory_services[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../entry" }), @memory_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade/test_support" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/facade" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi" }));
@@ -51,7 +54,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/requests" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/declaration-encoding" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }), @memory_services[..]);
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })

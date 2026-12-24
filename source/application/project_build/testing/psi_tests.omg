@@ -2,6 +2,7 @@ use {application_test_groups}/admission/product_pages.omg;
 // The command has admitted, discovered and reported the test plan.
 // Own only the captures and the lifetime of their storage here.
 use {application_test_groups}/planning/roster.omg;
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/planning/bound_product.omg as bound;
 use project_build/inputs/build_sources.omg;
@@ -78,33 +79,43 @@ machine execute_with_streams<'a>(
     work_budget: u64,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
+    reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap {
     let start: u64 = pages.files[0].source.start;
     let len: u64 = pages.files[0].source.len;
     transition {
         slots.length == 0 || start > pages.pool.length || len > pages.pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        _ ->
-            |test_entries|::execute_plan(
-                report,
-                @execution.dependencies,
-                roster,
-                input,
-                @pages.pool[start..start + len],
-                @product.checked,
-                parsed_scratch,
-                @pages.entry_binding,
-                target,
-                publication,
-                artifact,
-                work_budget,
-                @mutable execution.identities[..],
-                @mutable execution.dec_scratch[..],
-                @mutable execution.metadata,
-                @mutable execution.tables,
-                @mutable slots[0].stdout[..],
-                @mutable slots[0].stderr[..],
-                @mutable execution.vm
-            )
+        _ -> {
+            transition |storage|::create_interpreter_state() {
+                |storage|::CreateStateOutcome::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
+                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                    mutable vm: |storage|::InterpreterState = move live_vm;
+                    let outcome: |test_entries|::GroupRunResult = |test_entries|::execute_plan(
+                        report,
+                        @execution.dependencies,
+                        roster,
+                        input,
+                        @pages.pool[start..start + len],
+                        @product.checked,
+                        parsed_scratch,
+                        @pages.entry_binding,
+                        target,
+                        publication,
+                        artifact,
+                        work_budget,
+                        @mutable execution.identities[..],
+                        @mutable execution.dec_scratch[..],
+                        @mutable execution.metadata,
+                        @mutable execution.tables,
+                        @mutable slots[0].stdout[..],
+                        @mutable slots[0].stderr[..],
+                        @mutable vm
+                    );
+                    |storage|::release_interpreter_state(move vm);
+                    outcome
+                }
+            }
+        }
     }
 }

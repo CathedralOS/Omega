@@ -135,15 +135,9 @@ machine stage(
         result_tag: |tags|::CALL_RESULT_UNIT,
         ..
     };
-    vm.tmp_scalars[0] = |values|::u64_val(0);
-    vm.tmp_scalars[1] = |values|::u64_val(1);
-    vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_OWNED,
-        type_id: 8,
-        root_id: 5,
-        ..
-    };
+    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
+    |fixtures|::set_tmp_scalar(vm, 1, |values|::u64_val(1));
+    |fixtures|::set_tmp_place(vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, access: |tags|::ACCESS_OWNED, type_id: 8, root_id: 5,.. });
     check(|storage|::case_set(vm, 5, |storage|::empty_path(), 47));
 }
 
@@ -234,15 +228,35 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
     buffers.vm.waiting.call.receiver_root = 3;
     check(!commit(@mutable f, @buffers.vm));
     buffers.vm.waiting.call.receiver_root = 2;
-    buffers.vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.access = |tags|::ACCESS_SHARED_BORROW;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     check(!commit(@mutable f, @buffers.vm));
-    buffers.vm.tmp_places[0].access = |tags|::ACCESS_OWNED;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.access = |tags|::ACCESS_OWNED;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     f.published.storage = 11;
     check(!commit(@mutable f, @buffers.vm));
     f.published.storage = 8;
-    buffers.vm.tmp_scalars[1] = |values|::u64_val(256);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::u64_val(256));
     check(!commit(@mutable f, @buffers.vm));
-    buffers.vm.tmp_scalars[1] = |values|::u64_val(1);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 1, |values|::u64_val(1));
     f.owner.invocation = 5;
     check(!commit(@mutable f, @buffers.vm));
     f.owner.invocation = 4;
@@ -384,7 +398,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
     store(@mutable buffers.vm, |values|::u64_val(257));
-    let locator: |storage|::PlaceBinding = buffers.vm.tmp_places[0];
+    let locator: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
     let pending: |requests|::Pending = buffers.vm.waiting.call;
     publish(@mutable buffers.companion, 5, 1, 0);
     buffers.companion.entry_id = 1;
@@ -411,13 +425,17 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         result_scalar: 1,
         ..
     };
-    buffers.vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        root_id: 2,
-        type_id: 7,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        @mutable buffers.vm,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            root_id: 2,
+            type_id: 7,
+            ..
+        }
+    );
     let first: |engine|::RecordStart = |engine|::RecordStart::Requested { call: buffers.vm.waiting.call };
     check(|selected|::start(
         @buffers.companion,
@@ -437,7 +455,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     // The registration in the middle was not executed.
     buffers.vm.waiting.serial = 3;
     buffers.vm.waiting.call = pending;
-    buffers.vm.tmp_places[0] = locator;
+    |fixtures|::set_tmp_place(@mutable buffers.vm, 0, locator);
     match answer(buffers, @f) {
         |requests|::Response::Unit { serial } -> check(serial == 3),
         _ -> {

@@ -1,4 +1,5 @@
 // Hosted page-backed wrapper around `standalone_query.omg`.
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg as sources;
 use project_build/inputs/page_slabs.omg;
@@ -35,6 +36,7 @@ public machine answer(
     index: u64,
     slot: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    interp_vm: @mutable |storage|::InterpreterState,
     work: @mutable |core|::Workspace,
     work_slabs: @mutable |slabs|::PageSlabs
 ) -> |receiver|::Invocation
@@ -43,7 +45,7 @@ public machine answer(
     crashes? Trap
     crashes? Abort {
     transition |page_slabs|::allocate_stage03() {
-        |page_slabs|::Stage03Allocation::Failed -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+        |page_slabs|::Stage03Allocation::Failed -> |core|::stop(execution, interp_vm, |receiver|::Invocation::Capacity),
         |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
             let result: |receiver|::Invocation = answer_with_product(
@@ -58,6 +60,7 @@ public machine answer(
                 index,
                 slot,
                 execution,
+                interp_vm,
                 work,
                 work_slabs,
                 |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage)
@@ -80,6 +83,7 @@ machine answer_with_product(
     index: u64,
     slot: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
+    interp_vm: @mutable |storage|::InterpreterState,
     work: @mutable |core|::Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     slots: @mutable [|frontend|::Stage03Workspace]
@@ -89,16 +93,30 @@ machine answer_with_product(
     crashes? Abort
     crashes? Trap {
     transition {
-        !(paused in |receiver|::Invocation::Query) -> |core|::stop(execution, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
-        slots.length == 0 -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+        !(paused in |receiver|::Invocation::Query) -> |core|::stop(execution, interp_vm, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
+        slots.length == 0 -> |core|::stop(execution, interp_vm, |receiver|::Invocation::Capacity),
         _ ->
             match |hosted_pages|::installed(library, index, slot) {
-                |pages|::Pinned::Unavailable -> |core|::stop(execution, |receiver|::Invocation::MissingQueryProduct),
+                |pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, |receiver|::Invocation::MissingQueryProduct),
                 |pages|::Pinned::Verified { directory } -> {
                     transition !populate_deps(library, @execution.dependencies.host, directory, work) {
-                        true -> |core|::stop(execution, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
+                        true -> |core|::stop(execution, interp_vm, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
-                            hosted(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, @mutable slots[0])
+                            hosted(
+                                paused,
+                                entry,
+                                artifact,
+                                publication,
+                                roots,
+                                inputs,
+                                input_slabs,
+                                directory,
+                                execution,
+                                interp_vm,
+                                work,
+                                work_slabs,
+                                @mutable slots[0]
+                            )
                     }
                 }
             }
@@ -406,6 +424,7 @@ machine hosted<'bytes, 'members>(
     input_slabs: @|slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
+    interp_vm: @mutable |storage|::InterpreterState,
     work: @mutable |core|::Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
@@ -414,7 +433,7 @@ machine hosted<'bytes, 'members>(
     terminates?
     crashes? Abort
     crashes? Trap {
-    transition |core|::drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, product) {
+    transition |core|::drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, interp_vm, work, work_slabs, product) {
         |core|::Progress::Finished { result } -> result,
         |core|::Progress::Grow { paused as pending } ->
             expanded_reply(
@@ -427,6 +446,7 @@ machine hosted<'bytes, 'members>(
                 input_slabs,
                 directory,
                 execution,
+                interp_vm,
                 work,
                 |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length),
                 product
@@ -447,6 +467,7 @@ machine expanded_reply<'bytes, 'members>(
     input_slabs: @|slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
+    interp_vm: @mutable |storage|::InterpreterState,
     work: @mutable |core|::Workspace,
     capacity: u64,
     product: @mutable |frontend|::Stage03Workspace
@@ -456,10 +477,10 @@ machine expanded_reply<'bytes, 'members>(
     crashes? Abort
     crashes? Trap {
     transition capacity == 0 {
-        true -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+        true -> |core|::stop(execution, interp_vm, |receiver|::Invocation::Capacity),
         false ->
             match |page_slabs|::allocate(capacity) {
-                |page_slabs|::Allocation::Failed -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+                |page_slabs|::Allocation::Failed -> |core|::stop(execution, interp_vm, |receiver|::Invocation::Capacity),
                 |page_slabs|::Allocation::Ready { slabs as owned } -> {
                     mutable storage: |page_slabs|::PageStorage = move owned;
                     mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
@@ -480,6 +501,7 @@ machine expanded_reply<'bytes, 'members>(
                         input_slabs,
                         directory,
                         execution,
+                        interp_vm,
                         work,
                         @mutable scaled,
                         product
@@ -490,9 +512,23 @@ machine expanded_reply<'bytes, 'members>(
                         |core|::Progress::Grow { paused } -> {
                             let next: u64 = |page_slabs|::next_product_capacity(capacity);
                             transition next > capacity {
-                                false -> |core|::stop(execution, |receiver|::Invocation::Capacity),
+                                false -> |core|::stop(execution, interp_vm, |receiver|::Invocation::Capacity),
                                 true ->
-                                    expanded_reply(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, next, product)
+                                    expanded_reply(
+                                        paused,
+                                        entry,
+                                        artifact,
+                                        publication,
+                                        roots,
+                                        inputs,
+                                        input_slabs,
+                                        directory,
+                                        execution,
+                                        interp_vm,
+                                        work,
+                                        next,
+                                        product
+                                    )
                             }
                         }
                     }

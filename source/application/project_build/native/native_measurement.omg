@@ -1,6 +1,7 @@
 // Consume the verified child return before another Build can reuse the VM.
 // An observation is needed even if all native declarations stayed dormant.
 // Work units alone cannot certify the peak storage charge.
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/queries/bundled_input.omg as bundle;
 use project_build/native/native_observation.omg as observation;
@@ -41,10 +42,11 @@ public machine capture(
     seed: |consumed|::Seed,
     queue: @|inputs|::Queue,
     execution: @|activation|::InterpreterWorkspace,
+    vm: @|storage|::InterpreterState,
     work: @mutable Workspace
 ) -> Record {
     let budget: u64 = execution.dependencies.work_budget;
-    let used: u64 = execution.vm.work.usage.total_units;
+    let used: u64 = vm.work.usage.total_units;
     let program: |loading|::TerminalPsiIdentity = execution.dependencies.program;
     let count: u64 = execution.dependencies.native.count;
     transition {
@@ -52,11 +54,11 @@ public machine capture(
         !|closed|::digest32_eq(@row.package_key, @queue.key) || !|closed|::digest32_eq(@row.content, @queue.content) -> Record::Invalid,
         queue.owner.invocation == 0 || queue.owner.invocation != execution.dependencies.last_activation -> Record::Invalid,
         program.vocabulary_marker == 0 || !|closed|::digest32_eq(@program.program_fingerprint, @queue.owner.fingerprint) -> Record::Invalid,
-        !execution.vm.work.has_budget || budget == 0 || used > budget || execution.vm.work.work_remaining != budget - used -> Record::Invalid,
-        !execution.vm.work.usage.schedule.valid || !execution.vm.work.schedule.identity.valid -> Record::Invalid,
-        execution.vm.work.usage.schedule.marker != execution.vm.work.schedule.identity.marker -> Record::Invalid,
-        execution.vm.work.usage.schedule.marker != 1 || !isolated(@execution.dependencies) -> Record::Pending,
-        execution.vm.stdout_bytes_written != 0 || execution.vm.stderr_bytes_written != 0 || execution.vm.out_len != 0 -> Record::Pending,
+        !vm.work.has_budget || budget == 0 || used > budget || vm.work.work_remaining != budget - used -> Record::Invalid,
+        !vm.work.usage.schedule.valid || !vm.work.schedule.identity.valid -> Record::Invalid,
+        vm.work.usage.schedule.marker != vm.work.schedule.identity.marker -> Record::Invalid,
+        vm.work.usage.schedule.marker != 1 || !isolated(@execution.dependencies) -> Record::Pending,
+        vm.stdout_bytes_written != 0 || vm.stderr_bytes_written != 0 || vm.out_len != 0 -> Record::Pending,
         _ -> {
             transition seed {
                 |consumed|::Seed::Invalid -> Record::Invalid,

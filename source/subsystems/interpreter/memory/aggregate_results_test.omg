@@ -6,6 +6,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_declaration_encoding}/wire.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg;
 use engine/indexing.omg as idx;
 use engine_test.omg as fixtures;
@@ -213,7 +214,7 @@ public machine test_record_values_resume_at_the_next_selected_call(
     |fixtures|::require_ok(flag.found && flag.val.lo == 1 && word.found && word.val.lo == 18446744073709551615);
     let text: |storage|::PlaceLookupResult = |storage|::byte_field_get(@bufs.vm, 42, path(11));
     |fixtures|::require_ok(text.found && text.binding.kind == |storage|::PLACE_BYTES_ARENA && text.binding.len == 2);
-    |fixtures|::require_ok(bufs.vm.byte_arena[0] == 98 && bufs.vm.byte_arena[1] == 99);
+    |fixtures|::require_ok(|fixtures|::vm_byte(@bufs.vm, 0) == 98 && |fixtures|::vm_byte(@bufs.vm, 1) == 99);
     match reply(bufs, @calls[..], second.serial, @cells[..], "def") {
         |engine|::RecordStart::Finished { invocation } ->
             |fixtures|::require_ok(invocation.event in |engine|::RunEvent::CompleteUnit && invocation.root_id == 41),
@@ -262,14 +263,26 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(m1.found && m1.index == 0u64 && m2.found && m2.index == 1u64 && m15.found && m15.index == 2u64 && !m_miss.found);
 
     // Block offsets: sequential 1-based fast path, non-sequential fallback, and miss.
-    bufs.vm.machine_block_starts[0] = 4u64;
-    bufs.vm.machine_block_counts[0] = 3u64;
-    bufs.vm.block_ids[4] = 1u64;
-    bufs.vm.block_offsets[4] = 100u64;
-    bufs.vm.block_ids[5] = 2u64;
-    bufs.vm.block_offsets[5] = 200u64;
-    bufs.vm.block_ids[6] = 9u64;
-    bufs.vm.block_offsets[6] = 900u64;
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.machine_block_starts, 1u64));
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.machine_block_counts, 1u64));
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.block_ids, 7u64));
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.block_offsets, 7u64));
+    let mbs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.machine_block_starts);
+    |fixtures|::require_ok(mbs.length >= 1u64);
+    mbs[0] = 4u64;
+    let mbc: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.machine_block_counts);
+    |fixtures|::require_ok(mbc.length >= 1u64);
+    mbc[0] = 3u64;
+    let bids: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.block_ids);
+    |fixtures|::require_ok(bids.length >= 7u64);
+    bids[4] = 1u64;
+    bids[5] = 2u64;
+    bids[6] = 9u64;
+    let boffs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.block_offsets);
+    |fixtures|::require_ok(boffs.length >= 7u64);
+    boffs[4] = 100u64;
+    boffs[5] = 200u64;
+    boffs[6] = 900u64;
     let b2: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 2u64);
     let b9: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 9u64);
     let b_miss: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 5u64);
@@ -287,46 +300,40 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];
     // unindexed or non-sequential types fall back to [0..field_map_count].
     bufs.vm.field_map_count = 4u64;
-    bufs.vm.field_owner_types[0] = 1u64;
-    bufs.vm.field_case_ids[0] = 0u64;
-    bufs.vm.field_identities[0] = 10u32;
-    bufs.vm.field_target_types[0] = 101u64;
-    bufs.vm.field_owner_types[1] = 2u64;
-    bufs.vm.field_case_ids[1] = 0u64;
-    bufs.vm.field_identities[1] = 20u32;
-    bufs.vm.field_target_types[1] = 202u64;
-    bufs.vm.field_owner_types[2] = 2u64;
-    bufs.vm.field_case_ids[2] = 0u64;
-    bufs.vm.field_identities[2] = 21u32;
-    bufs.vm.field_target_types[2] = 203u64;
-    bufs.vm.field_owner_types[3] = 11u64;
-    bufs.vm.field_case_ids[3] = 0u64;
-    bufs.vm.field_identities[3] = 30u32;
-    bufs.vm.field_target_types[3] = 303u64;
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.field_owner_types, 4u64));
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.field_case_ids, 4u64));
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u32>(@mutable bufs.vm.field_identities, 4u64));
+    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.field_target_types, 4u64));
+    let owners: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_owner_types);
+    |fixtures|::require_ok(owners.length >= 4u64);
+    owners[0] = 1u64;
+    owners[1] = 2u64;
+    owners[2] = 2u64;
+    owners[3] = 11u64;
+    let cases: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_case_ids);
+    |fixtures|::require_ok(cases.length >= 4u64);
+    cases[0] = 0u64;
+    cases[1] = 0u64;
+    cases[2] = 0u64;
+    cases[3] = 0u64;
+    let idents: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.vm.field_identities);
+    |fixtures|::require_ok(idents.length >= 4u64);
+    idents[0] = 10u32;
+    idents[1] = 20u32;
+    idents[2] = 21u32;
+    idents[3] = 30u32;
+    let targets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_target_types);
+    |fixtures|::require_ok(targets.length >= 4u64);
+    targets[0] = 101u64;
+    targets[1] = 202u64;
+    targets[2] = 203u64;
+    targets[3] = 303u64;
 
     bufs.vm.structural_type_count = 2u64;
-    bufs.vm.zero_shapes[0] = |storage|::ZeroShape {
-        type_id: 1u64,
-        fields_start: 0u64,
-        fields_end: 1u64,
-        all_fields_end: 1u64,
-        ..
-    };
-    bufs.vm.zero_shapes[1] = |storage|::ZeroShape {
-        type_id: 2u64,
-        fields_start: 1u64,
-        fields_end: 2u64,
-        all_fields_end: 3u64,
-        ..
-    };
+    |fixtures|::set_vm_zero_shape(@mutable bufs.vm, 0u64, |storage|::ZeroShape { type_id: 1u64, fields_start: 0u64, fields_end: 1u64, all_fields_end: 1u64,.. });
+    |fixtures|::set_vm_zero_shape(@mutable bufs.vm, 1u64, |storage|::ZeroShape { type_id: 2u64, fields_start: 1u64, fields_end: 2u64, all_fields_end: 3u64,.. });
     // Stale slot past structural_type_count must be ignored.
-    bufs.vm.zero_shapes[2] = |storage|::ZeroShape {
-        type_id: 3u64,
-        fields_start: 0u64,
-        fields_end: 0u64,
-        all_fields_end: 0u64,
-        ..
-    };
+    |fixtures|::set_vm_zero_shape(@mutable bufs.vm, 2u64, |storage|::ZeroShape { type_id: 3u64, fields_start: 0u64, fields_end: 0u64, all_fields_end: 0u64,.. });
 
     let r2: |storage|::FieldRange = |storage|::field_scan_range(@bufs.vm, 2u64);
     let r11: |storage|::FieldRange = |storage|::field_scan_range(@bufs.vm, 11u64);

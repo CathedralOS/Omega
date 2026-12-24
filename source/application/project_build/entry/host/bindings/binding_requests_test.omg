@@ -77,13 +77,17 @@ machine stage(
     let pause: |engine|::RecordStart = |engine|::RecordStart::Requested { call: vm.waiting.call };
     check(|sites|::start(@bindings, @mutable host.roots, owner.invocation, owner.fingerprint, original.record_type, pause));
     vm.next_root_id = 42;
-    vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        root_id: original.root,
-        type_id: original.record_type,
-        ..
-    };
+    |fixtures|::set_tmp_place(
+        vm,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            access: |tags|::ACCESS_SHARED_BORROW,
+            root_id: original.root,
+            type_id: original.record_type,
+            ..
+        }
+    );
 }
 
 machine advance(
@@ -101,7 +105,7 @@ machine prepare(
     match |adapter|::response(host, "", vm) {
         |requests|::Response::Unsigned { serial, value } -> {
             check(serial == vm.waiting.serial && value == 0);
-            vm.tmp_scalars[0] = |values|::u64_val(value);
+            |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(value));
         },
         _ -> {
             crash Trap;
@@ -165,12 +169,52 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
     buffers.vm.waiting.call.aggregate = true;
     refused(@mutable host, @mutable buffers.vm);
     buffers.vm.waiting.call.aggregate = false;
-    buffers.vm.tmp_places[0].root_id = 42;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.root_id = 42;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     refused(@mutable host, @mutable buffers.vm);
-    buffers.vm.tmp_places[0].root_id = 41;
-    buffers.vm.tmp_places[0].path.len = 1;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.root_id = 41;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.path.len = 1;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     refused(@mutable host, @mutable buffers.vm);
-    buffers.vm.tmp_places[0].path.len = 0;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
+
+            tmp_v.path.len = 0;
+
+            |fixtures|::set_tmp_place(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 1;
     refused(@mutable host, @mutable buffers.vm);
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 0;
@@ -190,9 +234,19 @@ public machine test_unused_ticket_revokes_dependency_registration(
     prepare(@mutable host, @mutable buffers.vm);
     host.registrations.count = 1;
     host.used = 4;
-    buffers.vm.tmp_scalars[0].hi = 1;
+    match true {
+        true -> {
+            mutable tmp_v: |values|::ScalarVal = |fixtures|::vm_tmp_scalar(@buffers.vm, 0);
+
+            tmp_v.hi = 1;
+
+            |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     refused(@mutable host, @mutable buffers.vm);
-    buffers.vm.tmp_scalars[0] = |values|::u64_val(1);
+    |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
     refused(@mutable host, @mutable buffers.vm);
     let result: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
     let failed: |engine|::RecordInvocation = |adapter|::complete(@mutable host, result);

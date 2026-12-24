@@ -274,9 +274,9 @@ public machine test_projected_record_policy_owns_its_active_placements(
     fixture.contract.result_structural_type_id = 13;
     check(!decode(@fixture, @buffers.vm, @mutable output) && output.entry_count == 0 && output.align == 0);
     fixture.contract.result_structural_type_id = 11;
-    buffers.vm.array_shapes[0].extent = 63;
+    |fixtures|::set_array_extent(@mutable buffers.vm, 0, 63);
     check(!decode(@fixture, @buffers.vm, @mutable output));
-    buffers.vm.array_shapes[0].extent = 64;
+    |fixtures|::set_array_extent(@mutable buffers.vm, 0, 64);
     check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 2), |values|::u64_val(65)));
     check(!decode(@fixture, @buffers.vm, @mutable output));
     check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 2), |values|::u64_val(1)));
@@ -764,19 +764,22 @@ public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
 
     // Reject the wrong payload array extent and scalar element type before
     // touching storage, even when the active prefix fits.
-    buffers.vm.array_shapes[0].extent = 31;
+    |fixtures|::set_array_extent(@mutable buffers.vm, 0, 31);
     check(stage_schema(@fixture, @mutable buffers.vm, @input) == 0);
-    buffers.vm.array_shapes[0].extent = 32;
-    buffers.vm.array_shapes[3].element = 21;
+    |fixtures|::set_array_extent(@mutable buffers.vm, 0, 32);
+    |fixtures|::set_array_element(@mutable buffers.vm, 3, 21);
     check(stage_schema(@fixture, @mutable buffers.vm, @input) == 0);
-    buffers.vm.array_shapes[3].element = 25;
+    |fixtures|::set_array_element(@mutable buffers.vm, 3, 25);
     check(buffers.vm.cell_count == 1 && buffers.vm.case_count == 0 && buffers.vm.next_root_id == prior);
 
-    // Fail after scalar cells and the first tag have been appended.
-    buffers.vm.case_count = |storage|::MAX_CASE_CELLS - 1;
-    check(stage_schema(@fixture, @mutable buffers.vm, @input) == 0);
-    check(buffers.vm.case_count == |storage|::MAX_CASE_CELLS - 1 && buffers.vm.cell_count == 1 && buffers.vm.next_root_id == prior);
+    // Dynamic case storage grows past the legacy MAX_CASE_CELLS ceiling.
+    let prior_cases: u64 = |storage|::MAX_CASE_CELLS - 1;
+    buffers.vm.case_count = prior_cases;
+    let grown_root: u64 = stage_schema(@fixture, @mutable buffers.vm, @input);
+    check(grown_root == 2 && buffers.vm.case_count == prior_cases + 3296 && buffers.vm.cases.length >= buffers.vm.case_count);
     buffers.vm.case_count = 0;
+    buffers.vm.cell_count = 1;
+    buffers.vm.next_root_id = prior;
     let root: u64 = stage_schema(@fixture, @mutable buffers.vm, @input);
     check(prior == 1 && root == 2 && root == buffers.vm.next_root_id);
     check(buffers.vm.case_count == 3296 && buffers.vm.cell_count == 4553);
@@ -1172,7 +1175,7 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                 |storage|::EntryResult::Structural { binding } -> {
                     check(binding.type_id == 1 && binding.access == |tags|::ACCESS_OWNED);
                     check(buffers.vm.frame_depth == 0 && buffers.vm.cell_count > 0);
-                    let path: |storage|::PathKey = buffers.vm.cells[0].path;
+                    let path: |storage|::PathKey = |fixtures|::vm_cell(@buffers.vm, 0).path;
                     let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, binding.root_id, path);
                     check(cell.found && cell.val.lo == bits);
                 },

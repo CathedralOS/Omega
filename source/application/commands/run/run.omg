@@ -5,6 +5,7 @@ use project_build/queries/bundled_input.omg as bundled;
 use project_build/planning/bound_product.omg as bound;
 use arguments/build_inputs.omg as capture;
 use {application_source_to_native}/application_image.omg as executable;
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/inputs/build_sources.omg;
 use project_build/inputs/page_slabs.omg;
@@ -302,7 +303,7 @@ machine run_in_scratch(
     scratch: @mutable RunScratch,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
     transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
@@ -410,20 +411,30 @@ machine run_in_scratch(
                                                                 |executable|::SavedExecutionCheck::Refused ->
                                                                     execution_result(|engine|::RunEvent::InvalidArtifact, target),
                                                                 |executable|::SavedExecutionCheck::Admitted -> {
-                                                                    scratch.runtime.vm.cpu_observations = cpu_observations(target, contained_run);
-                                                                    let event: |engine|::RunEvent = |engine|::execute_artifact(
-                                                                        @artifact_bytes[..length],
-                                                                        limits,
-                                                                        @hex[..manifest_len],
-                                                                        |targets|::profile_target_name(target),
-                                                                        budget,
-                                                                        @mutable scratch.runtime.identities[..],
-                                                                        @mutable scratch.runtime.dec_scratch[..],
-                                                                        @mutable scratch.runtime.metadata,
-                                                                        @mutable scratch.runtime.tables,
-                                                                        @mutable scratch.runtime.vm
-                                                                    );
-                                                                    blocks? present(event, target, options.outputs_arg_index)
+                                                                    transition |storage|::create_interpreter_state() {
+                                                                        |storage|::CreateStateOutcome::Failed -> {
+                                                                            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                                                                            |run_policy|::RUN_FAILURE_EXIT
+                                                                        },
+                                                                        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                                                                            mutable vm: |storage|::InterpreterState = move live_vm;
+                                                                            vm.cpu_observations = cpu_observations(target, contained_run);
+                                                                            let event: |engine|::RunEvent = |engine|::execute_artifact(
+                                                                                @artifact_bytes[..length],
+                                                                                limits,
+                                                                                @hex[..manifest_len],
+                                                                                |targets|::profile_target_name(target),
+                                                                                budget,
+                                                                                @mutable scratch.runtime.identities[..],
+                                                                                @mutable scratch.runtime.dec_scratch[..],
+                                                                                @mutable scratch.runtime.metadata,
+                                                                                @mutable scratch.runtime.tables,
+                                                                                @mutable vm
+                                                                            );
+                                                                            |storage|::release_interpreter_state(move vm);
+                                                                            blocks? present(event, target, options.outputs_arg_index)
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -457,7 +468,7 @@ machine run_in_scratch_slots(
     slots: @mutable [RunScratch],
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
     transition slots.length > 0u64 {
@@ -765,7 +776,7 @@ machine run_cli_entry(
     scratch: @mutable SourceRunScratch,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap {
@@ -806,22 +817,32 @@ machine run_cli_entry(
                             |run_policy|::RUN_FAILURE_EXIT
                         },
                         _ -> {
-                            scratch.execution.runtime.vm.cpu_observations = cpu_observations(target, false);
-                            let event: |engine|::RunEvent = |engine|::execute_linux_cli_compilation(
-                                @artifact_bytes[..published.written],
-                                published.fingerprint,
-                                published.entry_machine_id,
-                                |targets|::profile_target_name(target),
-                                @scratch.guest.spans[..count],
-                                @scratch.guest.bytes[..used],
-                                budget,
-                                @mutable scratch.execution.runtime.identities[..],
-                                @mutable scratch.execution.runtime.dec_scratch[..],
-                                @mutable scratch.execution.runtime.metadata,
-                                @mutable scratch.execution.runtime.tables,
-                                @mutable scratch.execution.runtime.vm
-                            );
-                            blocks? present(event, target, options.outputs_arg_index)
+                            transition |storage|::create_interpreter_state() {
+                                |storage|::CreateStateOutcome::Failed -> {
+                                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                                    |run_policy|::RUN_FAILURE_EXIT
+                                },
+                                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                                    mutable vm: |storage|::InterpreterState = move live_vm;
+                                    vm.cpu_observations = cpu_observations(target, false);
+                                    let event: |engine|::RunEvent = |engine|::execute_linux_cli_compilation(
+                                        @artifact_bytes[..published.written],
+                                        published.fingerprint,
+                                        published.entry_machine_id,
+                                        |targets|::profile_target_name(target),
+                                        @scratch.guest.spans[..count],
+                                        @scratch.guest.bytes[..used],
+                                        budget,
+                                        @mutable scratch.execution.runtime.identities[..],
+                                        @mutable scratch.execution.runtime.dec_scratch[..],
+                                        @mutable scratch.execution.runtime.metadata,
+                                        @mutable scratch.execution.runtime.tables,
+                                        @mutable vm
+                                    );
+                                    |storage|::release_interpreter_state(move vm);
+                                    blocks? present(event, target, options.outputs_arg_index)
+                                }
+                            }
                         }
                     }
                 }
@@ -838,27 +859,34 @@ machine execute_source(
     scratch: @mutable RunScratch,
     artifact_bytes: @mutable [u8]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates? {
     transition {
         !published.ok || published.written == 0 || published.written > artifact_bytes.length ->
             source_failure("could not compile the selected program entry to checked Psi"),
         _ -> {
-            scratch.runtime.vm.cpu_observations = cpu_observations(target, false);
-            let event: |engine|::RunEvent = |engine|::execute_compilation(
-                @artifact_bytes[..published.written],
-                published.fingerprint,
-                published.entry_machine_id,
-                |targets|::profile_target_name(target),
-                budget,
-                @mutable scratch.runtime.identities[..],
-                @mutable scratch.runtime.dec_scratch[..],
-                @mutable scratch.runtime.metadata,
-                @mutable scratch.runtime.tables,
-                @mutable scratch.runtime.vm
-            );
-            blocks? present(event, target, outputs_arg_index)
+            transition |storage|::create_interpreter_state() {
+                |storage|::CreateStateOutcome::Failed -> source_failure("virtual memory allocation failed"),
+                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                    mutable vm: |storage|::InterpreterState = move live_vm;
+                    vm.cpu_observations = cpu_observations(target, false);
+                    let event: |engine|::RunEvent = |engine|::execute_compilation(
+                        @artifact_bytes[..published.written],
+                        published.fingerprint,
+                        published.entry_machine_id,
+                        |targets|::profile_target_name(target),
+                        budget,
+                        @mutable scratch.runtime.identities[..],
+                        @mutable scratch.runtime.dec_scratch[..],
+                        @mutable scratch.runtime.metadata,
+                        @mutable scratch.runtime.tables,
+                        @mutable vm
+                    );
+                    |storage|::release_interpreter_state(move vm);
+                    blocks? present(event, target, outputs_arg_index)
+                }
+            }
         }
     }
 }

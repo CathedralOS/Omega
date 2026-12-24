@@ -25,6 +25,7 @@ use {build_entry}/product/local_product.omg as product;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use arguments/build_inputs.omg as capture;
+use {omega_interpreter}/memory/storage.omg;
 use project_build/planning/activation.omg;
 use project_build/queries/standalone_query.omg as queries;
 use project_build/queries/query_pages.omg;
@@ -210,6 +211,112 @@ machine publish_bound_application(
     }
 }
 
+machine evaluate_and_resume_owner(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    owner: u32,
+    range: |request|::BuildRange,
+    returns: @mutable |staged|::Returns,
+    candidates: @mutable |children|::Workspace,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    checked: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    application: @mutable |bound|::Workspace
+) -> |receiver|::Invocation
+    crashes? Trap
+    terminates?
+    requires range.first < range.end && range.end <= subject.member_count && subject.member_count <= sources.members.length {
+    transition |storage|::create_interpreter_state() {
+        |storage|::CreateStateOutcome::Failed -> |receiver|::Invocation::Capacity,
+        |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+            mutable owner_vm: |storage|::InterpreterState = move live_vm;
+            let result: |project|::BuildInputResult = evaluate_owner(
+                bytes,
+                sources,
+                owner,
+                range,
+                @sources.members[range.first..range.end],
+                @sources.members[..subject.member_count],
+                returns,
+                candidates,
+                arguments,
+                inputs,
+                slabs,
+                checked,
+                publication,
+                artifact,
+                execution,
+                @mutable owner_vm,
+                @mutable application.planning
+            );
+            let invocation: |receiver|::Invocation = finish_owner_invocation(
+                result,
+                bytes,
+                subject,
+                sources,
+                range,
+                inputs,
+                slabs,
+                checked,
+                publication,
+                artifact,
+                execution,
+                @mutable owner_vm
+            );
+            |storage|::release_interpreter_state(move owner_vm);
+            invocation
+        }
+    }
+}
+
+machine finish_owner_invocation(
+    result: |project|::BuildInputResult,
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    range: |request|::BuildRange,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    checked: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    owner_vm: @mutable |storage|::InterpreterState
+) -> |receiver|::Invocation
+    crashes? Trap
+    terminates?
+    requires subject.member_count <= sources.members.length {
+    transition result {
+        |project|::BuildInputResult::Activation { result as started, machine_id, written } -> {
+            transition started in |receiver|::Invocation::Query {
+                false -> started,
+                true ->
+                    resume_supplier(
+                        started,
+                        machine_id as u64,
+                        written,
+                        artifact,
+                        publication,
+                        checked,
+                        inputs,
+                        slabs,
+                        bytes,
+                        @sources.members[..subject.member_count],
+                        range,
+                        execution,
+                        owner_vm
+                    )
+            }
+        },
+        _ -> |receiver|::Invocation::InvalidReceiver
+    }
+}
+
 machine owners(
     bytes: @[u8],
     subject: |request|::BuildSubject,
@@ -240,13 +347,12 @@ machine owners(
                 (owner as u64) >= returns.owners.length -> Selection::Incomplete,
                 range.first >= range.end || range.end > subject.member_count || subject.member_count > sources.members.length -> Selection::Incomplete,
                 _ -> {
-                    let result: |project|::BuildInputResult = evaluate_owner(
+                    let invocation: |receiver|::Invocation = evaluate_and_resume_owner(
                         bytes,
+                        subject,
                         sources,
                         owner,
                         range,
-                        @sources.members[range.first..range.end],
-                        @sources.members[..subject.member_count],
                         returns,
                         candidates,
                         arguments,
@@ -256,74 +362,51 @@ machine owners(
                         publication,
                         artifact,
                         execution,
-                        @mutable application.planning
+                        application
                     );
-                    transition result {
-                        |project|::BuildInputResult::Activation { result as started, machine_id, written } -> {
-                            let invocation: |receiver|::Invocation = match started in |receiver|::Invocation::Query {
-                                false -> started,
-                                true ->
-                                    resume_supplier(
-                                        started,
-                                        machine_id as u64,
-                                        written,
-                                        artifact,
-                                        publication,
-                                        checked,
-                                        inputs,
-                                        slabs,
-                                        bytes,
-                                        @sources.members[..subject.member_count],
-                                        range,
-                                        execution
-                                    )
-                            };
-                            transition {
-                                !(invocation in |receiver|::Invocation::Completed) -> Selection::Incomplete,
-                                !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, candidates) ->
-                                    Selection::Incomplete,
-                                owner == subject.root && index + 1 == order.length ->
-                                    plan(
-                                        candidates,
-                                        invocation,
-                                        slabs,
-                                        inputs,
-                                        checked,
-                                        publication,
-                                        execution,
-                                        bytes,
-                                        range,
-                                        @sources.members[..subject.member_count],
-                                        pages,
-                                        selections,
-                                        application
-                                    ),
-                                owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, inputs, slabs, checked, candidates, @mutable pages.packages, selections, returns) ->
-                                    Selection::Incomplete,
-                                _ -> {
-                                    owners(
-                                        bytes,
-                                        subject,
-                                        sources,
-                                        order,
-                                        returns,
-                                        pages,
-                                        selections,
-                                        candidates,
-                                        index + 1,
-                                        arguments,
-                                        inputs,
-                                        slabs,
-                                        checked,
-                                        publication,
-                                        artifact,
-                                        execution,
-                                        application
-                                    )
-                                }
-                            }
-                        },
-                        _ -> Selection::Incomplete
+                    transition {
+                        !(invocation in |receiver|::Invocation::Completed) -> Selection::Incomplete,
+                        !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, candidates) ->
+                            Selection::Incomplete,
+                        owner == subject.root && index + 1 == order.length ->
+                            plan(
+                                candidates,
+                                invocation,
+                                slabs,
+                                inputs,
+                                checked,
+                                publication,
+                                execution,
+                                bytes,
+                                range,
+                                @sources.members[..subject.member_count],
+                                pages,
+                                selections,
+                                application
+                            ),
+                        owner == subject.root || !retain_supplier(bytes, range, subject.member_count, owner as u64, invocation, execution, inputs, slabs, checked, candidates, @mutable pages.packages, selections, returns) ->
+                            Selection::Incomplete,
+                        _ -> {
+                            owners(
+                                bytes,
+                                subject,
+                                sources,
+                                order,
+                                returns,
+                                pages,
+                                selections,
+                                candidates,
+                                index + 1,
+                                arguments,
+                                inputs,
+                                slabs,
+                                checked,
+                                publication,
+                                artifact,
+                                execution,
+                                application
+                            )
+                        }
                     }
                 }
             }
@@ -364,6 +447,7 @@ machine evaluate_owner(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState,
     planning: @mutable |product|::Planning
 ) -> |project|::BuildInputResult
     terminates?
@@ -380,7 +464,8 @@ machine evaluate_owner(
         checked,
         publication,
         artifact,
-        execution
+        execution,
+        vm
     );
     mutable chain: |successor|::ClosedChain;
     transition |project|::advance(
@@ -395,7 +480,8 @@ machine evaluate_owner(
             checked,
             publication,
             artifact,
-            execution
+            execution,
+            vm
         ) {
         |project|::Handoff::Stop { result } ->
             match range.build.first == range.build.end {
@@ -443,7 +529,8 @@ machine evaluate_owner(
                                     checked,
                                     publication,
                                     artifact,
-                                    execution
+                                    execution,
+                                    vm
                                 ) {
                                 |project|::Handoff::Stop { result } -> result,
                                 _ -> |project|::BuildInputResult::InvalidSelection
@@ -469,7 +556,8 @@ machine resume_supplier(
     bytes: @[u8],
     inventory: @[|member|::Entry],
     range: |request|::BuildRange,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap {
@@ -503,6 +591,7 @@ machine resume_supplier(
                         slabs,
                         directory,
                         execution,
+                        vm,
                         @mutable pages
                     )
                 }

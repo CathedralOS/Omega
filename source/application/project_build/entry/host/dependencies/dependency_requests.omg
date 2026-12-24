@@ -16,6 +16,7 @@ use host/dependencies/request_text.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
 use {wire}/record_views.omg as views;
@@ -137,20 +138,22 @@ machine empty_record(
     place: |storage|::PlaceBinding,
     access: u8
 ) -> bool8 {
+    let cells: @[|storage|::LeafCell] = |dyn|::as_slice::<|storage|::LeafCell>(@vm.cells);
     place.kind == |storage|::PLACE_HOME && place.access == access && place.type_id != 0 && place.root_id != 0 && place.root_id <= vm.next_root_id
-        && (place.path.len as u64) <= |storage|::MAX_PATH_DEPTH && vm.cell_count <= vm.cells.length && vacant(vm, place, 0)
+        && (place.path.len as u64) <= |storage|::MAX_PATH_DEPTH && vm.cell_count <= cells.length && vacant(cells, vm.cell_count, place, 0)
 
     machine vacant(
-        vm: @|storage|::InterpreterState,
+        cells: @[|storage|::LeafCell],
+        count: u64,
         place: |storage|::PlaceBinding,
         index: u64
     ) -> bool8
-        requires index <= vm.cell_count && vm.cell_count <= vm.cells.length
-        terminates by vm.cell_count - index {
+        requires index <= count && count <= cells.length
+        terminates by count - index {
         transition {
-            index == vm.cell_count -> true,
-            vm.cells[index].root_id == place.root_id && |storage|::path_equal(vm.cells[index].path, place.path) -> false,
-            _ -> vacant(vm, place, index + 1)
+            index == count -> true,
+            cells[index].root_id == place.root_id && |storage|::path_equal(cells[index].path, place.path) -> false,
+            _ -> vacant(cells, count, place, index + 1)
         }
     }
 }
@@ -289,7 +292,7 @@ machine issue(
     vm: @|storage|::InterpreterState
 ) -> u64 {
     let receiver: u64 = call.receiver_root;
-    let plan: |storage|::PlaceBinding = vm.tmp_places[0];
+    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let slot: u64 = host.registrations.count;
     transition {
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
@@ -305,16 +308,16 @@ machine issue(
                 true -> 5,
                 false -> 3
             };
-            let alias: |storage|::PlaceBinding = vm.tmp_places[1];
-            let locator: |storage|::PlaceBinding = vm.tmp_places[2];
+            let alias: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+            let locator: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
             let start: u64 = host.used;
             transition {
-                source in Source::Unknown || !|arguments|::boolean(vm.tmp_scalars[0]) -> 0,
-                git && (call.scalar_count != 2 || call.structural_count != 7 || !|arguments|::boolean(vm.tmp_scalars[1])) -> 0,
+                source in Source::Unknown || !|arguments|::boolean(|storage|::tmp_scalar_at(vm, 0).val) -> 0,
+                git && (call.scalar_count != 2 || call.structural_count != 7 || !|arguments|::boolean(|storage|::tmp_scalar_at(vm, 1).val)) -> 0,
                 !git && (call.scalar_count != 1 || call.structural_count != 5) -> 0,
-                !empty_record(vm, vm.tmp_places[options + 1], |tags|::ACCESS_SHARED_BORROW) -> 0,
-                vm.tmp_scalars[0].lo == 0 && alias.len != 0 -> 0,
-                !retain(semantic, vm, alias, @mutable host.text[..], start, vm.tmp_scalars[0].lo == 1) -> 0,
+                !empty_record(vm, |storage|::tmp_place_at(vm, options + 1).binding, |tags|::ACCESS_SHARED_BORROW) -> 0,
+                |storage|::tmp_scalar_at(vm, 0).val.lo == 0 && alias.len != 0 -> 0,
+                !retain(semantic, vm, alias, @mutable host.text[..], start, |storage|::tmp_scalar_at(vm, 0).val.lo == 1) -> 0,
                 _ -> {
                     let next: u64 = start +| alias.len;
                     transition retain(semantic, vm, locator, @mutable host.text[..], next, source in Source::Bundled) {
@@ -330,7 +333,7 @@ machine issue(
                             transition (git && !retain_git(semantic, vm, @mutable host.text[..], @mutable row, @mutable end)) || !retain_reach(
                                     host,
                                     vm,
-                                    vm.tmp_places[options],
+                                    |storage|::tmp_place_at(vm, options).binding,
                                     @mutable row
                                 ) {
                                 true -> 0,
@@ -366,9 +369,9 @@ machine retain_git(
     row: @mutable Dependency,
     end: @mutable u64
 ) -> bool8 {
-    let revision: |storage|::PlaceBinding = vm.tmp_places[3];
-    let package_name: |storage|::PlaceBinding = vm.tmp_places[4];
-    let named: bool8 = vm.tmp_scalars[1].lo == 1;
+    let revision: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 3).binding;
+    let package_name: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 4).binding;
+    let named: bool8 = |storage|::tmp_scalar_at(vm, 1).val.lo == 1;
     let start: u64 = $end;
     let next: u64 = start +| revision.len;
     transition {
@@ -390,7 +393,7 @@ public machine artifact_only(
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
-    let plan: |storage|::PlaceBinding = vm.tmp_places[0];
+    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     transition {
         !host.roots.active || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> false,
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT -> false,
@@ -504,7 +507,7 @@ machine valid_filesystem_plan(
     call: |requests|::Pending,
     structural_count: u64
 ) -> bool8 {
-    let plan: |storage|::PlaceBinding = vm.tmp_places[0];
+    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     host.roots.active && call.available && call.serial != 0u64 && call.serial == vm.waiting.serial && !call.aggregate && !call.scoped_reference
         && call.scalar_count == 0u64 && call.structural_count == structural_count && call.receiver_root != 0u64 && call.receiver_root == host.roots.original.root
         && call.receiver_root <= vm.next_root_id && host.receiver_type != 0u64 && host.roots.original.record_type == host.receiver_type && host.roots.owner.invocation == host.registrations.owner.activation_id
@@ -525,7 +528,7 @@ public machine filesystem_require(
         result_type: call.result_type,
         identity: 0u64
     };
-    let name: |storage|::PlaceBinding = vm.tmp_places[1];
+    let name: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let slot: u64 = host.artifact_count;
     let start: u64 = host.artifact_name_used;
     transition {
@@ -578,8 +581,8 @@ public machine filesystem_complete(
         result_type: call.result_type,
         identity: 0u64
     };
-    let obligation: |storage|::PlaceBinding = vm.tmp_places[1];
-    let file: |storage|::PlaceBinding = vm.tmp_places[2];
+    let obligation: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+    let file: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
     let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
     let file_marker: u64 = |storage|::opaque_identity(vm, file);
     let count: u64 = host.artifact_count;
@@ -618,7 +621,7 @@ public machine filesystem_fail(
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
-    let obligation: |storage|::PlaceBinding = vm.tmp_places[1];
+    let obligation: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let obligation_marker: u64 = |storage|::opaque_identity(vm, obligation);
     let count: u64 = host.artifact_count;
     transition {
@@ -642,8 +645,8 @@ public machine validate_dependency(
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
-    let plan: |storage|::PlaceBinding = vm.tmp_places[0];
-    let operand: |storage|::PlaceBinding = vm.tmp_places[1];
+    let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+    let operand: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let marker: u64 = |storage|::opaque_identity(vm, operand);
     transition {
         !host.roots.active || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> false,

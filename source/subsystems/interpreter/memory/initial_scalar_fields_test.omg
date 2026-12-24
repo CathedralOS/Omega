@@ -26,15 +26,20 @@ machine check(
 machine stage(
     vm: @mutable |storage|::InterpreterState,
     type_id: u64
-) -> u64 {
+) -> u64
+    crashes? Trap {
     let root: u64 = |storage|::fresh_root_id(vm);
-    vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        root_id: root,
-        type_id: type_id,
-        path: |storage|::empty_path(),
-        ..
-    };
+    |engine|::set_vm_tmp_place(
+        vm,
+        0,
+        |storage|::PlaceBinding {
+            kind: |storage|::PLACE_HOME,
+            root_id: root,
+            type_id: type_id,
+            path: |storage|::empty_path(),
+            ..
+        }
+    );
     root
 }
 
@@ -47,32 +52,20 @@ public machine test_index_last_published_field(
     let fields: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_FIELDS;
     let types: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
     let machines: u64 = |publish|::CANONICAL_MAX_MACHINES;
-    check(bufs.vm.field_owner_types.length >= fields);
-    check(bufs.vm.field_case_ids.length >= fields);
-    check(bufs.vm.field_zeros.length >= fields);
-    check(bufs.vm.field_shared_byte_types.length >= fields);
-    check(bufs.vm.field_ids.length >= fields);
-    check(bufs.vm.field_identities.length >= fields);
-    check(bufs.vm.field_target_types.length >= fields);
-    check(bufs.vm.field_widths.length >= fields);
-    check(bufs.vm.field_layouts.length >= fields);
-    check(bufs.vm.array_shapes.length >= types);
-    check(bufs.vm.array_type_ids.length >= types);
-    check(bufs.vm.zero_shapes.length >= types);
     check(bufs.tables.structural_types.length >= types);
-    check(bufs.vm.machine_block_counts.length >= machines);
-    check(bufs.vm.machine_block_starts.length >= machines);
     check(bufs.tables.machines.length >= machines);
     check(bufs.tables.callable_descriptors.length >= machines);
     check(bufs.tables.boundary_machines.length >= |publish|::CANONICAL_MAX_BOUNDARY_MACHINES);
-    check(bufs.vm.provider_machines.length >= |publish|::CANONICAL_MAX_BOUNDARY_MACHINES);
     let last: u64 = fields - 1;
     bufs.vm.field_map_count = last;
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, |storage|::plain_layout()));
-    check(bufs.vm.field_map_count == last + 1 && last < bufs.vm.field_ids.length && bufs.vm.field_ids[last] == 4);
+    check(bufs.vm.field_map_count == last + 1 && last < bufs.vm.field_ids.length && |engine|::vm_field_id(@bufs.vm, last) == 4);
     bufs.vm.field_map_count = |storage|::MAX_FIELD_MAP;
-    check(!|storage|::register_field_map(@mutable bufs.vm, 5, 6, 8, 0, |storage|::plain_layout()));
-    check(bufs.vm.field_map_count == |storage|::MAX_FIELD_MAP && last < bufs.vm.field_ids.length && bufs.vm.field_ids[last] == 4);
+    check(|storage|::register_field_map(@mutable bufs.vm, 5, 6, 8, 0, |storage|::plain_layout()));
+    check(bufs.vm.field_map_count == |storage|::MAX_FIELD_MAP + 1 && |engine|::vm_field_id(@bufs.vm, last) == 4 && |engine|::vm_field_id(
+        @bufs.vm,
+        |storage|::MAX_FIELD_MAP
+    ) == 6);
 }
 
 // Match the activation proof default. Both records declare field 4, but
@@ -87,10 +80,10 @@ public machine test_nested_policy_uses_field_id_only_on_its_parent(
     let zeroed: [bool8; 1] = [true];
     let layout: |storage|::ScalarViewLayout = |storage|::plain_layout();
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, layout));
-    bufs.vm.field_zeros[0] = |vals|::bool_val(false);
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |vals|::bool_val(false));
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 6, 8, 2, layout));
     check(|storage|::register_field_map(@mutable bufs.vm, 2, 4, 5, 0, layout));
-    bufs.vm.field_zeros[2] = |vals|::u64_val(0);
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 2, |vals|::u64_val(0));
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let leaf: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride {
@@ -124,14 +117,15 @@ public machine test_only_zeroed_staged_arguments_accept_scalar_contents(
     crashes? Trap {
     let root: u64 = stage(@mutable bufs.vm, 3);
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 2, 9, 0, |storage|::plain_layout()));
-    bufs.vm.field_zeros[0] = |vals|::u64_val(0);
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |vals|::u64_val(0));
     let zeroed: [bool8; 2] = [false, true];
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 2, value: |vals|::u64_val(1), .. };
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     input.argument_index = 1;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
-    bufs.vm.tmp_places[1] = bufs.vm.tmp_places[0];
-    bufs.vm.tmp_places[0] = |storage|::empty_place();
+    let first_tmp: |storage|::PlaceBinding = |engine|::vm_tmp_place(@bufs.vm, 0);
+    |engine|::set_vm_tmp_place(@mutable bufs.vm, 1, first_tmp);
+    |engine|::set_vm_tmp_place(@mutable bufs.vm, 0, |storage|::empty_place());
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..1], input));
     input.value = |vals|::i64_val(1, false);
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
@@ -139,9 +133,9 @@ public machine test_only_zeroed_staged_arguments_accept_scalar_contents(
     input.value.hi = 1;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     input.value.hi = 0;
-    bufs.vm.field_case_ids[0] = 1;
+    |engine|::set_vm_field_case_id(@mutable bufs.vm, 0, 1);
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
-    bufs.vm.field_case_ids[0] = 0;
+    |engine|::set_vm_field_case_id(@mutable bufs.vm, 0, 0);
     bufs.vm.frame_depth = 1;
     check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
     bufs.vm.frame_depth = 0;
@@ -161,7 +155,7 @@ public machine test_indexed_parent_must_fit_the_declared_array_and_path(
     let root: u64 = stage(@mutable bufs.vm, 11);
     check(|storage|::register_array_shape(@mutable bufs.vm, 11, 12, 2));
     check(|storage|::register_field_map(@mutable bufs.vm, 12, 9, 3, 0, |storage|::plain_layout()));
-    bufs.vm.field_zeros[0] = |vals|::u64_val(0);
+    |engine|::set_vm_field_zero(@mutable bufs.vm, 0, |vals|::u64_val(0));
     let zeroed: [bool8; 1] = [true];
     mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 9, value: |vals|::u64_val(23), .. };
     input.parent.len = 8;
@@ -192,17 +186,18 @@ public machine test_nested_array_copy_uses_the_final_live_cell(
     let inner: |storage|::PathKey = |storage|::path_append(field, |storage|::SEG_KIND_INDEX, 1365);
     let nested: |storage|::PathKey = |storage|::path_append(field, |storage|::SEG_KIND_FIELD, 2);
     let last: |storage|::PathKey = |storage|::path_append(nested, |storage|::SEG_KIND_INDEX, 1365);
-    let limit: u64 = bufs.vm.cells.length;
-    // Two 1,366-element arrays, the pair and its wrapper need 8,196
-    // cells. Exercise the final three positions without filling the prefix.
-    check(limit == |storage|::MAX_LEAF_CELLS && limit >= 8196);
+    let limit: u64 = |storage|::MAX_LEAF_CELLS;
+    // Exercise the legacy boundary and confirm cells grow dynamically past it.
+    check(|storage|::ensure_buffer_len::<|storage|::LeafCell>(@mutable bufs.vm.cells, limit - 3));
     bufs.vm.cell_count = limit - 3;
     check(|storage|::cell_set(@mutable bufs.vm, source, element, |vals|::u64_val(7)));
     check(|storage|::copy_payload(@mutable bufs.vm, source, empty, pair, field));
     check(|storage|::copy_payload(@mutable bufs.vm, pair, empty, outer, field));
     check(bufs.vm.cell_count == limit && |storage|::cell_get(@bufs.vm, outer, last).val.lo == 7);
-    check(!|storage|::cell_set(@mutable bufs.vm, outer, empty, |vals|::u64_val(8)));
+    check(|storage|::cell_set(@mutable bufs.vm, outer, empty, |vals|::u64_val(8)));
+    check(bufs.vm.cell_count == limit + 1 && bufs.vm.cells.length >= limit + 1);
     check(|storage|::cell_set(@mutable bufs.vm, pair, inner, |vals|::u64_val(9)));
-    check(bufs.vm.cell_count == limit && |storage|::cell_get(@bufs.vm, pair, inner).val.lo == 9);
+    check(bufs.vm.cell_count == limit + 1 && |storage|::cell_get(@bufs.vm, pair, inner).val.lo == 9);
+    check(|storage|::cell_get(@bufs.vm, outer, empty).val.lo == 8);
     check(|storage|::cell_get(@bufs.vm, source, element).val.lo == 7 && |storage|::cell_get(@bufs.vm, outer, last).val.lo == 7);
 }

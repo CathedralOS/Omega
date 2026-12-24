@@ -1,4 +1,5 @@
 // Structural record/case/array construction, field moves/stores, and leaf copies.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use engine.omg as eng;
 use engine/indexing.omg as idx;
 use engine/paths_and_views.omg as paths;
@@ -24,8 +25,9 @@ machine resolve_case_field_identity(
     field_id: u64
 ) -> u64 {
     let field: u64 = |paths|::declared_field_slot(vm, owner_type, case_id, field_id);
-    transition field < |st|::MAX_FIELD_MAP {
-        true -> vm.field_identities[field] as u64,
+    let idents: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+    transition field < idents.length {
+        true -> idents[field] as u64,
         false -> 4294967296u64
     }
 }
@@ -936,8 +938,9 @@ machine exec_upgrade_mutability(
         true -> {
             let src_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, sa.binding.type_id, 0u64);
             let res_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0u64);
-            transition src_row.found && res_row.found && src_row.index < stypes.length && res_row.index < stypes.length && src_row.index < vm.zero_shapes.length
-                    && res_row.index < vm.zero_shapes.length {
+            let shapes_len: u64 = |dyn|::len::<|st|::ZeroShape>(@vm.zero_shapes);
+            transition src_row.found && res_row.found && src_row.index < stypes.length && res_row.index < stypes.length && src_row.index < shapes_len
+                    && res_row.index < shapes_len {
                 false -> invalid,
                 true -> {
                     let src_tag: u8 = stypes[src_row.index].header.shape.shape_tag;
@@ -973,8 +976,9 @@ machine exec_upgrade_mutability(
                             }
                         },
                         src_tag == |stype|::TAG_BYTE_SEQUENCE && res_tag == |stype|::TAG_BYTE_SEQUENCE -> {
-                            let src_shape: |st|::ZeroShape = vm.zero_shapes[src_row.index];
-                            let res_shape: |st|::ZeroShape = vm.zero_shapes[res_row.index];
+                            let shapes_ro: @[|st|::ZeroShape] = |dyn|::as_slice::<|st|::ZeroShape>(@vm.zero_shapes);
+                            let src_shape: |st|::ZeroShape = shapes_ro[src_row.index];
+                            let res_shape: |st|::ZeroShape = shapes_ro[res_row.index];
                             let shapes_match: bool8 = src_shape.is_byte_view && res_shape.is_byte_view && src_shape.byte_carrier_access == |tags|::ACCESS_SHARED_BORROW
                                 && res_shape.byte_carrier_access == |tags|::ACCESS_MUTABLE_BORROW;
                             let is_bounded_out: bool8 = res_shape.bounded_byte_cap > 0u64;

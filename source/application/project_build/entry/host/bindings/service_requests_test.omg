@@ -139,9 +139,9 @@ machine describe_issued_ticket(
         result_type: 11,
         ..
     };
-    vm.tmp_scalars[0] = |values|::i64_val(0, false);
+    |fixtures|::set_tmp_scalar(vm, 0, |values|::i64_val(0, false));
     check(|adapter|::describe(host, 1, vm).identity == 0);
-    vm.tmp_scalars[0] = |values|::u64_val(0);
+    |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
     check(|adapter|::describe(host, 2, vm).identity == 0);
     vm.waiting.summary.identity.program_fingerprint[31] = 1;
     check(|adapter|::describe(host, 1, vm).identity == 0);
@@ -231,8 +231,7 @@ machine extend_issued_service(
 )
     crashes? Trap {
     vm.frame_depth = 1;
-    vm.frames[0].place_base = 0;
-    vm.frames[0].place_count = 0;
+    |fixtures|::set_frame_places(vm, 0, 0, 0);
     vm.next_root_id = 3;
     vm.cell_count = 0;
     vm.waiting.serial = 2;
@@ -247,45 +246,83 @@ machine extend_issued_service(
         result_type: 17,
         ..
     };
-    vm.tmp_places[0] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        root_id: 2,
-        type_id: 8,
-        access: |tags|::ACCESS_SHARED_BORROW,
-        ..
-    };
-    vm.tmp_places[1] = |storage|::PlaceBinding {
-        kind: |storage|::PLACE_HOME,
-        root_id: 3,
-        type_id: 17,
-        access: |tags|::ACCESS_OWNED,
-        ..
-    };
+    |fixtures|::set_tmp_place(vm, 0, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 2, type_id: 8, access: |tags|::ACCESS_SHARED_BORROW,.. });
+    |fixtures|::set_tmp_place(vm, 1, |storage|::PlaceBinding { kind: |storage|::PLACE_HOME, root_id: 3, type_id: 17, access: |tags|::ACCESS_OWNED,.. });
     let selected: |source|::Call = call(6, |source|::Request::ExtendReach);
     check(|storage|::bind_opaque_result(vm, 11, 11, marker));
-    vm.tmp_places[2] = |storage|::frame_get_place(vm, 11).binding;
+    |fixtures|::set_tmp_place(vm, 2, |storage|::frame_get_place(vm, 11).binding);
     check(|adapter|::extend(host, call(5, |source|::Request::ExtendReach), vm).identity == 0);
     check(|adapter|::extend(host, call(6, |source|::Request::RegisterPath), vm).identity == 0);
-    vm.tmp_places[0].root_id = 3;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+
+            tmp_v.root_id = 3;
+
+            |fixtures|::set_tmp_place(vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
     check(|adapter|::extend(host, selected, vm).identity == 0);
-    vm.tmp_places[0].root_id = 2;
-    vm.tmp_places[2].type_id = 14;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 0);
+
+            tmp_v.root_id = 2;
+
+            |fixtures|::set_tmp_place(vm, 0, tmp_v);
+        },
+
+        false -> {}
+    };
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+
+            tmp_v.type_id = 14;
+
+            |fixtures|::set_tmp_place(vm, 2, tmp_v);
+        },
+
+        false -> {}
+    };
     check(|adapter|::extend(host, selected, vm).identity == 0);
-    vm.tmp_places[2].type_id = 11;
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 2);
+
+            tmp_v.type_id = 11;
+
+            |fixtures|::set_tmp_place(vm, 2, tmp_v);
+        },
+
+        false -> {}
+    };
     check(host.option_count == 0);
     let first: |requests|::Reply = |adapter|::extend(host, selected, vm);
     check(first.serial == 2 && first.identity != 0 && first.result_type == 17);
     check(host.option_count == 1);
     check(|storage|::bind_opaque_result(vm, 12, 17, first.identity));
-    vm.tmp_places[1] = |storage|::frame_get_place(vm, 12).binding;
+    |fixtures|::set_tmp_place(vm, 1, |storage|::frame_get_place(vm, 12).binding);
     vm.waiting.serial = 3;
     vm.waiting.call.serial = 3;
     vm.waiting.call.result_place = 13;
     let second: |requests|::Reply = |adapter|::extend(host, selected, vm);
     check(second.serial == 3 && second.identity != 0 && second.identity != first.identity);
     check(host.option_count == 2 && host.options[1].prior == 0);
-    vm.tmp_places[1] = vm.tmp_places[2];
-    vm.tmp_places[1].type_id = 17;
+    |fixtures|::set_tmp_place(vm, 1, |fixtures|::vm_tmp_place(vm, 2));
+    match true {
+        true -> {
+            mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(vm, 1);
+
+            tmp_v.type_id = 17;
+
+            |fixtures|::set_tmp_place(vm, 1, tmp_v);
+        },
+
+        false -> {}
+    };
     check(|adapter|::extend(host, selected, vm).identity == 0);
     check(host.option_count == 2);
 }

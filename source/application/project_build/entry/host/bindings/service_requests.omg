@@ -329,7 +329,7 @@ public machine describe(
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> 0,
         call.receiver_root == 0 || call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> 0,
         call.result_place == 0 || call.result_type == 0 || call.structural_count != 0 || call.scalar_count != 1 -> 0,
-        !|binding|::unsigned(vm.tmp_scalars[0]) -> 0,
+        !|binding|::unsigned(|storage|::tmp_scalar_at(vm, 0).val) -> 0,
         _ -> {
             let owner: |tickets|::Owner = |tickets|::Owner {
                 invocation: invocation,
@@ -341,7 +341,7 @@ public machine describe(
                 boundary_id: call.site.boundary_id
             };
             let argument: |tickets|::Arguments = |tickets|::Arguments::Describe {
-                ticket: vm.tmp_scalars[0].lo,
+                ticket: |storage|::tmp_scalar_at(vm, 0).val.lo,
                 structural_type: call.result_type
             };
             match |tickets|::dispatch(host, owner, selected, argument) {
@@ -379,9 +379,9 @@ public machine extend(
             denied,
         call.scalar_count != 0 || call.structural_count != 3 || call.result_place == 0 || call.result_type == 0 -> denied,
         _ -> {
-            let plan: |storage|::PlaceBinding = vm.tmp_places[0];
-            let prior: |storage|::PlaceBinding = vm.tmp_places[1];
-            let service: |storage|::PlaceBinding = vm.tmp_places[2];
+            let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
+            let prior: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
+            let service: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
             let previous: u64 = |storage|::opaque_identity(vm, prior);
             let marker: u64 = |storage|::opaque_identity(vm, service);
             transition {

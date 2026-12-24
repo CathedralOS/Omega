@@ -54,7 +54,7 @@ public machine commit(
         false -> pool.used
     };
     let call: |requests|::Pending = vm.waiting.call;
-    let home: |storage|::PlaceBinding = vm.tmp_places[0];
+    let home: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let site: |tickets|::Site = published.site;
     transition {
         at >= rows.length || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> |tickets|::Result::Refused,
@@ -63,7 +63,7 @@ public machine commit(
         call.aggregate || call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0 || call.result_scalar != 0 || call.result_place != 0 ->
             |tickets|::Result::Refused,
         call.receiver_root == 0 || call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> |tickets|::Result::Refused,
-        call.scalar_count != 2 || call.structural_count != 1 || !|binding|::unsigned(vm.tmp_scalars[0]) || !|binding|::unsigned(vm.tmp_scalars[1]) ->
+        call.scalar_count != 2 || call.structural_count != 1 || !|binding|::unsigned(|storage|::tmp_scalar_at(vm, 0).val) || !|binding|::unsigned(|storage|::tmp_scalar_at(vm, 1).val) ->
             |tickets|::Result::Refused,
         home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> |tickets|::Result::Refused,
         home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id -> |tickets|::Result::Refused,
@@ -82,8 +82,8 @@ public machine commit(
                 value in Locator::Invalid || next < start || next > pool.bytes.length -> |tickets|::Result::Refused,
                 _ -> {
                     let args: |tickets|::Arguments = |tickets|::Arguments::Native {
-                        ticket: vm.tmp_scalars[0].lo,
-                        code: vm.tmp_scalars[1].lo,
+                        ticket: |storage|::tmp_scalar_at(vm, 0).val.lo,
+                        code: |storage|::tmp_scalar_at(vm, 1).val.lo,
                         kind: kind,
                         locator_id: at + 1
                     };

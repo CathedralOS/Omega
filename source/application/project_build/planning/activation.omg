@@ -26,7 +26,6 @@ public data InterpreterWorkspace {
     metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     dec_scratch: [u8; 1048576];
-    vm: |storage|::InterpreterState;
     product_text: [u8; 4096];
     test_catalog: |group_catalog|::Catalog;
 }
@@ -39,7 +38,8 @@ public machine start(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     nested: bool8,
     arguments: @|capture|::BuildArguments,
-    workspace: @mutable InterpreterWorkspace
+    workspace: @mutable InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
 ) -> |receiver|::Invocation
     terminates? {
     // Build arguments belong to the root invocation alone. Neither the
@@ -61,7 +61,7 @@ public machine start(
         _ -> {
             workspace.published_entry = machine_id as u64;
             workspace.published_length = written;
-            workspace.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
             |receiver|::invoke_compiled_build(
                 @artifact[..written],
                 fingerprint,
@@ -75,7 +75,7 @@ public machine start(
                 @mutable workspace.dec_scratch[..],
                 @mutable workspace.metadata,
                 @mutable workspace.tables,
-                @mutable workspace.vm,
+                vm,
                 @mutable workspace.product_text[..]
             )
         }
