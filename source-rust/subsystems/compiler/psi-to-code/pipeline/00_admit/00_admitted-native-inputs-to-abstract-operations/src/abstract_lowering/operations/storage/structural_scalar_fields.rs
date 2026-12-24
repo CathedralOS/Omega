@@ -60,14 +60,27 @@ pub(crate) fn store_destination(
     machine: &TerminalMachine,
     destination: PlaceId,
 ) -> Option<StructuralScalarStoreDestination> {
-    let declaration = unique_row(&machine.structural_places, |row| row.id == destination)?;
+    let declaration = machine.structural_place(destination)?;
     match declaration.kind {
         StructuralPlaceKind::Parameter { position } => {
-            let parameter = unique_row(&machine.structural_parameters, |parameter| {
-                parameter.place == destination
-            })?;
-            (parameter.position == position)
-                .then(|| StructuralScalarStoreDestination::Parameter(parameter.clone()))
+            let parameter = if let Some(parameter) =
+                machine.structural_parameters.get(position as usize)
+                && parameter.place == destination
+                && parameter.position == position
+            {
+                parameter
+            } else {
+                let parameter = unique_row(&machine.structural_parameters, |parameter| {
+                    parameter.place == destination
+                })?;
+                if parameter.position != position {
+                    return None;
+                }
+                parameter
+            };
+            Some(StructuralScalarStoreDestination::Parameter(
+                parameter.clone(),
+            ))
         }
         StructuralPlaceKind::BlockParameter { block, position } => {
             // Entry-block storage is represented as machine `structural_parameters`, not block parameters.
@@ -455,17 +468,20 @@ pub(crate) fn exact_parameter_ref(
     machine: &TerminalMachine,
     place: PlaceId,
 ) -> Option<&StructuralParameterDeclaration> {
+    let declaration = machine.structural_place(place)?;
+    let StructuralPlaceKind::Parameter { position } = declaration.kind else {
+        return None;
+    };
+    if let Some(parameter) = machine.structural_parameters.get(position as usize)
+        && parameter.place == place
+        && parameter.position == position
+    {
+        return Some(parameter);
+    }
     let parameter = unique_row(&machine.structural_parameters, |parameter| {
         parameter.place == place
     })?;
-    let declaration = unique_row(&machine.structural_places, |declaration| {
-        declaration.id == place
-    })?;
-    matches!(
-        declaration.kind,
-        StructuralPlaceKind::Parameter { position } if position == parameter.position
-    )
-    .then_some(parameter)
+    (parameter.position == position).then_some(parameter)
 }
 
 fn observed_scalar_field(
@@ -525,11 +541,7 @@ fn exact_structural_type(
     structural_types: &[StructuralTypeDeclaration],
     structural_type: StructuralTypeId,
 ) -> Option<&StructuralTypeDeclaration> {
-    let mut matching = structural_types
-        .iter()
-        .filter(|declaration| declaration.id == structural_type);
-    let declaration = matching.next()?;
-    matching.next().is_none().then_some(declaration)
+    find_structural_type(structural_types, structural_type)
 }
 
 #[cfg(test)]

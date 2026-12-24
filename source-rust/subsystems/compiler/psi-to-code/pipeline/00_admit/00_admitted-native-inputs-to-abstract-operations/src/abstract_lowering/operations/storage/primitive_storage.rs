@@ -9,8 +9,6 @@ use terminal_psi::{
 
 use crate::abstract_lowering::operations::LoweringError;
 
-use super::unique_row;
-
 // Fast-path indexed lookup via the place table, falling back to a scan of machine parameters when no matching place entry exists.
 pub(crate) fn parameter(
     machine: &TerminalMachine,
@@ -55,7 +53,7 @@ pub(crate) fn owned_state_storage_parameter(
     semantic_vocabulary::BlockId,
     &terminal_psi::StructuralParameterDeclaration,
 )> {
-    let declaration = unique_row(&machine.structural_places, |row| row.id == place)?;
+    let declaration = machine.structural_place(place)?;
     let StructuralPlaceKind::BlockParameter { block, position } = declaration.kind else {
         return None;
     };
@@ -86,9 +84,9 @@ fn owned_result(
     machine: &TerminalMachine,
     place: PlaceId,
 ) -> Option<(&Operation, &StructuralOperationResult)> {
-    let declaration = unique_row(&machine.structural_places, |entry| entry.id == place)?;
+    let declaration = machine.structural_place(place)?;
     let (producer, structural_type) = declaration.kind.as_operation_result()?;
-    let operation = unique_row(machine.operations(), |operation| operation.id == producer)?;
+    let operation = machine.operation(producer)?;
     let result = operation.result.structural()?;
     (result.place == place && result.structural_type == structural_type)
         .then_some((operation, result))

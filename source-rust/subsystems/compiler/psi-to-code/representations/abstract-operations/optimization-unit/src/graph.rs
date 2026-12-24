@@ -380,42 +380,27 @@ impl PsiOptimizationFunction {
     // backing `place`, failing closed on duplicate declarations or mismatched
     // parameter positions.
     pub fn arrival_parameter(&self, place: PlaceId) -> Option<&StructuralParameterDeclaration> {
-        let mut declarations = self.structural_places.iter().filter(|row| row.id == place);
-        let declaration = declarations.next()?;
-        if declarations.next().is_some() {
-            return None;
-        }
-        let mut parameters = self
-            .structural_parameters
-            .iter()
-            .chain(self.block_structural_parameters())
-            .filter(|parameter| parameter.place == place);
-        let parameter = parameters.next()?;
-        if parameters.next().is_some() {
-            return None;
-        }
+        let declaration = self.structural_place(place)?;
         match declaration.kind {
-            StructuralPlaceKind::Parameter { position }
-                if position == parameter.position
-                    && self
-                        .structural_parameters
-                        .iter()
-                        .any(|row| row.place == place) => {}
-            StructuralPlaceKind::BlockParameter { block, position }
-                if block != self.entry
-                    && position == parameter.position
-                    && self
-                        .block(block)
-                        .and_then(|block| block.structural_parameters.get(position as usize))
-                        .is_some_and(|row| row.place == place) => {}
-            StructuralPlaceKind::Parameter { .. }
-            | StructuralPlaceKind::BlockParameter { .. }
-            | StructuralPlaceKind::OperationResult { .. }
+            StructuralPlaceKind::Parameter { position } => {
+                let parameter = self.structural_parameters.get(position as usize)?;
+                (parameter.place == place && parameter.position == position).then_some(parameter)
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                if block == self.entry {
+                    return None;
+                }
+                let parameter = self
+                    .block(block)?
+                    .structural_parameters
+                    .get(position as usize)?;
+                (parameter.place == place && parameter.position == position).then_some(parameter)
+            }
+            StructuralPlaceKind::OperationResult { .. }
             | StructuralPlaceKind::ByteSequenceLiteral { .. }
             | StructuralPlaceKind::TrivialAffineLocal { .. }
             | StructuralPlaceKind::ProviderAttachment { .. }
-            | StructuralPlaceKind::Result => return None,
+            | StructuralPlaceKind::Result => None,
         }
-        Some(parameter)
     }
 }

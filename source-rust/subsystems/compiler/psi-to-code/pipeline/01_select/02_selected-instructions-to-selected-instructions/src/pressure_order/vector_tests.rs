@@ -125,6 +125,7 @@ fn schedule(function: &mut SelectedFunction, target: NativeTarget, width: u16) -
         OptimizationWorkBudget::new(65536, 8, 65536, 4, 1).unwrap(),
         |body| Capacity::new(body, &contracts, &environment),
     )
+    .len()
 }
 
 // Evaluate wrapping byte lanes independently of the scheduler. Uninitialized

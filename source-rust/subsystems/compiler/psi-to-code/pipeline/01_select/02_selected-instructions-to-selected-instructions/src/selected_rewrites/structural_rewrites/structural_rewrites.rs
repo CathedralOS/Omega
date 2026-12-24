@@ -182,7 +182,7 @@ impl StructuralRewrite {
                     crate::pressure_order::latency::apply(functions, budget, trial);
                     return Ok((Vec::new(), Vec::new(), None));
                 }
-                crate::pressure_order::apply_with_capacity(
+                let changed = crate::pressure_order::apply_with_capacity(
                     functions,
                     crate::pressure_order::Mode {
                         schedule: self == Self::PressureAwareScheduling,
@@ -196,7 +196,7 @@ impl StructuralRewrite {
                         crate::pressure_order::Capacity::new(function, contracts, environment)
                     },
                 );
-                Ok((Vec::new(), Vec::new(), None))
+                Ok((Vec::new(), Vec::new(), Some(changed)))
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
@@ -214,12 +214,13 @@ impl StructuralRewrite {
                 if !contracts.allows_opportunistic_vector_registers() {
                     return Ok((Vec::new(), Vec::new(), Some(Vec::new())));
                 }
-                let _ = crate::selected_rewrites::loop_optimization::optimize_program_loops(
-                    functions,
-                    environment,
-                    Some(contracts),
-                );
-                Ok((Vec::new(), Vec::new(), None))
+                let (_, changed) =
+                    crate::selected_rewrites::loop_optimization::optimize_program_loops(
+                        functions,
+                        environment,
+                        Some(contracts),
+                    );
+                Ok((Vec::new(), Vec::new(), Some(changed)))
             }
         }
     }
@@ -328,15 +329,12 @@ pub(crate) fn run_structural_rewrites_in_place(
         if merged_search_policy.is_some() && matches!(rewrite, StructuralRewrite::GraphSearch(_)) {
             continue;
         }
-        // Rewrites that track their own mutated machines avoid cloning `SelectedFunction`
-        // before running, which would bump `Arc` strong counts on `contracts` and every
-        // `BlockEntry` and force full CoW clones on every in-place mutation.
-        let tracks_changed_machines = matches!(
-            rewrite,
-            StructuralRewrite::ScalarCleanup
-                | StructuralRewrite::PackedVectorPromotion
-                | StructuralRewrite::GraphSearch(_)
-        );
+        // Every production rewrite tracks its own mutated machines directly,
+        // avoiding full-program `SelectedFunction::clone()` snapshots before
+        // running. Only the optional `schedule-research` trial falls back to
+        // snapshotting.
+        let tracks_changed_machines = !cfg!(feature = "schedule-research")
+            || !matches!(rewrite, StructuralRewrite::PressureAwareScheduling);
         let range_snapshots: Vec<(usize, semantic_vocabulary::MachineId, SelectedFunction)> =
             if tracks_changed_machines || contracts.all_selected_value_ranges().is_empty() {
                 Vec::new()

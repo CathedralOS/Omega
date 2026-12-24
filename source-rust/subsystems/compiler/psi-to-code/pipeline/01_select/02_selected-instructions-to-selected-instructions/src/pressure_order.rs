@@ -92,7 +92,7 @@ impl Mode {
 
 #[cfg(test)]
 fn apply(functions: &mut [SelectedFunction], mode: Mode, budget: OptimizationWorkBudget) -> usize {
-    apply_with_capacity(functions, mode, budget, |_| None)
+    apply_with_capacity(functions, mode, budget, |_| None).len()
 }
 
 pub(crate) fn apply_with_capacity(
@@ -100,11 +100,11 @@ pub(crate) fn apply_with_capacity(
     mode: Mode,
     budget: OptimizationWorkBudget,
     capacity: impl Fn(&SelectedFunction) -> Option<Capacity>,
-) -> usize {
+) -> Vec<semantic_vocabulary::MachineId> {
     if mode.reassociate && worker_budget::event_report_enabled() {
         discovery::report(functions);
     }
-    let mut accepted = 0;
+    let mut changed = Vec::new();
     let mut remaining = budget.commits().min(64);
     let mut visits = budget.rule_evaluations().min(65_536);
     let mut candidates = budget.candidates().min(256);
@@ -164,9 +164,9 @@ pub(crate) fn apply_with_capacity(
         }
         record("accepted");
         renumber_function(&mut candidate);
+        changed.push(original.machine);
         *original = candidate;
         remaining -= 1;
-        accepted += 1;
     }
     // Keep the existing call reductions first. Loop candidates spend only
     // the remaining budget and never change a single-block leaf.
@@ -191,9 +191,9 @@ pub(crate) fn apply_with_capacity(
                     original.machine.get(),
                     format_args!("reduce xor_feedback"),
                 );
+                changed.push(original.machine);
                 functions[index] = candidate;
                 remaining -= 1;
-                accepted += 1;
             }
         }
     }
@@ -225,12 +225,12 @@ pub(crate) fn apply_with_capacity(
             if let Some(limit) = capacity(function)
                 && dag::schedule(function, &limit, &mut visits, &mut checks, &mut candidates)
             {
+                changed.push(function.machine);
                 remaining -= 1;
-                accepted += 1;
             }
         }
     }
-    accepted
+    changed
 }
 
 // Measure cuts between instructions with scalar operands, counting a live
