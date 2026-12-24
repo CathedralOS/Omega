@@ -22,74 +22,7 @@ machine result_satisfies_lifetime_binder(
     value_id: u32,
     param_mask: u64
 ) -> bool8 {
-    let val_slot: u64 = (value_id as u64) -| 1u64;
-    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
-    transition {
-        value_id == 0u32 || val_slot >= program.insts.length || machine_idx == 0u32 || machine_slot >= program.machines.length -> false,
-        program.insts[val_slot].op == |lpir|::OP_BLOCK_PARAM -> {
-            let owner: |lpir|::LoweredMachine = program.machines[machine_slot];
-            let first: u64 = owner.block_start as u64;
-            let local_blk: u64 = ((block_id as u64) -| 1u64) -| first;
-            transition block_id > 0u32 && ((block_id as u64) - 1u64) >= first && local_blk < |check_workspace|::MAX_MACHINE_BLOCKS && local_blk + 1u64 < workspace.pred_offsets.length {
-                false -> false,
-                true -> {
-                    let edge_start: u64 = workspace.pred_offsets[local_blk];
-                    let edge_end: u64 = workspace.pred_offsets[local_blk + 1u64];
-                    edge_start < edge_end && edge_end <= |check_workspace|::MAX_MACHINE_EDGES && check_phi_preds(
-                        program,
-                        workspace,
-                        machine_idx,
-                        first,
-                        edge_start,
-                        edge_end,
-                        param_mask
-                    )
-                }
-            }
-        },
-        _ -> |result_lifetimes|::satisfies_binder(program, machine_idx, block_id, value_id, param_mask)
-    }
-
-    machine check_phi_preds(
-        program: @|lpir|::LoweredProgram,
-        workspace: @|check_workspace|::MachineCheckWorkspace,
-        machine_idx: u32,
-        first: u64,
-        edge: u64,
-        end: u64,
-        param_mask: u64
-    ) -> bool8
-        requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
-        terminates by end - edge {
-        transition edge == end {
-            true -> true,
-            false -> {
-                let source: u64 = workspace.pred_sources[edge];
-                let ok: bool8 = match source < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[source] && !workspace.normal_entry[source] {
-                    true -> true,
-                    false -> {
-                        match first <= program.blocks.length && source < program.blocks.length - first {
-                            false -> false,
-                            true -> {
-                                let pred_slot: u64 = first + source;
-                                program.blocks[pred_slot].terminator_kind == |lpir|::TERM_JUMP && |result_lifetimes|::satisfies_binder(
-                                    program,
-                                    machine_idx,
-                                    (pred_slot + 1u64) as u32,
-                                    program.blocks[pred_slot].term_val_a,
-                                    param_mask
-                                )
-                            }
-                        }
-                    }
-                };
-                transition ok {
-                    false -> false,
-                    true -> check_phi_preds(program, workspace, machine_idx, first, edge + 1u64, end, param_mask)
-                }
-            }
-        }
-    }
+    |result_lifetimes|::satisfies_binder(program, workspace, machine_idx, block_id, value_id, param_mask)
 }
 
 machine proves_deref_ensures(
