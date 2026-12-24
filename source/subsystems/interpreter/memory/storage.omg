@@ -1191,16 +1191,16 @@ machine cell_find_loop(
 machine cell_lookup_fast(
     vm: @InterpreterState,
     root_id: u64,
-    path: PathKey,
+    path: @PathKey,
     count: u64
 ) -> IndexLookupResult
     requires count <= MAX_LEAF_CELLS {
     match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.cell_index_dirty && vm.cell_indexed_count == count {
         true -> {
-            let slot_pos: u64 = hash_root_path(root_id, @path, CELL_INDEX_MASK);
-            cell_probe_loop(vm, root_id, @path, count, slot_pos, 0u64)
+            let slot_pos: u64 = hash_root_path(root_id, path, CELL_INDEX_MASK);
+            cell_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
         },
-        false -> cell_find_loop(vm, root_id, @path, 0u64, count)
+        false -> cell_find_loop(vm, root_id, path, 0u64, count)
     }
 }
 
@@ -1213,7 +1213,7 @@ public machine cell_get(
     transition count <= MAX_LEAF_CELLS {
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
-            let found: IndexLookupResult = cell_lookup_fast(vm, root_id, path, count);
+            let found: IndexLookupResult = cell_lookup_fast(vm, root_id, @path, count);
             transition found.found && found.index < MAX_LEAF_CELLS && vm.cells[found.index].opaque_identity == 0 {
                 true -> ScalarLookupResult { found: true, val: vm.cells[found.index].val },
                 false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
@@ -1270,7 +1270,7 @@ machine write_leaf(
                 true -> rebuild_cell_slots(vm, count),
                 false -> {}
             };
-            let found: IndexLookupResult = cell_lookup_fast(vm, leaf.root_id, leaf.path, count);
+            let found: IndexLookupResult = cell_lookup_fast(vm, leaf.root_id, @leaf.path, count);
             transition {
                 found.found && (found.index >= MAX_LEAF_CELLS || leaf.opaque_identity != 0 || vm.cells[found.index].opaque_identity != 0) -> false,
                 found.found && found.index < MAX_LEAF_CELLS -> {
@@ -1370,11 +1370,26 @@ machine case_slots_clear_loop(
 )
     requires index <= CASE_INDEX_SLOTS && slots.length >= CASE_INDEX_SLOTS
     terminates by CASE_INDEX_SLOTS - index {
-    match index == CASE_INDEX_SLOTS {
-        true -> {},
-        false -> {
+    transition index <= CASE_INDEX_SLOTS - 8u64 {
+        true -> {
             slots[index] = 0u16;
-            case_slots_clear_loop(slots, index + 1u64)
+            slots[index + 1u64] = 0u16;
+            slots[index + 2u64] = 0u16;
+            slots[index + 3u64] = 0u16;
+            slots[index + 4u64] = 0u16;
+            slots[index + 5u64] = 0u16;
+            slots[index + 6u64] = 0u16;
+            slots[index + 7u64] = 0u16;
+            case_slots_clear_loop(slots, index + 8u64)
+        },
+        false -> {
+            transition index < CASE_INDEX_SLOTS {
+                true -> {
+                    slots[index] = 0u16;
+                    case_slots_clear_loop(slots, index + 1u64)
+                },
+                false -> {}
+            }
         }
     }
 }
@@ -1427,7 +1442,10 @@ machine case_slots_fill_loop(
         false -> {
             let root_id: u64 = vm.cases[index].root_id;
             match root_id != 0u64 {
-                true -> case_slot_insert_one(vm, index, root_id, vm.cases[index].path),
+                true -> {
+                    let slot_pos: u64 = hash_root_path(root_id, @vm.cases[index].path, CASE_INDEX_MASK);
+                    case_slot_place_loop(vm, index, slot_pos, 0u64);
+                },
                 false -> {}
             };
             case_slots_fill_loop(vm, index + 1u64, count)
@@ -1449,7 +1467,7 @@ machine rebuild_case_slots(
 machine case_probe_loop(
     vm: @InterpreterState,
     root_id: u64,
-    path: PathKey,
+    path: @PathKey,
     count: u64,
     slot_pos: u64,
     step: u64
@@ -1464,7 +1482,7 @@ machine case_probe_loop(
                 true -> IndexLookupResult { found: false, index: 0u64 },
                 false -> {
                     let candidate: u64 = encoded - 1u64;
-                    match candidate < count && vm.cases[candidate].root_id == root_id && path_equal_ref(@vm.cases[candidate].path, @path) {
+                    match candidate < count && vm.cases[candidate].root_id == root_id && path_equal_ref(@vm.cases[candidate].path, path) {
                         true -> IndexLookupResult { found: true, index: candidate },
                         false -> case_probe_loop(vm, root_id, path, count, (slot_pos + 1u64) & CASE_INDEX_MASK, step + 1u64)
                     }
@@ -1477,7 +1495,7 @@ machine case_probe_loop(
 machine case_find_loop(
     vm: @InterpreterState,
     root_id: u64,
-    path: PathKey,
+    path: @PathKey,
     idx: u64,
     count: u64
 ) -> IndexLookupResult
@@ -1486,7 +1504,7 @@ machine case_find_loop(
     transition idx >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
         false ->
-            match vm.cases[idx].root_id == root_id && path_equal_ref(@vm.cases[idx].path, @path) {
+            match vm.cases[idx].root_id == root_id && path_equal_ref(@vm.cases[idx].path, path) {
                 true -> IndexLookupResult { found: true, index: idx },
                 false -> case_find_loop(vm, root_id, path, idx + 1u64, count)
             }
@@ -1503,9 +1521,9 @@ machine case_lookup_fast(
     match count > SMALL_INDEX_THRESHOLD && root_id != 0u64 && !vm.case_index_dirty && vm.case_indexed_count == count {
         true -> {
             let slot_pos: u64 = hash_root_path(root_id, @path, CASE_INDEX_MASK);
-            case_probe_loop(vm, root_id, path, count, slot_pos, 0u64)
+            case_probe_loop(vm, root_id, @path, count, slot_pos, 0u64)
         },
-        false -> case_find_loop(vm, root_id, path, 0u64, count)
+        false -> case_find_loop(vm, root_id, @path, 0u64, count)
     }
 }
 
@@ -1688,9 +1706,9 @@ public machine copy_arena_to_out(
     }
 }
 
-machine path_has_prefix_loop(
-    full: PathKey,
-    prefix: PathKey,
+machine path_has_prefix_ref_loop(
+    full: @PathKey,
+    prefix: @PathKey,
     i: u64
 ) -> bool8
     requires i <= MAX_PATH_DEPTH
@@ -1700,40 +1718,50 @@ machine path_has_prefix_loop(
         false ->
             match path_tag(full.tags, i) == path_tag(prefix.tags, i) && full.ids[i] == prefix.ids[i] {
                 false -> false,
-                true -> path_has_prefix_loop(full, prefix, i + 1u64)
+                true -> path_has_prefix_ref_loop(full, prefix, i + 1u64)
             }
     }
 }
 
+machine path_has_prefix_loop(
+    full: PathKey,
+    prefix: PathKey,
+    i: u64
+) -> bool8
+    requires i <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - i {
+    path_has_prefix_ref_loop(@full, @prefix, i)
+}
+
 // path_append stops at the last representable segment. A copy must
 // never collapse two distinct leaves onto that truncated prefix.
-machine fits_at_destination(
-    path: PathKey,
-    source: PathKey,
-    destination: PathKey
+machine fits_at_destination_ref(
+    path: @PathKey,
+    source: @PathKey,
+    destination: @PathKey
 ) -> bool8 {
     (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH
 }
 
-machine path_append_suffix_loop(
+machine path_append_suffix_ref_loop(
     dst_base: PathKey,
-    full: PathKey,
+    full: @PathKey,
     i: u64
 ) -> PathKey
     requires i <= MAX_PATH_DEPTH
     terminates by MAX_PATH_DEPTH - i {
     transition i >= (full.len as u64) || i >= MAX_PATH_DEPTH {
         true -> dst_base,
-        false -> path_append_suffix_loop(path_append(dst_base, path_tag(full.tags, i), full.ids[i]), full, i + 1u64)
+        false -> path_append_suffix_ref_loop(path_append(dst_base, path_tag(full.tags, i), full.ids[i]), full, i + 1u64)
     }
 }
 
 machine copy_subtree_cells_loop(
     vm: @mutable InterpreterState,
     src_root: u64,
-    src_prefix: PathKey,
+    src_prefix: @PathKey,
     dst_root: u64,
-    dst_prefix: PathKey,
+    dst_prefix: @PathKey,
     fresh_root: bool8,
     idx: u64,
     orig_count: u64
@@ -1743,16 +1771,21 @@ machine copy_subtree_cells_loop(
     transition idx >= orig_count {
         true -> true,
         false -> {
-            let cell: LeafCell = vm.cells[idx];
-            let matched: bool8 = cell.root_id == src_root && cell.path.len >= src_prefix.len && path_has_prefix_loop(cell.path, src_prefix, 0u64);
+            let matched: bool8 = vm.cells[idx].root_id == src_root && vm.cells[idx].path.len >= src_prefix.len && path_has_prefix_ref_loop(
+                @vm.cells[idx].path,
+                src_prefix,
+                0u64
+            );
             match matched {
                 false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
-                    mutable copy: LeafCell = cell;
+                    let src_path: PathKey = vm.cells[idx].path;
+                    let fits: bool8 = fits_at_destination_ref(@src_path, src_prefix, dst_prefix);
+                    mutable copy: LeafCell = vm.cells[idx];
                     copy.root_id = dst_root;
-                    copy.path = path_append_suffix_loop(dst_prefix, cell.path, plen);
-                    let written: bool8 = fits_at_destination(cell.path, src_prefix, dst_prefix) && match fresh_root {
+                    copy.path = path_append_suffix_ref_loop($dst_prefix, @src_path, plen);
+                    let written: bool8 = fits && match fresh_root {
                         true -> append_leaf(vm, copy) == true,
                         false -> write_leaf(vm, copy) == true
                     };
@@ -2162,18 +2195,18 @@ machine copy_argument(
     (source.path.len as u64) <= MAX_PATH_DEPTH && cells <= MAX_LEAF_CELLS && cases <= MAX_CASE_CELLS && views <= MAX_BYTE_FIELDS && copy_subtree_cells_loop(
         vm,
         source.root_id,
-        source.path,
+        @source.path,
         root,
-        path,
+        @path,
         true,
         0,
         cells
-    ) && copy_subtree_cases_loop(vm, source.root_id, source.path, root, path, true, 0, cases) && copy_subtree_byte_fields_loop(
+    ) && copy_subtree_cases_loop(vm, source.root_id, @source.path, root, @path, true, 0, cases) && copy_subtree_byte_fields_loop(
         vm,
         source.root_id,
-        source.path,
+        @source.path,
         root,
-        path,
+        @path,
         true,
         0,
         views
@@ -2190,16 +2223,16 @@ public machine copy_subtree_cells(
     let orig: u64 = vm.cell_count;
     transition orig <= MAX_LEAF_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
-        true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, false, 0u64, orig)
+        true -> copy_subtree_cells_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, 0u64, orig)
     }
 }
 
 machine copy_subtree_cases_loop(
     vm: @mutable InterpreterState,
     src_root: u64,
-    src_prefix: PathKey,
+    src_prefix: @PathKey,
     dst_root: u64,
-    dst_prefix: PathKey,
+    dst_prefix: @PathKey,
     fresh_root: bool8,
     idx: u64,
     orig_count: u64
@@ -2209,16 +2242,21 @@ machine copy_subtree_cases_loop(
     transition idx >= orig_count {
         true -> true,
         false -> {
-            let entry: CaseCell = vm.cases[idx];
-            let matched: bool8 = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
+            let matched: bool8 = vm.cases[idx].root_id == src_root && vm.cases[idx].path.len >= src_prefix.len && path_has_prefix_ref_loop(
+                @vm.cases[idx].path,
+                src_prefix,
+                0u64
+            );
             match matched {
                 false -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, idx + 1u64, orig_count),
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
-                    let new_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, plen);
-                    let written: bool8 = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
-                        true -> append_case(vm, CaseCell { root_id: dst_root, path: new_path, case_id: entry.case_id }) == true,
-                        false -> case_set(vm, dst_root, new_path, entry.case_id) == true
+                    let src_path: PathKey = vm.cases[idx].path;
+                    let case_id: u64 = vm.cases[idx].case_id;
+                    let new_path: PathKey = path_append_suffix_ref_loop($dst_prefix, @src_path, plen);
+                    let written: bool8 = fits_at_destination_ref(@src_path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_case(vm, CaseCell { root_id: dst_root, path: new_path, case_id: case_id }) == true,
+                        false -> case_set(vm, dst_root, new_path, case_id) == true
                     };
                     match written {
                         false -> false,
@@ -2240,7 +2278,7 @@ public machine copy_subtree_cases(
     let orig: u64 = vm.case_count;
     transition orig <= MAX_CASE_CELLS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
-        true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, false, 0u64, orig)
+        true -> copy_subtree_cases_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, 0u64, orig)
     }
 }
 
@@ -4428,9 +4466,9 @@ machine append_view(
 machine copy_subtree_byte_fields_loop(
     vm: @mutable InterpreterState,
     src_root: u64,
-    src_prefix: PathKey,
+    src_prefix: @PathKey,
     dst_root: u64,
-    dst_prefix: PathKey,
+    dst_prefix: @PathKey,
     fresh_root: bool8,
     cursor: u64,
     original_count: u64
@@ -4440,16 +4478,21 @@ machine copy_subtree_byte_fields_loop(
     transition cursor >= original_count {
         true -> true,
         false -> {
-            let entry: ByteFieldCell = vm.byte_fields[cursor];
-            let matched: bool8 = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
+            let matched: bool8 = vm.byte_fields[cursor].root_id == src_root && vm.byte_fields[cursor].path.len >= src_prefix.len && path_has_prefix_ref_loop(
+                @vm.byte_fields[cursor].path,
+                src_prefix,
+                0u64
+            );
             match matched {
                 false -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, fresh_root, cursor + 1u64, original_count),
                 true -> {
                     let prefix_length: u64 = src_prefix.len as u64;
-                    let target_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, prefix_length);
-                    let written: bool8 = fits_at_destination(entry.path, src_prefix, dst_prefix) && match fresh_root {
-                        true -> append_view(vm, ByteFieldCell { root_id: dst_root, path: target_path, binding: entry.binding }) == true,
-                        false -> byte_field_set(vm, dst_root, target_path, entry.binding) == true
+                    let src_path: PathKey = vm.byte_fields[cursor].path;
+                    let binding: PlaceBinding = vm.byte_fields[cursor].binding;
+                    let target_path: PathKey = path_append_suffix_ref_loop($dst_prefix, @src_path, prefix_length);
+                    let written: bool8 = fits_at_destination_ref(@src_path, src_prefix, dst_prefix) && match fresh_root {
+                        true -> append_view(vm, ByteFieldCell { root_id: dst_root, path: target_path, binding: binding }) == true,
+                        false -> byte_field_set(vm, dst_root, target_path, binding) == true
                     };
                     match written {
                         false -> false,
@@ -4471,7 +4514,7 @@ public machine copy_subtree_byte_fields(
     let original_count: u64 = vm.byte_field_count;
     transition original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
         false -> false,
-        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, false, 0u64, original_count)
+        true -> copy_subtree_byte_fields_loop(vm, src_root, @src_prefix, dst_root, @dst_prefix, false, 0u64, original_count)
     }
 }
 
