@@ -2324,13 +2324,38 @@ machine field_bounded_by_receiver_len(
                 false -> {
                     let frow: |lpir|::LoweredInst = program.insts[fid - 1u64];
                     let base_peeled: u32 = |branch_bounds|::unique_immutable_init(program, frow.arg_a);
-                    let base_local: u32 = match base_peeled > 0u32 && (base_peeled as u64) <= program.insts.length && program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_BORROW {
-                        true -> |branch_bounds|::stable_local(program, program.insts[(base_peeled - 1u32) as u64].arg_a),
-                        false -> |branch_bounds|::stable_local(program, base_peeled)
+                    let base_src: u32 = match base_peeled > 0u32 && (base_peeled as u64) <= program.insts.length && (program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_BORROW
+                            || program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_DEREF) {
+                        true -> program.insts[(base_peeled - 1u32) as u64].arg_a,
+                        false -> base_peeled
+                    };
+                    let stable_base: u32 = |branch_bounds|::stable_local(program, base_src);
+                    let base_local: u32 = match stable_base != 0u32 {
+                        true -> stable_base,
+                        false -> {
+                            let raw_loc: u32 = |branch_bounds|::loaded_local(program, base_src);
+                            let raw_slot: u64 = (raw_loc as u64) -| 1u64;
+                            match raw_loc != 0u32 && raw_slot < program.locals.length && program.locals[raw_slot].is_param && |lowered_types|::type_kind(
+                                    @facts.pool,
+                                    program.locals[raw_slot].type_id as u32
+                                ) == |lowered_types|::TY_KIND_REFERENCE {
+                                true -> raw_loc,
+                                false -> 0u32
+                            }
+                        }
                     };
                     let g: |lpir|::EntryGuard = program.guards[slot];
                     let guard_ok: bool8 = g.machine_id == machine_idx && base_local != 0u32 && frow.op == |lpir|::OP_FIELD_READ && frow.imm_u64 == 0u64
-                        && frow.arg_b < 4294967295u32 && |projection_bounds|::unmodified(@workspace.history, f2_val) && match g.predicate {
+                        && frow.arg_b < 4294967295u32 && |projection_bounds|::unchanged_with_types(
+                        program,
+                        facts,
+                        @workspace.history,
+                        workspace.history.latest,
+                        0u32,
+                        base_local,
+                        (frow.arg_b as u64) + 1u64,
+                        |lpir|::MAX_LOWERED_INSTS
+                    ) && match g.predicate {
                         |lpir|::ScalarGuard::LengthBound { value, collection,.. } ->
                             !value.is_length && value.local == base_local && value.field == frow.arg_b + 1u32 && collection.field == 0u32 && collection.local == receiver,
                         |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
@@ -2416,9 +2441,25 @@ machine field_length_guard_bounds_index(
                 false -> {
                     let frow: |lpir|::LoweredInst = program.insts[fid - 1u64];
                     let base_peeled: u32 = |branch_bounds|::unique_immutable_init(program, frow.arg_a);
-                    let base_local: u32 = match base_peeled > 0u32 && (base_peeled as u64) <= program.insts.length && program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_BORROW {
-                        true -> |branch_bounds|::stable_local(program, program.insts[(base_peeled - 1u32) as u64].arg_a),
-                        false -> |branch_bounds|::stable_local(program, base_peeled)
+                    let base_src: u32 = match base_peeled > 0u32 && (base_peeled as u64) <= program.insts.length && (program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_BORROW
+                            || program.insts[(base_peeled - 1u32) as u64].op == |lpir|::OP_DEREF) {
+                        true -> program.insts[(base_peeled - 1u32) as u64].arg_a,
+                        false -> base_peeled
+                    };
+                    let stable_base: u32 = |branch_bounds|::stable_local(program, base_src);
+                    let base_local: u32 = match stable_base != 0u32 {
+                        true -> stable_base,
+                        false -> {
+                            let raw_loc: u32 = |branch_bounds|::loaded_local(program, base_src);
+                            let raw_slot: u64 = (raw_loc as u64) -| 1u64;
+                            match raw_loc != 0u32 && raw_slot < program.locals.length && program.locals[raw_slot].is_param && |lowered_types|::type_kind(
+                                    @facts.pool,
+                                    program.locals[raw_slot].type_id as u32
+                                ) == |lowered_types|::TY_KIND_REFERENCE {
+                                true -> raw_loc,
+                                false -> 0u32
+                            }
+                        }
                     };
                     let ok_read: bool8 = frow.op == |lpir|::OP_FIELD_READ && frow.imm_u64 == 0u64 && frow.type_id == |lowered_types|::TYPE_U64
                         && frow.arg_b < 4294967295u32 && base_local != 0u32 && |projection_bounds|::unchanged_with_types(
