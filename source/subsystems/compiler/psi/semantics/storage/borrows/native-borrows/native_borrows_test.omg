@@ -338,7 +338,9 @@ public machine test_necessary_block_csr()
 }
 
 machine insert_call_input_keys_loop(
-    set: @mutable |nb|::VisitedCallInputSet,
+    state: @mutable |nb|::VisitedCallInputSliceState,
+    entries: @mutable [|nb|::VisitedCallInputKey],
+    slots: @mutable [u64],
     step: u64,
     limit: u64
 )
@@ -349,15 +351,17 @@ machine insert_call_input_keys_loop(
         true -> {},
         false -> {
             let key: |nb|::VisitedCallInputKey = |nb|::VisitedCallInputKey { machine_id: step / 3u64, value_id: step * 5u64 + 1u64 };
-            require_true(|nb|::visited_call_input_set_insert(set, key));
-            require_true(!|nb|::visited_call_input_set_insert(set, key));
-            insert_call_input_keys_loop(set, step + 1u64, limit)
+            require_true(|nb|::visited_call_input_set_insert_slice(state, entries, slots, key));
+            require_true(!|nb|::visited_call_input_set_insert_slice(state, entries, slots, key));
+            insert_call_input_keys_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
 
 machine verify_call_input_keys_loop(
-    set: @|nb|::VisitedCallInputSet,
+    state: |nb|::VisitedCallInputSliceState,
+    entries: @[|nb|::VisitedCallInputKey],
+    slots: @[u64],
     step: u64,
     limit: u64
 )
@@ -368,8 +372,8 @@ machine verify_call_input_keys_loop(
         true -> {},
         false -> {
             let key: |nb|::VisitedCallInputKey = |nb|::VisitedCallInputKey { machine_id: step / 3u64, value_id: step * 5u64 + 1u64 };
-            require_true(|nb|::visited_call_input_set_contains(set, key));
-            verify_call_input_keys_loop(set, step + 1u64, limit)
+            require_true(|nb|::visited_call_input_set_contains_slice(state, entries, slots, key));
+            verify_call_input_keys_loop(state, entries, slots, step + 1u64, limit)
         }
     }
 }
@@ -377,16 +381,18 @@ machine verify_call_input_keys_loop(
 public machine test_visited_call_input_set_promotes_past_inline_threshold()
     satisfies NativeBorrowsTests::run
     crashes? Trap {
-    mutable visited: |nb|::VisitedCallInputSet = |nb|::visited_call_input_set_new();
-    insert_call_input_keys_loop(@mutable visited, 0u64, 16u64);
-    require_true(!visited.promoted && visited.entry_count == 16u64);
-    insert_call_input_keys_loop(@mutable visited, 16u64, 32u64);
-    require_true(visited.promoted && visited.entry_count == 32u64);
-    verify_call_input_keys_loop(@visited, 0u64, 32u64);
+    mutable state: |nb|::VisitedCallInputSliceState = |nb|::visited_call_input_slice_state_new();
+    mutable entries: [|nb|::VisitedCallInputKey; 33] = zero_value::<[|nb|::VisitedCallInputKey; 33]>();
+    mutable slots: [u64; 67] = zero_value::<[u64; 67]>();
+    insert_call_input_keys_loop(@mutable state, @mutable entries[..], @mutable slots[..], 0u64, 16u64);
+    require_true(!state.promoted && state.entry_count == 16u64);
+    insert_call_input_keys_loop(@mutable state, @mutable entries[..], @mutable slots[..], 16u64, 32u64);
+    require_true(state.promoted && state.entry_count == 32u64);
+    verify_call_input_keys_loop(state, @entries[..], @slots[..], 0u64, 32u64);
     let absent: |nb|::VisitedCallInputKey = |nb|::VisitedCallInputKey { machine_id: 99u64, value_id: 100u64 };
-    require_true(!|nb|::visited_call_input_set_contains(@visited, absent));
-    require_true(|nb|::visited_call_input_set_insert(@mutable visited, absent));
-    require_true(|nb|::visited_call_input_set_contains(@visited, absent));
+    require_true(!|nb|::visited_call_input_set_contains_slice(state, @entries[..], @slots[..], absent));
+    require_true(|nb|::visited_call_input_set_insert_slice(@mutable state, @mutable entries[..], @mutable slots[..], absent));
+    require_true(|nb|::visited_call_input_set_contains_slice(state, @entries[..], @slots[..], absent));
 }
 
 public machine test_visited_call_input_set_unbounded_slices()

@@ -710,9 +710,6 @@ public machine required_authority_kind(
 // =========================================================================
 
 public const VISITED_CALL_INPUT_INLINE_LIMIT: u64 = 16u64;
-public const VISITED_CALL_INPUT_MAX_ENTRIES: u64 = 64u64;
-public const VISITED_CALL_INPUT_SLOT_COUNT: u64 = 128u64;
-const VISITED_CALL_INPUT_SLOT_MASK: u64 = 127u64;
 
 public data VisitedCallInputKey [copy] {
     machine_id: u64;
@@ -724,21 +721,9 @@ public data VisitedCallInputSliceState [copy] {
     promoted: bool8;
 }
 
-public data VisitedCallInputSet [copy] {
-    entries: [VisitedCallInputKey; 64];
-    entry_count: u64;
-    slots: [u16; 128];
-    promoted: bool8;
-}
-
 public machine visited_call_input_slice_state_new(
 ) -> VisitedCallInputSliceState {
     VisitedCallInputSliceState { entry_count: 0u64, promoted: false }
-}
-
-public machine visited_call_input_set_new(
-) -> VisitedCallInputSet {
-    zero_value::<VisitedCallInputSet>()
 }
 
 machine call_input_key_eq(
@@ -968,146 +953,6 @@ public machine visited_call_input_set_insert_slice(
                                                     true
                                                 }
                                             }
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-    }
-}
-
-machine visited_call_input_probe_slot(
-    entries: @[VisitedCallInputKey],
-    slots: @[u16],
-    key: VisitedCallInputKey,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires slot_position < VISITED_CALL_INPUT_SLOT_COUNT && slots.length == VISITED_CALL_INPUT_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> VISITED_CALL_INPUT_SLOT_COUNT,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < entries.length && call_input_key_eq(entries[entry_index], key) {
-                        true -> slot_position,
-                        false ->
-                            visited_call_input_probe_slot(entries, slots, key, (slot_position + 1u64) & VISITED_CALL_INPUT_SLOT_MASK, remaining_probes - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine visited_call_input_place_slot(
-    slots: @mutable [u16],
-    entry_index: u64,
-    slot_position: u64,
-    remaining_probes: u64
-)
-    requires entry_index < VISITED_CALL_INPUT_MAX_ENTRIES && slot_position < VISITED_CALL_INPUT_SLOT_COUNT && slots.length == VISITED_CALL_INPUT_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> {},
-        false ->
-            match slots[slot_position] == 0u16 {
-                true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u16;
-                },
-                false -> visited_call_input_place_slot(slots, entry_index, (slot_position + 1u64) & VISITED_CALL_INPUT_SLOT_MASK, remaining_probes - 1u64)
-            }
-    }
-}
-
-machine visited_call_input_promote_loop(
-    set: @mutable VisitedCallInputSet,
-    entry_index: u64
-)
-    requires entry_index <= set.entry_count && set.entry_count <= VISITED_CALL_INPUT_MAX_ENTRIES
-    terminates by set.entry_count - entry_index {
-    transition entry_index == set.entry_count {
-        true -> {},
-        false -> {
-            let start_slot: u64 = hash_call_input_key(set.entries[entry_index]) & VISITED_CALL_INPUT_SLOT_MASK;
-            visited_call_input_place_slot(@mutable set.slots[..], entry_index, start_slot, VISITED_CALL_INPUT_SLOT_COUNT);
-            visited_call_input_promote_loop(set, entry_index + 1u64)
-        }
-    }
-}
-
-public machine visited_call_input_set_contains(
-    set: @VisitedCallInputSet,
-    key: VisitedCallInputKey
-) -> bool8 {
-    match set.entry_count > VISITED_CALL_INPUT_MAX_ENTRIES {
-        true -> false,
-        false ->
-            match !set.promoted {
-                true -> visited_call_input_scan_inline(@set.entries[..], set.entry_count, key, 0u64),
-                false -> {
-                    let start_slot: u64 = hash_call_input_key(key) & VISITED_CALL_INPUT_SLOT_MASK;
-                    let slot: u64 = visited_call_input_probe_slot(@set.entries[..], @set.slots[..], key, start_slot, VISITED_CALL_INPUT_SLOT_COUNT);
-                    match slot < VISITED_CALL_INPUT_SLOT_COUNT {
-                        true -> set.slots[slot] != 0u16,
-                        false -> false
-                    }
-                }
-            }
-    }
-}
-
-public machine visited_call_input_set_insert(
-    set: @mutable VisitedCallInputSet,
-    key: VisitedCallInputKey
-) -> bool8 {
-    match set.entry_count > VISITED_CALL_INPUT_MAX_ENTRIES {
-        true -> false,
-        false ->
-            match !set.promoted {
-                true ->
-                    match visited_call_input_scan_inline(@set.entries[..], set.entry_count, key, 0u64) {
-                        true -> false,
-                        false ->
-                            match set.entry_count < VISITED_CALL_INPUT_MAX_ENTRIES {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = set.entry_count;
-                                    set.entries[entry_index] = key;
-                                    set.entry_count = entry_index + 1u64;
-                                    match set.entry_count > VISITED_CALL_INPUT_INLINE_LIMIT {
-                                        true -> {
-                                            set.promoted = true;
-                                            visited_call_input_promote_loop(set, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    },
-                false -> {
-                    let start_slot: u64 = hash_call_input_key(key) & VISITED_CALL_INPUT_SLOT_MASK;
-                    let slot: u64 = visited_call_input_probe_slot(@set.entries[..], @set.slots[..], key, start_slot, VISITED_CALL_INPUT_SLOT_COUNT);
-                    match slot < VISITED_CALL_INPUT_SLOT_COUNT {
-                        false -> false,
-                        true ->
-                            match set.slots[slot] != 0u16 {
-                                true -> false,
-                                false ->
-                                    match set.entry_count < VISITED_CALL_INPUT_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = set.entry_count;
-                                            set.entries[entry_index] = key;
-                                            set.entry_count = entry_index + 1u64;
-                                            set.slots[slot] = (entry_index + 1u64) as u16;
-                                            true
                                         }
                                     }
                             }
