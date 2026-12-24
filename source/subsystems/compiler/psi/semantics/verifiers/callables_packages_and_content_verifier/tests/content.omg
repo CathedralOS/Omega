@@ -74,6 +74,10 @@ public data Fixture [copy] {
     interval_output_count: u64;
     quotient_rep_check: |quotient_reps|::QuotientRepCheck;
     quotient_carrier_owns_linear: bool8;
+    quotient_carrier_is_unrestricted: bool8;
+    quotient_carrier_has_nominal_cleanup: bool8;
+    quotient_carrier_descriptor_cleanup: bool8;
+    quotient_carrier_no_code_affine_cleanup: bool8;
     quotient_carrier_kind: u64;
     quotient_carrier_has_custody_field: bool8;
 
@@ -364,6 +368,10 @@ public machine sample(
         same_no_code_affine_cleanup: true
     };
     bundle.quotient_carrier_owns_linear = false;
+    bundle.quotient_carrier_is_unrestricted = true;
+    bundle.quotient_carrier_has_nominal_cleanup = false;
+    bundle.quotient_carrier_descriptor_cleanup = false;
+    bundle.quotient_carrier_no_code_affine_cleanup = false;
     bundle.quotient_carrier_kind = 1u64;
     bundle.quotient_carrier_has_custody_field = false;
 
@@ -671,6 +679,10 @@ public machine check_content_quotients_and_forwarding(
             let cfg: |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig = |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig {
                 quotient_rep_check: bundle.quotient_rep_check,
                 quotient_carrier_owns_linear: bundle.quotient_carrier_owns_linear,
+                quotient_carrier_is_unrestricted: bundle.quotient_carrier_is_unrestricted,
+                quotient_carrier_has_nominal_cleanup: bundle.quotient_carrier_has_nominal_cleanup,
+                quotient_carrier_descriptor_cleanup: bundle.quotient_carrier_descriptor_cleanup,
+                quotient_carrier_no_code_affine_cleanup: bundle.quotient_carrier_no_code_affine_cleanup,
                 quotient_carrier_kind: bundle.quotient_carrier_kind,
                 quotient_carrier_has_custody_field: bundle.quotient_carrier_has_custody_field,
                 opacity_source_id: bundle.opacity_source_id,

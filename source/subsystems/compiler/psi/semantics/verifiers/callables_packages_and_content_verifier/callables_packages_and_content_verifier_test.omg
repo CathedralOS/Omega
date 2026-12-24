@@ -1837,6 +1837,10 @@ public machine test_content_quotients_tables(
     let cfg: |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig = |membership_and_content_verifier|::ContentQuotientsForwardingScalarConfig {
         quotient_rep_check: base.quotient_rep_check,
         quotient_carrier_owns_linear: base.quotient_carrier_owns_linear,
+        quotient_carrier_is_unrestricted: base.quotient_carrier_is_unrestricted,
+        quotient_carrier_has_nominal_cleanup: base.quotient_carrier_has_nominal_cleanup,
+        quotient_carrier_descriptor_cleanup: base.quotient_carrier_descriptor_cleanup,
+        quotient_carrier_no_code_affine_cleanup: base.quotient_carrier_no_code_affine_cleanup,
         quotient_carrier_kind: base.quotient_carrier_kind,
         quotient_carrier_has_custody_field: base.quotient_carrier_has_custody_field,
         opacity_source_id: 0u64,

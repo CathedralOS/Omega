@@ -83,10 +83,14 @@ public machine test_quotient_representations_and_carriers()
     assert_true(|qor|::validate_quotient_rep_row(good_rep));
     assert_true(!|qor|::validate_quotient_rep_row(reflexive_rep));
 
-    assert_true(|qor|::validate_quotient_carrier_node(false, 1u64, false));
-    assert_true(!|qor|::validate_quotient_carrier_node(true, 1u64, false));
-    assert_true(!|qor|::validate_quotient_carrier_node(false, 1u64, true));
-    assert_true(!|qor|::validate_quotient_carrier_node(false, 5u64, false));
+    assert_true(|qor|::validate_quotient_carrier_node(false, true, false, false, false, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(true, true, false, false, false, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, false, false, false, false, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, true, true, false, false, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, true, false, true, false, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, true, false, false, true, 1u64, false));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, true, false, false, false, 1u64, true));
+    assert_true(!|qor|::validate_quotient_carrier_node(false, true, false, false, false, 5u64, false));
 }
 
 machine fill_partition_32(

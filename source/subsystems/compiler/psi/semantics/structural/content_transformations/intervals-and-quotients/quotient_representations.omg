@@ -24,8 +24,12 @@ public machine validate_quotient_rep_row(
 //   2 = TypeParameter, 3 = Opaque, 4 = AtomicCell, 5 = ReferenceOrBorrowedView
 public machine validate_quotient_carrier_node(
     owns_linear_claim: bool8,
+    is_unrestricted: bool8,
+    has_nominal_cleanup: bool8,
+    descriptor_cleanup: bool8,
+    no_code_affine_cleanup: bool8,
     carrier_kind: u64,
     has_custody_field: bool8
 ) -> bool8 {
-    !owns_linear_claim && carrier_kind <= 1u64 && !has_custody_field
+    !owns_linear_claim && is_unrestricted && !has_nominal_cleanup && !descriptor_cleanup && !no_code_affine_cleanup && carrier_kind <= 1u64 && !has_custody_field
 }

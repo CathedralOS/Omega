@@ -39,6 +39,10 @@ public data MembershipClusterScalarConfig [copy] {
 public data ContentQuotientsForwardingScalarConfig [copy] {
     quotient_rep_check: |quotient_reps|::QuotientRepCheck;
     quotient_carrier_owns_linear: bool8;
+    quotient_carrier_is_unrestricted: bool8;
+    quotient_carrier_has_nominal_cleanup: bool8;
+    quotient_carrier_descriptor_cleanup: bool8;
+    quotient_carrier_no_code_affine_cleanup: bool8;
     quotient_carrier_kind: u64;
     quotient_carrier_has_custody_field: bool8;
     opacity_source_id: u64;
@@ -299,6 +303,10 @@ public machine verify_content_quotients_and_forwarding(
                                 false -> {
                                     let carrier_ok: bool8 = |quotient_reps|::validate_quotient_carrier_node(
                                         config.quotient_carrier_owns_linear,
+                                        config.quotient_carrier_is_unrestricted,
+                                        config.quotient_carrier_has_nominal_cleanup,
+                                        config.quotient_carrier_descriptor_cleanup,
+                                        config.quotient_carrier_no_code_affine_cleanup,
                                         config.quotient_carrier_kind,
                                         config.quotient_carrier_has_custody_field
                                     );
