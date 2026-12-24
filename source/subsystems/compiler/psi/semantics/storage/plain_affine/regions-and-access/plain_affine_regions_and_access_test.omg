@@ -24,34 +24,51 @@ machine assert_true(
 public machine test_region_tree_availability_partitions_and_meet()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap {
-    let r0: |reg|::RegionFlat = |reg|::region_new(true);
-    assert_true(|reg|::region_available_root(r0));
+    mutable r0_h: |reg|::RegionHeader = |reg|::region_header_new(true);
+    mutable r0_ch: [|reg|::ChildSlot; 8] = zero_value::<[|reg|::ChildSlot; 8]>();
+    assert_true(|reg|::region_available_root_header(r0_h));
 
     // Vacating child 1 makes root not whole while child 2 stays available.
-    let r1: |reg|::RegionFlat = |reg|::region_set_child(r0, 1u64, false);
-    assert_true(!|reg|::region_available_root(r1));
-    assert_true(!|reg|::region_available_child(r1, 1u64));
-    assert_true(|reg|::region_available_child(r1, 2u64));
-    assert_true(r1.child_len == 1u64);
+    mutable r1_h: |reg|::RegionHeader = r0_h;
+    mutable r1_ch: [|reg|::ChildSlot; 8] = r0_ch;
+    assert_true(|reg|::region_set_child_slice(@mutable r1_h, @mutable r1_ch[..], 1u64, false) == |reg|::REGION_OK);
+    assert_true(!|reg|::region_available_root_header(r1_h));
+    assert_true(!|reg|::region_available_child_slice(r1_h, @r1_ch[..], 1u64));
+    assert_true(|reg|::region_available_child_slice(r1_h, @r1_ch[..], 2u64));
+    assert_true(r1_h.child_len == 1u64);
 
     // Refilling child 1 prunes the child entry and restores whole availability.
-    let r2: |reg|::RegionFlat = |reg|::region_set_child(r1, 1u64, true);
-    assert_true(|reg|::region_available_root(r2));
-    assert_true(r2.child_len == 0u64);
+    mutable r2_h: |reg|::RegionHeader = r1_h;
+    mutable r2_ch: [|reg|::ChildSlot; 8] = r1_ch;
+    assert_true(|reg|::region_set_child_slice(@mutable r2_h, @mutable r2_ch[..], 1u64, true) == |reg|::REGION_OK);
+    assert_true(|reg|::region_available_root_header(r2_h));
+    assert_true(r2_h.child_len == 0u64);
 
     // Initializing aggregate promotes to Value once its sole vacant child is filled.
-    let init0: |reg|::RegionFlat = |reg|::region_set_child(|reg|::region_new_initializing(), 1u64, false);
-    assert_true(init0.mode == 1u64 && (!init0.whole));
-    let init1: |reg|::RegionFlat = |reg|::region_set_child(init0, 1u64, true);
-    assert_true(init1.mode == 0u64 && init1.whole);
+    mutable init_h: |reg|::RegionHeader = |reg|::region_header_new_initializing();
+    mutable init_ch: [|reg|::ChildSlot; 8] = zero_value::<[|reg|::ChildSlot; 8]>();
+    assert_true(|reg|::region_set_child_slice(@mutable init_h, @mutable init_ch[..], 1u64, false) == |reg|::REGION_OK);
+    assert_true(init_h.mode == 1u64 && (!init_h.whole));
+    assert_true(|reg|::region_set_child_slice(@mutable init_h, @mutable init_ch[..], 1u64, true) == |reg|::REGION_OK);
+    assert_true(init_h.mode == 0u64 && init_h.whole);
 
     // Intersection with a whole region preserves mine; intersection with a sibling vacancy keeps both vacancies.
-    let a: |reg|::RegionFlat = |reg|::region_set_child(r0, 1u64, false);
-    let b: |reg|::RegionFlat = |reg|::region_set_child(r0, 2u64, false);
-    let m_fast: |reg|::RegionFlat = |reg|::region_intersection(a, r0);
-    assert_true((!|reg|::region_available_child(m_fast, 1u64)) && |reg|::region_available_child(m_fast, 2u64));
-    let m_both: |reg|::RegionFlat = |reg|::region_intersection(a, b);
-    assert_true((!|reg|::region_available_child(m_both, 1u64)) && (!|reg|::region_available_child(m_both, 2u64)));
+    mutable a_h: |reg|::RegionHeader = r0_h;
+    mutable a_ch: [|reg|::ChildSlot; 8] = r0_ch;
+    assert_true(|reg|::region_set_child_slice(@mutable a_h, @mutable a_ch[..], 1u64, false) == |reg|::REGION_OK);
+    mutable b_h: |reg|::RegionHeader = r0_h;
+    mutable b_ch: [|reg|::ChildSlot; 8] = r0_ch;
+    assert_true(|reg|::region_set_child_slice(@mutable b_h, @mutable b_ch[..], 2u64, false) == |reg|::REGION_OK);
+
+    mutable m_fast_h: |reg|::RegionHeader = a_h;
+    mutable m_fast_ch: [|reg|::ChildSlot; 8] = a_ch;
+    assert_true(|reg|::region_intersection_slice(@mutable m_fast_h, @mutable m_fast_ch[..], r0_h, @r0_ch[..]) == |reg|::REGION_OK);
+    assert_true((!|reg|::region_available_child_slice(m_fast_h, @m_fast_ch[..], 1u64)) && |reg|::region_available_child_slice(m_fast_h, @m_fast_ch[..], 2u64));
+
+    mutable m_both_h: |reg|::RegionHeader = a_h;
+    mutable m_both_ch: [|reg|::ChildSlot; 8] = a_ch;
+    assert_true(|reg|::region_intersection_slice(@mutable m_both_h, @mutable m_both_ch[..], b_h, @b_ch[..]) == |reg|::REGION_OK);
+    assert_true((!|reg|::region_available_child_slice(m_both_h, @m_both_ch[..], 1u64)) && (!|reg|::region_available_child_slice(m_both_h, @m_both_ch[..], 2u64)));
 
     // Active-order reconvergence check (zero-second-Vec comparison).
     mutable kept: [u64; 2];
@@ -182,8 +199,8 @@ public machine test_resident_claims_use_roster_slots()
 public machine test_resident_contents_sorted_claims_meet_and_expose()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap {
-    mutable contents: |rc|::ResidentContents;
-    |rc|::rc_reset(@mutable contents);
+    mutable entries: [|rc|::ResidentEntry; 16] = zero_value::<[|rc|::ResidentEntry; 16]>();
+    mutable len: u64 = 0u64;
 
     let slot_a: |rc|::ResidentSlot = |rc|::ResidentSlot {
         owner_place: 1u64,
@@ -214,8 +231,8 @@ public machine test_resident_contents_sorted_claims_meet_and_expose()
     };
 
     // Negative twin: empty lookup misses, no vacant owner.
-    assert_true(|rc|::rc_get(@contents, slot_a) == 0u64);
-    assert_true(!|rc|::rc_vacant_owner(@contents).found);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot_a) == 0u64);
+    assert_true(!|rc|::rc_vacant_owner_slice(@entries[..], len).found);
 
     let claims: [u64; 7] = [195u64, 1u64, 64u64, 195u64, 1u64, 64u64, 2u64];
     // Out-of-order inserts maintain sorted slot order.
@@ -231,30 +248,30 @@ public machine test_resident_contents_sorted_claims_meet_and_expose()
         claim_start: 0u64,
         claim_count: 0u64
     };
-    assert_true(|rc|::rc_insert(@mutable contents, ent_b));
-    assert_true(|rc|::rc_insert(@mutable contents, ent_a));
-    assert_true(contents.len == 2u64);
-    assert_true(|rc|::slot_same_location(contents.entries[0u64].slot, slot_a));
-    assert_true(|rc|::slot_same_location(contents.entries[1u64].slot, slot_b));
+    assert_true(|rc|::rc_insert_slice(@mutable entries[..], @mutable len, ent_b));
+    assert_true(|rc|::rc_insert_slice(@mutable entries[..], @mutable len, ent_a));
+    assert_true(len == 2u64);
+    assert_true(|rc|::slot_same_location(entries[0u64].slot, slot_a));
+    assert_true(|rc|::slot_same_location(entries[1u64].slot, slot_b));
 
-    assert_true(|rc|::rc_get(@contents, slot_a) == 1u64);
-    let handle: u64 = |rc|::rc_get(@contents, slot_b);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot_a) == 1u64);
+    let handle: u64 = |rc|::rc_get_slice(@entries[..], len, slot_b);
     assert_true(handle == 2u64);
     match handle == 2u64 {
         true -> {
-            let entry: |rc|::ResidentEntry = contents.entries[handle - 1u64];
+            let entry: |rc|::ResidentEntry = entries[handle - 1u64];
             assert_true(entry.field_kind == |rc|::RC_FIELD_INSTALLED && entry.claim_start == 0u64 && entry.claim_count == 3u64);
         },
         false -> {
             crash Trap;
         }
     };
-    assert_true(|rc|::rc_get(@contents, slot_missing) == 0u64);
+    assert_true(|rc|::rc_get_slice(@entries[..], len, slot_missing) == 0u64);
 
     // Vacant owner reports place 1; exposing place 1 fails closed with RC_ERR_UNRESTORED.
-    let vac: |rc|::VacantOwnerResult = |rc|::rc_vacant_owner(@contents);
+    let vac: |rc|::VacantOwnerResult = |rc|::rc_vacant_owner_slice(@entries[..], len);
     assert_true(vac.found && vac.place == 1u64);
-    assert_true(|rc|::rc_expose_owner(@mutable contents, true, 1u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
+    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 1u64, false, 0u64) == |rc|::RC_ERR_UNRESTORED);
 
     // Check claims: disjoint local claims pass; overlapping local claim fails closed.
     mutable roster: [|rc|::ClaimSlot; 5] = [
@@ -265,115 +282,144 @@ public machine test_resident_contents_sorted_claims_meet_and_expose()
         |rc|::ClaimSlot { identity: 196u64, live_local: true }
     ];
     mutable words: [u64; 1] = [0u64];
-    assert_true(|rc|::rc_check_claims(@contents.entries[..2u64], @claims[..], @roster[..], @mutable words[..]) == |rc|::RC_OK);
+    assert_true(|rc|::rc_check_claims(@entries[..2u64], @claims[..], @roster[..], @mutable words[..]) == |rc|::RC_OK);
     roster[3u64].live_local = true;
-    assert_true(|rc|::rc_check_claims(@contents.entries[..2u64], @claims[..], @roster[..], @mutable words[..]) == |rc|::RC_ERR_LOCAL_OVERLAP_CLAIM);
+    assert_true(|rc|::rc_check_claims(@entries[..2u64], @claims[..], @roster[..], @mutable words[..]) == |rc|::RC_ERR_LOCAL_OVERLAP_CLAIM);
 
     // A duplicate across different fields takes priority over a live overlap.
-    mutable other: |rc|::ResidentContents = contents;
+    mutable other_entries: [|rc|::ResidentEntry; 16] = entries;
+    mutable other_len: u64 = len;
     let duplicate: |rc|::ResidentEntry = |rc|::ResidentEntry {
         slot: slot_a,
         field_kind: |rc|::RC_FIELD_INSTALLED,
         claim_start: 5u64,
         claim_count: 1u64
     };
-    assert_true(|rc|::rc_insert(@mutable other, duplicate));
-    assert_true(|rc|::rc_check_claims(@other.entries[..2u64], @claims[..], @roster[..], @mutable words[..]) == |rc|::RC_ERR_DUP_RESIDENT_CLAIM);
-    assert_true(|rc|::rc_meet_agrees(@contents, @other, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
+    assert_true(|rc|::rc_insert_slice(@mutable other_entries[..], @mutable other_len, duplicate));
+    assert_true(|rc|::rc_check_claims(@other_entries[..2u64], @claims[..], @roster[..], @mutable words[..]) == |rc|::RC_ERR_DUP_RESIDENT_CLAIM);
+    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other_entries[..], other_len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
 
     // Equal bindings can occupy different spans of the same shared table.
-    assert_true(|rc|::rc_insert(@mutable other, ent_a));
-    other.entries[1u64].claim_start = 3u64;
-    assert_true(|rc|::rc_meet_agrees(@contents, @other, @claims[..]) == |rc|::RC_OK);
-    other.entries[1u64].claim_start = 4u64;
-    assert_true(|rc|::rc_meet_agrees(@contents, @other, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
+    assert_true(|rc|::rc_insert_slice(@mutable other_entries[..], @mutable other_len, ent_a));
+    other_entries[1u64].claim_start = 3u64;
+    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other_entries[..], other_len, @claims[..]) == |rc|::RC_OK);
+    other_entries[1u64].claim_start = 4u64;
+    assert_true(|rc|::rc_meet_agrees_slice(@entries[..], len, @other_entries[..], other_len, @claims[..]) == |rc|::RC_ERR_MEET_MISMATCH);
 
     // Exposing place 2 with may_replace drops slot_b while keeping slot_a; remove clears slot_a.
-    assert_true(|rc|::rc_expose_owner(@mutable contents, true, 2u64, true, 5u64) == |rc|::RC_OK);
-    assert_true(contents.len == 1u64 && |rc|::rc_get(@contents, slot_b) == 0u64);
-    assert_true(|rc|::rc_remove(@mutable contents, slot_a));
-    assert_true(contents.len == 0u64 && !|rc|::rc_vacant_owner(@contents).found);
+    assert_true(|rc|::rc_expose_owner_slice(@mutable entries[..], @mutable len, true, 2u64, true, 5u64) == |rc|::RC_OK);
+    assert_true(len == 1u64 && |rc|::rc_get_slice(@entries[..], len, slot_b) == 0u64);
+    assert_true(|rc|::rc_remove_slice(@mutable entries[..], @mutable len, slot_a));
+    assert_true(len == 0u64 && !|rc|::rc_vacant_owner_slice(@entries[..], len).found);
 }
 
 public machine test_decomposition_residences_backing_and_stable_accessors()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap {
     // Decomposition: plain -> sorted qualified fields -> whole-root escalation.
-    mutable decomposition: |residence_decomposition|::DecompositionState;
-    |residence_decomposition|::decomposition_reset(@mutable decomposition);
+    mutable decomp_kind: u8 = |residence_decomposition|::DECOMPOSITION_PLAIN;
+    mutable decomp_spans: [|residence_decomposition|::PathSpan; 8] = zero_value::<[|residence_decomposition|::PathSpan; 8]>();
+    mutable decomp_count: u64 = 0u64;
+    mutable decomp_pool: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable decomp_used: u64 = 0u64;
 
-    mutable path_field_two: |residence_decomposition|::CanonicalPath;
-    path_field_two.segments[0u64] = 2u64;
-    path_field_two.length = 1u64;
-
-    mutable path_field_one_nested: |residence_decomposition|::CanonicalPath;
-    path_field_one_nested.segments[0u64] = 1u64;
-    path_field_one_nested.segments[1u64] = 4u64;
-    path_field_one_nested.length = 2u64;
-
-    mutable path_field_one_child: |residence_decomposition|::CanonicalPath;
-    path_field_one_child.segments[0u64] = 1u64;
-    path_field_one_child.segments[1u64] = 4u64;
-    path_field_one_child.segments[2u64] = 9u64;
-    path_field_one_child.length = 3u64;
-
-    mutable path_sibling: |residence_decomposition|::CanonicalPath;
-    path_sibling.segments[0u64] = 1u64;
-    path_sibling.segments[1u64] = 7u64;
-    path_sibling.length = 2u64;
+    let path_field_two: [u64; 1] = [2u64];
+    let path_field_one_nested: [u64; 2] = [1u64, 4u64];
+    let path_field_one_child: [u64; 3] = [1u64, 4u64, 9u64];
+    let path_sibling: [u64; 2] = [1u64, 7u64];
 
     // Plain requires no conservation.
-    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_field_two));
+    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        decomp_kind,
+        @decomp_spans[0u64..0u64],
+        @decomp_pool[0u64..0u64],
+        @path_field_two[..]
+    ));
 
     // Out-of-order inserts remain sorted and deduplicated.
-    |residence_decomposition|::decomposition_protect(@mutable decomposition, true, path_field_two);
-    |residence_decomposition|::decomposition_protect(@mutable decomposition, true, path_field_one_nested);
-    |residence_decomposition|::decomposition_protect(@mutable decomposition, true, path_field_two);
-    assert_true(decomposition.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_FIELDS);
-    assert_true(decomposition.field_count == 2u64);
-    assert_true(decomposition.fields[0u64].segments[0u64] == 1u64);
-    assert_true(decomposition.fields[1u64].segments[0u64] == 2u64);
+    |residence_decomposition|::decomposition_protect_slice(
+        @mutable decomp_kind,
+        @mutable decomp_spans[..],
+        @mutable decomp_count,
+        @mutable decomp_pool[..],
+        @mutable decomp_used,
+        true,
+        @path_field_two[..]
+    );
+    |residence_decomposition|::decomposition_protect_slice(
+        @mutable decomp_kind,
+        @mutable decomp_spans[..],
+        @mutable decomp_count,
+        @mutable decomp_pool[..],
+        @mutable decomp_used,
+        true,
+        @path_field_one_nested[..]
+    );
+    |residence_decomposition|::decomposition_protect_slice(
+        @mutable decomp_kind,
+        @mutable decomp_spans[..],
+        @mutable decomp_count,
+        @mutable decomp_pool[..],
+        @mutable decomp_used,
+        true,
+        @path_field_two[..]
+    );
+    assert_true(decomp_kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_FIELDS);
+    assert_true(decomp_count == 2u64 && decomp_used == 3u64);
+    assert_true(decomp_spans[0u64].start == 1u64 && decomp_pool[1u64] == 1u64);
+    assert_true(decomp_spans[1u64].start == 0u64 && decomp_pool[0u64] == 2u64);
 
     // Positive/negative twins for prefix conservation matching.
-    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_field_one_child));
-    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_sibling));
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        decomp_kind,
+        @decomp_spans[0u64..2u64],
+        @decomp_pool[0u64..3u64],
+        @path_field_one_child[..]
+    ));
+    assert_true(!|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        decomp_kind,
+        @decomp_spans[0u64..2u64],
+        @decomp_pool[0u64..3u64],
+        @path_sibling[..]
+    ));
 
     // Delegated cleanup covers descendants of a delegated ancestor but not unrelated siblings.
-    mutable delegated_paths: [|residence_decomposition|::CanonicalPath; 2];
-    delegated_paths[0u64] = path_field_one_nested;
-    delegated_paths[1u64] = path_field_two;
-    assert_true(|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_field_one_child));
-    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_sibling));
+    assert_true(|residence_decomposition|::delegated_cleanup_covers_field_slice(@decomp_spans[0u64..2u64], @decomp_pool[0u64..3u64], @path_field_one_child[..]));
+    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field_slice(@decomp_spans[0u64..2u64], @decomp_pool[0u64..3u64], @path_sibling[..]));
 
-    // Oversized path lengths do not alias valid MAX_PATH_SEGMENTS paths or match prefixes.
-    mutable path_max: |residence_decomposition|::CanonicalPath;
-    path_max.length = |residence_decomposition|::MAX_PATH_SEGMENTS;
-    mutable path_over: |residence_decomposition|::CanonicalPath;
-    path_over.length = |residence_decomposition|::MAX_PATH_SEGMENTS + 1u64;
-    assert_true(|residence_decomposition|::compare_canonical_path(path_max, path_over) < 0i8);
-    assert_true(|residence_decomposition|::compare_canonical_path(path_over, path_max) > 0i8);
-    assert_true(!|residence_decomposition|::path_starts_with(path_over, path_max));
-    assert_true(!|residence_decomposition|::path_starts_with(path_over, path_over));
-
-    // Oversized path_length or unsorted delegated_paths fails closed in decomposition and delegated cleanup.
-    mutable decomp_over: |residence_decomposition|::DecompositionState;
-    |residence_decomposition|::decomposition_reset(@mutable decomp_over);
-    |residence_decomposition|::decomposition_protect(@mutable decomp_over, true, path_over);
-    assert_true(decomp_over.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT);
-    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_over));
-    mutable decomp_unk: |residence_decomposition|::DecompositionState = decomposition;
-    decomp_unk.kind = 99u8;
-    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomp_unk, path_sibling));
-    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@delegated_paths[..], path_over));
-    mutable unsorted_delegated: [|residence_decomposition|::CanonicalPath; 2];
-    unsorted_delegated[0u64] = path_field_two;
-    unsorted_delegated[1u64] = path_field_one_nested;
-    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field(@unsorted_delegated[..], path_field_one_child));
+    // Unknown kind, out-of-bounds spans, or unsorted delegated_spans fail closed.
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        99u8,
+        @decomp_spans[0u64..2u64],
+        @decomp_pool[0u64..3u64],
+        @path_sibling[..]
+    ));
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        decomp_kind,
+        @decomp_spans[0u64..2u64],
+        @decomp_pool[0u64..1u64],
+        @path_sibling[..]
+    ));
+    let unsorted_delegated: [|residence_decomposition|::PathSpan; 2] = [decomp_spans[1u64], decomp_spans[0u64]];
+    assert_true(!|residence_decomposition|::delegated_cleanup_covers_field_slice(@unsorted_delegated[..], @decomp_pool[0u64..3u64], @path_field_one_child[..]));
 
     // Missing inline path fails closed to whole-root protection.
-    |residence_decomposition|::decomposition_protect(@mutable decomposition, false, path_sibling);
-    assert_true(decomposition.kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT);
-    assert_true(|residence_decomposition|::decomposition_requires_conservation_at(@decomposition, path_sibling));
+    |residence_decomposition|::decomposition_protect_slice(
+        @mutable decomp_kind,
+        @mutable decomp_spans[..],
+        @mutable decomp_count,
+        @mutable decomp_pool[..],
+        @mutable decomp_used,
+        false,
+        @path_sibling[..]
+    );
+    assert_true(decomp_kind == |residence_decomposition|::DECOMPOSITION_QUALIFIED_ROOT);
+    assert_true(|residence_decomposition|::decomposition_requires_conservation_at_slice(
+        decomp_kind,
+        @decomp_spans[0u64..0u64],
+        @decomp_pool[0u64..3u64],
+        @path_sibling[..]
+    ));
 
     // Residences, open_window, and fenced-call classification.
     let position_early: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition {
@@ -386,22 +432,19 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
         operation_ordinal: 5u32
     };
 
-    mutable residence_vacant: |residence_decomposition|::ResidenceRecord;
-    |residence_decomposition|::residence_reset(@mutable residence_vacant, 11u64, false);
-    assert_true(|residence_decomposition|::residence_insert_position(@mutable residence_vacant, position_late));
-    assert_true(|residence_decomposition|::residence_insert_position(@mutable residence_vacant, position_early));
-    assert_true(|residence_decomposition|::residence_insert_position(@mutable residence_vacant, position_early));
-    assert_true(residence_vacant.live_count == 2u64);
-    assert_true(|residence_decomposition|::residence_is_live_at(@residence_vacant, position_early));
-    assert_true(!|residence_decomposition|::residence_is_live_at(@residence_vacant, position_outside));
+    mutable live_positions: [|residence_decomposition|::DescriptorPosition; 16] = zero_value::<[|residence_decomposition|::DescriptorPosition; 16]>();
+    mutable live_count: u64 = 0u64;
+    assert_true(|residence_decomposition|::residence_insert_position_slice(@mutable live_positions[..], @mutable live_count, position_late));
+    assert_true(|residence_decomposition|::residence_insert_position_slice(@mutable live_positions[..], @mutable live_count, position_early));
+    assert_true(|residence_decomposition|::residence_insert_position_slice(@mutable live_positions[..], @mutable live_count, position_early));
+    assert_true(live_count == 2u64);
+    assert_true(|residence_decomposition|::residence_is_live_at_slice(@live_positions[0u64..2u64], position_early));
+    assert_true(!|residence_decomposition|::residence_is_live_at_slice(@live_positions[0u64..2u64], position_outside));
 
-    mutable residence_corrupt: |residence_decomposition|::ResidenceRecord = residence_vacant;
-    residence_corrupt.live_count = |residence_decomposition|::MAX_LIVE_POSITIONS + 1u64;
-    assert_true(!|residence_decomposition|::residence_insert_position(@mutable residence_corrupt, position_outside));
-    assert_true(!|residence_decomposition|::residence_is_live_at(@residence_corrupt, position_early));
+    mutable bad_live_count: u64 = 17u64;
+    assert_true(!|residence_decomposition|::residence_insert_position_slice(@mutable live_positions[..], @mutable bad_live_count, position_outside));
 
-    mutable residences: [|residence_decomposition|::ResidenceRecord; 1];
-    residences[0u64] = residence_vacant;
+    let residences: [|residence_decomposition|::ResidenceSpan; 1] = [|residence_decomposition|::ResidenceSpan { owner_place: 11u64, captured_region_available: false, live_start: 0u64, live_count: 2u64 }];
 
     mutable regions: [|residence_decomposition|::RegionWindowStatus; 2];
     regions[0u64] = |residence_decomposition|::RegionWindowStatus {
@@ -424,34 +467,37 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     };
 
     // Vacant resident owner wins first; otherwise live residence wins; outside live positions falls back to region scan.
-    let window_resident: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window(
+    let window_resident: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window_slice(
         true,
         99u64,
         true,
         position_early,
         @residences[..],
+        @live_positions[0u64..2u64],
         @regions[..],
         false
     );
     assert_true(window_resident.found && window_resident.place_id == 99u64);
 
-    let window_live: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window(
+    let window_live: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window_slice(
         false,
         0u64,
         true,
         position_early,
         @residences[..],
+        @live_positions[0u64..2u64],
         @regions[..],
         false
     );
     assert_true(window_live.found && window_live.place_id == 11u64 && !window_live.initializing_root);
 
-    let window_init: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window(
+    let window_init: |residence_decomposition|::OpenWindowResult = |residence_decomposition|::find_open_window_slice(
         false,
         0u64,
         true,
         position_outside,
         @residences[..],
+        @live_positions[0u64..2u64],
         @regions[..],
         false
     );
@@ -497,25 +543,66 @@ public machine test_decomposition_residences_backing_and_stable_accessors()
     );
     assert_true(fenced_call.outcome == |residence_decomposition|::FENCED_OUTCOME_FENCED_CALL && fenced_call.place_id == 11u64 && fenced_call.fence_code == 7u8);
 
-    // Flat sorted ReferenceBackingTable lookup and deduplication.
-    mutable backing_table: |residence_decomposition|::ReferenceBackingTable;
-    |residence_decomposition|::backing_table_reset(@mutable backing_table);
-    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_late, 30u64));
-    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_early, 15u64));
-    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_early, 8u64));
-    assert_true(|residence_decomposition|::reference_backing_record(@mutable backing_table, position_early, 15u64));
-    assert_true(backing_table.entry_count == 2u64);
+    // Flat sorted CSR reference-backing lookup and deduplication.
+    mutable backing_entries: [|residence_decomposition|::ReferenceBackingSpan; 16] = zero_value::<[|residence_decomposition|::ReferenceBackingSpan; 16]>();
+    mutable backing_count: u64 = 0u64;
+    mutable place_pool: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable place_used: u64 = 0u64;
+    assert_true(|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        position_late,
+        30u64
+    ));
+    assert_true(|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        position_early,
+        15u64
+    ));
+    assert_true(|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        position_early,
+        8u64
+    ));
+    assert_true(|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        position_early,
+        15u64
+    ));
+    assert_true(backing_count == 2u64 && place_used == 3u64);
 
-    let hit_early: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup(@backing_table, position_early);
+    let hit_early: |residence_decomposition|::BackingLookupResult = |residence_decomposition|::reference_backing_lookup_slice(
+        @backing_entries[0u64..2u64],
+        place_used,
+        position_early
+    );
     assert_true(hit_early.found && hit_early.entry_index == 0u64 && hit_early.place_count == 2u64);
-    assert_true(backing_table.entries[0u64].places[0u64] == 8u64);
-    assert_true(backing_table.entries[0u64].places[1u64] == 15u64);
-    assert_true(!|residence_decomposition|::reference_backing_lookup(@backing_table, position_outside).found);
+    let early_start: u64 = backing_entries[0u64].place_start;
+    assert_true(early_start < 31u64 && place_pool[early_start] == 8u64 && place_pool[early_start + 1u64] == 15u64);
+    assert_true(!|residence_decomposition|::reference_backing_lookup_slice(@backing_entries[0u64..2u64], place_used, position_outside).found);
 
-    mutable backing_corrupt: |residence_decomposition|::ReferenceBackingTable = backing_table;
-    backing_corrupt.entry_count = |residence_decomposition|::MAX_BACKING_ENTRIES + 1u64;
-    assert_true(!|residence_decomposition|::reference_backing_record(@mutable backing_corrupt, position_outside, 1u64));
-    assert_true(!|residence_decomposition|::reference_backing_lookup(@backing_corrupt, position_early).found);
+    // Corrupted counts or truncated place_pool_len fail closed.
+    mutable bad_backing_count: u64 = 17u64;
+    assert_true(!|residence_decomposition|::reference_backing_record_slice(
+        @mutable backing_entries[..],
+        @mutable bad_backing_count,
+        @mutable place_pool[..],
+        @mutable place_used,
+        position_outside,
+        1u64
+    ));
+    assert_true(!|residence_decomposition|::reference_backing_lookup_slice(@backing_entries[0u64..2u64], 1u64, position_early).found);
 
     // Stable accessor lookup and custody requirement.
     mutable accessor_rows: [|residence_decomposition|::AccessViewOperationRow; 3];
@@ -565,36 +652,38 @@ public machine test_flat_sorted_residences_pinned_lookup()
     crashes? Trap {
     let entry_block2: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 2u64, operation_ordinal: 0u32 };
     let entry_block5: |residence_decomposition|::DescriptorPosition = |residence_decomposition|::DescriptorPosition { block_id: 5u64, operation_ordinal: 0u32 };
+    let live_pool: [|residence_decomposition|::DescriptorPosition; 2] = [entry_block2, entry_block5];
 
-    mutable record_place10: |residence_decomposition|::ResidenceRecord;
-    |residence_decomposition|::residence_reset(@mutable record_place10, 10u64, true);
-    assert_true(|residence_decomposition|::residence_insert_position(@mutable record_place10, entry_block2));
+    let record_place10: |residence_decomposition|::ResidenceSpan = |residence_decomposition|::ResidenceSpan {
+        owner_place: 10u64,
+        captured_region_available: true,
+        live_start: 0u64,
+        live_count: 1u64
+    };
+    let record_place20_a: |residence_decomposition|::ResidenceSpan = |residence_decomposition|::ResidenceSpan {
+        owner_place: 20u64,
+        captured_region_available: true,
+        live_start: 0u64,
+        live_count: 1u64
+    };
+    let record_place20_b: |residence_decomposition|::ResidenceSpan = |residence_decomposition|::ResidenceSpan {
+        owner_place: 20u64,
+        captured_region_available: false,
+        live_start: 1u64,
+        live_count: 1u64
+    };
 
-    mutable record_place20_a: |residence_decomposition|::ResidenceRecord;
-    |residence_decomposition|::residence_reset(@mutable record_place20_a, 20u64, true);
-    assert_true(|residence_decomposition|::residence_insert_position(@mutable record_place20_a, entry_block2));
+    let sorted_residences: [|residence_decomposition|::ResidenceSpan; 3] = [record_place10, record_place20_a, record_place20_b];
 
-    mutable record_place20_b: |residence_decomposition|::ResidenceRecord;
-    |residence_decomposition|::residence_reset(@mutable record_place20_b, 20u64, false);
-    assert_true(|residence_decomposition|::residence_insert_position(@mutable record_place20_b, entry_block5));
-
-    mutable sorted_residences: [|residence_decomposition|::ResidenceRecord; 3];
-    sorted_residences[0u64] = record_place10;
-    sorted_residences[1u64] = record_place20_a;
-    sorted_residences[2u64] = record_place20_b;
-
-    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 10u64, 2u64));
-    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 10u64, 5u64));
-    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 20u64, 5u64));
-    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry(@sorted_residences[..], 15u64, 2u64));
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@sorted_residences[..], @live_pool[..], 10u64, 2u64));
+    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@sorted_residences[..], @live_pool[..], 10u64, 5u64));
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@sorted_residences[..], @live_pool[..], 20u64, 5u64));
+    assert_true(!|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@sorted_residences[..], @live_pool[..], 15u64, 2u64));
 
     // Unsorted residence table still finds pinned entries via linear fallback.
-    mutable unsorted_residences: [|residence_decomposition|::ResidenceRecord; 3];
-    unsorted_residences[0u64] = record_place20_a;
-    unsorted_residences[1u64] = record_place10;
-    unsorted_residences[2u64] = record_place20_b;
-    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@unsorted_residences[..], 10u64, 2u64));
-    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry(@unsorted_residences[..], 20u64, 5u64));
+    let unsorted_residences: [|residence_decomposition|::ResidenceSpan; 3] = [record_place20_a, record_place10, record_place20_b];
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@unsorted_residences[..], @live_pool[..], 10u64, 2u64));
+    assert_true(|residence_decomposition|::residence_is_pinned_at_block_entry_slice(@unsorted_residences[..], @live_pool[..], 20u64, 5u64));
 }
 
 public machine test_inline_borrowed_component_cleanup_requires_declared_carrier()
@@ -728,8 +817,8 @@ public machine test_wired_regions_and_access_entrypoints()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap {
     assert_true(|raae|::raa_classify_unavailable_at(false, false, false, true) == 0u64);
-    let r_avail: |reg|::RegionFlat = |raae|::raa_region_new(true);
-    let r_unavail: |reg|::RegionFlat = |raae|::raa_region_new(false);
+    let r_avail: |reg|::RegionHeader = |raae|::raa_region_header_new(true);
+    let r_unavail: |reg|::RegionHeader = |raae|::raa_region_header_new(false);
     assert_true(r_avail.base && !r_unavail.base);
     let dp_z: |residence_decomposition|::DescriptorPosition = zero_value::<|residence_decomposition|::DescriptorPosition>();
     assert_true(|raae|::raa_compare_descriptor_position(dp_z, dp_z) == 0i8);

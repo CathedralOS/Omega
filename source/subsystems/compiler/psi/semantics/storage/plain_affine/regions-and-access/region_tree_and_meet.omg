@@ -26,16 +26,6 @@ public data RegionHeader [copy] {
     child_len: u64;
 }
 
-public data RegionFlat [copy] {
-    mode: u64;
-    partition_count: u64;
-    base: bool8;
-    whole: bool8;
-    unavailable_children: u64;
-    child_len: u64;
-    children: [ChildSlot; 8];
-}
-
 public machine region_header_new(
     available: bool8
 ) -> RegionHeader {
@@ -79,76 +69,6 @@ public machine region_moved_whole_root_header(
     (!h.base) && h.child_len == 0u64
 }
 
-machine region_to_header(
-    r: RegionFlat
-) -> RegionHeader {
-    RegionHeader {
-        mode: r.mode,
-        partition_count: r.partition_count,
-        base: r.base,
-        whole: r.whole,
-        unavailable_children: r.unavailable_children,
-        child_len: r.child_len
-    }
-}
-
-machine header_to_region(
-    h: RegionHeader,
-    children: [ChildSlot; 8]
-) -> RegionFlat
-    requires h.child_len <= 8u64
-    ensures result.child_len <= 8u64 {
-    RegionFlat {
-        mode: h.mode,
-        partition_count: h.partition_count,
-        base: h.base,
-        whole: h.whole,
-        unavailable_children: h.unavailable_children,
-        child_len: h.child_len,
-        children: children
-    }
-}
-
-public machine region_new(
-    available: bool8
-) -> RegionFlat
-    ensures result.child_len <= 8u64 {
-    let z: ChildSlot = ChildSlot { segment: 0u64, available: true };
-    mutable arr: [ChildSlot; 8];
-    arr[0u64] = z;
-    arr[1u64] = z;
-    arr[2u64] = z;
-    arr[3u64] = z;
-    arr[4u64] = z;
-    arr[5u64] = z;
-    arr[6u64] = z;
-    arr[7u64] = z;
-    RegionFlat {
-        mode: 0u64,
-        partition_count: 0u64,
-        base: available,
-        whole: available,
-        unavailable_children: 0u64,
-        child_len: 0u64,
-        children: arr
-    }
-}
-
-public machine region_new_initializing(
-) -> RegionFlat
-    ensures result.child_len <= 8u64 {
-    let base_reg: RegionFlat = region_new(true);
-    RegionFlat {
-        mode: 1u64,
-        partition_count: 0u64,
-        base: true,
-        whole: false,
-        unavailable_children: 0u64,
-        child_len: 0u64,
-        children: base_reg.children
-    }
-}
-
 machine find_child_slice_loop(
     children: @[ChildSlot],
     len: u64,
@@ -170,24 +90,6 @@ machine find_child_slice_loop(
     }
 }
 
-public machine region_available_root(
-    r: RegionFlat
-) -> bool8 {
-    r.whole
-}
-
-public machine region_tag_available_root(
-    r: RegionFlat
-) -> bool8 {
-    r.mode == 0u64 && r.base
-}
-
-public machine region_moved_whole_root(
-    r: RegionFlat
-) -> bool8 {
-    (!r.base) && r.child_len == 0u64
-}
-
 /// Caller-owned slice variant of `region_available_child` with no fixed child cap.
 /// Fails closed (`false`) if `h.child_len > children.length`.
 public machine region_available_child_slice(
@@ -205,14 +107,6 @@ public machine region_available_child_slice(
             }
         }
     }
-}
-
-public machine region_available_child(
-    r: RegionFlat,
-    seg: u64
-) -> bool8
-    requires r.child_len <= 8u64 {
-    region_available_child_slice(region_to_header(r), @r.children[..], seg)
 }
 
 machine count_unavail_children_slice_loop(
@@ -326,23 +220,6 @@ public machine region_set_child_slice(
     }
 }
 
-// Mirrors `Region::replace_with` for a direct child: updates or prunes when equal to `base`.
-public machine region_set_child(
-    r: RegionFlat,
-    seg: u64,
-    available: bool8
-) -> RegionFlat
-    requires r.child_len <= 8u64
-    ensures result.child_len <= 8u64 {
-    mutable h: RegionHeader = region_to_header(r);
-    mutable children: [ChildSlot; 8] = r.children;
-    let status: u64 = region_set_child_slice(@mutable h, @mutable children[..], seg, available);
-    transition (status == REGION_OK && h.child_len <= 8u64) {
-        true -> header_to_region(h, children),
-        false -> r
-    }
-}
-
 /// Caller-owned header variant of `region_partition_root`, lifting the 1000-partition cap
 /// to checked `u64` bounds (`REGION_ERR_PARTITION_OVERFLOW` on `u64::MAX`).
 public machine region_partition_root_slice(
@@ -364,19 +241,6 @@ public machine region_partition_root_slice(
                 false -> REGION_ERR_PARTITION_OVERFLOW
             }
         }
-    }
-}
-
-public machine region_partition_root(
-    r: RegionFlat
-) -> RegionFlat
-    requires r.child_len <= 8u64
-    ensures result.child_len <= 8u64 {
-    mutable h: RegionHeader = region_to_header(r);
-    let status: u64 = region_partition_root_slice(@mutable h);
-    transition (status == REGION_OK && h.child_len <= 8u64) {
-        true -> header_to_region(h, r.children),
-        false -> r
     }
 }
 
@@ -466,28 +330,6 @@ public machine region_intersection_slice(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-// Mirrors `Region::intersection` with the `other.whole` fast path and initialization preservation.
-public machine region_intersection(
-    mine: RegionFlat,
-    other: RegionFlat
-) -> RegionFlat
-    requires mine.child_len <= 8u64
-    requires other.child_len <= 8u64
-    ensures result.child_len <= 8u64 {
-    mutable mine_h: RegionHeader = region_to_header(mine);
-    mutable mine_children: [ChildSlot; 8] = mine.children;
-    let status: u64 = region_intersection_slice(@mutable mine_h, @mutable mine_children[..], region_to_header(other), @other.children[..]);
-    transition (status == REGION_OK && mine_h.child_len <= 8u64) {
-        true -> header_to_region(mine_h, mine_children),
-        false -> {
-            transition (mine_h.child_len <= 8u64) {
-                true -> header_to_region(mine_h, mine_children),
-                false -> mine
             }
         }
     }
