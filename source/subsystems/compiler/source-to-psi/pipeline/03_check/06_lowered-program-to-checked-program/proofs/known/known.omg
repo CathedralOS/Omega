@@ -219,6 +219,86 @@ machine insert_sorted_entry_step(
     }
 }
 
+machine sift_down_application_entry(
+    entries: @mutable [ApplicationIndexEntry],
+    heap_len: u64,
+    root: u64,
+    steps_left: u64
+)
+    requires heap_len <= entries.length
+    requires root < heap_len
+    terminates by steps_left {
+    match steps_left == 0u64 {
+        true -> {},
+        false -> {
+            let left: u64 = (root +| root) +| 1u64;
+            match left < heap_len {
+                false -> {},
+                true -> {
+                    let right: u64 = left +| 1u64;
+                    let left_entry: ApplicationIndexEntry = entries[left];
+                    let right_wins: bool8 = right < heap_len && compare_index_entries(left_entry, entries[right]) == -1i8;
+                    let best: u64 = match right_wins {
+                        true -> right,
+                        false -> left
+                    };
+                    let best_entry: ApplicationIndexEntry = match right_wins {
+                        true -> entries[right],
+                        false -> left_entry
+                    };
+                    let root_entry: ApplicationIndexEntry = entries[root];
+                    match compare_index_entries(root_entry, best_entry) == -1i8 && best < heap_len {
+                        false -> {},
+                        true -> {
+                            entries[root] = best_entry;
+                            entries[best] = root_entry;
+                            sift_down_application_entry(entries, heap_len, best, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine heapify_application_entries(
+    entries: @mutable [ApplicationIndexEntry],
+    heap_len: u64,
+    rem: u64
+)
+    requires heap_len <= entries.length
+    requires rem <= heap_len
+    terminates by rem {
+    match rem == 0u64 {
+        true -> {},
+        false -> {
+            let idx: u64 = rem - 1u64;
+            sift_down_application_entry(entries, heap_len, idx, heap_len);
+            heapify_application_entries(entries, heap_len, idx)
+        }
+    }
+}
+
+machine heapsort_extract_application_entries(
+    entries: @mutable [ApplicationIndexEntry],
+    end: u64
+)
+    requires end <= entries.length
+    terminates by end {
+    match end <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = end - 1u64;
+            let top_entry: ApplicationIndexEntry = entries[0u64];
+            let last_entry: ApplicationIndexEntry = entries[last];
+            entries[0u64] = last_entry;
+            entries[last] = top_entry;
+            sift_down_application_entry(entries, last, 0u64, last);
+            heapsort_extract_application_entries(entries, last)
+        }
+    }
+}
+
 machine sort_application_entries_step(
     entries: @mutable [ApplicationIndexEntry],
     entry_count: u64,
@@ -230,8 +310,16 @@ machine sort_application_entries_step(
     transition cursor == entry_count {
         true -> {},
         false -> {
-            insert_sorted_entry_step(entries, cursor);
-            sort_application_entries_step(entries, entry_count, cursor + 1u64)
+            match cursor == 0u64 && entry_count > 16u64 {
+                true -> {
+                    heapify_application_entries(entries, entry_count, entry_count / 2u64);
+                    heapsort_extract_application_entries(entries, entry_count);
+                },
+                false -> {
+                    insert_sorted_entry_step(entries, cursor);
+                    sort_application_entries_step(entries, entry_count, cursor + 1u64)
+                }
+            }
         }
     }
 }

@@ -442,12 +442,6 @@ data MrzCollectState {
     overflowed: bool8;
 }
 
-data MrzExpandScratch {
-    frames: [MrzEvalFrame; 48];
-    frame_polys: [MrzPolynomial; 48];
-    active_defs: [bool8; 32];
-}
-
 machine mrz_checked_i64(
     wide_value: i128
 ) -> MrzCheckedI64 {
@@ -1404,43 +1398,82 @@ machine mrz_merge_monomials(
     }
 }
 
-machine mrz_poly_zero(
-) -> MrzPolynomial {
-    mutable poly: MrzPolynomial = zero_value::<MrzPolynomial>();
+machine mrz_poly_set_zero(
+    poly: @mutable MrzPolynomial
+) {
     poly.ok = true;
-    poly
+    poly.len = 0u64;
+}
+
+machine mrz_poly_set_fail(
+    poly: @mutable MrzPolynomial
+) {
+    poly.ok = false;
+    poly.len = 0u64;
+}
+
+machine mrz_poly_set_const(
+    poly: @mutable MrzPolynomial,
+    literal_value: i64
+) {
+    poly.ok = true;
+    transition literal_value == 0i64 {
+        true -> {
+            poly.len = 0u64;
+        },
+        false -> {
+            poly.len = 1u64;
+            poly.monomials[0u64].len = 0u64;
+            poly.coeffs[0u64] = literal_value;
+        }
+    }
+}
+
+machine mrz_poly_set_var(
+    poly: @mutable MrzPolynomial,
+    var_key: MrzVarKey
+) {
+    poly.ok = true;
+    poly.len = 1u64;
+    poly.monomials[0u64].len = 1u64;
+    poly.monomials[0u64].factors[0u64] = var_key;
+    poly.coeffs[0u64] = 1i64;
+}
+
+machine mrz_poly_copy_active(
+    destination: @mutable MrzPolynomial,
+    source: @MrzPolynomial
+) {
+    destination.ok = source.ok;
+    let active_len: u64 = match source.len <= MRZ_MAX_MONOMIALS {
+        true -> source.len,
+        false -> 0u64
+    };
+    destination.len = active_len;
+    copy_step(destination, source, active_len, 0u64);
+
+    machine copy_step(
+        destination: @mutable MrzPolynomial,
+        source: @MrzPolynomial,
+        active_len: u64,
+        slot: u64
+    )
+        requires active_len <= MRZ_MAX_MONOMIALS && slot <= active_len
+        terminates by active_len - slot {
+        transition slot == active_len {
+            true -> {},
+            false -> {
+                destination.monomials[slot] = source.monomials[slot];
+                destination.coeffs[slot] = source.coeffs[slot];
+                copy_step(destination, source, active_len, slot + 1u64)
+            }
+        }
+    }
 }
 
 machine mrz_poly_fail(
 ) -> MrzPolynomial {
     zero_value::<MrzPolynomial>()
-}
-
-machine mrz_poly_const(
-    literal_value: i64
-) -> MrzPolynomial {
-    transition literal_value == 0i64 {
-        true -> mrz_poly_zero(),
-        false -> {
-            mutable poly: MrzPolynomial = mrz_poly_zero();
-            poly.len = 1u64;
-            poly.coeffs[0u64] = literal_value;
-            poly
-        }
-    }
-}
-
-machine mrz_poly_var(
-    var_key: MrzVarKey
-) -> MrzPolynomial {
-    mutable poly: MrzPolynomial = mrz_poly_zero();
-    mutable mono: MrzMonomial = mrz_empty_monomial();
-    mono.len = 1u64;
-    mono.factors[0u64] = var_key;
-    poly.len = 1u64;
-    poly.monomials[0u64] = mono;
-    poly.coeffs[0u64] = 1i64;
-    poly
 }
 
 machine mrz_poly_add_term(
@@ -1557,27 +1590,28 @@ machine mrz_poly_add_term(
     }
 }
 
-machine mrz_poly_combine(
+machine mrz_poly_combine_into(
     left_poly: @MrzPolynomial,
     right_poly: @MrzPolynomial,
-    binary_op: u8
-) -> MrzPolynomial {
+    binary_op: u8,
+    out_poly: @mutable MrzPolynomial
+) {
     transition {
-        !left_poly.ok || !right_poly.ok || left_poly.len > MRZ_MAX_MONOMIALS || right_poly.len > MRZ_MAX_MONOMIALS -> mrz_poly_fail(),
+        !left_poly.ok || !right_poly.ok || left_poly.len > MRZ_MAX_MONOMIALS || right_poly.len > MRZ_MAX_MONOMIALS -> mrz_poly_set_fail(out_poly),
         binary_op == MRZ_BIN_MUL -> {
-            mutable prod: MrzPolynomial = mrz_poly_zero();
-            match mul_outer(left_poly, right_poly, 0u64, @mutable prod) {
-                true -> prod,
-                false -> mrz_poly_fail()
+            mrz_poly_set_zero(out_poly);
+            match mul_outer(left_poly, right_poly, 0u64, out_poly) {
+                true -> {},
+                false -> mrz_poly_set_fail(out_poly)
             }
         },
         _ -> {
-            mutable combined: MrzPolynomial = mrz_poly_zero();
-            let left_ok: bool8 = add_right_step(left_poly, false, 0u64, @mutable combined);
+            mrz_poly_set_zero(out_poly);
+            let left_ok: bool8 = add_right_step(left_poly, false, 0u64, out_poly);
             let negate_right: bool8 = binary_op == MRZ_BIN_SUB;
-            match left_ok && add_right_step(right_poly, negate_right, 0u64, @mutable combined) {
-                true -> combined,
-                false -> mrz_poly_fail()
+            match left_ok && add_right_step(right_poly, negate_right, 0u64, out_poly) {
+                true -> {},
+                false -> mrz_poly_set_fail(out_poly)
             }
         }
     }
@@ -1670,40 +1704,38 @@ data MrzStepOutcome [copy] {
     done: bool8;
     delivering: bool8;
     frame_len: u64;
-    poly: MrzPolynomial;
 }
 
 machine mrz_push_def_or_var(
     defs: @[MrzSelectedDef],
     def_count: u64,
-    scratch: @mutable MrzExpandScratch,
+    frames: @mutable [MrzEvalFrame],
+    active_defs: @mutable [bool8],
+    delivered: @mutable MrzPolynomial,
     frame_len: u64,
     depth: u64,
     var_key: MrzVarKey
 ) -> MrzStepOutcome
     requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
+    requires frames.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
     requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
     requires depth < 32u64
     ensures result.frame_len <= MRZ_MAX_FRAMES {
     let top_slot: u64 = frame_len - 1u64;
-    let def_slot: u64 = mrz_find_selected_def(defs, def_count, @scratch.active_defs[..], var_key, 0u64);
+    let def_slot: u64 = mrz_find_selected_def(defs, def_count, active_defs, var_key, 0u64);
     transition {
-        def_slot >= def_count -> MrzStepOutcome {
-                done: false,
-                delivering: true,
-                frame_len: top_slot,
-                poly: mrz_poly_var(var_key)
-            },
-        frame_len >= MRZ_MAX_FRAMES -> MrzStepOutcome {
-                done: true,
-                delivering: true,
-                frame_len: 0u64,
-                poly: mrz_poly_fail()
-            },
+        def_slot >= def_count -> {
+            mrz_poly_set_var(delivered, var_key);
+            MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
+        },
+        frame_len >= MRZ_MAX_FRAMES -> {
+            mrz_poly_set_fail(delivered);
+            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        },
         _ -> {
             let def_row: MrzSelectedDef = defs[def_slot];
-            scratch.active_defs[def_slot] = true;
-            scratch.frames[top_slot] = MrzEvalFrame {
+            active_defs[def_slot] = true;
+            frames[top_slot] = MrzEvalFrame {
                 frame_kind: MRZ_FRAME_EXIT_DEF,
                 term_index: 0u32,
                 binary_op: 0u8,
@@ -1711,7 +1743,7 @@ machine mrz_push_def_or_var(
                 def_slot: def_slot,
                 depth: depth
             };
-            scratch.frames[frame_len] = MrzEvalFrame {
+            frames[frame_len] = MrzEvalFrame {
                 frame_kind: match def_row.rhs_is_scalar {
                     true -> MRZ_FRAME_EVAL_SCALAR,
                     false -> MRZ_FRAME_EVAL_MATH
@@ -1722,18 +1754,14 @@ machine mrz_push_def_or_var(
                 def_slot: 0u64,
                 depth: depth + 1u64
             };
-            MrzStepOutcome {
-                done: false,
-                delivering: false,
-                frame_len: frame_len + 1u64,
-                poly: mrz_poly_zero()
-            }
+            MrzStepOutcome { done: false, delivering: false, frame_len: frame_len + 1u64 }
         }
     }
 }
 
 machine mrz_push_binary(
-    scratch: @mutable MrzExpandScratch,
+    frames: @mutable [MrzEvalFrame],
+    delivered: @mutable MrzPolynomial,
     frame_len: u64,
     depth: u64,
     bin_op: u8,
@@ -1741,19 +1769,18 @@ machine mrz_push_binary(
     left_index: u32,
     right_index: u32
 ) -> MrzStepOutcome
+    requires frames.length >= MRZ_MAX_FRAMES
     requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
     requires depth < 32u64
     ensures result.frame_len <= MRZ_MAX_FRAMES {
     transition frame_len >= MRZ_MAX_FRAMES {
-        true -> MrzStepOutcome {
-                done: true,
-                delivering: true,
-                frame_len: 0u64,
-                poly: mrz_poly_fail()
-            },
+        true -> {
+            mrz_poly_set_fail(delivered);
+            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        },
         false -> {
             let top_slot: u64 = frame_len - 1u64;
-            scratch.frames[top_slot] = MrzEvalFrame {
+            frames[top_slot] = MrzEvalFrame {
                 frame_kind: MRZ_FRAME_BINARY_RIGHT,
                 term_index: right_index,
                 binary_op: bin_op,
@@ -1761,7 +1788,7 @@ machine mrz_push_binary(
                 def_slot: 0u64,
                 depth: depth
             };
-            scratch.frames[frame_len] = MrzEvalFrame {
+            frames[frame_len] = MrzEvalFrame {
                 frame_kind: match is_scalar {
                     true -> MRZ_FRAME_EVAL_SCALAR,
                     false -> MRZ_FRAME_EVAL_MATH
@@ -1772,57 +1799,47 @@ machine mrz_push_binary(
                 def_slot: 0u64,
                 depth: depth + 1u64
             };
-            MrzStepOutcome {
-                done: false,
-                delivering: false,
-                frame_len: frame_len + 1u64,
-                poly: mrz_poly_zero()
-            }
+            MrzStepOutcome { done: false, delivering: false, frame_len: frame_len + 1u64 }
         }
     }
 }
 
 machine mrz_step_deliver(
-    scratch: @mutable MrzExpandScratch,
+    frames: @mutable [MrzEvalFrame],
+    frame_polys: @mutable [MrzPolynomial],
+    active_defs: @mutable [bool8],
     frame_len: u64,
-    delivered: MrzPolynomial
+    delivered: @mutable MrzPolynomial,
+    combine_scratch: @mutable MrzPolynomial
 ) -> MrzStepOutcome
+    requires frames.length >= MRZ_MAX_FRAMES && frame_polys.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
     requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
     ensures result.frame_len <= MRZ_MAX_FRAMES {
     let top_slot: u64 = frame_len - 1u64;
-    let frame: MrzEvalFrame = scratch.frames[top_slot];
+    let frame: MrzEvalFrame = frames[top_slot];
     transition {
-        !delivered.ok -> MrzStepOutcome {
-                done: true,
-                delivering: true,
-                frame_len: 0u64,
-                poly: mrz_poly_fail()
-            },
+        !delivered.ok -> {
+            mrz_poly_set_fail(delivered);
+            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        },
         frame.frame_kind == MRZ_FRAME_EXIT_DEF -> {
             match frame.def_slot < MRZ_MAX_PREMISES {
                 true -> {
-                    scratch.active_defs[frame.def_slot] = false;
+                    active_defs[frame.def_slot] = false;
                 },
                 false -> {}
             };
-            MrzStepOutcome {
-                done: false,
-                delivering: true,
-                frame_len: top_slot,
-                poly: delivered
-            }
+            MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
         },
         frame.frame_kind == MRZ_FRAME_BINARY_RIGHT ->
             match frame_len >= MRZ_MAX_FRAMES || frame.depth >= 32u64 {
-                true -> MrzStepOutcome {
-                        done: true,
-                        delivering: true,
-                        frame_len: 0u64,
-                        poly: mrz_poly_fail()
-                    },
+                true -> {
+                    mrz_poly_set_fail(delivered);
+                    MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+                },
                 false -> {
-                    scratch.frame_polys[top_slot] = delivered;
-                    scratch.frames[top_slot] = MrzEvalFrame {
+                    mrz_poly_copy_active(@mutable frame_polys[top_slot], delivered);
+                    frames[top_slot] = MrzEvalFrame {
                         frame_kind: MRZ_FRAME_BINARY_FINISH,
                         term_index: 0u32,
                         binary_op: frame.binary_op,
@@ -1830,7 +1847,7 @@ machine mrz_step_deliver(
                         def_slot: 0u64,
                         depth: frame.depth
                     };
-                    scratch.frames[frame_len] = MrzEvalFrame {
+                    frames[frame_len] = MrzEvalFrame {
                         frame_kind: match frame.right_is_scalar {
                             true -> MRZ_FRAME_EVAL_SCALAR,
                             false -> MRZ_FRAME_EVAL_MATH
@@ -1841,30 +1858,18 @@ machine mrz_step_deliver(
                         def_slot: 0u64,
                         depth: frame.depth + 1u64
                     };
-                    MrzStepOutcome {
-                        done: false,
-                        delivering: false,
-                        frame_len: frame_len + 1u64,
-                        poly: mrz_poly_zero()
-                    }
+                    MrzStepOutcome { done: false, delivering: false, frame_len: frame_len + 1u64 }
                 }
             },
         frame.frame_kind == MRZ_FRAME_BINARY_FINISH -> {
-            let left_poly: MrzPolynomial = scratch.frame_polys[top_slot];
-            let combined: MrzPolynomial = mrz_poly_combine(@left_poly, @delivered, frame.binary_op);
-            MrzStepOutcome {
-                done: false,
-                delivering: true,
-                frame_len: top_slot,
-                poly: combined
-            }
+            mrz_poly_combine_into(@frame_polys[top_slot], delivered, frame.binary_op, combine_scratch);
+            mrz_poly_copy_active(delivered, combine_scratch);
+            MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
         },
-        _ -> MrzStepOutcome {
-                done: true,
-                delivering: true,
-                frame_len: 0u64,
-                poly: mrz_poly_fail()
-            }
+        _ -> {
+            mrz_poly_set_fail(delivered);
+            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        }
     }
 }
 
@@ -1872,38 +1877,37 @@ machine mrz_step_eval_math(
     math_terms: @[MrzMathTerm],
     defs: @[MrzSelectedDef],
     def_count: u64,
-    scratch: @mutable MrzExpandScratch,
+    frames: @mutable [MrzEvalFrame],
+    active_defs: @mutable [bool8],
+    delivered: @mutable MrzPolynomial,
     frame_len: u64,
     frame: MrzEvalFrame
 ) -> MrzStepOutcome
     requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
+    requires frames.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
     requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
     requires frame.depth < 32u64
     ensures result.frame_len <= MRZ_MAX_FRAMES {
     let slot: u64 = frame.term_index as u64;
     let top_slot: u64 = frame_len - 1u64;
     transition slot >= math_terms.length {
-        true -> MrzStepOutcome {
-                done: true,
-                delivering: true,
-                frame_len: 0u64,
-                poly: mrz_poly_fail()
-            },
+        true -> {
+            mrz_poly_set_fail(delivered);
+            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        },
         false -> {
             let node: MrzMathTerm = math_terms[slot];
             transition {
-                node.kind == MRZ_MATH_LITERAL -> MrzStepOutcome {
-                        done: false,
-                        delivering: true,
-                        frame_len: top_slot,
-                        poly: mrz_poly_const(node.literal_value)
-                    },
+                node.kind == MRZ_MATH_LITERAL -> {
+                    mrz_poly_set_const(delivered, node.literal_value);
+                    MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
+                },
                 node.kind == MRZ_MATH_VALUE -> {
                     let var_key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
-                    mrz_push_def_or_var(defs, def_count, scratch, frame_len, frame.depth, var_key)
+                    mrz_push_def_or_var(defs, def_count, frames, active_defs, delivered, frame_len, frame.depth, var_key)
                 },
                 node.kind == MRZ_MATH_EMBED -> {
-                    scratch.frames[top_slot] = MrzEvalFrame {
+                    frames[top_slot] = MrzEvalFrame {
                         frame_kind: MRZ_FRAME_EVAL_SCALAR,
                         term_index: node.left_index,
                         binary_op: 0u8,
@@ -1911,12 +1915,7 @@ machine mrz_step_eval_math(
                         def_slot: 0u64,
                         depth: frame.depth + 1u64
                     };
-                    MrzStepOutcome {
-                        done: false,
-                        delivering: false,
-                        frame_len: frame_len,
-                        poly: mrz_poly_zero()
-                    }
+                    MrzStepOutcome { done: false, delivering: false, frame_len: frame_len }
                 },
                 node.kind == MRZ_MATH_ADD || node.kind == MRZ_MATH_SUBTRACT || node.kind == MRZ_MATH_MULTIPLY -> {
                     let bin_op: u8 = match node.kind {
@@ -1924,14 +1923,12 @@ machine mrz_step_eval_math(
                         4u8 -> MRZ_BIN_SUB,
                         _ -> MRZ_BIN_MUL
                     };
-                    mrz_push_binary(scratch, frame_len, frame.depth, bin_op, false, node.left_index, node.right_index)
+                    mrz_push_binary(frames, delivered, frame_len, frame.depth, bin_op, false, node.left_index, node.right_index)
                 },
-                _ -> MrzStepOutcome {
-                        done: true,
-                        delivering: true,
-                        frame_len: 0u64,
-                        poly: mrz_poly_fail()
-                    }
+                _ -> {
+                    mrz_poly_set_fail(delivered);
+                    MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+                }
             }
         }
     }
@@ -1941,23 +1938,24 @@ machine mrz_step_eval_scalar(
     scalar_terms: @[MrzScalarTerm],
     defs: @[MrzSelectedDef],
     def_count: u64,
-    scratch: @mutable MrzExpandScratch,
+    frames: @mutable [MrzEvalFrame],
+    active_defs: @mutable [bool8],
+    delivered: @mutable MrzPolynomial,
     frame_len: u64,
     frame: MrzEvalFrame
 ) -> MrzStepOutcome
     requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
+    requires frames.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
     requires frame_len > 0u64 && frame_len <= MRZ_MAX_FRAMES
     requires frame.depth < 32u64
     ensures result.frame_len <= MRZ_MAX_FRAMES {
     let slot: u64 = frame.term_index as u64;
     let top_slot: u64 = frame_len - 1u64;
     transition slot >= scalar_terms.length {
-        true -> MrzStepOutcome {
-                done: true,
-                delivering: true,
-                frame_len: 0u64,
-                poly: mrz_poly_fail()
-            },
+        true -> {
+            mrz_poly_set_fail(delivered);
+            MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+        },
         false -> {
             let node: MrzScalarTerm = scalar_terms[slot];
             let valid_cast: bool8 = (node.kind == MRZ_SCALAR_WIDEN && node.can_widen && node.carrier_id != node.source_carrier_id) || (node.kind == MRZ_SCALAR_EXACT_CAST
@@ -1965,19 +1963,16 @@ machine mrz_step_eval_scalar(
             let valid_bin: bool8 = (node.kind == MRZ_SCALAR_EXACT_ADD || node.kind == MRZ_SCALAR_EXACT_SUBTRACT || node.kind == MRZ_SCALAR_EXACT_MULTIPLY)
                 && node.is_integer_carrier;
             transition {
-                node.kind == MRZ_SCALAR_INTEGER_LITERAL && node.is_integer_carrier ->
-                    MrzStepOutcome {
-                        done: false,
-                        delivering: true,
-                        frame_len: top_slot,
-                        poly: mrz_poly_const(node.literal_value)
-                    },
+                node.kind == MRZ_SCALAR_INTEGER_LITERAL && node.is_integer_carrier -> {
+                    mrz_poly_set_const(delivered, node.literal_value);
+                    MrzStepOutcome { done: false, delivering: true, frame_len: top_slot }
+                },
                 node.kind == MRZ_SCALAR_VALUE && node.is_integer_carrier -> {
                     let var_key: MrzVarKey = MrzVarKey { carrier_id: node.carrier_id, value_id: node.value_id };
-                    mrz_push_def_or_var(defs, def_count, scratch, frame_len, frame.depth, var_key)
+                    mrz_push_def_or_var(defs, def_count, frames, active_defs, delivered, frame_len, frame.depth, var_key)
                 },
                 valid_cast -> {
-                    scratch.frames[top_slot] = MrzEvalFrame {
+                    frames[top_slot] = MrzEvalFrame {
                         frame_kind: MRZ_FRAME_EVAL_SCALAR,
                         term_index: node.left_index,
                         binary_op: 0u8,
@@ -1985,12 +1980,7 @@ machine mrz_step_eval_scalar(
                         def_slot: 0u64,
                         depth: frame.depth + 1u64
                     };
-                    MrzStepOutcome {
-                        done: false,
-                        delivering: false,
-                        frame_len: frame_len,
-                        poly: mrz_poly_zero()
-                    }
+                    MrzStepOutcome { done: false, delivering: false, frame_len: frame_len }
                 },
                 valid_bin -> {
                     let bin_op: u8 = match node.kind {
@@ -1998,20 +1988,18 @@ machine mrz_step_eval_scalar(
                         5u8 -> MRZ_BIN_SUB,
                         _ -> MRZ_BIN_MUL
                     };
-                    mrz_push_binary(scratch, frame_len, frame.depth, bin_op, true, node.left_index, node.right_index)
+                    mrz_push_binary(frames, delivered, frame_len, frame.depth, bin_op, true, node.left_index, node.right_index)
                 },
-                _ -> MrzStepOutcome {
-                        done: true,
-                        delivering: true,
-                        frame_len: 0u64,
-                        poly: mrz_poly_fail()
-                    }
+                _ -> {
+                    mrz_poly_set_fail(delivered);
+                    MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+                }
             }
         }
     }
 }
 
-// Single explicit-stack polynomial expander (zero mutual recursion!).
+// Single explicit-stack polynomial expander (zero `zero_value` on the 122 KiB workspace!).
 machine mrz_expand_dividend(
     math_terms: @[MrzMathTerm],
     scalar_terms: @[MrzScalarTerm],
@@ -2020,8 +2008,14 @@ machine mrz_expand_dividend(
     dividend_index: u32
 ) -> MrzPolynomial
     requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length {
-    mutable scratch: MrzExpandScratch = zero_value::<MrzExpandScratch>();
-    scratch.frames[0u64] = MrzEvalFrame {
+    mutable frames: [MrzEvalFrame; 48];
+    mutable frame_polys: [MrzPolynomial; 48];
+    mutable active_defs: [bool8; 32];
+    mutable delivered: MrzPolynomial = zero_value::<MrzPolynomial>();
+    mutable combine_scratch: MrzPolynomial = zero_value::<MrzPolynomial>();
+    mrz_poly_set_zero(@mutable delivered);
+    clear_active_defs(@mutable active_defs[..], def_count, 0u64);
+    frames[0u64] = MrzEvalFrame {
         frame_kind: MRZ_FRAME_EVAL_MATH,
         term_index: dividend_index,
         binary_op: 0u8,
@@ -2029,55 +2023,94 @@ machine mrz_expand_dividend(
         def_slot: 0u64,
         depth: 0u64
     };
-    expand_loop(math_terms, scalar_terms, defs, def_count, @mutable scratch, 1u64, false, mrz_poly_zero(), MRZ_MAX_EVAL_STEPS)
+    let ok: bool8 = expand_loop(
+        math_terms,
+        scalar_terms,
+        defs,
+        def_count,
+        @mutable frames[..],
+        @mutable frame_polys[..],
+        @mutable active_defs[..],
+        1u64,
+        false,
+        @mutable delivered,
+        @mutable combine_scratch,
+        MRZ_MAX_EVAL_STEPS
+    );
+    transition ok {
+        true -> delivered,
+        false -> mrz_poly_fail()
+    }
+
+    machine clear_active_defs(
+        active_defs: @mutable [bool8],
+        def_count: u64,
+        slot: u64
+    )
+        requires def_count <= active_defs.length && slot <= def_count
+        terminates by def_count - slot {
+        transition slot == def_count {
+            true -> {},
+            false -> {
+                active_defs[slot] = false;
+                clear_active_defs(active_defs, def_count, slot + 1u64)
+            }
+        }
+    }
 
     machine expand_loop(
         math_terms: @[MrzMathTerm],
         scalar_terms: @[MrzScalarTerm],
         defs: @[MrzSelectedDef],
         def_count: u64,
-        scratch: @mutable MrzExpandScratch,
+        frames: @mutable [MrzEvalFrame],
+        frame_polys: @mutable [MrzPolynomial],
+        active_defs: @mutable [bool8],
         frame_len: u64,
         delivering: bool8,
-        delivered: MrzPolynomial,
+        delivered: @mutable MrzPolynomial,
+        combine_scratch: @mutable MrzPolynomial,
         remaining_steps: u64
-    ) -> MrzPolynomial
+    ) -> bool8
         requires def_count <= MRZ_MAX_PREMISES && def_count <= defs.length
+        requires frames.length >= MRZ_MAX_FRAMES && frame_polys.length >= MRZ_MAX_FRAMES && active_defs.length >= MRZ_MAX_PREMISES
         requires frame_len <= MRZ_MAX_FRAMES
         terminates by remaining_steps {
         transition {
-            remaining_steps == 0u64 -> mrz_poly_fail(),
-            delivering && frame_len == 0u64 -> delivered,
-            !delivering && frame_len == 0u64 -> mrz_poly_fail(),
+            remaining_steps == 0u64 -> false,
+            delivering && frame_len == 0u64 -> true,
+            !delivering && frame_len == 0u64 -> false,
             _ -> {
                 let outcome: MrzStepOutcome = match delivering {
-                    true -> mrz_step_deliver(scratch, frame_len, delivered),
+                    true -> mrz_step_deliver(frames, frame_polys, active_defs, frame_len, delivered, combine_scratch),
                     false -> {
-                        let frame: MrzEvalFrame = scratch.frames[frame_len - 1u64];
+                        let frame: MrzEvalFrame = frames[frame_len - 1u64];
                         match {
-                            frame.depth >= 32u64 -> MrzStepOutcome {
-                                    done: true,
-                                    delivering: true,
-                                    frame_len: 0u64,
-                                    poly: mrz_poly_fail()
-                                },
-                            frame.frame_kind == MRZ_FRAME_EVAL_MATH -> mrz_step_eval_math(math_terms, defs, def_count, scratch, frame_len, frame),
-                            _ -> mrz_step_eval_scalar(scalar_terms, defs, def_count, scratch, frame_len, frame)
+                            frame.depth >= 32u64 -> {
+                                mrz_poly_set_fail(delivered);
+                                MrzStepOutcome { done: true, delivering: true, frame_len: 0u64 }
+                            },
+                            frame.frame_kind == MRZ_FRAME_EVAL_MATH ->
+                                mrz_step_eval_math(math_terms, defs, def_count, frames, active_defs, delivered, frame_len, frame),
+                            _ -> mrz_step_eval_scalar(scalar_terms, defs, def_count, frames, active_defs, delivered, frame_len, frame)
                         }
                     }
                 };
                 transition outcome.done {
-                    true -> outcome.poly,
+                    true -> true,
                     false ->
                         expand_loop(
                             math_terms,
                             scalar_terms,
                             defs,
                             def_count,
-                            scratch,
+                            frames,
+                            frame_polys,
+                            active_defs,
                             outcome.frame_len,
                             outcome.delivering,
-                            outcome.poly,
+                            delivered,
+                            combine_scratch,
                             remaining_steps - 1u64
                         )
                 }
