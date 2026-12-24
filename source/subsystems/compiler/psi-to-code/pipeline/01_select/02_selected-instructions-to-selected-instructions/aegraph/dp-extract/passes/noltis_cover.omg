@@ -89,6 +89,42 @@ public data NoltisCoverWorkspace {
     match_via: [u64; 32];
     match_queue: [u64; 32];
     edge_seen: [bool8; 32];
+    // Compact u32 oracle verification scratch
+    oracle_plan_choice: [u32; 32];
+    oracle_active: [bool8; 32];
+    oracle_complete: [bool8; 32];
+    oracle_verify_stack: [|bo|::OracleVerifyFrameU32; 128];
+}
+
+machine pack_noltis_plan_u32_loop(
+    plan_has: @[bool8],
+    plan_choice: @[u64],
+    out_u32: @mutable [u32],
+    count: u64,
+    idx: u64
+) -> bool8
+    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && idx <= count
+    terminates by count - idx {
+    transition idx < count {
+        false -> true,
+        true ->
+            match !plan_has[idx] {
+                true -> {
+                    out_u32[idx] = |bo|::ORACLE_NO_CHOICE;
+                    pack_noltis_plan_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+                },
+                false -> {
+                    let ch: u64 = plan_choice[idx];
+                    match ch < (|bo|::ORACLE_NO_CHOICE as u64) {
+                        false -> false,
+                        true -> {
+                            out_u32[idx] = ch as u32;
+                            pack_noltis_plan_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+                        }
+                    }
+                }
+            }
+    }
 }
 
 machine sat_add_i64(
@@ -2030,8 +2066,7 @@ public machine cover_certify_bipartite(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     roots: @[u32],
-    ws: @mutable NoltisCoverWorkspace,
-    oracle_ws: @mutable |bo|::OracleWorkspace
+    ws: @mutable NoltisCoverWorkspace
 ) -> CoverOutcome {
     let invalid: CoverOutcome = CoverOutcome {
         valid: false,
@@ -2180,30 +2215,41 @@ public machine cover_certify_bipartite(
                                                             512u64
                                                         ) {
                                                         true -> invalid,
-                                                        false -> {
-                                                            let ver: |bo|::OracleOutcome = |bo|::oracle_verify(
-                                                                class_count,
-                                                                classes,
-                                                                choices,
-                                                                child_edges,
-                                                                roots,
-                                                                @ws.plan_has[0u64..class_count],
-                                                                @ws.plan_choice[0u64..class_count],
-                                                                oracle_ws
-                                                            );
-                                                            match ver.status == |bo|::ORACLE_OK && bound >= 0i64 && (bound as u64) == ver.bytes {
-                                                                true ->
-                                                                    CoverOutcome {
-                                                                        valid: true,
-                                                                        kind: kind,
-                                                                        exact_bytes: ver.bytes,
-                                                                        dual_packed: packed,
-                                                                        dual_paid: paid,
-                                                                        edge_count: edge_count
-                                                                    },
-                                                                false -> invalid
+                                                        false ->
+                                                            match pack_noltis_plan_u32_loop(
+                                                                    @ws.plan_has[..],
+                                                                    @ws.plan_choice[..],
+                                                                    @mutable ws.oracle_plan_choice[..],
+                                                                    class_count,
+                                                                    0u64
+                                                                ) {
+                                                                false -> invalid,
+                                                                true -> {
+                                                                    let ver: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+                                                                        class_count,
+                                                                        classes,
+                                                                        choices,
+                                                                        child_edges,
+                                                                        roots,
+                                                                        @ws.oracle_plan_choice[0u64..class_count],
+                                                                        @mutable ws.oracle_active[..],
+                                                                        @mutable ws.oracle_complete[..],
+                                                                        @mutable ws.oracle_verify_stack[..]
+                                                                    );
+                                                                    match ver.status == |bo|::ORACLE_OK && bound >= 0i64 && (bound as u64) == ver.bytes {
+                                                                        true ->
+                                                                            CoverOutcome {
+                                                                                valid: true,
+                                                                                kind: kind,
+                                                                                exact_bytes: ver.bytes,
+                                                                                dual_packed: packed,
+                                                                                dual_paid: paid,
+                                                                                edge_count: edge_count
+                                                                            },
+                                                                        false -> invalid
+                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                                 }
                                             }
@@ -2744,8 +2790,7 @@ public machine cover_certify_forest(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     roots: @[u32],
-    ws: @mutable NoltisCoverWorkspace,
-    oracle_ws: @mutable |bo|::OracleWorkspace
+    ws: @mutable NoltisCoverWorkspace
 ) -> CoverOutcome {
     let invalid: CoverOutcome = CoverOutcome {
         valid: false,
@@ -2802,30 +2847,41 @@ public machine cover_certify_forest(
                                                             512u64
                                                         ) {
                                                         true -> invalid,
-                                                        false -> {
-                                                            let ver: |bo|::OracleOutcome = |bo|::oracle_verify(
-                                                                class_count,
-                                                                classes,
-                                                                choices,
-                                                                child_edges,
-                                                                roots,
-                                                                @ws.plan_has[0u64..class_count],
-                                                                @ws.plan_choice[0u64..class_count],
-                                                                oracle_ws
-                                                            );
-                                                            match ver.status == |bo|::ORACLE_OK && ver.bytes == minimum_total {
-                                                                true ->
-                                                                    CoverOutcome {
-                                                                        valid: true,
-                                                                        kind: COVER_KIND_FOREST,
-                                                                        exact_bytes: minimum_total,
-                                                                        dual_packed: 0i64,
-                                                                        dual_paid: 0i64,
-                                                                        edge_count: 0u64
-                                                                    },
-                                                                false -> invalid
+                                                        false ->
+                                                            match pack_noltis_plan_u32_loop(
+                                                                    @ws.plan_has[..],
+                                                                    @ws.plan_choice[..],
+                                                                    @mutable ws.oracle_plan_choice[..],
+                                                                    class_count,
+                                                                    0u64
+                                                                ) {
+                                                                false -> invalid,
+                                                                true -> {
+                                                                    let ver: |bo|::OracleOutcome = |bo|::oracle_verify_u32(
+                                                                        class_count,
+                                                                        classes,
+                                                                        choices,
+                                                                        child_edges,
+                                                                        roots,
+                                                                        @ws.oracle_plan_choice[0u64..class_count],
+                                                                        @mutable ws.oracle_active[..],
+                                                                        @mutable ws.oracle_complete[..],
+                                                                        @mutable ws.oracle_verify_stack[..]
+                                                                    );
+                                                                    match ver.status == |bo|::ORACLE_OK && ver.bytes == minimum_total {
+                                                                        true ->
+                                                                            CoverOutcome {
+                                                                                valid: true,
+                                                                                kind: COVER_KIND_FOREST,
+                                                                                exact_bytes: minimum_total,
+                                                                                dual_packed: 0i64,
+                                                                                dual_paid: 0i64,
+                                                                                edge_count: 0u64
+                                                                            },
+                                                                        false -> invalid
+                                                                    }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                             }
                                         }
@@ -3335,10 +3391,9 @@ public machine cover_certificate(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     roots: @[u32],
-    ws: @mutable NoltisCoverWorkspace,
-    oracle_ws: @mutable |bo|::OracleWorkspace
+    ws: @mutable NoltisCoverWorkspace
 ) -> CoverOutcome {
-    let bip: CoverOutcome = cover_certify_bipartite(class_count, classes, choices, child_edges, roots, ws, oracle_ws);
+    let bip: CoverOutcome = cover_certify_bipartite(class_count, classes, choices, child_edges, roots, ws);
     match bip.valid {
         true -> {
             match bip.edge_count > 0u64 && bip.edge_count <= 64u64 {
@@ -3360,7 +3415,7 @@ public machine cover_certificate(
                 false -> bip
             }
         },
-        false -> cover_certify_forest(class_count, classes, choices, child_edges, roots, ws, oracle_ws)
+        false -> cover_certify_forest(class_count, classes, choices, child_edges, roots, ws)
     }
 }
 

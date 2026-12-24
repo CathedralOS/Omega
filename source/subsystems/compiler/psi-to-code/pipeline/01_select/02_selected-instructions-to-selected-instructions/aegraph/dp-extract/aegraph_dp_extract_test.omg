@@ -23,7 +23,18 @@ public data TestBufs {
     stack: [|dp|::StackFrame; 16];
     sched: [u32; 8];
     bytes_ws: |bd|::BytesSolveWorkspace;
-    oracle_ws: |bo|::OracleWorkspace;
+    oracle_minimum: [u32; 32];
+    oracle_reached: [bool8; 32];
+    oracle_incoming: [u32; 32];
+    oracle_pending: [u32; 128];
+    oracle_demanded: [bool8; 32];
+    oracle_order: [u32; 32];
+    oracle_plan_choice: [u32; 32];
+    oracle_best_choice: [u32; 32];
+    oracle_frames: [|bo|::OracleSearchFrameU32; 32];
+    oracle_active: [bool8; 32];
+    oracle_complete: [bool8; 32];
+    oracle_verify_stack: [|bo|::OracleVerifyFrameU32; 128];
     noltis_ws: |nc|::NoltisCoverWorkspace;
     placement_ws: |bp|::PlacementWorkspace;
     dag_oracle_ws: |doc|::DagOracleWorkspace;
@@ -52,6 +63,78 @@ machine require_true(
         true -> {},
         _ -> {
             crash Trap;
+        }
+    }
+}
+
+machine run_oracle_solve_u32(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    roots: @[u32],
+    budget: u64,
+    bufs: @mutable TestBufs
+) -> |bo|::OracleOutcome {
+    |bo|::oracle_solve_u32(
+        class_count,
+        classes,
+        choices,
+        child_edges,
+        roots,
+        budget,
+        @mutable bufs.oracle_minimum[..],
+        @mutable bufs.oracle_reached[..],
+        @mutable bufs.oracle_incoming[..],
+        @mutable bufs.oracle_pending[..],
+        @mutable bufs.oracle_demanded[..],
+        @mutable bufs.oracle_order[..],
+        @mutable bufs.oracle_plan_choice[..],
+        @mutable bufs.oracle_best_choice[..],
+        @mutable bufs.oracle_frames[..]
+    )
+}
+
+machine run_oracle_verify_u32(
+    class_count: u64,
+    classes: @[|bo|::OracleClassSpan],
+    choices: @[|bo|::OracleChoice],
+    child_edges: @[u32],
+    roots: @[u32],
+    plan_choice: @[u32],
+    bufs: @mutable TestBufs
+) -> |bo|::OracleOutcome {
+    |bo|::oracle_verify_u32(
+        class_count,
+        classes,
+        choices,
+        child_edges,
+        roots,
+        plan_choice,
+        @mutable bufs.oracle_active[..],
+        @mutable bufs.oracle_complete[..],
+        @mutable bufs.oracle_verify_stack[..]
+    )
+}
+
+machine pack_test_plan_u32_loop(
+    plan_has: @[bool8],
+    plan_choice: @[u64],
+    out_u32: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && idx <= count
+    terminates by count - idx {
+    transition idx < count {
+        false -> {},
+        true -> {
+            let ch: u64 = plan_choice[idx];
+            out_u32[idx] = match plan_has[idx] && ch < (|bo|::ORACLE_NO_CHOICE as u64) {
+                true -> ch as u32,
+                false -> |bo|::ORACLE_NO_CHOICE
+            };
+            pack_test_plan_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
         }
     }
 }
@@ -518,17 +601,7 @@ public machine test_three_roots_share_a_single_product(
         |dp|::EClassSpan { nodes_start: 13u32, nodes_len: 2u32 }
     ];
     let mixed_order: [u32; 11] = [
-        0u32,
-        1u32,
-        2u32,
-        3u32,
-        4u32,
-        5u32,
-        6u32,
-        7u32,
-        8u32,
-        9u32,
-        10u32
+        0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, 9u32, 10u32
     ];
     let outputs: [u32; 4] = [6u32, 7u32, 9u32, 10u32];
     mutable ordinary: [|dp|::ClassCost; 11];
@@ -1053,43 +1126,24 @@ public machine test_byte_oracle_solve_verify_and_errors(
         |bo|::OracleClassSpan { choices_start: 5u32, choices_len: 1u32 }
     ];
     let root_single: [u32; 1] = [0u32];
-    let single_res: |bo|::OracleOutcome = |bo|::oracle_solve(
-        4u64,
-        @classes1[..],
-        @choices1[..],
-        @child_edges1[..],
-        @root_single[..],
-        100u64,
-        @mutable bufs.oracle_ws
-    );
+    let single_res: |bo|::OracleOutcome = run_oracle_solve_u32(4u64, @classes1[..], @choices1[..], @child_edges1[..], @root_single[..], 100u64, bufs);
     require_true(single_res.status == |bo|::ORACLE_OK && single_res.bytes == 4u64);
-    require_true(bufs.oracle_ws.best_has[0u64] && bufs.oracle_ws.best_choice[0u64] == 0u64 && !bufs.oracle_ws.best_has[1u64] && !bufs.oracle_ws.best_has[2u64]
-        && !bufs.oracle_ws.best_has[3u64]);
+    require_true(bufs.oracle_best_choice[0u64] == 0u32 && bufs.oracle_best_choice[1u64] == |bo|::ORACLE_NO_CHOICE && bufs.oracle_best_choice[2u64] == |bo|::ORACLE_NO_CHOICE
+        && bufs.oracle_best_choice[3u64] == |bo|::ORACLE_NO_CHOICE);
 
     let roots_shared: [u32; 3] = [1u32, 0u32, 1u32];
-    let shared_res: |bo|::OracleOutcome = |bo|::oracle_solve(
-        4u64,
-        @classes1[..],
-        @choices1[..],
-        @child_edges1[..],
-        @roots_shared[..],
-        100u64,
-        @mutable bufs.oracle_ws
-    );
+    let shared_res: |bo|::OracleOutcome = run_oracle_solve_u32(4u64, @classes1[..], @choices1[..], @child_edges1[..], @roots_shared[..], 100u64, bufs);
     require_true(shared_res.status == |bo|::ORACLE_OK && shared_res.bytes == 6u64);
-    require_true(bufs.oracle_ws.best_has[0u64] && bufs.oracle_ws.best_choice[0u64] == 1u64 && bufs.oracle_ws.best_has[1u64] && bufs.oracle_ws.best_choice[1u64] == 1u64
-        && bufs.oracle_ws.best_has[2u64] && bufs.oracle_ws.best_choice[2u64] == 0u64 && bufs.oracle_ws.best_has[3u64] && bufs.oracle_ws.best_choice[3u64] == 0u64);
-    let shared_plan_has: [bool8; 4] = [true, true, true, true];
-    let shared_plan_ch: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
-    let ver_shared: |bo|::OracleOutcome = |bo|::oracle_verify(
+    require_true(bufs.oracle_best_choice[0u64] == 1u32 && bufs.oracle_best_choice[1u64] == 1u32 && bufs.oracle_best_choice[2u64] == 0u32 && bufs.oracle_best_choice[3u64] == 0u32);
+    let shared_plan_ch: [u32; 4] = [1u32, 1u32, 0u32, 0u32];
+    let ver_shared: |bo|::OracleOutcome = run_oracle_verify_u32(
         4u64,
         @classes1[..],
         @choices1[..],
         @child_edges1[..],
         @roots_shared[..],
-        @shared_plan_has[..],
         @shared_plan_ch[..],
-        @mutable bufs.oracle_ws
+        bufs
     );
     require_true(ver_shared.status == |bo|::ORACLE_OK && ver_shared.bytes == 6u64);
 
@@ -1119,14 +1173,14 @@ public machine test_byte_oracle_solve_verify_and_errors(
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 },
         |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
     ];
-    let res_unreach_ok: |bo|::OracleOutcome = |bo|::oracle_solve(
+    let res_unreach_ok: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
         @classes_unreach_ok[..],
         @choices_unreach[..],
         @edges_unreach[..],
         @root_single[..],
         1u64,
-        @mutable bufs.oracle_ws
+        bufs
     );
     require_true(res_unreach_ok.status == |bo|::ORACLE_OK && res_unreach_ok.bytes == 0u64);
 
@@ -1134,14 +1188,14 @@ public machine test_byte_oracle_solve_verify_and_errors(
         |bo|::OracleClassSpan { choices_start: 0u32, choices_len: 2u32 },
         |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
     ];
-    let res_unknown: |bo|::OracleOutcome = |bo|::oracle_solve(
+    let res_unknown: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
         @classes_unreach_bad[..],
         @choices_unreach[..],
         @edges_unreach[..],
         @root_single[..],
         100u64,
-        @mutable bufs.oracle_ws
+        bufs
     );
     require_true(res_unknown.status == |bo|::ORACLE_ERR_UNKNOWN_BYTES);
 
@@ -1165,14 +1219,14 @@ public machine test_byte_oracle_solve_verify_and_errors(
             children_len: 1u32
         }
     ];
-    let res_cycle: |bo|::OracleOutcome = |bo|::oracle_solve(
+    let res_cycle: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
         @classes_unreach_bad[..],
         @choices_cycle[..],
         @edges_unreach[..],
         @root_single[..],
         100u64,
-        @mutable bufs.oracle_ws
+        bufs
     );
     require_true(res_cycle.status == |bo|::ORACLE_ERR_CYCLE);
 
@@ -1197,38 +1251,28 @@ public machine test_byte_oracle_solve_verify_and_errors(
             children_len: 0u32
         }
     ];
-    let res_bud_fail: |bo|::OracleOutcome = |bo|::oracle_solve(
+    let res_bud_fail: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
         @classes_unreach_bad[..],
         @choices_bud[..],
         @edges_unreach[..],
         @root_single[..],
         1u64,
-        @mutable bufs.oracle_ws
+        bufs
     );
     require_true(res_bud_fail.status == |bo|::ORACLE_ERR_BUDGET);
-    let res_bud_ok: |bo|::OracleOutcome = |bo|::oracle_solve(
+    let res_bud_ok: |bo|::OracleOutcome = run_oracle_solve_u32(
         2u64,
         @classes_unreach_bad[..],
         @choices_bud[..],
         @edges_unreach[..],
         @root_single[..],
         3u64,
-        @mutable bufs.oracle_ws
+        bufs
     );
     require_true(res_bud_ok.status == |bo|::ORACLE_OK && res_bud_ok.bytes == 2u64);
-    let spurious_has: [bool8; 2] = [true, true];
-    let spurious_ch: [u64; 2] = [0u64, 0u64];
-    require_true(|bo|::oracle_verify(
-        2u64,
-        @classes_unreach_bad[..],
-        @choices_bud[..],
-        @edges_unreach[..],
-        @root_single[..],
-        @spurious_has[..],
-        @spurious_ch[..],
-        @mutable bufs.oracle_ws
-    ).status == |bo|::ORACLE_ERR_INVALID_PLAN);
+    let spurious_ch: [u32; 2] = [0u32, 0u32];
+    require_true(run_oracle_verify_u32(2u64, @classes_unreach_bad[..], @choices_bud[..], @edges_unreach[..], @root_single[..], @spurious_ch[..], bufs).status == |bo|::ORACLE_ERR_INVALID_PLAN);
 
     // 4. `cross_dependent_siblings_are_charged_once_in_either_order` (u32::MAX costs).
     let max32: u32 = 4294967295u32;
@@ -1259,15 +1303,7 @@ public machine test_byte_oracle_solve_verify_and_errors(
         |bo|::OracleClassSpan { choices_start: 2u32, choices_len: 1u32 }
     ];
     let roots_cross: [u32; 2] = [0u32, 2u32];
-    let res_cross: |bo|::OracleOutcome = |bo|::oracle_solve(
-        3u64,
-        @classes_cross[..],
-        @choices_cross[..],
-        @edges_cross[..],
-        @roots_cross[..],
-        10u64,
-        @mutable bufs.oracle_ws
-    );
+    let res_cross: |bo|::OracleOutcome = run_oracle_solve_u32(3u64, @classes_cross[..], @choices_cross[..], @edges_cross[..], @roots_cross[..], 10u64, bufs);
     require_true(res_cross.status == |bo|::ORACLE_OK && res_cross.bytes == 8589934591u64);
 }
 
@@ -1335,65 +1371,20 @@ public machine test_noltis_and_bipartite_cover_certificate(
 
     // First greedy tiling picks folded 5B tiles -> 11 bytes.
     let no_fixed: [bool8; 32] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false, false, false
     ];
     require_true(|nc|::noltis_tile(4u64, @classes1[..], @choices1[..], @edges1[..], @interior1[..], @roots1[..], @no_fixed[..], false, @mutable bufs.noltis_ws));
-    let v_first: |bo|::OracleOutcome = |bo|::oracle_verify(
-        4u64,
-        @classes1[..],
-        @choices1[..],
-        @edges1[..],
-        @roots1[..],
-        @bufs.noltis_ws.plan_has[0u64..4u64],
-        @bufs.noltis_ws.plan_choice[0u64..4u64],
-        @mutable bufs.oracle_ws
-    );
+    mutable packed_noltis: [u32; 4];
+    pack_test_plan_u32_loop(@bufs.noltis_ws.plan_has[..], @bufs.noltis_ws.plan_choice[..], @mutable packed_noltis[..], 4u64, 0u64);
+    let v_first: |bo|::OracleOutcome = run_oracle_verify_u32(4u64, @classes1[..], @choices1[..], @edges1[..], @roots1[..], @packed_noltis[..], bufs);
     require_true(v_first.status == |bo|::ORACLE_OK && v_first.bytes == 11u64);
 
     // NOLTIS fixes c0 and removes the shared literal overlap -> 8 bytes, matching byte_oracle!
     require_true(|nc|::noltis_solve(4u64, @classes1[..], @choices1[..], @edges1[..], @interior1[..], @roots1[..], false, @mutable bufs.noltis_ws));
     require_true(bufs.noltis_ws.fixed[0u64] && !bufs.noltis_ws.fixed[1u64] && !bufs.noltis_ws.fixed[2u64] && !bufs.noltis_ws.fixed[3u64]);
-    let v_noltis: |bo|::OracleOutcome = |bo|::oracle_verify(
-        4u64,
-        @classes1[..],
-        @choices1[..],
-        @edges1[..],
-        @roots1[..],
-        @bufs.noltis_ws.plan_has[0u64..4u64],
-        @bufs.noltis_ws.plan_choice[0u64..4u64],
-        @mutable bufs.oracle_ws
-    );
+    pack_test_plan_u32_loop(@bufs.noltis_ws.plan_has[..], @bufs.noltis_ws.plan_choice[..], @mutable packed_noltis[..], 4u64, 0u64);
+    let v_noltis: |bo|::OracleOutcome = run_oracle_verify_u32(4u64, @classes1[..], @choices1[..], @edges1[..], @roots1[..], @packed_noltis[..], bufs);
     require_true(v_noltis.status == |bo|::ORACLE_OK && v_noltis.bytes == 8u64);
 
     // 2. Bipartite min-cut & dual-packing exact certificate (`cover.rs`):
@@ -1468,16 +1459,8 @@ public machine test_noltis_and_bipartite_cover_certificate(
         |bo|::OracleClassSpan { choices_start: 6u32, choices_len: 3u32 }
     ];
     let roots2: [u32; 2] = [3u32, 4u32];
-    let cov: |nc|::CoverOutcome = |nc|::cover_certify_bipartite(
-        5u64,
-        @classes2[..],
-        @choices2[..],
-        @edges2[..],
-        @roots2[..],
-        @mutable bufs.noltis_ws,
-        @mutable bufs.oracle_ws
-    );
-    let oracle_ref: |bo|::OracleOutcome = |bo|::oracle_solve(5u64, @classes2[..], @choices2[..], @edges2[..], @roots2[..], 100u64, @mutable bufs.oracle_ws);
+    let cov: |nc|::CoverOutcome = |nc|::cover_certify_bipartite(5u64, @classes2[..], @choices2[..], @edges2[..], @roots2[..], @mutable bufs.noltis_ws);
+    let oracle_ref: |bo|::OracleOutcome = run_oracle_solve_u32(5u64, @classes2[..], @choices2[..], @edges2[..], @roots2[..], 100u64, bufs);
     require_true(cov.valid && cov.kind == |nc|::COVER_KIND_BIPARTITE && cov.edge_count == 2u64);
     require_true(oracle_ref.status == |bo|::ORACLE_OK && cov.exact_bytes == oracle_ref.bytes && cov.exact_bytes == 14u64);
     require_true(cov.dual_packed == cov.dual_paid && cov.dual_packed > 0i64);
@@ -1544,7 +1527,7 @@ public machine test_byte_placement_minimum_and_replay_verifier(
     ];
     let roots: [u32; 2] = [0u32, 1u32];
 
-    let relaxed: |bo|::OracleOutcome = |bo|::oracle_solve(3u64, @classes[..], @choices[..], @edges[..], @roots[..], 10u64, @mutable bufs.oracle_ws);
+    let relaxed: |bo|::OracleOutcome = run_oracle_solve_u32(3u64, @classes[..], @choices[..], @edges[..], @roots[..], 10u64, bufs);
     require_true(relaxed.status == |bo|::ORACLE_OK && relaxed.bytes == 9u64);
 
     let copy: |bp|::CopyBytes = |bp|::CopyBytes { scalar: 3u32, has_vector: false, vector: 0u32 };
@@ -1556,8 +1539,7 @@ public machine test_byte_placement_minimum_and_replay_verifier(
         @edges[..],
         @roots[..],
         relaxed.bytes,
-        @bufs.oracle_ws.best_has[0u64..3u64],
-        @bufs.oracle_ws.best_choice[0u64..3u64],
+        @bufs.oracle_best_choice[0u64..3u64],
         copy,
         20u64,
         100u64,
@@ -1677,8 +1659,7 @@ public machine test_byte_placement_minimum_and_replay_verifier(
         @edges[..],
         @roots[..],
         relaxed.bytes,
-        @bufs.oracle_ws.best_has[0u64..3u64],
-        @bufs.oracle_ws.best_choice[0u64..3u64],
+        @bufs.oracle_best_choice[0u64..3u64],
         copy_vec,
         20u64,
         100u64,
@@ -1714,7 +1695,7 @@ public machine test_cover_forest_koenig_matching_and_certificate(
     //    - choice 0: 2B using 3 optional children [c0, c1, c1, c2] (repeated c1 counted once!) -> 2 + 3 + 4 + 2 = 11B
     //    - choice 1: 15B leaf -> 15B
     //    Because choice 0 has 3 distinct optional children, bipartite 2-child reduction does not apply,
-    //    so `cover_certificate` falls back to `COVER_KIND_FOREST` and agrees with `oracle_solve`.
+    //    so `cover_certificate` falls back to `COVER_KIND_FOREST` and agrees with `oracle_solve_u32`.
     let f_edges: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
     let f_choices: [|bo|::OracleChoice; 5] = [
         |bo|::OracleChoice {
@@ -1755,24 +1736,8 @@ public machine test_cover_forest_koenig_matching_and_certificate(
         |bo|::OracleClassSpan { choices_start: 3u32, choices_len: 2u32 }
     ];
     let f_roots: [u32; 1] = [3u32];
-    let cert_forest: |nc|::CoverOutcome = |nc|::cover_certificate(
-        4u64,
-        @f_classes[..],
-        @f_choices[..],
-        @f_edges[..],
-        @f_roots[..],
-        @mutable bufs.noltis_ws,
-        @mutable bufs.oracle_ws
-    );
-    let oracle_forest: |bo|::OracleOutcome = |bo|::oracle_solve(
-        4u64,
-        @f_classes[..],
-        @f_choices[..],
-        @f_edges[..],
-        @f_roots[..],
-        100u64,
-        @mutable bufs.oracle_ws
-    );
+    let cert_forest: |nc|::CoverOutcome = |nc|::cover_certificate(4u64, @f_classes[..], @f_choices[..], @f_edges[..], @f_roots[..], @mutable bufs.noltis_ws);
+    let oracle_forest: |bo|::OracleOutcome = run_oracle_solve_u32(4u64, @f_classes[..], @f_choices[..], @f_edges[..], @f_roots[..], 100u64, bufs);
     require_true(cert_forest.valid && cert_forest.kind == |nc|::COVER_KIND_FOREST);
     require_true(oracle_forest.status == |bo|::ORACLE_OK && cert_forest.exact_bytes == oracle_forest.bytes && cert_forest.exact_bytes == 11u64);
 
@@ -1863,15 +1828,7 @@ public machine test_cover_forest_koenig_matching_and_certificate(
         |bo|::OracleClassSpan { choices_start: 6u32, choices_len: 3u32 }
     ];
     let i_roots: [u32; 2] = [3u32, 4u32];
-    let cert_inter: |nc|::CoverOutcome = |nc|::cover_certificate(
-        5u64,
-        @i_classes[..],
-        @i_choices[..],
-        @i_edges[..],
-        @i_roots[..],
-        @mutable bufs.noltis_ws,
-        @mutable bufs.oracle_ws
-    );
+    let cert_inter: |nc|::CoverOutcome = |nc|::cover_certificate(5u64, @i_classes[..], @i_choices[..], @i_edges[..], @i_roots[..], @mutable bufs.noltis_ws);
     require_true(cert_inter.valid && cert_inter.kind == |nc|::COVER_KIND_INTERACTING && cert_inter.exact_bytes == 14u64);
 }
 
@@ -3256,20 +3213,10 @@ public machine test_packed_extraction_byte_minima(
     ];
     let edges: [u32; 4] = [3u32, 3u32, 4u32, 5u32];
     let roots: [u32; 4] = [3u32, 0u32, 1u32, 2u32];
-    let best: |bo|::OracleOutcome = |bo|::oracle_solve(6u64, @classes[..], @choices[..], @edges[..], @roots[..], 100u64, @mutable bufs.oracle_ws);
-    require_true(best.status == |bo|::ORACLE_OK && best.bytes == 20u64 && bufs.oracle_ws.best_choice[0u64] == 0u64);
-    let used: [bool8; 6] = [true, true, true, true, true, true];
-    let shift: [u64; 6] = [1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let kept: |bo|::OracleOutcome = |bo|::oracle_verify(
-        6u64,
-        @classes[..],
-        @choices[..],
-        @edges[..],
-        @roots[..],
-        @used[..],
-        @shift[..],
-        @mutable bufs.oracle_ws
-    );
+    let best: |bo|::OracleOutcome = run_oracle_solve_u32(6u64, @classes[..], @choices[..], @edges[..], @roots[..], 100u64, bufs);
+    require_true(best.status == |bo|::ORACLE_OK && best.bytes == 20u64 && bufs.oracle_best_choice[0u64] == 0u32);
+    let shift: [u32; 6] = [1u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let kept: |bo|::OracleOutcome = run_oracle_verify_u32(6u64, @classes[..], @choices[..], @edges[..], @roots[..], @shift[..], bufs);
     require_true(kept.status == |bo|::ORACLE_OK && kept.bytes == 23u64 && kept.bytes > best.bytes);
 
     // Arm64 has two mandatory transfers. The register addition needs a
@@ -3313,25 +3260,9 @@ public machine test_packed_extraction_byte_minima(
         }
     ];
     let arm_edges: [u32; 3] = [3u32, 4u32, 3u32];
-    let arm_best: |bo|::OracleOutcome = |bo|::oracle_solve(
-        5u64,
-        @classes[..5u64],
-        @arm_choices[..],
-        @arm_edges[..],
-        @roots[1u64..],
-        100u64,
-        @mutable bufs.oracle_ws
-    );
-    require_true(arm_best.status == |bo|::ORACLE_OK && arm_best.bytes == 12u64 && bufs.oracle_ws.best_choice[0u64] == 1u64 && !bufs.oracle_ws.best_has[4u64]);
-    let exhausted: |bo|::OracleOutcome = |bo|::oracle_solve(
-        5u64,
-        @classes[..5u64],
-        @arm_choices[..],
-        @arm_edges[..],
-        @roots[1u64..],
-        0u64,
-        @mutable bufs.oracle_ws
-    );
+    let arm_best: |bo|::OracleOutcome = run_oracle_solve_u32(5u64, @classes[..5u64], @arm_choices[..], @arm_edges[..], @roots[1u64..], 100u64, bufs);
+    require_true(arm_best.status == |bo|::ORACLE_OK && arm_best.bytes == 12u64 && bufs.oracle_best_choice[0u64] == 1u32 && bufs.oracle_best_choice[4u64] == |bo|::ORACLE_NO_CHOICE);
+    let exhausted: |bo|::OracleOutcome = run_oracle_solve_u32(5u64, @classes[..5u64], @arm_choices[..], @arm_edges[..], @roots[1u64..], 0u64, bufs);
     require_true(exhausted.status == |bo|::ORACLE_ERR_BUDGET);
 }
 
@@ -3352,34 +3283,35 @@ public machine test_wired_all_dp_extract_entrypoints(
     require_true(|dpe|::dpe_arm64_mov_imm64_bytes(0u64) == 4u32);
     require_true(|dpe|::dpe_arm64_mov_imm64_bytes(0x1111222233334444u64) == 16u32);
 
-    // 3. byte_oracle: oracle_verify accepts 1-class valid plan and fails closed on length mismatch.
+    // 3. byte_oracle: oracle_verify_u32 accepts 1-class valid plan and fails closed on length mismatch.
     let classes: [|bo|::OracleClassSpan; 1] = [|bo|::OracleClassSpan { choices_start: 0u32, choices_len: 1u32 }];
     let choices: [|bo|::OracleChoice; 1] = [|bo|::OracleChoice { has_bytes: true, bytes: 4u32, children_start: 0u32, children_len: 0u32 }];
     let no_edges: [u32; 0] = [];
     let roots: [u32; 1] = [0u32];
-    let plan_has: [bool8; 1] = [true];
-    let plan_choice: [u64; 1] = [0u64];
-    let bad_plan_choice: [u64; 0] = [];
-    let v_ok: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify(
+    let plan_choice: [u32; 1] = [0u32];
+    let bad_plan_choice: [u32; 0] = [];
+    let v_ok: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify_u32(
         1u64,
         @classes[..],
         @choices[..],
         @no_edges[..],
         @roots[..],
-        @plan_has[..],
         @plan_choice[..],
-        @mutable bufs.oracle_ws
+        @mutable bufs.oracle_active[..],
+        @mutable bufs.oracle_complete[..],
+        @mutable bufs.oracle_verify_stack[..]
     );
     require_true(v_ok.status == |bo|::ORACLE_OK && v_ok.bytes == 4u64);
-    let v_bad: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify(
+    let v_bad: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify_u32(
         1u64,
         @classes[..],
         @choices[..],
         @no_edges[..],
         @roots[..],
-        @plan_has[..],
         @bad_plan_choice[..],
-        @mutable bufs.oracle_ws
+        @mutable bufs.oracle_active[..],
+        @mutable bufs.oracle_complete[..],
+        @mutable bufs.oracle_verify_stack[..]
     );
     require_true(v_bad.status == |bo|::ORACLE_ERR_INVALID_PLAN);
 
@@ -3431,38 +3363,8 @@ public machine test_wired_all_dp_extract_entrypoints(
     // 8. noltis_cover: noltis_tile succeeds on 1-class graph and fails closed when fixed slice is too short.
     let interior1: [u32; 1] = [|nc|::NOLTIS_NONE_U32];
     let fixed32: [bool8; 32] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
+        false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false,
+        false, false, false, false, false, false, false, false, false, false, false
     ];
     let short_fixed: [bool8; 1] = [false];
     require_true(|dpe|::dpe_noltis_tile(
@@ -4531,43 +4433,10 @@ public machine test_width_elimination_certificate_and_fail_closed(
     // 1. Arm64 `shared_constants` (`shared_constants_reduce_from_width_three_to_two` 1:1):
     // 12 classes (0..11), roots = [0, 1, 2, 3].
     let sc_offsets: [u32; 13] = [
-        0u32,
-        1u32,
-        4u32,
-        7u32,
-        10u32,
-        13u32,
-        15u32,
-        16u32,
-        19u32,
-        22u32,
-        23u32,
-        24u32,
-        25u32
+        0u32, 1u32, 4u32, 7u32, 10u32, 13u32, 15u32, 16u32, 19u32, 22u32, 23u32, 24u32, 25u32
     ];
     let sc_edges: [u32; 22] = [
-        4u32,
-        5u32,
-        4u32,
-        6u32,
-        5u32,
-        7u32,
-        7u32,
-        6u32,
-        5u32,
-        8u32,
-        8u32,
-        6u32,
-        9u32,
-        10u32,
-        9u32,
-        6u32,
-        9u32,
-        11u32,
-        9u32,
-        9u32,
-        0u32,
-        9u32
+        4u32, 5u32, 4u32, 6u32, 5u32, 7u32, 7u32, 6u32, 5u32, 8u32, 8u32, 6u32, 9u32, 10u32, 9u32, 6u32, 9u32, 11u32, 9u32, 9u32, 0u32, 9u32
     ];
     let sc_roots: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     mutable sc_tiles: [|we|::WidthTile; 25] = [
