@@ -15,10 +15,6 @@ use records/occurrences.omg as occ;
 use records/review_set.omg as rs;
 use records/semantic_bindings.omg as sb;
 
-public const CAND_MAX_PACKAGES: u64 = 32u64;
-public const CAND_MAX_OCCURRENCES: u64 = 32u64;
-public const CAND_MAX_WORKLIST: u64 = 64u64;
-public const CAND_MAX_DISCOVERED_BINDINGS: u64 = 16u64;
 public const CAND_MAX_REQUIRED_DEPS: u64 = 4u64;
 public const CAND_MAX_SCOPE_PACKAGES: u64 = 8u64;
 public const CAND_NO_REVIEW_POS: u64 = 18446744073709551615u64;
@@ -66,12 +62,6 @@ public data AdmittedOccurrencePlan [copy] {
     resolution_id: u64;
     purpose: u8;
     checked_target_id: u32;
-}
-
-public data AdmittedPassPlan [copy] {
-    occurrence_count: u64;
-    occurrences: [AdmittedOccurrencePlan; 32];
-    roster_entries: [|sb|::OccurrenceRosterEntry; 32];
 }
 
 public data AdmitPassResult [copy] {
@@ -179,22 +169,6 @@ public data TwoPassReviewOutcome [copy] {
     discovery_accounting: SourceCompletionAccounting;
     bound_accounting: SourceCompletionAccounting;
     total_accounting: SourceCompletionAccounting;
-}
-
-public data CandidateWorkBufs {
-    masks: [u8; 32];
-    worklist: [u64; 64];
-    plan: AdmittedPassPlan;
-    bindings_table: |sb|::ConsumerSemanticBindingsTable;
-    discovered: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
-    pass1_reviews: |rs|::CompilerIssuedPackageReviewSet;
-    pass1_states: [RetainedOccurrenceState; 32];
-    pass2_reviews: |rs|::CompilerIssuedPackageReviewSet;
-    pass2_states: [RetainedOccurrenceState; 32];
-    review_pos_product: [u64; 32];
-    review_pos_build: [u64; 32];
-    audit_summaries: [|occ|::RetainedReviewSummary; 32];
-    final_reviews: |rs|::CompilerIssuedPackageReviewSet;
 }
 
 // =========================================================================
@@ -371,16 +345,6 @@ public machine lookup_consumer_semantic_bindings_slices(
             }
         }
     }
-}
-
-// 1:1 port of `occurrences.rs::lookup_consumer_semantic_bindings` with first/last endpoint checks.
-public machine lookup_consumer_semantic_bindings(
-    table: @|sb|::ConsumerSemanticBindingsTable,
-    consumer: u32,
-    purpose: u8
-) -> ConsumerBindingsLookup
-    reaches none {
-    lookup_consumer_semantic_bindings_slices(@table.groups[..], table.group_count, consumer, purpose)
 }
 
 machine contains_required_bsearch_loop(
@@ -712,42 +676,6 @@ public machine admit_review_pass_slices(
     }
 }
 
-// 1:1 port of `candidate.rs::derive_pass_roster` + `occurrences.rs::PackageReviewPass::admit`.
-// Derives occurrence masks from dependency edges, enforces build-activation profile admission,
-// checks package/custody/coverage identity alignment, and expands dependency-first occurrences.
-public machine admit_review_pass(
-    packages: @[CandidatePackageDescriptor],
-    root_idx: u64,
-    edges: @[|cand_ros|::DependencyEdge],
-    dep_first_order: @[u64],
-    target_profile_id: u32,
-    has_execution_profile: bool8,
-    execution_profile_id: u32,
-    masks: @mutable [u8],
-    worklist: @mutable [u64],
-    plan: @mutable AdmittedPassPlan
-) -> AdmitPassResult
-    requires packages.length <= CAND_MAX_PACKAGES, packages.length <= masks.length
-    reaches none {
-    mutable occurrence_count: u64 = 0u64;
-    let result: AdmitPassResult = admit_review_pass_slices(
-        packages,
-        root_idx,
-        edges,
-        dep_first_order,
-        target_profile_id,
-        has_execution_profile,
-        execution_profile_id,
-        masks,
-        worklist,
-        @mutable plan.occurrences[..],
-        @mutable plan.roster_entries[..],
-        @mutable occurrence_count
-    );
-    plan.occurrence_count = occurrence_count;
-    result
-}
-
 // =========================================================================
 // 4. Prior-occurrence carry / bundled-store hit / source-reuse decision
 // =========================================================================
@@ -822,21 +750,6 @@ public machine decide_occurrence_resolution_slices(
             }
         }
     }
-}
-
-// 1:1 port of `occurrences.rs::review_occurrence` 3-tier reuse hierarchy:
-//   Tier 1: Bundled fast-carry against matching prior pass occurrence.
-//   Tier 2: Bundled review store warm cache lookup (`RetainedReviewTable`).
-//   Tier 3: Prior build carry / source-judgment reuse (`decide_prior_occurrence_action`).
-public machine decide_occurrence_resolution(
-    occ_plan: AdmittedOccurrencePlan,
-    obs: @OccurrenceCompileObservation,
-    has_prior: bool8,
-    prior: @RetainedOccurrenceState,
-    bundled_cache: @|brs|::RetainedReviewTable
-) -> u8
-    reaches none {
-    decide_occurrence_resolution_slices(occ_plan, obs, has_prior, prior, @bundled_cache.slots[..], bundled_cache.count)
 }
 
 // =========================================================================
@@ -1521,56 +1434,6 @@ public machine run_review_pass_slices(
     }
 }
 
-// 1:1 port of `occurrences.rs::PackageReviewPass::review`.
-public machine run_review_pass(
-    packages: @[CandidatePackageDescriptor],
-    root_idx: u64,
-    custody_closure: @|rs|::SourceCustodyClosure,
-    plan: @AdmittedPassPlan,
-    observations: @[OccurrenceCompileObservation],
-    has_prior: bool8,
-    prior_states: @[RetainedOccurrenceState; 32],
-    prior_count: u64,
-    bundled_cache: @|brs|::RetainedReviewTable,
-    has_execution_profile: bool8,
-    execution_profile_id: u32,
-    retain_source_reviews: bool8,
-    reviews_out: @mutable |rs|::CompilerIssuedPackageReviewSet,
-    states_out: @mutable [RetainedOccurrenceState; 32],
-    review_pos_product: @mutable [u64; 32],
-    review_pos_build: @mutable [u64; 32],
-    audit_summaries: @mutable [|occ|::RetainedReviewSummary; 32]
-) -> RetainedPassResult
-    requires plan.occurrence_count <= CAND_MAX_OCCURRENCES, prior_count <= CAND_MAX_OCCURRENCES
-    reaches none {
-    mutable reviews_count: u64 = 0u64;
-    let result: RetainedPassResult = run_review_pass_slices(
-        packages,
-        root_idx,
-        @custody_closure.entries[..],
-        custody_closure.count,
-        @plan.occurrences[..],
-        plan.occurrence_count,
-        observations,
-        has_prior,
-        @prior_states[..],
-        prior_count,
-        @bundled_cache.slots[..],
-        bundled_cache.count,
-        has_execution_profile,
-        execution_profile_id,
-        retain_source_reviews,
-        @mutable reviews_out.reviews[..],
-        @mutable reviews_count,
-        @mutable states_out[..],
-        @mutable review_pos_product[..],
-        @mutable review_pos_build[..],
-        @mutable audit_summaries[..]
-    );
-    reviews_out.count = reviews_count;
-    result
-}
-
 // =========================================================================
 // 6. Top-level two-pass orchestrator (`candidate.rs::review_resolved_packages`)
 // =========================================================================
@@ -1926,80 +1789,6 @@ public machine review_resolved_packages_two_pass_slices(
                 }
             }
     }
-}
-
-// 1:1 port of `candidate.rs::review_resolved_packages` + `review_candidate`.
-// 1. Verifies session is open.
-// 2. Admits the roster and dependency-first pass plan (`admit_review_pass`).
-// 3. Runs Pass 1 (`discovery`) with `retain_source_reviews_for_pass(true)`.
-// 4. Extracts discovered semantic bindings (`candidate_semantic_binding_inputs`).
-// 5. Uses `select_candidate_pass_plan`: returns Pass 1 directly when zero bindings were
-//    discovered; otherwise validates & groups bindings (`semantic_bindings_by_consumer`)
-//    and runs Pass 2 (`bound`) with `prior = Pass 1` and `retain_source_reviews_for_pass(false)`.
-// 6. Preserves accumulated `SourceCompletionAccounting` on both success and failure.
-public machine review_resolved_packages_two_pass(
-    session_open: bool8,
-    packages: @[CandidatePackageDescriptor],
-    root_idx: u64,
-    edges: @[|cand_ros|::DependencyEdge],
-    dep_first_order: @[u64],
-    custody_closure: @|rs|::SourceCustodyClosure,
-    target_profile_id: u32,
-    has_execution_profile: bool8,
-    execution_profile_id: u32,
-    discovery_observations: @[OccurrenceCompileObservation],
-    bound_observations: @[OccurrenceCompileObservation],
-    bundled_cache: @|brs|::RetainedReviewTable,
-    bufs: @mutable CandidateWorkBufs
-) -> TwoPassReviewOutcome
-    requires packages.length <= CAND_MAX_PACKAGES
-    reaches none {
-    mutable plan_occurrence_count: u64 = bufs.plan.occurrence_count;
-    mutable binding_group_count: u64 = bufs.bindings_table.group_count;
-    mutable pass1_review_count: u64 = bufs.pass1_reviews.count;
-    mutable pass2_review_count: u64 = bufs.pass2_reviews.count;
-    mutable final_review_count: u64 = bufs.final_reviews.count;
-    let outcome: TwoPassReviewOutcome = review_resolved_packages_two_pass_slices(
-        session_open,
-        packages,
-        root_idx,
-        edges,
-        dep_first_order,
-        @custody_closure.entries[..],
-        custody_closure.count,
-        target_profile_id,
-        has_execution_profile,
-        execution_profile_id,
-        discovery_observations,
-        bound_observations,
-        @bundled_cache.slots[..],
-        bundled_cache.count,
-        @mutable bufs.masks[..],
-        @mutable bufs.worklist[..],
-        @mutable bufs.plan.occurrences[..],
-        @mutable bufs.plan.roster_entries[..],
-        @mutable plan_occurrence_count,
-        @mutable bufs.bindings_table.groups[..],
-        @mutable binding_group_count,
-        @mutable bufs.discovered[..],
-        @mutable bufs.pass1_reviews.reviews[..],
-        @mutable pass1_review_count,
-        @mutable bufs.pass1_states[..],
-        @mutable bufs.pass2_reviews.reviews[..],
-        @mutable pass2_review_count,
-        @mutable bufs.pass2_states[..],
-        @mutable bufs.final_reviews.reviews[..],
-        @mutable final_review_count,
-        @mutable bufs.review_pos_product[..],
-        @mutable bufs.review_pos_build[..],
-        @mutable bufs.audit_summaries[..]
-    );
-    bufs.plan.occurrence_count = plan_occurrence_count;
-    bufs.bindings_table.group_count = binding_group_count;
-    bufs.pass1_reviews.count = pass1_review_count;
-    bufs.pass2_reviews.count = pass2_review_count;
-    bufs.final_reviews.count = final_review_count;
-    outcome
 }
 
 // Unified package entrypoints.

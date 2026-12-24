@@ -18,9 +18,7 @@ public const CUSTODY_ERR_SOURCE_SELECTION: u8 = 2u8;
 public const CUSTODY_ERR_MISSING_CUSTODY: u8 = 3u8;
 public const CUSTODY_ERR_CAPACITY: u8 = 4u8;
 
-public const MAX_REVIEWS: u64 = 32u64;
 public const MAX_CANDIDATES_PER_REVIEW: u64 = 8u64;
-public const MAX_CUSTODY_ENTRIES: u64 = 32u64;
 
 public data PackageCheckedContext [copy] {
     purpose: u8;
@@ -51,11 +49,6 @@ public data CompilerIssuedPackageReview [copy] {
     candidates: [SemanticBindingReviewCandidate; 8];
 }
 
-public data CompilerIssuedPackageReviewSet [copy] {
-    reviews: [CompilerIssuedPackageReview; 32];
-    count: u64;
-}
-
 public data OptReviewIndex [copy] {
     found: bool8;
     index: u64;
@@ -66,11 +59,6 @@ public data SourceCustodyEntry [copy] {
     has_captured_source: bool8;
     snapshot_valid: bool8;
     selection_evidence_valid: bool8;
-}
-
-public data SourceCustodyClosure [copy] {
-    entries: [SourceCustodyEntry; 32];
-    count: u64;
 }
 
 public data CustodyVerifyResult [copy] {
@@ -118,13 +106,6 @@ public machine review_slice_count_for(
     }
 }
 
-public machine review_set_count_for(
-    set: @CompilerIssuedPackageReviewSet,
-    package_id: u32
-) -> u64 {
-    review_slice_count_for(@set.reviews[..], set.count, package_id)
-}
-
 public machine review_slice_occurrence(
     reviews: @[CompilerIssuedPackageReview],
     count: u64,
@@ -156,14 +137,6 @@ public machine review_slice_occurrence(
     }
 }
 
-public machine review_set_occurrence(
-    set: @CompilerIssuedPackageReviewSet,
-    package_id: u32,
-    purpose: u8
-) -> OptReviewIndex {
-    review_slice_occurrence(@set.reviews[..], set.count, package_id, purpose)
-}
-
 public machine custody_entries_find(
     entries: @[SourceCustodyEntry],
     count: u64,
@@ -191,13 +164,6 @@ public machine custody_entries_find(
             _ -> OptReviewIndex { found: false, index: 0u64 }
         }
     }
-}
-
-public machine custody_closure_find(
-    closure: @SourceCustodyClosure,
-    package_id: u32
-) -> OptReviewIndex {
-    custody_entries_find(@closure.entries[..], closure.count, package_id)
 }
 
 // Unbounded slice-backed `custody.rs::verify_selected_source_custody`:
@@ -276,13 +242,4 @@ public machine verify_selected_source_custody_slice(
                 }
         }
     }
-}
-
-public machine verify_selected_source_custody(
-    closure: @SourceCustodyClosure,
-    compiling_package: u32,
-    scope_packages: @[u32],
-    phase: u8
-) -> CustodyVerifyResult {
-    verify_selected_source_custody_slice(@closure.entries[..], closure.count, compiling_package, scope_packages, phase)
 }
