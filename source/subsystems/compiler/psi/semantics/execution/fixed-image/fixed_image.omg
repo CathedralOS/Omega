@@ -306,3 +306,177 @@ public machine select_sealed_supply(
 ) -> SelectionResult {
     select_loop(choice, supplies, 0u64, false, 0u64)
 }
+
+// ---------------------------------------------------------------------------
+// Sealed `Artifact::AdmittedExecutable`, linear `CodePlacement` lifecycle,
+// and W^X / audience enforcement (`wiki/spec/build/executable_installation.md`).
+// ---------------------------------------------------------------------------
+
+public const WX_HARDWARE_ENFORCED: u8 = 0u8;
+public const WX_CONVENTION_ONLY: u8 = 1u8;
+public const WX_UNSUPPORTED: u8 = 2u8;
+
+public const AUDIENCE_DORMANT_OR_LOCAL: u8 = 0u8;
+public const AUDIENCE_FUTURE_REMOTE_FETCHER: u8 = 1u8;
+public const AUDIENCE_POSSIBLE_ACTIVE_EXECUTOR: u8 = 2u8;
+
+public const PLACEMENT_DECODED_ADMITTED: u8 = 0u8;
+public const PLACEMENT_MATERIALIZED_RW_NO_EXEC: u8 = 1u8;
+public const PLACEMENT_FROZEN_RO_NO_EXEC: u8 = 2u8;
+public const PLACEMENT_VALIDATED_FINAL_BYTES: u8 = 3u8;
+public const PLACEMENT_INSTALLED_RX: u8 = 4u8;
+public const PLACEMENT_RETIRED_RW: u8 = 5u8;
+public const PLACEMENT_QUARANTINED: u8 = 6u8;
+
+public const EXEC_INST_OK: u8 = 0u8;
+public const EXEC_INST_ERR_UNSEALED_OR_MUTATED: u8 = 1u8;
+public const EXEC_INST_ERR_MISSING_COMMITMENT: u8 = 2u8;
+public const EXEC_INST_ERR_INVALID_TRANSITION: u8 = 3u8;
+public const EXEC_INST_ERR_WX_UNSUPPORTED: u8 = 4u8;
+public const EXEC_INST_ERR_VISIBILITY_REQUIRED: u8 = 5u8;
+public const EXEC_INST_ERR_QUIESCENCE_REQUIRED: u8 = 6u8;
+public const EXEC_INST_ERR_INVALID_AUDIENCE: u8 = 7u8;
+
+public data AdmittedExecutableRecord [copy] {
+    content_digest: u64;
+    proof_digest: u64;
+    final_bytes_digest: u64;
+    footprint_bytes: u64;
+    relocations_valid: bool8;
+    sealed_by_receiver: bool8;
+    mutated_since_admission: bool8;
+}
+
+public data CodePlacementState [copy] {
+    phase: u8;
+    content_digest: u64;
+    final_bytes_digest: u64;
+    writable: bool8;
+    executable: bool8;
+    spent: bool8;
+}
+
+public machine qualify_admitted_executable(
+    record: AdmittedExecutableRecord
+) -> u8
+    reaches none {
+    match !record.sealed_by_receiver || record.mutated_since_admission || !record.relocations_valid {
+        true -> EXEC_INST_ERR_UNSEALED_OR_MUTATED,
+        false ->
+            match record.content_digest == 0u64 || record.proof_digest == 0u64 || record.final_bytes_digest == 0u64 || record.footprint_bytes == 0u64 {
+                true -> EXEC_INST_ERR_MISSING_COMMITMENT,
+                false -> EXEC_INST_OK
+            }
+    }
+}
+
+public machine validate_wx_and_audience(
+    wx_mode: u8,
+    audience: u8,
+    visibility_completed: bool8,
+    quiescence_proved: bool8
+) -> u8
+    reaches none {
+    match wx_mode == WX_HARDWARE_ENFORCED || wx_mode == WX_CONVENTION_ONLY {
+        false -> EXEC_INST_ERR_WX_UNSUPPORTED,
+        true ->
+            match audience {
+                0u8 -> EXEC_INST_OK,
+                1u8 ->
+                    match visibility_completed {
+                        true -> EXEC_INST_OK,
+                        false -> EXEC_INST_ERR_VISIBILITY_REQUIRED
+                    },
+                2u8 ->
+                    match quiescence_proved {
+                        true -> EXEC_INST_OK,
+                        false -> EXEC_INST_ERR_QUIESCENCE_REQUIRED
+                    },
+                _ -> EXEC_INST_ERR_INVALID_AUDIENCE
+            }
+    }
+}
+
+/// Linear forward lifecycle transition for `CodePlacement`.
+/// Rejects skipped stages, spent placements, write+execute overlap, and
+/// digest drift between admission and final-byte validation.
+public machine advance_code_placement(
+    current: CodePlacementState,
+    next_phase: u8,
+    final_bytes_digest: u64,
+    wx_mode: u8,
+    audience: u8,
+    visibility_completed: bool8,
+    quiescence_proved: bool8
+) -> u8
+    reaches none {
+    match current.spent || (current.writable && current.executable) {
+        true -> EXEC_INST_ERR_INVALID_TRANSITION,
+        false ->
+            match current.phase == PLACEMENT_DECODED_ADMITTED && next_phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC {
+                true -> EXEC_INST_OK,
+                false ->
+                    match current.phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC && next_phase == PLACEMENT_FROZEN_RO_NO_EXEC {
+                        true -> EXEC_INST_OK,
+                        false ->
+                            match current.phase == PLACEMENT_FROZEN_RO_NO_EXEC && next_phase == PLACEMENT_VALIDATED_FINAL_BYTES {
+                                true ->
+                                    match final_bytes_digest != 0u64 && final_bytes_digest == current.final_bytes_digest {
+                                        true -> EXEC_INST_OK,
+                                        false -> EXEC_INST_ERR_MISSING_COMMITMENT
+                                    },
+                                false ->
+                                    match current.phase == PLACEMENT_VALIDATED_FINAL_BYTES && next_phase == PLACEMENT_INSTALLED_RX {
+                                        true -> validate_wx_and_audience(wx_mode, audience, visibility_completed, quiescence_proved),
+                                        false ->
+                                            match current.phase == PLACEMENT_INSTALLED_RX && next_phase == PLACEMENT_RETIRED_RW {
+                                                true ->
+                                                    match quiescence_proved {
+                                                        true -> EXEC_INST_OK,
+                                                        false -> EXEC_INST_ERR_QUIESCENCE_REQUIRED
+                                                    },
+                                                false -> EXEC_INST_ERR_INVALID_TRANSITION
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// External-root same-context interruption evidence (`Atomic::interruption_fence`,
+// `wiki/spec/build/external_roots.md:67`, `wiki/spec/language/concurrency.md:202-205`).
+// ---------------------------------------------------------------------------
+
+public const INT_FENCE_OK: u8 = 0u8;
+public const INT_FENCE_ERR_MISSING_ROOT_ROUTE: u8 = 1u8;
+public const INT_FENCE_ERR_MISSING_RELATION: u8 = 2u8;
+public const INT_FENCE_ERR_CROSS_CONTEXT: u8 = 3u8;
+
+public data InterruptionFenceEvidence [copy] {
+    root_route_id: u64;
+    handler_id: u64;
+    async_source_id: u64;
+    execution_context_id: u64;
+    interrupted_context_id: u64;
+    same_context_proved_by_root: bool8;
+}
+
+public machine validate_interruption_fence_evidence(
+    ev: InterruptionFenceEvidence
+) -> u8
+    reaches none {
+    match ev.root_route_id == 0u64 {
+        true -> INT_FENCE_ERR_MISSING_ROOT_ROUTE,
+        false ->
+            match ev.handler_id == 0u64 || ev.async_source_id == 0u64 || ev.execution_context_id == 0u64 || ev.interrupted_context_id == 0u64 {
+                true -> INT_FENCE_ERR_MISSING_RELATION,
+                false ->
+                    match !ev.same_context_proved_by_root || ev.execution_context_id != ev.interrupted_context_id {
+                        true -> INT_FENCE_ERR_CROSS_CONTEXT,
+                        false -> INT_FENCE_OK
+                    }
+            }
+    }
+}

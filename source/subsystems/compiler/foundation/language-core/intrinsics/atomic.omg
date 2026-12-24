@@ -568,3 +568,30 @@ public machine cx_once_custody_is_canonical(
     c.attempt == ATTEMPT_SINGLE_ATTEMPT && ((c.observation == OBSERVATION_OBSERVING && c.outcome_identity == OUTCOME_COMPARE_EXCHANGE_ONCE) || (c.observation == OBSERVATION_NON_OBSERVING
         && c.outcome_identity == OUTCOME_TRY_EXCHANGE_ONCE))
 }
+
+// Same-context asynchronous interruption ordering (`Atomic::interruption_fence`,
+// `wiki/spec/build/external_roots.md:67`, `wiki/spec/language/concurrency.md:202-205`).
+public const ATOMIC_ORDERING_SCOPE_COHERENT_MEMORY: u8 = 0u8;
+public const ATOMIC_ORDERING_SCOPE_INTERRUPTION_SAME_CONTEXT: u8 = 1u8;
+public const ATOMIC_ORDERING_SCOPE_DEVICE_DMA: u8 = 2u8;
+
+public machine atomic_interruption_fence_name(
+) -> @[u8]
+    reaches none {
+    "interruption_fence"
+}
+
+public machine is_atomic_interruption_fence(
+    namespace_name: @[u8],
+    operation_name: @[u8]
+) -> bool8
+    reaches none {
+    bytes_eq(namespace_name, atomic_fence_namespace()) && bytes_eq(operation_name, atomic_interruption_fence_name())
+}
+
+public machine atomic_interruption_fence_scope_valid(
+    scope: u8
+) -> bool8
+    reaches none {
+    scope == ATOMIC_ORDERING_SCOPE_INTERRUPTION_SAME_CONTEXT
+}

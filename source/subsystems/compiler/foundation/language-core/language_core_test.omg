@@ -755,3 +755,14 @@ public machine test_cpu_regops_unsafe_atom_set_and_scratch_views()
 
     require_true(cpu_ops_ok && unsafe_set_ok && views_ok);
 }
+
+public machine test_atomic_interruption_fence_vocabulary()
+    satisfies LanguageCoreTests::run
+    crashes? Trap {
+    require_true(|at|::is_atomic_interruption_fence("Atomic", "interruption_fence"));
+    require_true(!|at|::is_atomic_interruption_fence("Atomic", "fence"));
+    require_true(!|at|::is_atomic_interruption_fence("Other", "interruption_fence"));
+    require_true(|at|::atomic_interruption_fence_scope_valid(|at|::ATOMIC_ORDERING_SCOPE_INTERRUPTION_SAME_CONTEXT));
+    require_true(!|at|::atomic_interruption_fence_scope_valid(|at|::ATOMIC_ORDERING_SCOPE_COHERENT_MEMORY));
+    require_true(!|at|::atomic_interruption_fence_scope_valid(|at|::ATOMIC_ORDERING_SCOPE_DEVICE_DMA));
+}

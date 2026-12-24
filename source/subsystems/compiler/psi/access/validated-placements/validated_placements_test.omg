@@ -866,3 +866,70 @@ public machine test_wired_validated_placements_entrypoints()
     let bad_vp: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(false, 1u64, 2u64, 1u64, 1u64);
     require_true(ok_vp.status == |vp|::VALIDATE_PLACEMENT_OK && bad_vp.status != |vp|::VALIDATE_PLACEMENT_OK);
 }
+
+public machine test_auto_cleanup_and_dma_confinement()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap {
+    // 1. AUD2-P0-3: auto_cleanup package ownership & allow_consumers
+    let ac_ok: |pl|::AutoCleanupSelection = |pl|::AutoCleanupSelection {
+        has_auto_cleanup: true,
+        domain_package_id: 7u64,
+        carrier_package_id: 7u64,
+        cleanup_callable_id: 42u64,
+        authorized_in_allow_consumers: true,
+        existing_cleanup_callable_id: 0u64
+    };
+    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_ok) == |pl|::AUTO_CLEANUP_OK);
+    mutable ac_bad: |pl|::AutoCleanupSelection = ac_ok;
+    ac_bad.domain_package_id = 8u64;
+    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_ERR_PACKAGE_MISMATCH);
+    ac_bad = ac_ok;
+    ac_bad.authorized_in_allow_consumers = false;
+    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_ERR_UNLISTED_CONSUMER);
+    ac_bad = ac_ok;
+    ac_bad.existing_cleanup_callable_id = 99u64;
+    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_ERR_CONFLICTING_SELECTION);
+    ac_bad = ac_ok;
+    ac_bad.existing_cleanup_callable_id = 42u64;
+    require_true(|vp|::vp_validate_auto_cleanup_selection(ac_bad) == |pl|::AUTO_CLEANUP_OK);
+
+    // 2. AUD2-P1-3: DMA confinement, completion release, and ordering roles
+    let receipt: |pl|::DmaConfinementReceipt = |pl|::DmaConfinementReceipt {
+        receipt_id: 1u64,
+        borrower_id: 2u64,
+        direction: |pl|::DMA_DIR_DEVICE_WRITE,
+        space_id: 3u64,
+        confined_start: 4096u64,
+        confined_len: 1024u64,
+        mapping_era: 5u64,
+        lineage_id: 6u64,
+        granted_rights_mask: 3u32,
+        has_coherence_protocol: false,
+        hardware_isolated: true
+    };
+    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |pl|::DMA_OK);
+    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 2048u64, 5u64, 6u64, 2u32) == |pl|::DMA_ERR_RANGE_OVERBROAD);
+    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_READ, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |pl|::DMA_ERR_DIRECTION_MISMATCH);
+    require_true(|vp|::vp_validate_dma_transfer_confinement(receipt, |pl|::DMA_DIR_DEVICE_WRITE, 3u64, 4096u64, 512u64, 9u64, 6u64, 2u32) == |pl|::DMA_ERR_ERA_OR_LINEAGE_MISMATCH);
+    mutable bidir: |pl|::DmaConfinementReceipt = receipt;
+    bidir.direction = |pl|::DMA_DIR_BIDIRECTIONAL;
+    require_true(|vp|::vp_validate_dma_transfer_confinement(bidir, |pl|::DMA_DIR_BIDIRECTIONAL, 3u64, 4096u64, 512u64, 5u64, 6u64, 2u32) == |pl|::DMA_ERR_BIDIR_REQUIRES_COHERENCE);
+
+    // Device failure with proven release still restores custody; success without release rejects!
+    require_true(|vp|::vp_validate_dma_completion_release(10u64, true, true, true, false) == |pl|::DMA_OK);
+    require_true(|vp|::vp_validate_dma_completion_release(10u64, true, false, true, true) == |pl|::DMA_ERR_NOT_RELEASED);
+    require_true(|vp|::vp_validate_dma_completion_release(10u64, true, true, false, true) == |pl|::DMA_ERR_ORDERING_INCOMPLETE);
+
+    let pub_ev: |pl|::DmaOrderingEvent = |pl|::DmaOrderingEvent {
+        role: |pl|::DMA_ROLE_PUBLICATION,
+        device_instance_id: 11u64,
+        scope_id: 12u64,
+        request_id: 13u64,
+        range_start: 4096u64,
+        range_len: 64u64,
+        mapping_era: 5u64
+    };
+    require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, false) == |pl|::DMA_OK);
+    require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_COMPLETION, 11u64, 12u64, 5u64, false) == |pl|::DMA_ERR_ROLE_MISMATCH);
+    require_true(|vp|::vp_validate_dma_ordering_event(pub_ev, |pl|::DMA_ROLE_PUBLICATION, 11u64, 12u64, 5u64, true) == |pl|::DMA_ERR_PUBLICATION_INVALIDATED);
+}
