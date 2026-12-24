@@ -877,10 +877,11 @@ public machine encode_consumer_caller_rows(
                         match inner_len_status != |codec|::CODEC_OK {
                             true -> inner_len_status,
                             false -> {
-                                let row_status: u8 = encode_row_callers(writer, buffer, callers, payload, caller_cursor, row_count);
+                                let caller_end: u64 = caller_cursor + row_count;
+                                let row_status: u8 = encode_row_callers(writer, buffer, callers, payload, caller_cursor, caller_end);
                                 match row_status != |codec|::CODEC_OK {
                                     true -> row_status,
-                                    false -> encode_rows(writer, buffer, counts, callers, payload, row_index + 1u64, caller_cursor + row_count)
+                                    false -> encode_rows(writer, buffer, counts, callers, payload, row_index + 1u64, caller_end)
                                 }
                             }
                         }
@@ -896,12 +897,12 @@ public machine encode_consumer_caller_rows(
         callers: @[DomainCallerWire],
         payload: @[u8],
         caller_cursor: u64,
-        remaining_callers: u64
+        caller_end: u64
     ) -> u8
-        requires caller_cursor <= callers.length
-        requires remaining_callers <= callers.length - caller_cursor
-        terminates by remaining_callers {
-        transition remaining_callers == 0u64 {
+        requires caller_cursor <= caller_end
+        requires caller_end <= callers.length
+        terminates by caller_end - caller_cursor {
+        transition caller_cursor == caller_end {
             true -> |codec|::CODEC_OK,
             false -> {
                 let caller: DomainCallerWire = callers[caller_cursor];
@@ -924,7 +925,7 @@ public machine encode_consumer_caller_rows(
                         );
                         match caller_status != |codec|::CODEC_OK {
                             true -> caller_status,
-                            false -> encode_row_callers(writer, buffer, callers, payload, caller_cursor + 1u64, remaining_callers - 1u64)
+                            false -> encode_row_callers(writer, buffer, callers, payload, caller_cursor + 1u64, caller_end)
                         }
                     }
                 }

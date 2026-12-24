@@ -156,10 +156,7 @@ public machine test_envelope_publication_and_limits(
     require_ok(bare_encoded.written == expected_bare_len && bare_encoded.written <= 512u64);
     require_ok(bufs.buf_a[0u64] == 80u8 && bufs.buf_a[5u64] == 84u8 && bufs.buf_a[8u64] == 4u8 && bufs.buf_a[9u64] == 0u8);
 
-    let bare_len: u64 = match bare_encoded.written <= 512u64 {
-        true -> bare_encoded.written,
-        _ -> 0u64
-    };
+    let bare_len: u64 = bare_encoded.written;
     let bare_decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0u64..bare_len], |cm|::default_load_limits());
     require_ok(bare_decoded.status == |env|::ENV_OK);
     require_ok(bare_decoded.slices.marker == |env|::ARTIFACT_FORMAT_MARKER);
@@ -178,10 +175,7 @@ public machine test_envelope_publication_and_limits(
     // v4 published with debug + metadata + evidence
     let pub_enc: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@meta_arr[..], true, @ev_arr[..], @mutable bufs.pub_buf[..]);
     require_ok(pub_enc.status == |env|::ENV_OK && pub_enc.written <= 256u64);
-    let pub_len: u64 = match pub_enc.written <= 256u64 {
-        true -> pub_enc.written,
-        _ -> 0u64
-    };
+    let pub_len: u64 = pub_enc.written;
     let expected_v4_len: u64 = |env|::envelope_encoded_len(19u64, 7u64, true, 13u64, true, pub_len);
     let e_v4: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
         @sem_arr[..],
@@ -226,10 +220,7 @@ public machine test_envelope_publication_and_limits(
     let r_exact_in: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_b[0u64..v4_len], lim_exact_in);
     require_ok(r_exact_in.status == |env|::ENV_OK);
 
-    let low_work_cap: u64 = match used_v4 > 0u64 {
-        true -> used_v4 - 1u64,
-        _ -> 0u64
-    };
+    let low_work_cap: u64 = used_v4 - 1u64;
     let lim_low_work: |cm|::PsiLoadLimits = |cm|::PsiLoadLimits {
         has_max_input_bytes: false,
         max_input_bytes: 0u64,
@@ -868,10 +859,7 @@ public machine test_inspection_reads_independent_records(
         @mutable bufs.buf_a[..]
     );
     require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
-    let n: u64 = match artifact.written <= 512 {
-        true -> artifact.written,
-        _ -> 0
-    };
+    let n: u64 = artifact.written;
     let shape: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0..n], |cm|::default_load_limits());
     let evidence_at: u64 = shape.slices.pub_evidence_start;
     require_ok(shape.status == |env|::ENV_OK);
@@ -954,10 +942,7 @@ public machine test_scalar_inspection_refusals(
         @mutable bufs.buf_a[..]
     );
     require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
-    let artifact_len: u64 = match artifact.written <= 512 {
-        true -> artifact.written,
-        _ -> 0
-    };
+    let artifact_len: u64 = artifact.written;
     require_ok(
         match |si|::read_with_arguments(
                 @bufs.buf_a[0..artifact_len],
@@ -3540,10 +3525,7 @@ public machine test_canonical_publish_roundtrip(
 
     let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(pub_res.ok && pub_res.written > 35u64 && pub_res.written <= 8192u64);
-    let art_len: u64 = match pub_res.written <= 8192u64 {
-        true -> pub_res.written,
-        _ -> 0u64
-    };
+    let art_len: u64 = pub_res.written;
     require_ok(bufs.scratch.metadata.provenance.machine_count == 2);
     require_ok(bufs.scratch.state_id_idx[0] < bufs.scratch.param_type_idx[0]);
     require_ok(bufs.scratch.param_type_idx[0] < bufs.scratch.callable_id_idx[0]);
@@ -3597,10 +3579,7 @@ public machine test_canonical_publish_roundtrip(
     bufs.artifact[40u64] = bufs.artifact[40u64] ^ 1u8;
 
     // Negative: truncated artifact must be refused.
-    let trunc_len: u64 = match art_len > 0u64 {
-        true -> art_len - 1u64,
-        _ -> 0u64
-    };
+    let trunc_len: u64 = art_len - 1u64;
     require_ok(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..trunc_len],
@@ -3702,10 +3681,7 @@ public machine test_canonical_publish_roundtrip(
     let unit_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(unit_res.ok && unit_res.written > 35u64 && unit_res.written <= 8192u64);
     mutable unit_profile: [u8; 111];
-    let unit_len: u64 = match unit_res.written <= 8192u64 {
-        true -> unit_res.written,
-        _ -> 0u64
-    };
+    let unit_len: u64 = unit_res.written;
     require_ok(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..unit_len],

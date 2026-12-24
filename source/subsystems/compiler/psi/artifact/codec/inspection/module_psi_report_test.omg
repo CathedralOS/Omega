@@ -1172,19 +1172,14 @@ public machine test_module_report_populated_and_fail_closed(
     let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
     let n: u64 = inspected.written;
     require_ok(inspected.ok && n > 0 && n <= bufs.report.length);
-    match n > 0 && n <= bufs.report.length {
-        true -> {
-            mutable offset: u64 = 0;
-            expect_segment(@bufs.report[0..n], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
-            let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                @bufs.artifact[0..art_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.report[0..n - 1]
-            );
-            require_ok(!short.ok && short.written == 0);
-        },
-        _ -> {}
-    };
+    mutable offset: u64 = 0;
+    expect_segment(@bufs.report[0..n], @mutable offset, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
+    let short: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+        @bufs.artifact[0..art_len],
+        |cm|::default_load_limits(),
+        @mutable bufs.report[0..n - 1]
+    );
+    require_ok(!short.ok && short.written == 0);
     let invalid: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..1], |cm|::default_load_limits(), @mutable bufs.report[..]);
     require_ok(!invalid.ok && invalid.written == 0);
     match |mi|::read(
@@ -1380,19 +1375,12 @@ public machine test_module_report_proof_sealed(
     require_ok(admitted.ok && admitted_len > 64u64 && admitted_len <= 4096u64);
 
     // Negative twin: undersized output buffer fails closed on proof-sealed `inspect_non_scalar`.
-    match admitted_len > 1u64 && admitted_len <= 4096u64 {
-        true -> {
-            let short_admitted: |report|::ReportWriteResult = |report|::inspect_non_scalar(
-                @bufs.artifact[0u64..art_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.report[0u64..admitted_len - 1u64]
-            );
-            require_ok(!short_admitted.ok && short_admitted.written == 0u64);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    let short_admitted: |report|::ReportWriteResult = |report|::inspect_non_scalar(
+        @bufs.artifact[0u64..art_len],
+        |cm|::default_load_limits(),
+        @mutable bufs.report[0u64..admitted_len - 1u64]
+    );
+    require_ok(!short_admitted.ok && short_admitted.written == 0u64);
 
     // Negative twin: tampering the PSIOEVD seal digest at the tail of the artifact fails closed.
     match art_len > 0u64 && art_len <= 8192u64 {
