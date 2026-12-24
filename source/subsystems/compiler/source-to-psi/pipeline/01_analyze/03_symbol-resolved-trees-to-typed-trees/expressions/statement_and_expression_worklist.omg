@@ -389,7 +389,8 @@ machine drain_expr_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::LocalData { value } -> {
+                                                |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
+                                                    let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
                                                     let ann_ty: u32 = match value.type_reference.arena_index != 0u32 {
                                                         true -> |type_declarations|::lower_type_reference(tables, resolved, value.type_reference, typed),
                                                         false -> |tside|::TYPE_NONE
@@ -477,7 +478,8 @@ machine drain_expr_worklist(
                                                         }
                                                     };
                                                 },
-                                                |flow|::StatementNode::Assignment { value } -> {
+                                                |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
+                                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
                                                     |work|::push_expr_work(stack, |work|::WORK_CHECK_ASSIGN, work.handle, 0u32, 0u32, typed);
                                                     let rhs: u64 = stack.len;
                                                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
@@ -503,9 +505,17 @@ machine drain_expr_worklist(
                                                         stack,
                                                         typed
                                                     ),
-                                                |flow|::StatementNode::ProofOutputBindingStatement { value } ->
-                                                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.call, 0u32, 0u32, typed),
-                                                |flow|::StatementNode::Transition { value } -> {
+                                                |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } if (pob_slot as u64) < tables.statements.proof_output_bindings.length ->
+                                                    |work|::push_expr_work(
+                                                        stack,
+                                                        |work|::WORK_EXPR_EXPAND,
+                                                        tables.statements.proof_output_bindings[pob_slot as u64].call,
+                                                        0u32,
+                                                        0u32,
+                                                        typed
+                                                    ),
+                                                |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+                                                    let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
                                                     |work|::push_exit(
                                                         tables,
                                                         value.guard,
@@ -539,7 +549,8 @@ machine drain_expr_worklist(
                                                         },
                                                         false -> {}
                                                     };
-                                                }
+                                                },
+                                                _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                                             };
                                         }
                                     };
@@ -622,7 +633,8 @@ machine drain_expr_worklist(
                                         true -> {
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
-                                                |flow|::StatementNode::Assignment { value } -> {
+                                                |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
+                                                    let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
                                                     let target_ty: u32 = |queries|::get_expr_type(typed, value.target);
                                                     |input_indices|::invalidate_place(@tables.expressions, resolved, value.target, typed);
                                                     let rhs_ty: u32 = |destinations|::destination_type(tables, resolved, value.value, target_ty, typed);

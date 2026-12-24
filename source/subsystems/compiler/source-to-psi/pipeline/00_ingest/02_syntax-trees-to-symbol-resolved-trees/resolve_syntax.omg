@@ -5568,13 +5568,15 @@ machine drain_worklist(
                     true -> {
                         let stmt: |flow|::StatementNode = tables.statements.statements[slot];
                         match stmt {
-                            |flow|::StatementNode::LocalData { value } -> {
+                            |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
+                                let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
                                 // LIFO order: bind local AFTER initializer and type resolve (non-recursive let).
                                 push_work(stack, WORK_BIND_LOCAL, stmt_handle, scope_symbol, resolved);
                                 push_expr_fast(source, tables, value.initial_value, scope_symbol, stack, resolved);
                                 push_work(stack, WORK_TYPE, value.type_reference, scope_symbol, resolved);
                             },
-                            |flow|::StatementNode::Assignment { value } -> {
+                            |flow|::StatementNode::Assignment { slot as assign_slot } if (assign_slot as u64) < tables.statements.assignments.length -> {
+                                let value: @|flow|::TableAssignment = @tables.statements.assignments[assign_slot as u64];
                                 push_expr_fast(source, tables, value.value, scope_symbol, stack, resolved);
                                 push_expr_fast(source, tables, value.target, scope_symbol, stack, resolved);
                             },
@@ -5582,9 +5584,11 @@ machine drain_worklist(
                             |flow|::StatementNode::Expression { expression } -> {
                                 push_expr_fast(source, tables, expression, scope_symbol, stack, resolved);
                             },
-                            |flow|::StatementNode::Transition { value } -> {
+                            |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < tables.statements.transitions.length -> {
+                                let value: @|flow|::TableTransition = @tables.statements.transitions[trans_slot as u64];
+                                let guard: |flow|::TransitionGuardNode = value.guard;
                                 enqueue_transition_target(tables, value.target, scope_symbol, stack, resolved);
-                                match value.guard {
+                                match guard {
                                     |flow|::TransitionGuardNode::Always -> {},
                                     |flow|::TransitionGuardNode::When { condition } -> {
                                         push_expr_fast(source, tables, condition, scope_symbol, stack, resolved);
@@ -5600,9 +5604,11 @@ machine drain_worklist(
                                     false -> {}
                                 };
                             },
-                            |flow|::StatementNode::ProofOutputBindingStatement { value } -> {
+                            |flow|::StatementNode::ProofOutputBindingStatement { slot as pob_slot } if (pob_slot as u64) < tables.statements.proof_output_bindings.length -> {
+                                let value: @|flow|::TableProofOutputBindingStatement = @tables.statements.proof_output_bindings[pob_slot as u64];
                                 push_expr_fast(source, tables, value.call, scope_symbol, stack, resolved);
-                            }
+                            },
+                            _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                         };
                     }
                 }
@@ -5624,7 +5630,8 @@ machine drain_worklist(
                     true -> {
                         let stmt: |flow|::StatementNode = tables.statements.statements[slot];
                         match stmt {
-                            |flow|::StatementNode::LocalData { value } -> {
+                            |flow|::StatementNode::LocalData { slot as local_slot } if (local_slot as u64) < tables.statements.local_data.length -> {
+                                let value: @|flow|::TableLocalData = @tables.statements.local_data[local_slot as u64];
                                 // A record-pattern marker precedes one runtime local per projection.
                                 match |semantics|::local_role_is_runtime_binding(value.role) {
                                     true ->

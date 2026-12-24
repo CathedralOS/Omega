@@ -80,7 +80,8 @@ public machine record_predicate_summary(
         let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
         transition node {
             |flow|::StatementNode::Expression { expression } -> expression,
-            |flow|::StatementNode::Transition { value } -> {
+            |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < statements.transitions.length -> {
+                let value: @|flow|::TableTransition = @statements.transitions[stmt_slot as u64];
                 let index: u64 = value.target.arena_index as u64;
                 transition value.ends_dispatch && value.subject_count == 0 && value.patterns.count == 0 && value.continuation.arena_index == 0
                         && value.proof_selectors.count == 0 && value.guard in |flow|::TransitionGuardNode::Always && value.exit in |flow|::TransitionExit::Ordinary

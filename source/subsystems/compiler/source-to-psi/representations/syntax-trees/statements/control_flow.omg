@@ -154,11 +154,11 @@ public data TableProofOutputBindingStatement [copy] {
 
 public data StatementNode [copy] {
     case AuthoredAssembly(handle: |rel|::PageHandle);
-    case LocalData(value: TableLocalData);
-    case ProofOutputBindingStatement(value: TableProofOutputBindingStatement);
+    case LocalData(slot: u32);
+    case ProofOutputBindingStatement(slot: u32);
     case Dispatch(handle: |rel|::PageHandle);
-    case Transition(value: TableTransition);
-    case Assignment(value: TableAssignment);
+    case Transition(slot: u32);
+    case Assignment(slot: u32);
     case Call(value: TableCall);
     case Expression(expression: |rel|::PageHandle);
 }
@@ -167,6 +167,10 @@ public data StatementNode [copy] {
 // Size statement rows and both handle pages independently
 // of the dispatch arms, patterns and targets.
 public const STATEMENT_CAPACITY: u64 = 5120u64;
+public const LOCAL_DATA_CAPACITY: u64 = 4096u64;
+public const TRANSITION_CAPACITY: u64 = 1536u64;
+public const PROOF_OUTPUT_BINDING_CAPACITY: u64 = 256u64;
+public const ASSIGNMENT_CAPACITY: u64 = 2048u64;
 
 public data StatementTable {
     assembly: |assembly|::Page;
@@ -178,6 +182,14 @@ public data StatementTable {
     block_count: u32;
     dispatches: DispatchPage;
     statements: [StatementNode; STATEMENT_CAPACITY];
+    local_data: [TableLocalData; LOCAL_DATA_CAPACITY];
+    local_data_count: u32;
+    transitions: [TableTransition; TRANSITION_CAPACITY];
+    transition_count: u32;
+    proof_output_bindings: [TableProofOutputBindingStatement; PROOF_OUTPUT_BINDING_CAPACITY];
+    proof_output_binding_count: u32;
+    assignments: [TableAssignment; ASSIGNMENT_CAPACITY];
+    assignment_count: u32;
     // Standalone transitions and dispatch arms both allocate targets.
     targets: [TransitionTargetNode; TRANSITION_TARGET_CAPACITY];
     count: u32;
@@ -185,6 +197,66 @@ public data StatementTable {
     selectors: [TableProofOutputSelector; 128];
     selector_count: u32;
     generated_names: |ids|::IdentifierTextArena;
+}
+
+public machine store_local_data(
+    table: @mutable StatementTable,
+    value: TableLocalData
+) -> u32 {
+    let slot: u32 = table.local_data_count;
+    transition (slot as u64) < table.local_data.length && slot < 4294967295u32 {
+        false -> 0u32,
+        true -> {
+            table.local_data[slot as u64] = value;
+            table.local_data_count = slot + 1u32;
+            slot + 1u32
+        }
+    }
+}
+
+public machine store_transition(
+    table: @mutable StatementTable,
+    value: TableTransition
+) -> u32 {
+    let slot: u32 = table.transition_count;
+    transition (slot as u64) < table.transitions.length && slot < 4294967295u32 {
+        false -> 0u32,
+        true -> {
+            table.transitions[slot as u64] = value;
+            table.transition_count = slot + 1u32;
+            slot + 1u32
+        }
+    }
+}
+
+public machine store_proof_output_binding(
+    table: @mutable StatementTable,
+    value: TableProofOutputBindingStatement
+) -> u32 {
+    let slot: u32 = table.proof_output_binding_count;
+    transition (slot as u64) < table.proof_output_bindings.length && slot < 4294967295u32 {
+        false -> 0u32,
+        true -> {
+            table.proof_output_bindings[slot as u64] = value;
+            table.proof_output_binding_count = slot + 1u32;
+            slot + 1u32
+        }
+    }
+}
+
+public machine store_assignment(
+    table: @mutable StatementTable,
+    value: TableAssignment
+) -> u32 {
+    let slot: u32 = table.assignment_count;
+    transition (slot as u64) < table.assignments.length && slot < 4294967295u32 {
+        false -> 0u32,
+        true -> {
+            table.assignments[slot as u64] = value;
+            table.assignment_count = slot + 1u32;
+            slot + 1u32
+        }
+    }
 }
 
 // A block ending in an unconditional crash has no normal result. Empty
@@ -239,7 +311,8 @@ machine unconditional_crash(
                 true -> {
                     let statement: StatementNode = table.statements[slot];
                     match statement {
-                        StatementNode::Transition { value } -> value.guard in TransitionGuardNode::Always && value.exit in TransitionExit::Crash,
+                        StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < table.transitions.length ->
+                            table.transitions[trans_slot as u64].guard in TransitionGuardNode::Always && table.transitions[trans_slot as u64].exit in TransitionExit::Crash,
                         _ -> false
                     }
                 }

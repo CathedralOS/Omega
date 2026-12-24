@@ -47,9 +47,15 @@ machine local(
     transition binding.name.kind != |ids|::IDENT_KIND_MISSING && index < 4294967295u32 && (index as u64) < table.statements.length {
         false -> false,
         true -> {
-            table.statements[index as u64] = |flow|::StatementNode::LocalData { value: binding };
-            table.count = index + 1u32;
-            true
+            let local_slot: u32 = |flow|::store_local_data(table, binding);
+            transition local_slot == 0u32 {
+                true -> false,
+                false -> {
+                    table.statements[index as u64] = |flow|::StatementNode::LocalData { slot: local_slot - 1u32 };
+                    table.count = index + 1u32;
+                    true
+                }
+            }
         }
     }
 }

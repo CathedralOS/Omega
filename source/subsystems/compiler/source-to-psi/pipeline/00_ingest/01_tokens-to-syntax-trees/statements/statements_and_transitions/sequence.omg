@@ -154,6 +154,10 @@ public machine parse_statements_reusing(
     let dispatches: |flow|::DispatchCheckpoint = table.statements.dispatches.used;
     let target: u32 = table.statements.target_count;
     let selectors: u32 = table.statements.selector_count;
+    let local_data_before: u32 = table.statements.local_data_count;
+    let transitions_before: u32 = table.statements.transition_count;
+    let proof_outputs_before: u32 = table.statements.proof_output_binding_count;
+    let assignments_before: u32 = table.statements.assignment_count;
     let generated: u64 = table.statements.generated_names.owned_len;
     let handles: u32 = table.statements.handle_count;
     let blocks: u32 = table.statements.block_count;
@@ -179,6 +183,10 @@ public machine parse_statements_reusing(
             table.statements.dispatches.used = dispatches;
             table.statements.target_count = target;
             table.statements.selector_count = selectors;
+            table.statements.local_data_count = local_data_before;
+            table.statements.transition_count = transitions_before;
+            table.statements.proof_output_binding_count = proof_outputs_before;
+            table.statements.assignment_count = assignments_before;
             table.statements.generated_names.owned_len = generated;
         }
     };
@@ -725,13 +733,14 @@ machine publish(
                 true -> {
                     let node: |flow|::StatementNode = table.statements[row as u64];
                     let action: u32 = |dispatch|::classify_block_value_statement(
-                        block_kind(node),
+                        block_kind(table, node),
                         |input|::cursor_code(stream, rest) == |input|::PUNCT_RIGHT_BRACE
                     );
                     transition action {
                         |dispatch|::BLOCK_STATEMENT_ALLOWED -> {
                             transition node {
-                                |flow|::StatementNode::LocalData { value } -> {
+                                |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < table.local_data.length -> {
+                                    let value: @|flow|::TableLocalData = @table.local_data[stmt_slot as u64];
                                     transition |arms|::shadow_local(@mutable stack.parser.expressions.matches, value.name.source_span.span) {
                                         true -> next_tag,
                                         false -> set_incomplete(stack)
@@ -759,6 +768,7 @@ machine publish(
 }
 
 machine block_kind(
+    table: @|flow|::StatementTable,
     node: |flow|::StatementNode
 ) -> |dispatch|::BlockStatementKind {
     transition node {
@@ -769,13 +779,15 @@ machine block_kind(
         |flow|::StatementNode::Assignment { .. } -> |dispatch|::BlockStatementKind::Assignment,
         |flow|::StatementNode::Expression { .. } -> |dispatch|::BlockStatementKind::Expression,
         |flow|::StatementNode::ProofOutputBindingStatement { .. } -> |dispatch|::BlockStatementKind::ProofOutputBindingStatement,
-        |flow|::StatementNode::Transition { value } -> {
+        |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < table.transitions.length -> {
+            let value: @|flow|::TableTransition = @table.transitions[stmt_slot as u64];
             transition {
                 value.exit in |flow|::TransitionExit::Crash -> |dispatch|::BlockStatementKind::CrashTransition,
                 value.patterns.count == 0 && (value.guard in |flow|::TransitionGuardNode::Always) -> |dispatch|::BlockStatementKind::BareValueTransition,
                 _ -> |dispatch|::BlockStatementKind::OtherTransition
             }
-        }
+        },
+        _ -> |dispatch|::BlockStatementKind::OtherTransition
     }
 }
 
@@ -784,7 +796,8 @@ machine tail_expression(
     node: |flow|::StatementNode
 ) -> |spans|::PageHandle {
     transition node {
-        |flow|::StatementNode::Transition { value } -> {
+        |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < table.transitions.length -> {
+            let value: @|flow|::TableTransition = @table.transitions[stmt_slot as u64];
             let id: u64 = value.target.arena_index as u64;
             transition id > 0 && id <= table.targets.length {
                 false -> |spans|::PageHandle { .. },
@@ -1138,14 +1151,18 @@ machine fast_emit_assign_statement(
                     && (row as u64) < table.statements.statements.length && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length
                     && h_idx < 4294967295u32 {
                 true -> {
-                    table.statements.statements[row as u64] = |flow|::StatementNode::Assignment {
-                        value: |flow|::TableAssignment { target: target, value: rhs_handle }
-                    };
-                    table.statements.count = row + 1u32;
-                    table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
-                    table.statements.handle_count = h_idx + 1u32;
-                    stack.published = row + 1u32;
-                    set_read(stack, |input|::cursor_advance(stream, rhs_rest))
+                    let assign_slot: u32 = |flow|::store_assignment(@mutable table.statements, |flow|::TableAssignment { target: target, value: rhs_handle });
+                    transition assign_slot == 0u32 {
+                        true -> set_incomplete(stack),
+                        false -> {
+                            table.statements.statements[row as u64] = |flow|::StatementNode::Assignment { slot: assign_slot - 1u32 };
+                            table.statements.count = row + 1u32;
+                            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                            table.statements.handle_count = h_idx + 1u32;
+                            stack.published = row + 1u32;
+                            set_read(stack, |input|::cursor_advance(stream, rhs_rest))
+                        }
+                    }
                 },
                 false -> assignment(stream, equal_site, generation, table, stack, target, Assignment::Direct, rhs_handle, rhs_rest)
             }
@@ -1176,9 +1193,9 @@ machine fast_emit_tail_statement(
             && t_idx < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 && (stack.depth == 0u64 || stack.depth <= stack.blocks.length) {
         true -> {
             let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1u64];
-            table.statements.targets[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: handle };
-            table.statements.statements[row as u64] = |flow|::StatementNode::Transition {
-                value: |flow|::TableTransition {
+            let trans_slot: u32 = |flow|::store_transition(
+                @mutable table.statements,
+                |flow|::TableTransition {
                     target: |spans|::PageHandle { arena_index: t_idx + 1u32, generation: generation },
                     guard: |flow|::TransitionGuardNode::Always,
                     exit: |flow|::TransitionExit::Ordinary,
@@ -1186,19 +1203,26 @@ machine fast_emit_tail_statement(
                     source_span: span,
                     ..
                 }
-            };
-            table.statements.target_count = t_idx + 1u32;
-            table.statements.count = row + 1u32;
-            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
-            table.statements.handle_count = h_idx + 1u32;
-            stack.published = row + 1u32;
-            match stack.depth > 0u64 {
-                true -> {
-                    stack.blocks[stack.depth - 1u64].tail = handle;
-                },
-                false -> {}
-            };
-            set_read(stack, rest)
+            );
+            transition trans_slot == 0u32 {
+                true -> set_incomplete(stack),
+                false -> {
+                    table.statements.targets[t_idx as u64] = |flow|::TransitionTargetNode::Value { expression: handle };
+                    table.statements.statements[row as u64] = |flow|::StatementNode::Transition { slot: trans_slot - 1u32 };
+                    table.statements.target_count = t_idx + 1u32;
+                    table.statements.count = row + 1u32;
+                    table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                    table.statements.handle_count = h_idx + 1u32;
+                    stack.published = row + 1u32;
+                    match stack.depth > 0u64 {
+                        true -> {
+                            stack.blocks[stack.depth - 1u64].tail = handle;
+                        },
+                        false -> {}
+                    };
+                    set_read(stack, rest)
+                }
+            }
         },
         false -> expression_statement(source, stream, cursor, generation, table, stack, handle, rest)
     }
@@ -1262,7 +1286,7 @@ machine local_or_expression_fast(
                     };
                     transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
                         true -> fast_init_local(source, stream, after, generation, table, stack, name.pos, name.source_id, handle, writable),
-                        false -> terminated(stream, after, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: binding })
+                        false -> terminated_local_data(stream, after, @mutable table.statements, stack, binding)
                     }
                 },
                 false -> local_or_expression(source, stream, cursor, generation, table, stack)
@@ -1317,7 +1341,7 @@ machine fast_init_local(
             let h_idx: u32 = table.statements.handle_count;
             transition |input|::cursor_code(stream, init_rest) == |input|::PUNCT_SEMICOLON && row == stack.published && (row as u64) < table.statements.statements.length
                     && row < 4294967295u32 && (h_idx as u64) < table.statements.handles.length && h_idx < 4294967295u32 {
-                false -> terminated(stream, init_rest, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: binding }),
+                false -> terminated_local_data(stream, init_rest, @mutable table.statements, stack, binding),
                 true -> {
                     let shadowed: bool8 = match stack.depth > 0u64 {
                         true -> |arms|::shadow_local(@mutable stack.parser.expressions.matches, binding.name.source_span.span),
@@ -1326,12 +1350,18 @@ machine fast_init_local(
                     transition shadowed {
                         false -> set_incomplete(stack),
                         true -> {
-                            table.statements.statements[row as u64] = |flow|::StatementNode::LocalData { value: binding };
-                            table.statements.count = row + 1u32;
-                            table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
-                            table.statements.handle_count = h_idx + 1u32;
-                            stack.published = row + 1u32;
-                            set_read(stack, |input|::cursor_advance(stream, init_rest))
+                            let local_slot: u32 = |flow|::store_local_data(@mutable table.statements, binding);
+                            transition local_slot == 0u32 {
+                                true -> set_incomplete(stack),
+                                false -> {
+                                    table.statements.statements[row as u64] = |flow|::StatementNode::LocalData { slot: local_slot - 1u32 };
+                                    table.statements.count = row + 1u32;
+                                    table.statements.handles[h_idx as u64] = |spans|::PageHandle { arena_index: row + 1u32, generation: generation };
+                                    table.statements.handle_count = h_idx + 1u32;
+                                    stack.published = row + 1u32;
+                                    set_read(stack, |input|::cursor_advance(stream, init_rest))
+                                }
+                            }
                         }
                     }
                 }
@@ -1447,7 +1477,7 @@ machine local_or_expression(
                         // Rust falls back to a named local at the opening parenthesis.
                         |proof_outputs|::Result::NoMatch -> set_refused(stack, Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, name),
                         |proof_outputs|::Result::Parsed { value, rest } ->
-                            terminated(stream, rest, @mutable table.statements, stack, |flow|::StatementNode::ProofOutputBindingStatement { value: value })
+                            terminated_proof_output_binding(stream, rest, @mutable table.statements, stack, value)
                     }
                 },
                 |locals|::LET_FORM_POSITIONAL_DESTRUCTURE -> parse_data_pattern_let(source, stream, name, generation, table, stack, form),
@@ -1554,7 +1584,7 @@ machine parse_local_data(
                     };
                     transition |input|::cursor_code(stream, simple_binding.rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
                         true -> set_need(stack, simple_binding.rest, |spans|::PageHandle { .. }, Assignment::Initialize { binding: binding }),
-                        false -> terminated(stream, simple_binding.rest, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: binding })
+                        false -> terminated_local_data(stream, simple_binding.rest, @mutable table.statements, stack, binding)
                     }
                 },
                 false -> {
@@ -1576,7 +1606,7 @@ machine parse_local_data(
                             };
                             transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
                                 true -> set_need(stack, after, |spans|::PageHandle { .. }, Assignment::Initialize { binding: binding }),
-                                false -> terminated(stream, after, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: binding })
+                                false -> terminated_local_data(stream, after, @mutable table.statements, stack, binding)
                             }
                         }
                     }
@@ -1698,7 +1728,7 @@ machine assignment(
         Assignment::Initialize { binding } -> {
             mutable local: |flow|::TableLocalData = binding;
             local.initial_value = handle;
-            terminated(stream, rest, @mutable table.statements, stack, |flow|::StatementNode::LocalData { value: local })
+            terminated_local_data(stream, rest, @mutable table.statements, stack, local)
         },
         Assignment::Discard -> expression_or_call(stream, rest, table, stack, handle, start, true),
         _ -> {
@@ -1716,9 +1746,51 @@ machine assignment(
             let assignment_node: |flow|::TableAssignment = |flow|::TableAssignment { target: target, value: value };
             transition value.arena_index == 0 {
                 true -> set_incomplete(stack),
-                false -> terminated(stream, rest, @mutable table.statements, stack, |flow|::StatementNode::Assignment { value: assignment_node })
+                false -> terminated_assignment(stream, rest, @mutable table.statements, stack, assignment_node)
             }
         }
+    }
+}
+
+machine terminated_local_data(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    table: @mutable |flow|::StatementTable,
+    stack: @mutable SequenceStack,
+    binding: |flow|::TableLocalData
+) -> u8 {
+    let local_slot: u32 = |flow|::store_local_data(table, binding);
+    transition local_slot == 0u32 {
+        true -> set_incomplete(stack),
+        false -> terminated(stream, rest, table, stack, |flow|::StatementNode::LocalData { slot: local_slot - 1u32 })
+    }
+}
+
+machine terminated_proof_output_binding(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    table: @mutable |flow|::StatementTable,
+    stack: @mutable SequenceStack,
+    value: |flow|::TableProofOutputBindingStatement
+) -> u8 {
+    let pob_slot: u32 = |flow|::store_proof_output_binding(table, value);
+    transition pob_slot == 0u32 {
+        true -> set_incomplete(stack),
+        false -> terminated(stream, rest, table, stack, |flow|::StatementNode::ProofOutputBindingStatement { slot: pob_slot - 1u32 })
+    }
+}
+
+machine terminated_assignment(
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    table: @mutable |flow|::StatementTable,
+    stack: @mutable SequenceStack,
+    value: |flow|::TableAssignment
+) -> u8 {
+    let assign_slot: u32 = |flow|::store_assignment(table, value);
+    transition assign_slot == 0u32 {
+        true -> set_incomplete(stack),
+        false -> terminated(stream, rest, table, stack, |flow|::StatementNode::Assignment { slot: assign_slot - 1u32 })
     }
 }
 
@@ -1761,11 +1833,17 @@ machine append_transition(
                 source_span: span,
                 ..
             };
-            table.targets[target as u64] = node;
-            table.statements[index as u64] = |flow|::StatementNode::Transition { value: value };
-            table.target_count = target + 1u32;
-            table.count = index + 1u32;
-            true
+            let trans_slot: u32 = |flow|::store_transition(table, value);
+            transition trans_slot == 0u32 {
+                true -> false,
+                false -> {
+                    table.targets[target as u64] = node;
+                    table.statements[index as u64] = |flow|::StatementNode::Transition { slot: trans_slot - 1u32 };
+                    table.target_count = target + 1u32;
+                    table.count = index + 1u32;
+                    true
+                }
+            }
         }
     }
 }

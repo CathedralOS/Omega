@@ -293,7 +293,11 @@ machine first_control_boundary_loop(
                                 false -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
                             }
                         },
-                        |flow|::StatementNode::Transition { value } -> BoundaryLookup { found: true, offset: value.source_span.span.start },
+                        |flow|::StatementNode::Transition { slot as stmt_slot } if (stmt_slot as u64) < parsed.roots.tables.statements.transitions.length ->
+                            BoundaryLookup {
+                                found: true,
+                                offset: parsed.roots.tables.statements.transitions[stmt_slot as u64].source_span.span.start
+                            },
                         _ -> first_control_boundary_loop(parsed, handle_base, stmt_count, stmt_offset + 1u64)
                     }
                 }

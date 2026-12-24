@@ -152,6 +152,10 @@ public machine clear(
     tables.statements.target_count = 0;
     tables.statements.dispatches.used = |flow|::DispatchCheckpoint { .. };
     tables.statements.selector_count = 0;
+    tables.statements.local_data_count = 0;
+    tables.statements.transition_count = 0;
+    tables.statements.proof_output_binding_count = 0;
+    tables.statements.assignment_count = 0;
     |ids|::ident_text_arena_init(@mutable tables.statements.generated_names);
     |types|::rewind(@mutable tables.type_references, |types|::TypeCheckpoint { .. });
 }

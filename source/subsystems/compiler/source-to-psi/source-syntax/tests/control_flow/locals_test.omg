@@ -29,11 +29,12 @@ machine check(
 }
 
 machine binding(
+    statements: @|flow|::StatementTable,
     statement: |flow|::StatementNode
 ) -> |flow|::TableLocalData
     crashes? Trap {
     transition statement {
-        |flow|::StatementNode::LocalData { value } -> value,
+        |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < statements.local_data.length -> statements.local_data[stmt_slot as u64],
         _ -> {
             crash Trap;
         }
@@ -46,8 +47,8 @@ public machine test_typed_locals_share_statement_and_expression_pages()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let x: u8 = 1; mutable y: u8; y = x; y }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 4 && file.roots.tables.type_references.count == 2);
-    let x: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
-    let y: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[1]);
+    let x: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
+    let y: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
     check(x.name.source_span.span.start == 18 && !x.is_mutable && x.role == |semantics|::ROLE_VALUE);
     check(x.type_reference.arena_index == 1 && x.initial_value.arena_index == 1 && x.initial_value.generation == 1);
     check(y.name.source_span.span.start == 37 && y.is_mutable && y.initial_value.arena_index == 0);
@@ -55,7 +56,7 @@ public machine test_typed_locals_share_statement_and_expression_pages()
     check(file.roots.tables.statements.statements[2] in |flow|::StatementNode::Assignment);
     check(file.roots.tables.statements.statements[3] in |flow|::StatementNode::Transition);
     check(|syntax|::parse_text("machine f() { let mutable: T = n; mutable = n; mutable() }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(!binding(file.roots.tables.statements.statements[0]).is_mutable);
+    check(!binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]).is_mutable);
     check(file.roots.tables.statements.statements[1] in |flow|::StatementNode::Assignment);
 }
 
@@ -64,8 +65,8 @@ public machine test_local_relevance_and_qualified_initializer()
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let x[erased,]: @mutable T = v; mutable y[]: [u8; N] = [1,2]; }", @mutable file) in |syntax|::ParseResult::Complete);
-    let x: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
-    let y: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[1]);
+    let x: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
+    let y: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
     check(!x.is_mutable && x.relevance == |semantics|::RELEVANCE_ERASED);
     check(y.is_mutable && y.relevance == |semantics|::RELEVANCE_RELEVANT && y.initial_value.arena_index == 5);
     check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::ArrayLiteral);
@@ -175,7 +176,7 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     let source: @[u8] = "machine inspect() { let (result; proof: checked, proof: verified,) = |support|::produce(1; fact); let (; ok: accepted) = produce(); let (total;) = produce(); } use support.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 3 && file.roots.tables.statements.selector_count == 5);
-    let mixed: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[0]);
+    let mixed: |flow|::TableProofOutputBindingStatement = outputs(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
     check(mixed.bindings.start.arena_index == 1 && mixed.bindings.start.generation == 1 && mixed.bindings.count == 3);
     let first: |flow|::TableProofOutputSelector = file.roots.tables.statements.selectors[0];
     check(first.output_field.kind == |ids|::IDENT_KIND_OWNED && first.output_field.owned_start == 0 && first.output_field.owned_len == 5);
@@ -195,8 +196,8 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
         false -> check(false)
     };
     check(file.roots.imports[0].qualifiers.count == 1);
-    let proof_only: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[1]);
-    let value_only: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[2]);
+    let proof_only: |flow|::TableProofOutputBindingStatement = outputs(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
+    let value_only: |flow|::TableProofOutputBindingStatement = outputs(@file.roots.tables.statements, file.roots.tables.statements.statements[2]);
     check(proof_only.bindings.start.arena_index == 4 && proof_only.bindings.count == 1);
     check(value_only.bindings.start.arena_index == 5 && value_only.bindings.count == 1);
     check(file.roots.tables.statements.selectors[4].output_field.owned_start == 5);
@@ -204,11 +205,13 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     check(file.roots.tables.statements.selector_count == 0 && file.roots.tables.statements.generated_names.owned_len == 0);
 
     machine outputs(
+        statements: @|flow|::StatementTable,
         node: |flow|::StatementNode
     ) -> |flow|::TableProofOutputBindingStatement
         crashes? Trap {
         transition node {
-            |flow|::StatementNode::ProofOutputBindingStatement { value } -> value,
+            |flow|::StatementNode::ProofOutputBindingStatement { slot as stmt_slot } if (stmt_slot as u64) < statements.proof_output_bindings.length ->
+                statements.proof_output_bindings[stmt_slot as u64],
             _ -> {
                 crash Trap;
             }
@@ -260,10 +263,10 @@ public machine test_positional_pattern_retries_in_the_last_free_field()
     check(retry.status == |lexer|::OK);
     let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
     check(|sequence|::parse_statements(single, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
-    let marker: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
+    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
     check((file.roots.tables.expressions.match_field_count as u64) == capacity);
     check((marker.pattern_fields.start.arena_index as u64) == capacity && marker.pattern_fields.count == 1);
-    check(binding(file.roots.tables.statements.statements[1]).name.source_span.span.end == 9);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]).name.source_span.span.end == 9);
 }
 
 public machine test_positional_binding_captures_computed_subject_once()
@@ -285,8 +288,8 @@ public machine test_positional_binding_captures_computed_subject_once()
             crash Trap;
         }
     };
-    let capture: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
-    let marker: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[1]);
+    let capture: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
+    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]);
     check(capture.initial_value.arena_index == 3 && (file.roots.tables.expressions.nodes[2] in |values|::ExpressionNode::Call));
     check(capture.name.kind == |ids|::IDENT_KIND_OWNED && |keywords|::lexeme_equals(
         @file.roots.tables.statements.generated_names.owned_bytes[..20],
@@ -299,9 +302,9 @@ public machine test_positional_binding_captures_computed_subject_once()
     check(file.roots.tables.expressions.match_fields[1].action in |values|::MatchFieldAction::Waive);
     check(file.roots.tables.expressions.match_fields[3].selector.tag == |semantics|::PATTERN_SELECTOR_REST);
     check(file.roots.tables.expressions.match_fields[3].member.source_span.span.start == 28);
-    check(binding(file.roots.tables.statements.statements[2]).name.source_span.span.start == 19);
-    check(binding(file.roots.tables.statements.statements[3]).name.source_span.span.start == 25);
-    check(binding(file.roots.tables.statements.statements[5]).pattern_fields.start.arena_index == 5);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[2]).name.source_span.span.start == 19);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[3]).name.source_span.span.start == 25);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[5]).pattern_fields.start.arena_index == 5);
     check(file.roots.tables.expressions.spans[5].span.start == 25);
     projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[4], 0u32);
     projection(@file.roots.tables.expressions, file.roots.tables.expressions.nodes[5], 2u32);
@@ -332,10 +335,10 @@ public machine test_named_patterns_compare_only_bound_names_in_the_current_patte
     let source: @[u8] = "machine inspect() { let { item } = first; let { item as _, ignored as _, items, entry as item } = second; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.match_field_count == 5);
-    let marker: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[2]);
+    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[2]);
     check(marker.pattern_fields.start.arena_index == 2 && marker.pattern_fields.count == 4);
-    check(binding(file.roots.tables.statements.statements[3]).name.source_span.span.start == 73);
-    check(binding(file.roots.tables.statements.statements[4]).name.source_span.span.start == 89);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[3]).name.source_span.span.start == 73);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[4]).name.source_span.span.start == 89);
 }
 
 public machine test_named_binding_keeps_type_and_projects_the_original_member()
@@ -345,11 +348,11 @@ public machine test_named_binding_keeps_type_and_projects_the_original_member()
     let source: @[u8] = "machine f() { let |lib|::Pair<u8> { a as x, b as _, c, .., } = record.pair; x } use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 4 && file.roots.imports[0].qualifiers.count == 1);
-    let marker: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
+    let marker: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[0]);
     check(marker.role == |semantics|::ROLE_RECORD_PATTERN && marker.type_reference.arena_index > 0);
     check(marker.initial_value.arena_index == 2 && marker.pattern_fields.count == 4);
-    check(binding(file.roots.tables.statements.statements[1]).name.source_span.span.start == 41);
-    check(binding(file.roots.tables.statements.statements[2]).name.source_span.span.start == 52);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[1]).name.source_span.span.start == 41);
+    check(binding(@file.roots.tables.statements, file.roots.tables.statements.statements[2]).name.source_span.span.start == 52);
     match file.roots.tables.expressions.nodes[2] {
         |values|::ExpressionNode::Member { slot as member_slot } -> {
             let value: |values|::TableMemberExpression = |values|::member_at(@file.roots.tables.expressions, member_slot);
@@ -400,8 +403,8 @@ public machine test_record_pattern_around_a_block_keeps_separate_statement_lists
     let outside: u64 = file.roots.tables.statements.handles[1].arena_index as u64;
     transition inside > 0 && inside <= file.roots.tables.statements.statements.length && outside > 0 && outside <= file.roots.tables.statements.statements.length {
         true -> {
-            let inner: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[inside - 1]);
-            let outer: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[outside - 1]);
+            let inner: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[inside - 1]);
+            let outer: |flow|::TableLocalData = binding(@file.roots.tables.statements, file.roots.tables.statements.statements[outside - 1]);
             check(inner.pattern_fields.start.arena_index == 3 && inner.pattern_fields.count == 1);
             check(outer.pattern_fields.start.arena_index == 1 && outer.pattern_fields.count == 2);
         },
