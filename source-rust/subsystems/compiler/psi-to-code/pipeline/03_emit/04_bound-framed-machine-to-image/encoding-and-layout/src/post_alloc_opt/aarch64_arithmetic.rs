@@ -5,7 +5,12 @@
 //   the temporary, and
 // - 64-bit non-flag-setting ADD/SUB/LSL/MUL/MADD/MSUB immediately followed by
 //   in-place `UBFX Xd, Xd, #0, #32` into the equivalent 32-bit `W` instruction
-//   (which computes the low 32 bits and zero-extends bits 32..63 in hardware).
+//   (which computes the low 32 bits and zero-extends bits 32..63 in hardware),
+// - `MOVZ Rd, #0; STR{,B,H} Rd, [base, #off]...` into `STR{,B,H} ZR, ...`
+//   when `Rd` is unconditionally overwritten right after the store run, and
+// - `ADD Xd, Xbase, #imm; LDR{,B,H} Xd/Wd, [Xd, #off]` (always safe because
+//   the load overwrites `Xd`) and `ADD Xd, Xbase, #imm; STR{,B,H} Rt, [Xd, #off]`
+//   (when `Rt != Xd` and `Xd` is unconditionally overwritten right after).
 
 const REGISTER: u32 = 31;
 const WIDTH: u32 = 1 << 31;
@@ -42,6 +47,8 @@ pub(super) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
         }
         previous = Some((index, word));
     }
+    changed |= fold_zero_stores(words);
+    changed |= fold_add_memory_offsets(words);
     changed
 }
 
@@ -137,6 +144,165 @@ fn fuse_zero_extend_u32(producer: u32, consumer: u32) -> Option<u32> {
         return Some(producer & !WIDTH);
     }
     None
+}
+
+fn next_active(words: &[Option<u32>], start: usize) -> Option<(usize, u32)> {
+    let mut index = start;
+    while index < words.len() {
+        if let Some(word) = words[index] {
+            return Some((index, word));
+        }
+        index += 1;
+    }
+    None
+}
+
+/// True when `word` unconditionally overwrites GPR `reg` (`0..=30`) without
+/// reading `reg` (excludes `MOVK`, flag-setting ops, branches, calls, and stores).
+fn overwrites_gpr_without_reading(word: u32, reg: u32) -> bool {
+    let rd = word & REGISTER;
+    if rd != reg || reg == REGISTER {
+        return false;
+    }
+    // MOVZ / MOVN (32-bit or 64-bit; excludes MOVK 0x7280_0000 / 0xf280_0000).
+    if matches!(word & 0x7f80_0000, 0x5280_0000 | 0x1280_0000) {
+        return true;
+    }
+    // MOV Rd, Rm (ORR Rd, ZR, Rm; 32-bit or 64-bit).
+    if word & 0x7fe0_ffe0 == 0x2a00_03e0 {
+        let rm = (word >> 16) & REGISTER;
+        return rm != reg;
+    }
+    // ADD / SUB immediate (non-flag-setting, 32-bit or 64-bit).
+    if word & 0x3f80_0000 == 0x1100_0000 {
+        let rn = (word >> 5) & REGISTER;
+        return rn != reg;
+    }
+    // ADD / SUB shifted register (non-flag-setting, valid shift 00..=10).
+    if word & 0x3f20_0000 == 0x0b00_0000 && ((word >> 22) & 3) != 3 {
+        let rn = (word >> 5) & REGISTER;
+        let rm = (word >> 16) & REGISTER;
+        return rn != reg && rm != reg;
+    }
+    // ADRP Rd, imm.
+    if word & 0x9f00_0000 == 0x9000_0000 {
+        return true;
+    }
+    // Unsigned-offset integer LDR / LDRB / LDRH (base != reg).
+    if word & 0x3fc0_0000 == 0x3940_0000 {
+        let rn = (word >> 5) & REGISTER;
+        return rn != reg;
+    }
+    false
+}
+
+/// Rewrite `MOVZ Rd, #0; STR{,B,H} Rd, [base, #off]...` into `STR{,B,H} ZR`
+/// and delete the dead `MOVZ` when `Rd` is unconditionally overwritten right
+/// after the store run.
+fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
+    let mut changed = false;
+    let mut index = 0;
+    while index < words.len() {
+        let Some(mov) = words[index] else {
+            index += 1;
+            continue;
+        };
+        // MOVZ Wd/Xd, #0, lsl #0 (`0x5280_0000` / `0xd280_0000`).
+        if mov & 0x7fff_ffe0 != 0x5280_0000 {
+            index += 1;
+            continue;
+        }
+        let reg = mov & REGISTER;
+        if reg == REGISTER {
+            index += 1;
+            continue;
+        }
+        let mut cursor = index + 1;
+        let mut store_count = 0usize;
+        let mut dead_after = false;
+        while let Some((pos, word)) = next_active(words, cursor) {
+            // Unsigned-offset integer STR / STRB / STRH (`0x3900_0000`).
+            if word & 0x3fc0_0000 == 0x3900_0000 {
+                let rt = word & REGISTER;
+                let base = (word >> 5) & REGISTER;
+                if rt == reg && base != reg {
+                    store_count += 1;
+                    cursor = pos + 1;
+                    continue;
+                }
+            }
+            dead_after = overwrites_gpr_without_reading(word, reg);
+            break;
+        }
+        if store_count > 0 && dead_after {
+            let mut rewrite = index + 1;
+            for _ in 0..store_count {
+                if let Some((pos, word)) = next_active(words, rewrite) {
+                    words[pos] = Some((word & !REGISTER) | REGISTER);
+                    rewrite = pos + 1;
+                }
+            }
+            words[index] = None;
+            changed = true;
+            index = cursor;
+        } else {
+            index += 1;
+        }
+    }
+    changed
+}
+
+/// Fold `ADD Xd, Xbase, #imm[, lsl #12]` into an immediately following
+/// unsigned-offset `LDR{,B,H}` (when it overwrites `Xd`) or `STR{,B,H}`
+/// (when `Rt != Xd` and `Xd` is unconditionally overwritten right after).
+fn fold_add_memory_offsets(words: &mut [Option<u32>]) -> bool {
+    let mut changed = false;
+    let mut previous: Option<(usize, u32)> = None;
+    for index in 0..words.len() {
+        let Some(mem) = words[index] else { continue };
+        if let Some((prior, add)) = previous
+            && add & 0xff80_0000 == 0x9100_0000
+            && matches!(mem & 0x3fc0_0000, 0x3900_0000 | 0x3940_0000)
+        {
+            let add_dst = add & REGISTER;
+            let add_base = (add >> 5) & REGISTER;
+            let mem_rt = mem & REGISTER;
+            let mem_base = (mem >> 5) & REGISTER;
+            let is_load = mem & 0x0040_0000 != 0;
+            let can_fold = add_dst != REGISTER
+                && mem_base == add_dst
+                && if is_load {
+                    mem_rt == add_dst
+                } else {
+                    mem_rt != add_dst
+                        && next_active(words, index + 1)
+                            .is_some_and(|(_, next)| overwrites_gpr_without_reading(next, add_dst))
+                };
+            if can_fold {
+                let raw_add = (add >> 10) & 0xfff;
+                let add_off = if add & (1 << 22) != 0 {
+                    raw_add << 12
+                } else {
+                    raw_add
+                };
+                let scale = 1u32 << (mem >> 30);
+                let mem_off = ((mem >> 10) & 0xfff) * scale;
+                if let Some(total) = add_off.checked_add(mem_off)
+                    && total.is_multiple_of(scale)
+                    && total / scale <= 0xfff
+                {
+                    let fused = (mem & 0xffc0_001f) | ((total / scale) << 10) | (add_base << 5);
+                    words[prior] = None;
+                    words[index] = Some(fused);
+                    changed = true;
+                    previous = None;
+                    continue;
+                }
+            }
+        }
+        previous = Some((index, mem));
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -247,5 +413,89 @@ mod tests {
         // flag-setting adds rejected
         let mut adds = [Some(0xab04_0062), Some(ubfx_u32(2, 2))];
         assert!(!fold_register_operations(&mut adds));
+    }
+
+    #[test]
+    fn folds_zero_stores_only_when_zero_register_is_dead_after() {
+        // mov x1, #0; str w1, [x0]; mov x1, #0x50 -> str wzr, [x0]; mov x1, #0x50
+        let mut one = [Some(0xd280_0001), Some(0xb900_0001), Some(0xd280_0a01)];
+        assert!(fold_register_operations(&mut one));
+        assert_eq!(one, [None, Some(0xb900_001f), Some(0xd280_0a01)]);
+
+        // mov x1, #0; str x1, [x0]; str x1, [x0, #8]; adrp x1, 0 -> both use xzr
+        let mut pair = [
+            Some(0xd280_0001),
+            Some(0xf900_0001),
+            Some(0xf900_0401),
+            Some(0x9000_0001),
+        ];
+        assert!(fold_register_operations(&mut pair));
+        assert_eq!(
+            pair,
+            [
+                None,
+                Some(0xf900_001f),
+                Some(0xf900_041f),
+                Some(0x9000_0001)
+            ]
+        );
+
+        // Negative: x1 live at end of region (no overwriting instruction).
+        let mut live_end = [Some(0xd280_0001), Some(0xb900_0001)];
+        assert!(!fold_register_operations(&mut live_end));
+
+        // Negative: next instruction is MOVK x1 (reads x1!).
+        let mut live_movk = [Some(0xd280_0001), Some(0xb900_0001), Some(0xf2a0_0021)];
+        assert!(!fold_register_operations(&mut live_movk));
+
+        // Negative: x1 is also the store base address.
+        let mut base_alias = [Some(0xd280_0001), Some(0xb900_0021), Some(0xd280_0a01)];
+        assert!(!fold_register_operations(&mut base_alias));
+    }
+
+    #[test]
+    fn folds_add_imm_into_unsigned_loads_and_dead_base_stores() {
+        // add x0, sp, #0x48; ldr w0, [x0] -> ldr w0, [sp, #0x48]
+        let mut ld = [Some(0x9101_23e0), Some(0xb940_0000)];
+        assert!(fold_register_operations(&mut ld));
+        assert_eq!(ld, [None, Some(0xb940_4be0)]);
+
+        // add x1, sp, #0x1, lsl #12; add x1, x1, #0x3d0; str x16, [x1]; mov x1, #2
+        let mut st = [
+            Some(0x9140_07e1),
+            Some(0x910f_4021),
+            Some(0xf900_0030),
+            Some(0xd280_0041),
+        ];
+        assert!(fold_register_operations(&mut st));
+        assert_eq!(
+            st,
+            [
+                Some(0x9140_07e1),
+                None,
+                Some(0xf901_e830),
+                Some(0xd280_0041)
+            ]
+        );
+
+        // Negative: unaligned add+ldr x (offset 0x4 is not a multiple of 8).
+        let mut unaligned = [Some(0x9100_13e0), Some(0xf940_0000)];
+        assert!(!fold_register_operations(&mut unaligned));
+
+        // Negative: store with live base (next instruction reads x1).
+        let mut live_store_base = [Some(0x9101_23e1), Some(0xf900_0030), Some(0xf900_0431)];
+        assert!(!fold_register_operations(&mut live_store_base));
+
+        // Negative: store value register equals add destination.
+        let mut store_self = [Some(0x9101_23e1), Some(0xf900_0021), Some(0xd280_0041)];
+        assert!(!fold_register_operations(&mut store_self));
+
+        // Negative: load into different register leaves add_dst live.
+        let mut load_other = [Some(0x9101_23e1), Some(0xf940_0020)];
+        assert!(!fold_register_operations(&mut load_other));
+
+        // Negative: combined offset exceeds scaled imm12 (0x8000 for 8-byte ldr).
+        let mut overflow = [Some(0x9140_23e0), Some(0xf940_0000)];
+        assert!(!fold_register_operations(&mut overflow));
     }
 }
