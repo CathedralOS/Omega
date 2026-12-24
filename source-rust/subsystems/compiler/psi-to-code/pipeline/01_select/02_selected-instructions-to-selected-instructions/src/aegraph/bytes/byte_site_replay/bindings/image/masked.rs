@@ -46,7 +46,7 @@ impl Input {
             row
         };
         let copy = writer(index);
-        assert_eq!(copy.kind, "CopyI64");
+        assert_eq!(copy.kind.as_ref(), "CopyI64");
         let [argument] = copy.reads.as_slice() else {
             panic!("expected scalar argument")
         };
@@ -82,7 +82,7 @@ impl Input {
             .unwrap()
             .parse()
             .unwrap();
-        let scalars = if pointer.kind == "CopyI64" {
+        let scalars = if pointer.kind.as_ref() == "CopyI64" {
             let [source] = pointer.reads.as_slice() else {
                 panic!("expected pointer argument")
             };
@@ -271,7 +271,7 @@ impl Input {
         let mut guards = self.rows[load..producer].windows(2).filter(|pair| {
             pair[0].reads == [masked]
                 && pair[0].kind.starts_with("CompareI64Immediate{")
-                && pair[1].kind == "ConditionalBranchU64GreaterOrEqual"
+                && pair[1].kind.as_ref() == "ConditionalBranchU64GreaterOrEqual"
         });
         let pair = guards.next().expect("missing guard");
         assert!(guards.next().is_none());
@@ -284,7 +284,7 @@ impl Input {
             Update::Decrement
         };
         assert_eq!(
-            pair[0].kind,
+            pair[0].kind.as_ref(),
             format!(
                 "CompareI64Immediate{{immediate:Unsigned({})}}",
                 update.threshold(bits)

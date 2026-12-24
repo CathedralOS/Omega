@@ -12,6 +12,7 @@
 #[path = "arguments/guarded.rs"]
 mod guarded;
 use super::Input;
+use std::sync::Arc;
 
 type Key = (u64, u64, usize); // (caller_machine_id, outer_operation_id, callee_parameter_slot).
 enum Anchor {
@@ -20,7 +21,7 @@ enum Anchor {
     Compare {
         count: usize, // Length of the contiguous `CopyI64` run immediately preceding the compare.
         ordinal: usize, // Position of this copy within that run (`ordinal < count`).
-        kind: String, // Expected `CompareI64Zero` or `CompareI64Immediate{...}` opcode.
+        kind: Arc<str>, // Expected `CompareI64Zero` or `CompareI64Immediate{...}` opcode.
     },
 }
 
@@ -41,7 +42,7 @@ impl Anchor {
                 Self::Compare {
                     count,
                     ordinal,
-                    kind: kind.to_owned(),
+                    kind: Arc::from(kind),
                 }
             }
         }
@@ -71,7 +72,7 @@ impl Anchor {
             && compare.operations == *operation
             && body[start..end]
                 .iter()
-                .all(|row| row.kind == "CopyI64" && row.operations == *operation)
+                .all(|row| row.kind.as_ref() == "CopyI64" && row.operations == *operation)
     }
 }
 
@@ -82,7 +83,7 @@ struct Argument {
     parameter: usize,    // Caller `EntryParameter` index supplying the forwarded value.
     actual: u64,         // Caller actual argument `ValueId`.
     anchor: Anchor,      // Disambiguation rule when nested calls share the outer operation ID.
-    scalar: String,      // Expected serialized `ScalarType` string on all three registers.
+    scalar: Arc<str>,    // Expected serialized `ScalarType` string on all three registers.
     observations: usize, // Number of verified matching copies seen across caller snapshots.
 }
 
@@ -128,7 +129,7 @@ impl Arguments {
             let parameter = fields.next().unwrap().parse().unwrap();
             let actual = fields.next().unwrap().parse().unwrap();
             let anchor = Anchor::parse(fields.next().unwrap());
-            let scalar = fields.next().unwrap().to_string();
+            let scalar: Arc<str> = Arc::from(fields.next().unwrap());
             assert!(!scalar.is_empty());
             slots.push(Argument {
                 key: (caller, operation, slot),
@@ -208,7 +209,7 @@ impl Arguments {
                 continue;
             };
             for (offset, row) in body.iter().enumerate() {
-                if row.kind != "CopyI64" || row.operations != terminator.operations {
+                if row.kind.as_ref() != "CopyI64" || row.operations != terminator.operations {
                     continue;
                 }
                 let ([source], [destination]) = (row.reads.as_slice(), row.writes.as_slice())
@@ -272,9 +273,9 @@ impl Arguments {
                     && parent[4] == expected
                     && parent[3] == origin(input.rows[definition].id, actual)
                     && source_value
-                    && [incoming, parent, result]
-                        .iter()
-                        .all(|fields| fields[1] == result[1] && fields[2] == argument.scalar);
+                    && [incoming, parent, result].iter().all(|fields| {
+                        fields[1] == result[1] && fields[2] == argument.scalar.as_ref()
+                    });
                 let matched = guarded.iter().position(|copy| *copy == (row.id, slot));
                 if let Some(index) = matched {
                     guarded.swap_remove(index);
@@ -314,7 +315,7 @@ impl Arguments {
                 item.formal,
                 item.parameter,
                 item.actual,
-                item.scalar.as_str()
+                item.scalar.as_ref()
             ),
             expected,
             "wrong forwarded argument"

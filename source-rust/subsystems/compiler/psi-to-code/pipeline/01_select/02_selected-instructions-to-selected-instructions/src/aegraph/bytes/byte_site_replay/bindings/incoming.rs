@@ -8,16 +8,17 @@ mod forwarded;
 mod inlined;
 pub(in crate::aegraph::byte_site_replay) use forwarded::Route;
 pub(in crate::aegraph::byte_site_replay) use inlined::Call;
+use std::sync::Arc;
 
 #[derive(Debug, PartialEq)]
 struct Formal {
     index: usize,           // ABI parameter slot index across scalars and pointers
-    placement: String,      // Exact `ValuePlacement` string from `DAGABI1`
+    placement: Arc<str>,    // Exact `ValuePlacement` string from `DAGABI1`
     scalar: Option<Scalar>, // `None` for indirect stack-passed structural pointers
 }
 #[derive(Debug, PartialEq)]
 struct Scalar {
-    kind: String,
+    kind: Arc<str>,
     value: u64, // Psi `ValueId` of the formal scalar parameter
 }
 
@@ -121,7 +122,7 @@ impl Incoming {
             .iter()
             .filter(|parameter| parameter.scalar.is_none())
             .zip(function.places.as_ref().expect("missing pointer loads"))
-            .filter(|(parameter, _)| parameter.placement == placement);
+            .filter(|(parameter, _)| parameter.placement.as_ref() == placement);
         let (_, place) = matches.next().expect("missing pointer placement");
         assert!(matches.next().is_none(), "ambiguous pointer placement");
         *place
@@ -194,7 +195,7 @@ impl Incoming {
                 assert!(argument.starts_with("Structural { "));
                 assert_eq!(
                     field(field(argument, "target: "), "destination: "),
-                    parameter.placement,
+                    parameter.placement.as_ref(),
                     "stack pointer placement mismatch"
                 );
                 continue;
@@ -202,12 +203,12 @@ impl Incoming {
             assert!(argument.starts_with("Scalar { "));
             assert_eq!(
                 field(argument, "placement: "),
-                parameter.placement,
+                parameter.placement.as_ref(),
                 "stack placement mismatch"
             );
             assert_eq!(
                 field(field(argument, "source: "), "scalar_type: "),
-                scalar.kind,
+                scalar.kind.as_ref(),
                 "stack type mismatch"
             );
         }
@@ -371,7 +372,7 @@ impl Formal {
         let (position, load) = if let Some((prior, row)) = address {
             assert!(self.scalar.is_none() && row.reads.is_empty());
             assert_eq!(
-                row.kind,
+                row.kind.as_ref(),
                 format!(
                     "FrameAddress{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
                 )
@@ -384,7 +385,7 @@ impl Formal {
         };
         assert!(candidates.next().is_none(), "duplicate incoming load");
         assert_eq!(
-            load.kind,
+            load.kind.as_ref(),
             format!(
                 "Load{width}Frame{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
             ),
@@ -425,7 +426,7 @@ impl Formal {
                 );
             };
             assert_eq!(
-                site.operations,
+                site.operations.as_ref(),
                 format!("v{},", scalar.value),
                 "incoming provenance"
             );
@@ -451,7 +452,7 @@ impl Formal {
         if signed && width < 64 {
             let extension = &input.rows[position + 1];
             assert_eq!(
-                extension.kind,
+                extension.kind.as_ref(),
                 format!("SignExtendI{width}"),
                 "missing incoming sign extension"
             );

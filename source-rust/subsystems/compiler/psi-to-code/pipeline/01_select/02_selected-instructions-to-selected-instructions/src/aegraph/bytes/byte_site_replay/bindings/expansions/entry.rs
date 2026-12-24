@@ -1,11 +1,12 @@
 // Compares initial scalar literal assignments feeding an inlined loop header against the
 // reference leaf machine's ABI prologue and parallel entry moves in `expansions`.
 use super::{Graph, Mapping};
+use std::sync::Arc;
 
 pub(in crate::aegraph::byte_site_replay) struct Initial {
-    pub(in crate::aegraph::byte_site_replay) formal: String, // Reference leaf's ABI formal register descriptor.
-    pub(in crate::aegraph::byte_site_replay) parameter: String, // Reference leaf's loop-header parameter descriptor.
-    pub(in crate::aegraph::byte_site_replay) literal: String, // Caller's local materialization register descriptor.
+    pub(in crate::aegraph::byte_site_replay) formal: Arc<str>, // Reference leaf's ABI formal register descriptor.
+    pub(in crate::aegraph::byte_site_replay) parameter: Arc<str>, // Reference leaf's loop-header parameter descriptor.
+    pub(in crate::aegraph::byte_site_replay) literal: Arc<str>, // Caller's local materialization register descriptor.
     pub(in crate::aegraph::byte_site_replay) value: u128, // Unsigned constant value materialized for the loop entry.
 }
 
@@ -106,7 +107,8 @@ impl Graph {
             if definitions.next().is_some()
                 || row.writes != [literal]
                 || !row.reads.is_empty()
-                || row.kind != format!("MaterializeI64{{value:Unsigned({})}}", argument.value)
+                || row.kind.as_ref()
+                    != format!("MaterializeI64{{value:Unsigned({})}}", argument.value)
                 || !expected.iter().any(|other| {
                     other.value == argument.value && other.literal == candidate.registers[literal]
                 })

@@ -2,6 +2,7 @@
 // transfers routed through private `Local(Inlined{..})` slots after inlining,
 // comparing visit and published streams independently of register renumbering.
 use super::{Incoming, Input, field, list};
+use std::sync::Arc;
 
 pub(in crate::aegraph::byte_site_replay) struct Call<'a> {
     pub(in crate::aegraph::byte_site_replay) caller: u64,
@@ -12,13 +13,13 @@ pub(in crate::aegraph::byte_site_replay) struct Call<'a> {
 
 #[derive(Debug, PartialEq)]
 struct Evidence {
-    slot: String,         // `Local(Inlined{call_site:..,slot_index:..})`
-    kind: String,         // Compact fixed-width integer type spelling
-    actual: u64,          // Caller `ValueId` stored into `slot`
-    formal: u64,          // Callee formal `ValueId` loaded from `slot`
-    index: usize,         // Callee `FunctionParameter(index)`
-    origin: String,       // Block-parameter provenance of `actual`
-    writers: Vec<String>, // Reaching per-block copy sources feeding `actual`
+    slot: Arc<str>,         // `Local(Inlined{call_site:..,slot_index:..})`
+    kind: Arc<str>,         // Compact fixed-width integer type spelling
+    actual: u64,            // Caller `ValueId` stored into `slot`
+    formal: u64,            // Callee formal `ValueId` loaded from `slot`
+    index: usize,           // Callee `FunctionParameter(index)`
+    origin: Arc<str>,       // Block-parameter provenance of `actual`
+    writers: Vec<Arc<str>>, // Reaching per-block copy sources feeding `actual`
 }
 
 pub(super) struct Transfer {
@@ -49,7 +50,7 @@ fn sources(
     declarations: &[&str],
     store: usize,
     source: usize,
-) -> Option<Vec<String>> {
+) -> Option<Vec<Arc<str>>> {
     let block_of = |row| input.blocks.partition_point(|&start| start <= row) - 1;
     let mut blocks = Vec::new();
     let mut writers = Vec::new();
@@ -63,7 +64,7 @@ fn sources(
             return None;
         };
         let block = block_of(position);
-        if row.kind != "CopyI64"
+        if row.kind.as_ref() != "CopyI64"
             || row.writes != [source]
             || row.operations != input.rows[store].operations
             || position + 1 >= input.blocks[block + 1]
@@ -84,10 +85,10 @@ fn sources(
         }
         let kind = declarations[*from].split('~').nth(2)?;
         let (value, origin) = result(declarations[*from], *from, definition.id, kind)?;
-        writers.push(format!(
+        writers.push(Arc::from(format!(
             "{block}:{kind}:{value}:{origin}:{}",
             definition.kind
-        ));
+        )));
         blocks.push(block);
     }
     (writers.len() == input.registers[source].definitions
@@ -134,7 +135,8 @@ fn transfer(input: &Input, declarations: &[&str], store: usize, slot: &str) -> O
         _ => return None,
     };
     let suffix = format!("{{slot:{slot},byte_offset:0}}#{bytes}:{bytes}");
-    if row.kind != format!("Store{bits}Frame{suffix}") || !matches!(sign, "Signed})" | "Unsigned})")
+    if row.kind.as_ref() != format!("Store{bits}Frame{suffix}")
+        || !matches!(sign, "Signed})" | "Unsigned})")
     {
         return None;
     }
@@ -152,7 +154,7 @@ fn transfer(input: &Input, declarations: &[&str], store: usize, slot: &str) -> O
     let mut next = |position: usize| -> Option<(usize, Option<(usize, u32)>)> {
         let (mut index, mut site) = accesses.next()?;
         let mut address_site = None;
-        if site.kind == format!("FrameAddress{suffix}") {
+        if site.kind.as_ref() == format!("FrameAddress{suffix}") {
             let [address] = site.writes.as_slice() else {
                 return None;
             };
@@ -187,7 +189,7 @@ fn transfer(input: &Input, declarations: &[&str], store: usize, slot: &str) -> O
     };
     if load + 1 >= end
         || !reader.reads.is_empty()
-        || reader.kind != format!("Load{bits}Frame{suffix}")
+        || reader.kind.as_ref() != format!("Load{bits}Frame{suffix}")
         || !unique(*raw)
     {
         return None;
@@ -217,7 +219,7 @@ fn transfer(input: &Input, declarations: &[&str], store: usize, slot: &str) -> O
             return None;
         };
         if load + 2 >= end
-            || extension.kind != format!("SignExtendI{bits}")
+            || extension.kind.as_ref() != format!("SignExtendI{bits}")
             || extension.operations != row.operations
             || extension.reads != [*raw]
             || input.registers[*raw].uses != 1
@@ -323,14 +325,14 @@ impl Incoming {
                     assert!(argument.starts_with("Scalar { "));
                     assert_eq!(
                         field(argument, "placement: "),
-                        parameter.placement,
+                        parameter.placement.as_ref(),
                         "inline placement mismatch"
                     );
                     let source = field(argument, "source: ");
                     assert!(source.starts_with("AbstractResult { "));
                     assert_eq!(
                         field(source, "scalar_type: "),
-                        scalar.kind,
+                        scalar.kind.as_ref(),
                         "inline scalar type mismatch"
                     );
                     let actual = field(source, "value: ")
@@ -367,8 +369,8 @@ impl Incoming {
                             });
                             let proof = &copy.evidence;
                             assert_eq!(
-                                (proof.formal, proof.actual, &proof.kind),
-                                (scalar.value, actual, &kind),
+                                (proof.formal, proof.actual, proof.kind.as_ref()),
+                                (scalar.value, actual, kind.as_str()),
                                 "wrong inline values"
                             );
                             assert!(

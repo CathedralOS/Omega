@@ -1,6 +1,7 @@
 // Support for `bindings::expansions`: verifies selected pointer provenance and
 // folded byte-view descriptor loads when a leaf body is expanded into a caller.
 use super::{Graph, Input, Mapping, scalar_copy, tag};
+use std::sync::Arc;
 pub(in crate::aegraph::byte_site_replay) struct Place {
     pub(in crate::aegraph::byte_site_replay) slot: usize, // Leaf structural parameter index
     pub(in crate::aegraph::byte_site_replay) register: u32, // Expected x86-64 `RegisterViewId`
@@ -15,7 +16,7 @@ pub(in crate::aegraph::byte_site_replay) struct Place {
 }
 
 pub(super) enum Pointer {
-    Input(String), // Entry `StructuralParameter` formatted as `origin~binding`
+    Input(Arc<str>), // Entry `StructuralParameter` formatted as `origin~binding`
     Copy {
         place: u64,
         source: usize,
@@ -27,7 +28,7 @@ pub(super) enum Pointer {
         place: u64,
         block: usize,
         position: usize,
-        kind: String,
+        kind: Arc<str>,
     },
     Load, // Scratch register holding a folded `Load64` / `Load64Frame` descriptor word
 }
@@ -43,7 +44,7 @@ pub(super) fn pointer(input: &Input, index: usize, declaration: &str) -> Option<
     }
     let binding = fields.next()?;
     if origin.starts_with("StructuralParameter{") && register.producer.is_none() {
-        return Some(Pointer::Input(format!("{origin}~{binding}")));
+        return Some(Pointer::Input(Arc::from(format!("{origin}~{binding}"))));
     }
     let position = register.producer?;
     let row = &input.rows[position];
@@ -199,9 +200,9 @@ impl Graph {
                 "StructuralParameter{{place:PlaceId({}),parameter_index:{}}}~Some(RegisterViewId({}))",
                 expected.formal, expected.slot, expected.register
             );
-            let mut inputs = self.pointers.iter().enumerate().filter(
-                |(_, pointer)| matches!(pointer,Some(Pointer::Input(value)) if value==&declaration),
-            );
+            let mut inputs = self.pointers.iter().enumerate().filter(|(_, pointer)| {
+                matches!(pointer, Some(Pointer::Input(value)) if value.as_ref() == declaration)
+            });
             let (input, _) = inputs.next()?;
             if inputs.next().is_some() {
                 return None;
@@ -239,7 +240,9 @@ impl Graph {
                     || !matches!(self.pointers[*result], Some(Pointer::Load))
                     || !matches!(candidate.pointers[mapped], Some(Pointer::Load))
                     || !candidate.blocks[setup].rows.iter().any(|load| {
-                        load.kind == kind && load.reads.is_empty() && load.writes == [mapped]
+                        load.kind.as_ref() == kind
+                            && load.reads.is_empty()
+                            && load.writes == [mapped]
                     })
                 {
                     return None;
@@ -314,7 +317,7 @@ mod tests {
             transfers: Transfers::default(),
             tag: Some(6),
             next,
-            branch: String::new(),
+            branch: Arc::from(""),
             rows: vec![],
         };
         let place = Place {

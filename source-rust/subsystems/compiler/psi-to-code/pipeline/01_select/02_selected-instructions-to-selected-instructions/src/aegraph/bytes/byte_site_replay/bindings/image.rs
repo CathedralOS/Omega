@@ -36,7 +36,7 @@ impl Input {
         };
         let row = producer(register);
         let (arithmetic, mask) = if width == 4 {
-            assert_eq!(row.kind, "SignExtendI32");
+            assert_eq!(row.kind.as_ref(), "SignExtendI32");
             (producer(row.reads[0]), None)
         } else {
             assert_eq!(width, 8);
@@ -107,7 +107,7 @@ impl Input {
             let left = &self.registers[source.reads[0]];
             assert_eq!(left.definitions, 1);
             let read = &self.rows[left.producer.unwrap()];
-            assert_eq!(read.kind, "Load8Indexed");
+            assert_eq!(read.kind.as_ref(), "Load8Indexed");
             assert_eq!(read.reads.len(), 2);
             let mut operands = source
                 .operations
@@ -128,7 +128,7 @@ impl Input {
                 .then(|| self.index_join(source.reads[1]));
             if let Some(position) = right.producer {
                 assert_eq!(right.definitions, 1);
-                assert_eq!(self.rows[position].kind, "Load8Indexed");
+                assert_eq!(self.rows[position].kind.as_ref(), "Load8Indexed");
                 assert_eq!(self.rows[position].reads.len(), 2);
             }
             Some((ids, parameter))
@@ -442,7 +442,7 @@ impl Input {
             assert_eq!(users.len(), register.uses);
             let (position, first) = users[0];
             assert!(position > previous && first.writes.len() == 1);
-            match first.kind.as_str() {
+            match first.kind.as_ref() {
                 "CopyI64" => {
                     assert_eq!(users.len(), 1);
                     assert_eq!(first.reads, [pointer]);
@@ -455,13 +455,13 @@ impl Input {
                     assert_eq!(other, position + 1);
                     assert_eq!(first.reads.len(), 2);
                     assert_eq!(first.reads[0], pointer);
-                    assert_eq!(second.kind, "Load8Indexed");
+                    assert_eq!(second.kind.as_ref(), "Load8Indexed");
                     assert_eq!(second.reads, first.reads);
                     assert!(second.writes.len() == 1 && second.writes != first.writes);
                     let bound = &self.rows[position - 2];
                     assert_eq!(bound.reads, [first.reads[1]]);
                     assert_eq!(
-                        self.rows[position - 1].kind,
+                        self.rows[position - 1].kind.as_ref(),
                         "ConditionalBranchU64GreaterOrEqual"
                     );
                     let length = bound
@@ -576,7 +576,7 @@ impl Input {
                             && size.writes.len() == 1
                     );
                     assert_eq!(
-                        self.rows[position + 4].kind,
+                        self.rows[position + 4].kind.as_ref(),
                         format!(
                             "FrameAddress{{slot:Local(Structural{{operation:OperationId({operation}),place:PlaceId({place})}}),byte_offset:0}}#16:8"
                         )
@@ -588,7 +588,7 @@ impl Input {
                             && user.reads[0] == pointer
                             && user.reads[1] != pointer
                     );
-                    Consumer::Indexed(match user.kind.as_str() {
+                    Consumer::Indexed(match user.kind.as_ref() {
                         "Load8Indexed" => 1,
                         "Load32Indexed" => 4,
                         "Load64Indexed" => 8,

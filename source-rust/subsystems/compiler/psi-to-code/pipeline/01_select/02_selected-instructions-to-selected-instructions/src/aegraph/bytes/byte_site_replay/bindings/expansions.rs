@@ -24,6 +24,7 @@ pub(in crate::aegraph::byte_site_replay) use entry::Initial;
 #[path = "expansions/transfers.rs"]
 mod transfers;
 use super::{Input, Site};
+use std::sync::Arc;
 use transfers::Moves;
 
 #[derive(Default)]
@@ -39,7 +40,7 @@ struct Graph {
     formals: Vec<bool>, // True for uniquely defined ABI `EntryParameter` registers.
     private: Vec<bool>, // True for single-def, single-use, non-edge-written registers.
     entry: usize,       // Entry block index from `Input::flow`.
-    registers: Vec<String>, // Canonical `class~kind~value~definition` per register.
+    registers: Vec<Arc<str>>, // Canonical `class~kind~value~definition` per register.
     blocks: Vec<Block>, // CFG blocks in layout order.
 }
 // Retain only the boundary moves needed to check scalar result delivery;
@@ -55,7 +56,7 @@ fn scalar_copy(row: &Site) -> Option<(usize, usize)> {
     let ([source], [destination]) = (row.reads.as_slice(), row.writes.as_slice()) else {
         return None;
     };
-    (row.kind == "CopyI64" && source != destination).then_some((*source, *destination))
+    (row.kind.as_ref() == "CopyI64" && source != destination).then_some((*source, *destination))
 }
 
 impl Transfers {
@@ -71,10 +72,10 @@ impl Transfers {
         let Some((last, prefix)) = body.split_last() else {
             return result;
         };
-        if prefix.iter().any(|row| row.kind == "CopyI64") {
+        if prefix.iter().any(|row| row.kind.as_ref() == "CopyI64") {
             return result;
         }
-        let (source, destination) = if last.kind == "CopyI64" {
+        let (source, destination) = if last.kind.as_ref() == "CopyI64" {
             let Some((source, destination)) = scalar_copy(last) else {
                 return result;
             };
@@ -109,11 +110,11 @@ struct Block {
     transfers: Transfers, // Boundary copy summary for return/delivery/resume matching.
     tag: Option<u64>,     // Uniform Psi operation ID shared by every row and branch, if any.
     next: [Option<usize>; 2], // Ordered outgoing CFG edges (`[fallthrough/true, false]`).
-    branch: String,       // Terminator opcode name.
+    branch: Arc<str>,     // Terminator opcode name.
     rows: Vec<Row>,       // Non-copy computation rows in execution order.
 }
 struct Row {
-    kind: String,       // Opcode name (or normalized unused address offset string).
+    kind: Arc<str>,     // Opcode name (or normalized unused address offset string).
     reads: Vec<usize>,  // Read virtual register indices.
     writes: Vec<usize>, // Written virtual register indices.
 }
@@ -123,7 +124,7 @@ fn tag(row: &Site) -> Option<u64> {
 }
 
 fn computation(row: &Site, input: &Input) -> Option<Row> {
-    if row.kind == "CopyI64" {
+    if row.kind.as_ref() == "CopyI64" {
         return None;
     }
     // Frame folding can replace an unused address calculation. Keep its
@@ -135,7 +136,7 @@ fn computation(row: &Site, input: &Input) -> Option<Row> {
         && let Some((offset, _)) = tail.split_once('}')
     {
         return Some(Row {
-            kind: format!("unused address offset {offset}"),
+            kind: Arc::from(format!("unused address offset {offset}")),
             reads: Vec::new(),
             writes: Vec::new(),
         });
@@ -215,7 +216,7 @@ impl Audit {
                 formals.push(
                     bound && formal && register.definitions == 1 && register.producer.is_none(),
                 );
-                format!("{class}~{kind}~{value}~{definition}")
+                Arc::from(format!("{class}~{kind}~{value}~{definition}"))
             })
             .collect::<Vec<_>>();
         assert_eq!(registers.len(), input.registers.len());
@@ -465,7 +466,7 @@ impl Graph {
                 if *join.get_or_insert(exit) != exit
                     || self.registers[*source] != self.registers[left.transfers.returned?]
                     || !self.registers[*source].starts_with(&format!("0~{scalar}~"))
-                    || candidate.registers[delivered] != expected
+                    || candidate.registers[delivered].as_ref() != expected
                     || *result.get_or_insert(delivered) != delivered
                 {
                     return None;
@@ -500,7 +501,7 @@ impl Graph {
         if resume == exit
             || blocks.reverse[resume].is_some()
             || input != result?
-            || candidate.registers[output] != expected
+            || candidate.registers[output].as_ref() != expected
         {
             return None;
         }
@@ -549,7 +550,7 @@ pub(in crate::aegraph::byte_site_replay) struct Literal {
     pub(in crate::aegraph::byte_site_replay) slot: usize,
     pub(in crate::aegraph::byte_site_replay) actual: u64,
     pub(in crate::aegraph::byte_site_replay) formal: u64,
-    pub(in crate::aegraph::byte_site_replay) scalar: String,
+    pub(in crate::aegraph::byte_site_replay) scalar: Arc<str>,
     pub(in crate::aegraph::byte_site_replay) value: u128,
     pub(in crate::aegraph::byte_site_replay) definition: u64,
     pub(in crate::aegraph::byte_site_replay) block: u64,
@@ -558,20 +559,20 @@ pub(in crate::aegraph::byte_site_replay) struct Literal {
 
 struct LiteralCopy {
     call: u64,
-    constant: String,
-    references: String,
-    source: String,
-    destination: String,
+    constant: Arc<str>,
+    references: Arc<str>,
+    source: Arc<str>,
+    destination: Arc<str>,
 }
 
-fn declaration(text: &str, register: usize, instruction: u32) -> Option<String> {
+fn declaration(text: &str, register: usize, instruction: u32) -> Option<Arc<str>> {
     let fields = text.strip_prefix(&format!("{register}~0~"))?;
     let (kind, tail) = fields.split_once(&format!(
         "~InstructionResult{{instruction:SelectedInstructionId({instruction}),source_value:ValueId("
     ))?;
     let (value, tail) = tail.split_once(")}~")?;
     let site = tail.strip_suffix("~None~")?;
-    Some(format!("{kind}~{value}~{site}"))
+    Some(Arc::from(format!("{kind}~{value}~{site}")))
 }
 
 fn literal_copies(input: &Input, stream: &str) -> Vec<LiteralCopy> {
@@ -601,7 +602,7 @@ fn literal_copies(input: &Input, stream: &str) -> Vec<LiteralCopy> {
             let ([source], [destination]) = (row.reads.as_slice(), row.writes.as_slice()) else {
                 continue;
             };
-            if row.kind != "CopyI64"
+            if row.kind.as_ref() != "CopyI64"
                 || tag(row) != Some(call)
                 || input.registers[*source].definitions != 1
                 || input.registers[*destination].definitions != 1
@@ -652,7 +653,7 @@ impl LiteralCopy {
             node,
         } = literal;
         self.call == *call
-            && self.constant == format!("MaterializeI64{{value:Unsigned({value})}}")
+            && self.constant.as_ref() == format!("MaterializeI64{{value:Unsigned({value})}}")
             && self
                 .references
                 .split_terminator(',')
@@ -661,9 +662,10 @@ impl LiteralCopy {
                 .references
                 .split_terminator(',')
                 .any(|id| id == format!("v{actual}"))
-            && self.source
+            && self.source.as_ref()
                 == format!("{scalar}~{actual}~Some(Node{{block:BlockId({block}),node:{node}}})")
-            && self.destination == format!("{scalar}~{formal}~Some(FunctionParameter({slot}))")
+            && self.destination.as_ref()
+                == format!("{scalar}~{formal}~Some(FunctionParameter({slot}))")
     }
 }
 
@@ -676,7 +678,7 @@ mod tests {
             transfers: Transfers::default(),
             tag,
             next,
-            branch: String::new(),
+            branch: Arc::from(""),
             rows: vec![Row {
                 kind: "CompareI64".into(),
                 reads,
@@ -814,7 +816,7 @@ mod tests {
             },
             tag: Some(9),
             next: [Some(3), None],
-            branch: String::new(),
+            branch: Arc::from(""),
             rows: vec![],
         });
         graph.blocks.push(branch(None, [None, None], vec![1, 0]));
