@@ -69,12 +69,6 @@ public machine test_atomic_operations()
 public machine test_call_argument_partitioning()
     satisfies AtomicsAndCallArgsTests::run
     crashes? Trap {
-    let z: |args|::CallParamSpec = |args|::CallParamSpec {
-        place_id: 0u64,
-        structural_type: 0u64,
-        is_owned: false,
-        is_scalar_array: false
-    };
     let arr0: |args|::CallParamSpec = |args|::CallParamSpec {
         place_id: 1u64,
         structural_type: 10u64,
@@ -95,20 +89,42 @@ public machine test_call_argument_partitioning()
     };
 
     // Zero arguments skips boundary prep.
-    let empty_out: |args|::PartitionOutcome = |args|::partition_call_arguments([z, z, z, z, z, z, z, z], 0u64, 0u64);
-    assert_true(empty_out.status == |args|::ARG_OK && empty_out.partition.skipped_boundary_prep);
+    let empty_params: [|args|::CallParamSpec; 0] = [];
+    mutable out_opaque: [u64; 4];
+    mutable out_arrays: [u64; 4];
+    let empty_out: |args|::PartitionSliceOutcome = |args|::partition_call_arguments_slices(
+        @empty_params[..],
+        0u64,
+        0u64,
+        @mutable out_opaque[..],
+        @mutable out_arrays[..]
+    );
+    assert_true(empty_out.status == |args|::ARG_OK && empty_out.skipped_boundary_prep);
 
     // Owned scalar-array-only call also skips boundary prep.
-    let arr_only: |args|::PartitionOutcome = |args|::partition_call_arguments([arr0, z, z, z, z, z, z, z], 1u64, 1u64);
-    assert_true(arr_only.status == |args|::ARG_OK && arr_only.partition.skipped_boundary_prep && arr_only.partition.array_len == 1u64);
-    assert_true(|args|::validate_carrier_partition([arr0, z, z, z, z, z, z, z], 1u64, arr_only.partition));
+    let arr_params: [|args|::CallParamSpec; 1] = [arr0];
+    let arr_only: |args|::PartitionSliceOutcome = |args|::partition_call_arguments_slices(
+        @arr_params[..],
+        1u64,
+        1u64,
+        @mutable out_opaque[..],
+        @mutable out_arrays[..]
+    );
+    assert_true(arr_only.status == |args|::ARG_OK && arr_only.skipped_boundary_prep && arr_only.array_len == 1u64);
+    assert_true(|args|::validate_carrier_partition_slices(@arr_params[..], 1u64, @out_opaque[..], arr_only.opaque_len, @out_arrays[..], arr_only.array_len));
 
     // Mixed parameters partition owned scalar array vs borrowed array & opaque record.
-    let mixed_params: [|args|::CallParamSpec; 8] = [arr0, opq1, opq2, z, z, z, z, z];
-    let mixed_out: |args|::PartitionOutcome = |args|::partition_call_arguments(mixed_params, 3u64, 3u64);
-    assert_true(mixed_out.status == |args|::ARG_OK && !mixed_out.partition.skipped_boundary_prep);
-    assert_true(mixed_out.partition.array_len == 1u64 && mixed_out.partition.opaque_len == 2u64);
-    assert_true(|args|::validate_carrier_partition(mixed_params, 3u64, mixed_out.partition));
+    let mixed_params: [|args|::CallParamSpec; 3] = [arr0, opq1, opq2];
+    let mixed_out: |args|::PartitionSliceOutcome = |args|::partition_call_arguments_slices(
+        @mixed_params[..],
+        3u64,
+        3u64,
+        @mutable out_opaque[..],
+        @mutable out_arrays[..]
+    );
+    assert_true(mixed_out.status == |args|::ARG_OK && !mixed_out.skipped_boundary_prep);
+    assert_true(mixed_out.array_len == 1u64 && mixed_out.opaque_len == 2u64);
+    assert_true(|args|::validate_carrier_partition_slices(@mixed_params[..], 3u64, @out_opaque[..], mixed_out.opaque_len, @out_arrays[..], mixed_out.array_len));
 }
 
 public machine test_component_reference_reanchoring()
@@ -138,27 +154,19 @@ public machine test_component_reference_reanchoring()
         caller_path_len: 3u64,
         matches_prefix: true
     };
-    let z: |cref|::CallerBorrowArg = |cref|::CallerBorrowArg {
-        place_id: 0u64,
-        access: |cref|::ACCESS_OWNED,
-        child_identity: 0u64,
-        input_path_len: 0u64,
-        caller_path_len: 0u64,
-        matches_prefix: false
-    };
-    let list: [|cref|::CallerBorrowArg; 8] = [owned_arg, shared_arg, mut_arg, z, z, z, z, z];
+    let list: [|cref|::CallerBorrowArg; 3] = [owned_arg, shared_arg, mut_arg];
 
     // Special storage view is refused upfront.
-    let view_rej: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(true, 100u64, 3u64, |cref|::ACCESS_MUTABLE, list, 3u64);
+    let view_rej: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin_slice(true, 100u64, 3u64, |cref|::ACCESS_MUTABLE, @list[..], 3u64);
     assert_true(view_rej.status == |cref|::CREF_UNSUPPORTED_VIEW);
 
     // Requiring Mutable skips Owned (0) and Shared (1) without cloning, matches Mutable (2),
     // re-anchoring caller_path_len(3) + suffix(3 - 1 = 2) = 5.
-    let mut_hit: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 100u64, 3u64, |cref|::ACCESS_MUTABLE, list, 3u64);
+    let mut_hit: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin_slice(false, 100u64, 3u64, |cref|::ACCESS_MUTABLE, @list[..], 3u64);
     assert_true(mut_hit.status == |cref|::CREF_OK && mut_hit.matched_index == 2u64 && mut_hit.reanchored_path_len == 5u64 && mut_hit.clones_performed == 1u64);
 
     // Non-matching identity fails with zero clones.
-    let miss: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 999u64, 3u64, |cref|::ACCESS_SHARED, list, 3u64);
+    let miss: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin_slice(false, 999u64, 3u64, |cref|::ACCESS_SHARED, @list[..], 3u64);
     assert_true(miss.status == |cref|::CREF_NO_MATCHING_BORROW && miss.clones_performed == 0u64);
 }
 
@@ -178,10 +186,31 @@ public machine test_unified_atomics_and_call_args_entrypoints()
         is_owned: true,
         is_scalar_array: false
     };
-    let params: [|args|::CallParamSpec; 8] = [p, p, p, p, p, p, p, p];
-    let part_ok: |args|::PartitionOutcome = |entry|::partition_call_arguments(params, 1u64, 1u64);
-    let part_bad: |args|::PartitionOutcome = |entry|::partition_call_arguments(params, 1u64, 2u64);
-    assert_true(part_ok.status == |args|::ARG_OK && |entry|::validate_carrier_partition(params, 1u64, part_ok.partition));
+    let params: [|args|::CallParamSpec; 1] = [p];
+    mutable out_opaque: [u64; 2];
+    mutable out_arrays: [u64; 2];
+    let part_ok: |args|::PartitionSliceOutcome = |entry|::partition_call_arguments_slices(
+        @params[..],
+        1u64,
+        1u64,
+        @mutable out_opaque[..],
+        @mutable out_arrays[..]
+    );
+    let part_bad: |args|::PartitionSliceOutcome = |entry|::partition_call_arguments_slices(
+        @params[..],
+        1u64,
+        2u64,
+        @mutable out_opaque[..],
+        @mutable out_arrays[..]
+    );
+    assert_true(part_ok.status == |args|::ARG_OK && |entry|::validate_carrier_partition_slices(
+        @params[..],
+        1u64,
+        @out_opaque[..],
+        part_ok.opaque_len,
+        @out_arrays[..],
+        part_ok.array_len
+    ));
     assert_true(part_bad.status == |args|::ARG_COUNT_MISMATCH);
 
     // component_references: access coverage positive + fail-closed insufficient borrow.
@@ -388,16 +417,4 @@ public machine test_atomics_and_call_args_hardening_tags_atomicity_and_bounds()
         2u64
     );
     assert_true(bad_count.status == |cref|::CREF_NO_MATCHING_BORROW && bad_count.clones_performed == 0u64);
-    let fixed_args: [|cref|::CallerBorrowArg; 8] = [
-        single_mut[0u64],
-        single_mut[0u64],
-        single_mut[0u64],
-        single_mut[0u64],
-        single_mut[0u64],
-        single_mut[0u64],
-        single_mut[0u64],
-        single_mut[0u64]
-    ];
-    let bad_fixed_count: |cref|::ComponentRefMatch = |cref|::resolve_component_reference_origin(false, 100u64, 3u64, |cref|::ACCESS_MUTABLE, fixed_args, 9u64);
-    assert_true(bad_fixed_count.status == |cref|::CREF_NO_MATCHING_BORROW && bad_fixed_count.clones_performed == 0u64);
 }
