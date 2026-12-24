@@ -8,7 +8,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
-use engine.omg;
+use engine/indexing.omg as idx;
 use instructions/values.omg;
 use memory/storage.omg;
 use record_requests.omg as requests;
@@ -28,7 +28,7 @@ machine shape(
     rows: @[|records|::StructuralRow],
     type_id: u64
 ) -> |storage|::IndexLookupResult {
-    let found: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(rows, type_id, 0);
+    let found: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(rows, type_id, 0);
     let absent: |storage|::IndexLookupResult = |storage|::IndexLookupResult { .. };
     transition {
         type_id == 0 || !found.found || found.index >= rows.length -> absent,
