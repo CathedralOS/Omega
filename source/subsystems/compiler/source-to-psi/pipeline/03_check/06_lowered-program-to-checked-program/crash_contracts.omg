@@ -7,6 +7,8 @@ use check_workspace.omg;
 // and proof obligation in `program`.
 // Build the same-cause summaries once before checking calls, including
 // forward calls. Guarded coverage needs a proof of the site implication.
+const SMALL_CRASH_ROWS: u64 = 64u64;
+
 machine collect_contracts(
     program: @|lpir|::LoweredProgram,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
@@ -24,16 +26,76 @@ machine collect_contracts(
         }
     }
 
+    machine chain_fits_small(
+        program: @|lpir|::LoweredProgram,
+        slot_one_based: u64,
+        seen: u64
+    ) -> bool8
+        requires seen <= SMALL_CRASH_ROWS
+        terminates by SMALL_CRASH_ROWS - seen {
+        transition {
+            slot_one_based == 0u64 || slot_one_based > |lpir|::MAX_CRASH_ROUTES -> true,
+            seen == SMALL_CRASH_ROWS -> false,
+            _ -> chain_fits_small(program, |lpir|::next_crash_route_for_machine(program, slot_one_based), seen + 1u64)
+        }
+    }
+
     machine summarize(
         program: @|lpir|::LoweredProgram,
         machine_id: u32,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> |check_workspace|::CrashContract
         requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
-        mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
         transition |lpir|::crash_route_index_ready(program, false) {
-            true -> gather_chain(program, @mutable rows[..], |lpir|::first_crash_route_for_machine(program, machine_id), 0u64, false),
-            false -> gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
+            true -> {
+                let first: u64 = |lpir|::first_crash_route_for_machine(program, machine_id);
+                transition {
+                    first == 0u64 ->
+                        |check_workspace|::CrashContract {
+                            trap: |s6_crash|::RouteLookupOut { .. },
+                            abort: |s6_crash|::RouteLookupOut { .. },
+                            guaranteed: false
+                        },
+                    chain_fits_small(program, first, 0u64) -> {
+                        mutable small_rows: [|s6_crash|::CrashRouteRow; SMALL_CRASH_ROWS];
+                        gather_chain(program, @mutable small_rows[..], first, 0u64, false)
+                    },
+                    _ -> summarize_large(program, machine_id, true, first, verdict, 0u8)
+                }
+            },
+            false -> {
+                transition program.crash_route_count <= SMALL_CRASH_ROWS {
+                    true -> {
+                        mutable small_rows: [|s6_crash|::CrashRouteRow; SMALL_CRASH_ROWS];
+                        gather(program, machine_id, @mutable small_rows[..], 0, 0, false, verdict)
+                    },
+                    false -> summarize_large(program, machine_id, false, 0u64, verdict, 0u8)
+                }
+            }
+        }
+    }
+
+    // 1-step recursion barrier keeps the ~98 KiB `MAX_CRASH_ROUTES` frame off
+    // `summarize`'s hot per-machine prologue.
+    machine summarize_large(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u32,
+        indexed: bool8,
+        first: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        enter: u8
+    ) -> |check_workspace|::CrashContract
+        requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> summarize_large(program, machine_id, indexed, first, verdict, 1u8),
+            false -> {
+                mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
+                transition indexed {
+                    true -> gather_chain(program, @mutable rows[..], first, 0u64, false),
+                    false -> gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
+                }
+            }
         }
     }
 

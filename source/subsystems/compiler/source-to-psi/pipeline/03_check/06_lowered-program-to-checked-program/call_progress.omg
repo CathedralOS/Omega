@@ -17,6 +17,8 @@ use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/record_limits.omg;
 
 public const MAX_CALL_EDGES: u64 = |checked|::MAX_CALL_EDGES;
+const SMALL_CALL_MACHINES: u64 = 256u64;
+const SMALL_CALL_EDGES: u64 = 512u64;
 
 const EDGE_NONE: u8 = 0u8;
 const EDGE_STRICT: u8 = 1u8;
@@ -1418,62 +1420,31 @@ public machine check(
         verdict.calls.count == 0 || (!need_components && graph.compared_limit == 0 && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
         _ -> {
             let edge_count: u64 = verdict.calls.count;
-            mutable head_u64: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable edge_to_u64: [u64; MAX_CALL_EDGES];
-            mutable edge_next_u64: [u64; MAX_CALL_EDGES];
-            copy_heads(graph, 0u64, count, @mutable head_u64[..]);
-            copy_edges(graph, @verdict.calls, 0u64, edge_count, @mutable edge_to_u64[..], @mutable edge_next_u64[..]);
-
-            mutable disc: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable low: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable on_stack: [u8; |ir|::MAX_LOWERED_MACHINES];
-            mutable t_stack: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable dfs_node: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable dfs_edge: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable scc_id: [u64; |ir|::MAX_LOWERED_MACHINES];
-            mutable scc_size: [u64; |ir|::MAX_LOWERED_MACHINES + 1u64];
-            mutable cyclic_fail: [bool8; |ir|::MAX_LOWERED_MACHINES];
-
-            match graph.has_unproved_edges || need_components || graph.compared_limit != 0 {
+            transition count <= SMALL_CALL_MACHINES && edge_count <= SMALL_CALL_EDGES {
                 true -> {
-                    _ = tarjan_scc_csr(
+                    mutable head_u64: [u64; SMALL_CALL_MACHINES];
+                    mutable edge_to_u64: [u64; SMALL_CALL_EDGES];
+                    mutable edge_next_u64: [u64; SMALL_CALL_EDGES];
+                    mutable disc: [u64; SMALL_CALL_MACHINES];
+                    mutable low: [u64; SMALL_CALL_MACHINES];
+                    mutable on_stack: [u8; SMALL_CALL_MACHINES];
+                    mutable t_stack: [u64; SMALL_CALL_MACHINES];
+                    mutable dfs_node: [u64; SMALL_CALL_MACHINES];
+                    mutable dfs_edge: [u64; SMALL_CALL_MACHINES];
+                    mutable scc_id: [u64; SMALL_CALL_MACHINES];
+                    mutable scc_size: [u64; SMALL_CALL_MACHINES + 1u64];
+                    mutable cyclic_fail: [bool8; SMALL_CALL_MACHINES];
+                    check_with_buffers(
+                        graph,
+                        program,
+                        facts,
                         count,
                         edge_count,
-                        @head_u64[..],
-                        @edge_to_u64[..],
-                        @edge_next_u64[..],
-                        @graph.edge_kind[..],
-                        EDGE_NONE,
-                        @mutable disc[..],
-                        @mutable low[..],
-                        @mutable on_stack[..],
-                        @mutable t_stack[..],
-                        @mutable dfs_node[..],
-                        @mutable dfs_edge[..],
-                        @mutable graph.component[..],
-                        @mutable scc_size[..]
-                    );
-                    match graph.has_unproved_edges {
-                        true -> {
-                            refine_inherited_scc_ranks(graph, program, facts, count, edge_count, verdict);
-                            mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]);
-                        },
-                        false -> {}
-                    };
-                },
-                false -> {}
-            };
-
-            match graph.has_preserving_edges {
-                true -> {
-                    _ = tarjan_scc_csr(
-                        count,
-                        edge_count,
-                        @head_u64[..],
-                        @edge_to_u64[..],
-                        @edge_next_u64[..],
-                        @graph.edge_kind[..],
-                        EDGE_PRESERVE,
+                        need_components,
+                        verdict,
+                        @mutable head_u64[..],
+                        @mutable edge_to_u64[..],
+                        @mutable edge_next_u64[..],
                         @mutable disc[..],
                         @mutable low[..],
                         @mutable on_stack[..],
@@ -1481,19 +1452,154 @@ public machine check(
                         @mutable dfs_node[..],
                         @mutable dfs_edge[..],
                         @mutable scc_id[..],
-                        @mutable scc_size[..]
+                        @mutable scc_size[..],
+                        @mutable cyclic_fail[..]
                     );
-                    mark_preserving_sccs(0u64, count, @scc_id[..], @scc_size[..], @mutable cyclic_fail[..]);
-                    mark_preserving_self_loops(graph, @verdict.calls, 0u64, edge_count, count, @mutable cyclic_fail[..]);
                 },
-                false -> {}
-            };
-
-            report_first_failure(program, facts, 0u64, count, @cyclic_fail[..], verdict);
-            match |checked|::is_ok(verdict) {
-                true -> retain_progress(@graph.component[..], @mutable verdict.progress_calls[..], 0, graph.compared_limit),
-                false -> {}
+                false -> check_large(graph, program, facts, count, edge_count, need_components, verdict, 0u8)
             }
+        }
+    }
+
+    // 1-step recursion barrier keeps the 6.4 MiB full-capacity CSR/Tarjan frame
+    // off `check`'s hot prologue.
+    machine check_large(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        count: u64,
+        edge_count: u64,
+        need_components: bool8,
+        verdict: @mutable |checked|::CheckedProgramVerdict,
+        enter: u8
+    )
+        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> check_large(graph, program, facts, count, edge_count, need_components, verdict, 1u8),
+            false -> {
+                mutable head_u64: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable edge_to_u64: [u64; MAX_CALL_EDGES];
+                mutable edge_next_u64: [u64; MAX_CALL_EDGES];
+                mutable disc: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable low: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable on_stack: [u8; |ir|::MAX_LOWERED_MACHINES];
+                mutable t_stack: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable dfs_node: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable dfs_edge: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable scc_id: [u64; |ir|::MAX_LOWERED_MACHINES];
+                mutable scc_size: [u64; |ir|::MAX_LOWERED_MACHINES + 1u64];
+                mutable cyclic_fail: [bool8; |ir|::MAX_LOWERED_MACHINES];
+                check_with_buffers(
+                    graph,
+                    program,
+                    facts,
+                    count,
+                    edge_count,
+                    need_components,
+                    verdict,
+                    @mutable head_u64[..],
+                    @mutable edge_to_u64[..],
+                    @mutable edge_next_u64[..],
+                    @mutable disc[..],
+                    @mutable low[..],
+                    @mutable on_stack[..],
+                    @mutable t_stack[..],
+                    @mutable dfs_node[..],
+                    @mutable dfs_edge[..],
+                    @mutable scc_id[..],
+                    @mutable scc_size[..],
+                    @mutable cyclic_fail[..]
+                );
+            }
+        }
+    }
+
+    machine check_with_buffers(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        count: u64,
+        edge_count: u64,
+        need_components: bool8,
+        verdict: @mutable |checked|::CheckedProgramVerdict,
+        head_u64: @mutable [u64],
+        edge_to_u64: @mutable [u64],
+        edge_next_u64: @mutable [u64],
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [u8],
+        t_stack: @mutable [u64],
+        dfs_node: @mutable [u64],
+        dfs_edge: @mutable [u64],
+        scc_id: @mutable [u64],
+        scc_size: @mutable [u64],
+        cyclic_fail: @mutable [bool8]
+    )
+        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES
+        requires count <= head_u64.length && edge_count <= edge_to_u64.length && edge_count <= edge_next_u64.length
+        requires count <= disc.length && count <= low.length && count <= on_stack.length
+        requires count <= t_stack.length && count <= dfs_node.length && count <= dfs_edge.length
+        requires count <= scc_id.length && count < scc_size.length && count <= cyclic_fail.length {
+        copy_heads(graph, 0u64, count, head_u64);
+        copy_edges(graph, @verdict.calls, 0u64, edge_count, edge_to_u64, edge_next_u64);
+        match graph.has_unproved_edges || need_components || graph.compared_limit != 0 {
+            true -> {
+                _ = tarjan_scc_csr(
+                    count,
+                    edge_count,
+                    head_u64,
+                    edge_to_u64,
+                    edge_next_u64,
+                    @graph.edge_kind[..],
+                    EDGE_NONE,
+                    disc,
+                    low,
+                    on_stack,
+                    t_stack,
+                    dfs_node,
+                    dfs_edge,
+                    @mutable graph.component[..],
+                    scc_size
+                );
+                match graph.has_unproved_edges {
+                    true -> {
+                        refine_inherited_scc_ranks(graph, program, facts, count, edge_count, verdict);
+                        mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, @graph.component[..], cyclic_fail);
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        match graph.has_preserving_edges {
+            true -> {
+                _ = tarjan_scc_csr(
+                    count,
+                    edge_count,
+                    head_u64,
+                    edge_to_u64,
+                    edge_next_u64,
+                    @graph.edge_kind[..],
+                    EDGE_PRESERVE,
+                    disc,
+                    low,
+                    on_stack,
+                    t_stack,
+                    dfs_node,
+                    dfs_edge,
+                    scc_id,
+                    scc_size
+                );
+                mark_preserving_sccs(0u64, count, scc_id, scc_size, cyclic_fail);
+                mark_preserving_self_loops(graph, @verdict.calls, 0u64, edge_count, count, cyclic_fail);
+            },
+            false -> {}
+        };
+        report_first_failure(program, facts, 0u64, count, cyclic_fail, verdict);
+        match |checked|::is_ok(verdict) {
+            true -> retain_progress(@graph.component[..], @mutable verdict.progress_calls[..], 0, graph.compared_limit),
+            false -> {}
         }
     }
 
@@ -1780,15 +1886,55 @@ machine refine_inherited_scc_ranks(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
-    mutable ranks: [Rank; |ir|::MAX_LOWERED_MACHINES];
-    seed_ranks(program, facts, 0u64, count, @mutable ranks[..]);
-    let changed: bool8 = propagate_passes(graph, program, count, 6u64, false, @mutable ranks[..]);
-    match changed {
-        false -> {},
+    transition count <= SMALL_CALL_MACHINES {
         true -> {
-            reset_ranked_scc_edges(graph, program, @verdict.calls, @ranks[..], 0u64, edge_count, count);
-            recompute_scc_edges(graph, program, @ranks[..], 0u64, count, verdict);
-            refresh_edge_flags(graph, 0u64, edge_count);
+            mutable small_ranks: [Rank; SMALL_CALL_MACHINES];
+            refine_with_ranks(graph, program, facts, count, edge_count, @mutable small_ranks[..], verdict);
+        },
+        false -> refine_large(graph, program, facts, count, edge_count, verdict, 0u8)
+    }
+
+    // 1-step recursion barrier keeps the 5.50 MiB `ranks` frame off
+    // `refine_inherited_scc_ranks`'s hot prologue.
+    machine refine_large(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        count: u64,
+        edge_count: u64,
+        verdict: @mutable |checked|::CheckedProgramVerdict,
+        enter: u8
+    )
+        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> refine_large(graph, program, facts, count, edge_count, verdict, 1u8),
+            false -> {
+                mutable ranks: [Rank; |ir|::MAX_LOWERED_MACHINES];
+                refine_with_ranks(graph, program, facts, count, edge_count, @mutable ranks[..], verdict);
+            }
+        }
+    }
+
+    machine refine_with_ranks(
+        graph: @mutable CallGraph,
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        count: u64,
+        edge_count: u64,
+        ranks: @mutable [Rank],
+        verdict: @mutable |checked|::CheckedProgramVerdict
+    )
+        requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES && count <= ranks.length {
+        seed_ranks(program, facts, 0u64, count, ranks);
+        let changed: bool8 = propagate_passes(graph, program, count, 6u64, false, ranks);
+        match changed {
+            false -> {},
+            true -> {
+                reset_ranked_scc_edges(graph, program, @verdict.calls, ranks, 0u64, edge_count, count);
+                recompute_scc_edges(graph, program, ranks, 0u64, count, verdict);
+                refresh_edge_flags(graph, 0u64, edge_count);
+            }
         }
     }
 

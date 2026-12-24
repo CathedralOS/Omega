@@ -4,24 +4,31 @@
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {lowered_program_names}/lowered_types.omg as types;
 
+const SMALL_DEPS_CAP: u64 = 512u64;
+
+data Cursor [copy] {
+    first: u64;
+}
+
 data Dependencies {
     required: [bool8; |lpir|::MAX_LOWERED_INSTS];
     first: u64;
 }
 
 machine require_source(
-    deps: @mutable Dependencies,
+    required: @mutable [bool8],
+    cursor: @mutable Cursor,
     before: u64,
     value: u32
 ) -> bool8 {
     let id: u64 = value as u64;
-    transition id > 0 && id < before && id <= deps.required.length {
+    transition id > 0 && id < before && id <= required.length {
         false -> false,
         true -> {
-            deps.required[id - 1] = true;
-            match id < deps.first {
+            required[id - 1] = true;
+            match id < cursor.first {
                 true -> {
-                    deps.first = id;
+                    cursor.first = id;
                 },
                 false -> {}
             };
@@ -34,7 +41,8 @@ machine require_source(
 // The indices are source parameter positions, including scalar arguments.
 machine call_dependencies(
     program: @|lpir|::LoweredProgram,
-    deps: @mutable Dependencies,
+    required: @mutable [bool8],
+    cursor: @mutable Cursor,
     before: u64,
     call: |lpir|::LoweredInst
 ) -> bool8 {
@@ -47,12 +55,13 @@ machine call_dependencies(
         !program.machine_result_lifetime_binder[id - 1] || program.machines[id - 1].return_type != call.type_id || program.machines[id - 1].block_count == 0 ->
             false,
         start > end || end > program.args.length || end > program.arg_count as u64 || call.imm_u64 != program.machines[id - 1].param_count as u64 -> false,
-        _ -> select(@program.args[start..end], deps, before, program.machine_result_lifetime_params[id - 1], 0)
+        _ -> select(@program.args[start..end], required, cursor, before, program.machine_result_lifetime_params[id - 1], 0)
     }
 
     machine select(
         args: @[u32],
-        deps: @mutable Dependencies,
+        required: @mutable [bool8],
+        cursor: @mutable Cursor,
         before: u64,
         mask: u64,
         index: u64
@@ -62,8 +71,8 @@ machine call_dependencies(
         transition {
             mask == 0 -> true,
             index == args.length -> false,
-            (mask & 1) != 0 && !require_source(deps, before, args[index]) -> false,
-            _ -> select(args, deps, before, mask >> 1, index + 1)
+            (mask & 1) != 0 && !require_source(required, cursor, before, args[index]) -> false,
+            _ -> select(args, required, cursor, before, mask >> 1, index + 1)
         }
     }
 }
@@ -78,37 +87,71 @@ public machine satisfies_binder(
     let id: u64 = value_id as u64;
     let owner: u64 = machine_idx as u64;
     let block: u64 = block_id as u64;
-    mutable deps: Dependencies;
-    deps.first = id;
     transition {
         owner == 0 || owner > program.machines.length || block == 0 || block > program.blocks.length -> false,
-        id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > deps.required.length -> false,
-        _ -> {
-            deps.required[id - 1] = true;
-            walk(program, @mutable deps, program.machines[owner - 1], program.blocks[block - 1].inst_start as u64, param_mask, id)
+        id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > |lpir|::MAX_LOWERED_INSTS -> false,
+        id <= SMALL_DEPS_CAP -> {
+            mutable small_required: [bool8; SMALL_DEPS_CAP];
+            mutable cursor: Cursor = Cursor { first: id };
+            small_required[id - 1] = true;
+            walk(
+                program,
+                @mutable small_required[..],
+                @mutable cursor,
+                program.machines[owner - 1],
+                program.blocks[block - 1].inst_start as u64,
+                param_mask,
+                id
+            )
+        },
+        _ -> satisfies_binder_large(program, program.machines[owner - 1], program.blocks[block - 1].inst_start as u64, param_mask, id, 0u8)
+    }
+
+    // 1-step recursion barrier keeps the 1.50 MiB `Dependencies` frame off
+    // `satisfies_binder`'s hot prologue.
+    machine satisfies_binder_large(
+        program: @|lpir|::LoweredProgram,
+        owner: |lpir|::LoweredMachine,
+        start: u64,
+        mask: u64,
+        id: u64,
+        enter: u8
+    ) -> bool8
+        requires id > 0 && id <= program.insts.length && id <= |lpir|::MAX_LOWERED_INSTS && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> satisfies_binder_large(program, owner, start, mask, id, 1u8),
+            false -> {
+                mutable deps: Dependencies;
+                mutable cursor: Cursor = Cursor { first: id };
+                deps.required[id - 1] = true;
+                walk(program, @mutable deps.required[..], @mutable cursor, owner, start, mask, id)
+            }
         }
     }
 
     machine walk(
         program: @|lpir|::LoweredProgram,
-        deps: @mutable Dependencies,
+        required: @mutable [bool8],
+        cursor: @mutable Cursor,
         owner: |lpir|::LoweredMachine,
         start: u64,
         mask: u64,
         id: u64
     ) -> bool8
-        requires id <= program.insts.length && id <= deps.required.length
+        requires id <= program.insts.length && id <= required.length
         terminates by id {
         transition {
-            id == 0 || id < deps.first -> true,
-            deps.required[id - 1] && !producer(program, deps, owner, start, mask, id) -> false,
-            _ -> walk(program, deps, owner, start, mask, id - 1)
+            id == 0 || id < cursor.first -> true,
+            required[id - 1] && !producer(program, required, cursor, owner, start, mask, id) -> false,
+            _ -> walk(program, required, cursor, owner, start, mask, id - 1)
         }
     }
 
     machine producer(
         program: @|lpir|::LoweredProgram,
-        deps: @mutable Dependencies,
+        required: @mutable [bool8],
+        cursor: @mutable Cursor,
         owner: |lpir|::LoweredMachine,
         start: u64,
         mask: u64,
@@ -120,16 +163,17 @@ public machine satisfies_binder(
         let local: u64 = inst.arg_a as u64;
         transition {
             inst.op == |lpir|::OP_CONST_BYTES -> true,
-            inst.op == |lpir|::OP_CALL -> call_dependencies(program, deps, id, inst),
-            inst.op == |lpir|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, deps, id, inst),
-            inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ -> require_source(deps, id, inst.arg_a),
+            inst.op == |lpir|::OP_CALL -> call_dependencies(program, required, cursor, id, inst),
+            inst.op == |lpir|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, required, cursor, id, inst),
+            inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ ->
+                require_source(required, cursor, id, inst.arg_a),
             inst.op != |lpir|::OP_PARAM && inst.op != |lpir|::OP_LOAD_LOCAL -> false,
             local > first && local <= first + (owner.param_count as u64) -> {
                 let position: u64 = local - first - 1;
                 position < 64 && ((mask >> position) & 1) != 0
             },
             start >= id -> false,
-            _ -> require_source(deps, id, find_block_local_store(program, start, id - 1, inst.arg_a))
+            _ -> require_source(required, cursor, id, find_block_local_store(program, start, id - 1, inst.arg_a))
         }
     }
 
@@ -156,7 +200,8 @@ public machine satisfies_binder(
 
 machine boundary_call_dependencies(
     program: @|lpir|::LoweredProgram,
-    deps: @mutable Dependencies,
+    required: @mutable [bool8],
+    cursor: @mutable Cursor,
     before: u64,
     call: |lpir|::LoweredInst
 ) -> bool8 {
@@ -164,13 +209,14 @@ machine boundary_call_dependencies(
     let end: u64 = start +| call.imm_u64;
     transition start > end || end > program.args.length || end >(program.arg_count as u64) {
         true -> false,
-        false -> scan_ref_args(program, @program.args[start..end], deps, before, 0u64, false)
+        false -> scan_ref_args(program, @program.args[start..end], required, cursor, before, 0u64, false)
     }
 
     machine scan_ref_args(
         program: @|lpir|::LoweredProgram,
         args: @[u32],
-        deps: @mutable Dependencies,
+        required: @mutable [bool8],
+        cursor: @mutable Cursor,
         before: u64,
         index: u64,
         found_ref: bool8
@@ -184,8 +230,8 @@ machine boundary_call_dependencies(
                 let arg_slot: u64 = (arg as u64) -| 1u64;
                 let is_ref: bool8 = arg > 0u32 && arg_slot < program.insts.length && |types|::type_kind(@program.types.pool, program.insts[arg_slot].type_id) == |types|::TY_KIND_REFERENCE;
                 transition {
-                    is_ref && !require_source(deps, before, arg) -> false,
-                    _ -> scan_ref_args(program, args, deps, before, index + 1u64, found_ref || is_ref)
+                    is_ref && !require_source(required, cursor, before, arg) -> false,
+                    _ -> scan_ref_args(program, args, required, cursor, before, index + 1u64, found_ref || is_ref)
                 }
             }
         }

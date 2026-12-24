@@ -64,31 +64,91 @@ public machine check(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     requires count <= |ir|::MAX_LOWERED_MACHINES {
-    mutable scratch: Scratch;
+    let blocks: u64 = program.block_count as u64;
     // Each changing pass loses at least one of the two bits on one
     // machine. One final pass observes convergence.
-    transition converge(program, graph, count, waits, @mutable scratch, 2 * count + 1) {
-        false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
-        true -> verify(waits, 0, count, verdict)
+    transition blocks <= SMALL_WAIT_BLOCKS {
+        true -> {
+            mutable small: SmallScratch;
+            transition converge_slices(
+                    program,
+                    graph,
+                    count,
+                    waits,
+                    @mutable small.blocks[..],
+                    @mutable small.successors[..],
+                    @mutable small.reachable[..],
+                    @mutable small.incoming[..],
+                    @mutable small.queued[..],
+                    @mutable small.worklist[..],
+                    2 * count + 1
+                ) {
+                false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                true -> verify(waits, 0, count, verdict)
+            }
+        },
+        false -> check_large(program, graph, count, waits, verdict, 0u8)
+    }
+
+    // 1-step recursion barrier keeps the 6.75 MiB `Scratch` frame off
+    // `check`'s hot prologue.
+    machine check_large(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        waits: @mutable Waiting,
+        verdict: @mutable |checked|::CheckedProgramVerdict,
+        enter: u8
+    )
+        requires count <= |ir|::MAX_LOWERED_MACHINES && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> check_large(program, graph, count, waits, verdict, 1u8),
+            false -> {
+                mutable scratch: Scratch;
+                transition converge_slices(
+                        program,
+                        graph,
+                        count,
+                        waits,
+                        @mutable scratch.blocks[..],
+                        @mutable scratch.successors[..],
+                        @mutable scratch.reachable[..],
+                        @mutable scratch.incoming[..],
+                        @mutable scratch.queued[..],
+                        @mutable scratch.worklist[..],
+                        2 * count + 1
+                    ) {
+                    false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                    true -> verify(waits, 0, count, verdict)
+                }
+            }
+        }
     }
 }
 
-machine converge(
+machine converge_slices(
     program: @|ir|::LoweredProgram,
     graph: @|calls|::CallGraph,
     count: u64,
     waits: @mutable Waiting,
-    scratch: @mutable Scratch,
+    s_blocks: @mutable [|operational|::OpEffectBlock],
+    s_successors: @mutable [u32],
+    s_reachable: @mutable [bool8],
+    s_incoming: @mutable [u8],
+    s_queued: @mutable [bool8],
+    s_worklist: @mutable [u32],
     budget: u64
 ) -> bool8
     requires count <= |ir|::MAX_LOWERED_MACHINES
     terminates by budget {
     let blocks: u64 = program.block_count as u64;
     transition {
-        budget == 0 || blocks > |ir|::MAX_LOWERED_BLOCKS -> false,
-        !fill(program, graph, waits, 0, blocks, scratch) -> false,
-        !update(program, 0, count, blocks, waits, scratch, false) -> true,
-        _ -> converge(program, graph, count, waits, scratch, budget - 1)
+        budget == 0 || blocks > |ir|::MAX_LOWERED_BLOCKS || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
+            false,
+        !fill(program, graph, waits, 0, blocks, s_blocks, s_successors) -> false,
+        !update(program, 0, count, blocks, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, false) -> true,
+        _ -> converge_slices(program, graph, count, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, budget - 1)
     }
 
     machine update(
@@ -97,12 +157,22 @@ machine converge(
         count: u64,
         blocks: u64,
         waits: @mutable Waiting,
-        scratch: @mutable Scratch,
+        s_blocks: @[|operational|::OpEffectBlock],
+        s_successors: @[u32],
+        s_reachable: @mutable [bool8],
+        s_incoming: @mutable [u8],
+        s_queued: @mutable [bool8],
+        s_worklist: @mutable [u32],
         changed: bool8
     ) -> bool8
         requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES
         requires
-        blocks <= |ir|::MAX_LOWERED_BLOCKS
+        blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+        blocks <= s_blocks.length &&
+        blocks <= s_reachable.length &&
+        blocks <= s_incoming.length &&
+        blocks <= s_queued.length &&
+        blocks <= s_worklist.length
         terminates by count - slot {
         transition slot < count {
             false -> changed,
@@ -112,19 +182,23 @@ machine converge(
                 let after: u8 = match before == 0 || entry == 0 || entry > blocks {
                     true -> 0,
                     false ->
-                        before & |operational|::compute_machine_must(
-                            blocks,
-                            entry - 1,
-                            @scratch.blocks[..],
-                            @scratch.successors[..],
-                            @mutable scratch.reachable[..],
-                            @mutable scratch.incoming[..],
-                            @mutable scratch.queued[..],
-                            @mutable scratch.worklist[..]
-                        )
+                        before & |operational|::compute_machine_must(blocks, entry - 1, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist)
                 };
                 waits.summaries[slot] = after;
-                update(program, slot + 1, count, blocks, waits, scratch, changed || before != after)
+                update(
+                    program,
+                    slot + 1,
+                    count,
+                    blocks,
+                    waits,
+                    s_blocks,
+                    s_successors,
+                    s_reachable,
+                    s_incoming,
+                    s_queued,
+                    s_worklist,
+                    changed || before != after
+                )
             }
         }
     }
@@ -153,6 +227,17 @@ machine verify(
     }
 }
 
+const SMALL_WAIT_BLOCKS: u64 = 256u64;
+
+data SmallScratch {
+    blocks: [|operational|::OpEffectBlock; SMALL_WAIT_BLOCKS];
+    successors: [u32; SMALL_WAIT_BLOCKS * 2u64];
+    reachable: [bool8; SMALL_WAIT_BLOCKS];
+    incoming: [u8; SMALL_WAIT_BLOCKS];
+    queued: [bool8; SMALL_WAIT_BLOCKS];
+    worklist: [u32; SMALL_WAIT_BLOCKS];
+}
+
 data Scratch {
     blocks: [|operational|::OpEffectBlock; |ir|::MAX_LOWERED_BLOCKS];
     successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
@@ -170,9 +255,10 @@ machine fill(
     waits: @Waiting,
     index: u64,
     count: u64,
-    scratch: @mutable Scratch
+    s_blocks: @mutable [|operational|::OpEffectBlock],
+    s_successors: @mutable [u32]
 ) -> bool8
-    requires index <= count && count <= |ir|::MAX_LOWERED_BLOCKS
+    requires index <= count && count <= |ir|::MAX_LOWERED_BLOCKS && count <= s_blocks.length
     terminates by count - index {
     transition index < count {
         false -> true,
@@ -196,8 +282,8 @@ machine fill(
             };
             transition {
                 first > limit || length > limit - first || width > 2 -> false,
-                width > 0 && !put_target(scratch, edge, primary, count) -> false,
-                width == 2 && !put_target(scratch, edge + 1, block.term_target_false, count) -> false,
+                width > 0 && !put_target(s_successors, edge, primary, count) -> false,
+                width == 2 && !put_target(s_successors, edge + 1, block.term_target_false, count) -> false,
                 _ -> {
                     // A folded call contributes on the outgoing jump. It is
                     // never a normal return from this block.
@@ -205,14 +291,14 @@ machine fill(
                     transition mask > |operational|::MUST_BOTH {
                         true -> false,
                         false -> {
-                            scratch.blocks[index] = |operational|::OpEffectBlock {
+                            s_blocks[index] = |operational|::OpEffectBlock {
                                 is_return: kind == |ir|::TERM_RETURN && jump == 0,
                                 body_must_mask: mask,
                                 edge_must_mask: 0,
                                 succ_start: edge as u32,
                                 succ_end: (edge + width) as u32
                             };
-                            fill(program, graph, waits, index + 1, count, scratch)
+                            fill(program, graph, waits, index + 1, count, s_blocks, s_successors)
                         }
                     }
                 }
@@ -247,15 +333,15 @@ machine loop_target(
 }
 
 machine put_target(
-    scratch: @mutable Scratch,
+    s_successors: @mutable [u32],
     edge: u64,
     target: u32,
     count: u64
 ) -> bool8 {
-    transition edge < scratch.successors.length && target > 0 && (target as u64) <= count {
+    transition edge < s_successors.length && target > 0 && (target as u64) <= count {
         false -> false,
         true -> {
-            scratch.successors[edge] = target -1;
+            s_successors[edge] = target -1;
             true
         }
     }
