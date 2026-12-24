@@ -75,7 +75,7 @@ machine u64_leading_zeros(
     ensures result <= 64u64 {
     match x == 0u64 {
         true -> 64u64,
-        _ -> count(x, 0u64)
+        false -> count(x, 0u64)
     }
 
     machine count(
@@ -90,10 +90,10 @@ machine u64_leading_zeros(
                 let sh: u32 = (63u64 - n) as u32;
                 match ((v >> sh) & 1u64) != 0u64 {
                     true -> n,
-                    _ -> count(v, n + 1u64)
+                    false -> count(v, n + 1u64)
                 }
             },
-            _ -> 64u64
+            false -> 64u64
         }
     }
 }
@@ -104,7 +104,7 @@ machine u64_trailing_zeros(
     ensures result <= 64u64 {
     match x == 0u64 {
         true -> 64u64,
-        _ -> count(x, 0u64)
+        false -> count(x, 0u64)
     }
 
     machine count(
@@ -119,10 +119,10 @@ machine u64_trailing_zeros(
                 let sh: u32 = n as u32;
                 match ((v >> sh) & 1u64) != 0u64 {
                     true -> n,
-                    _ -> count(v, n + 1u64)
+                    false -> count(v, n + 1u64)
                 }
             },
-            _ -> 64u64
+            false -> 64u64
         }
     }
 }
@@ -135,13 +135,13 @@ public machine integer_magnitude_exact(
 ) -> bool8 {
     match magnitude == 0u64 {
         true -> true,
-        _ -> {
+        false -> {
             let lz: u64 = u64_leading_zeros(magnitude);
             let tz: u64 = u64_trailing_zeros(magnitude);
             let bits: u64 = 64u64 - lz;
             match bits == 0u64 || tz > bits {
                 true -> false,
-                _ -> (bits - tz) <= precision && (bits - 1u64) <= maximum_exponent
+                false -> (bits - tz) <= precision && (bits - 1u64) <= maximum_exponent
             }
         }
     }
@@ -157,30 +157,30 @@ public machine check_integer_to_float_exact(
 ) -> bool8 {
     match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
         true -> false,
-        _ -> {
+        false -> {
             let precision: u64 = match target_fmt == FMT_F32 {
                 true -> 24u64,
-                _ -> 53u64
+                false -> 53u64
             };
             let max_exp: u64 = match target_fmt == FMT_F32 {
                 true -> 127u64,
-                _ -> 1023u64
+                false -> 1023u64
             };
             match carrier_width == 0u16 {
                 true -> false,
-                _ -> {
+                false -> {
                     let sign_bit: u64 = match signed {
                         true -> 1u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let w: u64 = carrier_width as u64;
                     let all_values: bool8 = (w - sign_bit) <= precision && (w - 1u64) <= max_exp;
                     match all_values {
                         true -> true,
-                        _ ->
+                        false ->
                             match is_literal {
                                 true -> integer_magnitude_exact(literal_magnitude, precision, max_exp),
-                                _ -> false
+                                false -> false
                             }
                     }
                 }
@@ -213,7 +213,7 @@ machine u64_scale_pow2_checked(
     ensures result <= 9223372036854775807u64 {
     match val > 9223372036854775807u64 {
         true -> 0u64,
-        _ -> walk(val, steps)
+        false -> walk(val, steps)
     }
 
     machine walk(
@@ -227,9 +227,9 @@ machine u64_scale_pow2_checked(
             true ->
                 match cur > 4611686018427387903u64 {
                     true -> 0u64,
-                    _ -> walk(cur + cur, rem - 1u32)
+                    false -> walk(cur + cur, rem - 1u32)
                 },
-            _ -> cur
+            false -> cur
         }
     }
 }
@@ -246,17 +246,17 @@ public machine check_f32_bits_to_integer_exact(
     let frac: u32 = bits & 8388607u32;
     match exp_raw == 255u32 {
         true -> false,
-        _ ->
+        false ->
             match exp_raw == 0u32 && frac == 0u32 {
                 true -> !neg && 0i64 >= target_min && 0i64 <= target_max,
-                _ ->
+                false ->
                     match exp_raw < 127u32 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             let e: u32 = exp_raw - 127u32;
                             match e > 62u32 {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     let sig: u64 = (8388608u32 | frac) as u64;
                                     match e < 23u32 {
                                         true -> {
@@ -264,25 +264,25 @@ public machine check_f32_bits_to_integer_exact(
                                             let frac_mask: u64 = (1u64 << drop_bits) - 1u64;
                                             match (sig & frac_mask) != 0u64 {
                                                 true -> false,
-                                                _ -> {
+                                                false -> {
                                                     let mag: i64 = (sig >> drop_bits) as i64;
                                                     let val: i64 = match neg {
                                                         true -> 0i64 - mag,
-                                                        _ -> mag
+                                                        false -> mag
                                                     };
                                                     val >= target_min && val <= target_max
                                                 }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             let sh: u32 = e - 23u32;
                                             let mag: u64 = u64_scale_pow2_checked(sig, sh);
                                             match mag == 0u64 {
                                                 true -> false,
-                                                _ -> {
+                                                false -> {
                                                     let val: i64 = match neg {
                                                         true -> 0i64 - (mag as i64),
-                                                        _ -> mag as i64
+                                                        false -> mag as i64
                                                     };
                                                     val >= target_min && val <= target_max
                                                 }
@@ -309,17 +309,17 @@ public machine check_f64_bits_to_integer_exact(
     let frac: u64 = bits & 4503599627370495u64;
     match exp_raw == 2047u64 {
         true -> false,
-        _ ->
+        false ->
             match exp_raw == 0u64 && frac == 0u64 {
                 true -> !neg && 0i64 >= target_min && 0i64 <= target_max,
-                _ ->
+                false ->
                     match exp_raw < 1023u64 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             let e: u64 = exp_raw - 1023u64;
                             match e > 62u64 {
                                 true -> false,
-                                _ -> {
+                                false -> {
                                     let sig: u64 = 4503599627370496u64 | frac;
                                     match e < 52u64 {
                                         true -> {
@@ -327,25 +327,25 @@ public machine check_f64_bits_to_integer_exact(
                                             let frac_mask: u64 = (1u64 << drop_bits) - 1u64;
                                             match (sig & frac_mask) != 0u64 {
                                                 true -> false,
-                                                _ -> {
+                                                false -> {
                                                     let mag: i64 = (sig >> drop_bits) as i64;
                                                     let val: i64 = match neg {
                                                         true -> 0i64 - mag,
-                                                        _ -> mag
+                                                        false -> mag
                                                     };
                                                     val >= target_min && val <= target_max
                                                 }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             let sh: u32 = (e - 52u64) as u32;
                                             let mag: u64 = u64_scale_pow2_checked(sig, sh);
                                             match mag == 0u64 {
                                                 true -> false,
-                                                _ -> {
+                                                false -> {
                                                     let val: i64 = match neg {
                                                         true -> 0i64 - (mag as i64),
-                                                        _ -> mag as i64
+                                                        false -> mag as i64
                                                     };
                                                     val >= target_min && val <= target_max
                                                 }
@@ -387,24 +387,24 @@ public machine check_float_meaning_congruence(
     let cap: u64 = nodes.length;
     match init_nodes.length == 0u64 || cap == 0u64 || init_nodes.length > cap || cap > 65535u64 || classes.length < cap {
         true -> FM_ERR_LIMIT,
-        _ ->
+        false ->
             match (goal.left as u64) >= init_nodes.length || (goal.right as u64) >= init_nodes.length || !nodes_valid(init_nodes, 0u64) {
                 true -> FM_ERR_LIMIT,
-                _ -> {
+                false -> {
                     copy_init(init_nodes, nodes, classes, cap, 0u64);
                     let prem_status: u8 = apply_premises(premises, nodes, init_nodes.length, cap, classes, 0u64);
                     match prem_status != FM_OK {
                         true -> prem_status,
-                        _ -> {
+                        false -> {
                             let fix_res: u8 = saturate(nodes, init_nodes.length, cap, classes, 0u64);
                             match fix_res != FM_OK {
                                 true -> fix_res,
-                                _ -> {
+                                false -> {
                                     let rl: u16 = uf_root(classes, cap, goal.left, 0u64);
                                     let rr: u16 = uf_root(classes, cap, goal.right, 0u64);
                                     match rl == rr {
                                         true -> FM_OK,
-                                        _ -> FM_ERR_NOT_ESTABLISHED
+                                        false -> FM_ERR_NOT_ESTABLISHED
                                     }
                                 }
                             }
@@ -425,7 +425,7 @@ public machine check_float_meaning_congruence(
                 let n: FloatMeaningNode = src[i];
                 let ok: bool8 = match n.kind > FM_VAL_APP || n.fmt > FMT_F64 {
                     true -> false,
-                    _ ->
+                    false ->
                         match n.kind == FM_VAL_APP {
                             false -> true,
                             true ->
@@ -440,10 +440,10 @@ public machine check_float_meaning_congruence(
                 };
                 match ok {
                     true -> nodes_valid(src, i + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
@@ -478,7 +478,7 @@ public machine check_float_meaning_congruence(
                         dst[i] = n;
                         classes[i].represented = n.kind == FM_VAL_PROJ || n.kind == FM_VAL_LIT;
                     },
-                    _ -> {
+                    false -> {
                         dst[i] = empty_node();
                         classes[i].represented = false;
                     }
@@ -487,7 +487,7 @@ public machine check_float_meaning_congruence(
                 classes[i].size = 1u16;
                 copy_init(src, dst, classes, cap, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -502,12 +502,12 @@ public machine check_float_meaning_congruence(
         terminates by cap - steps {
         let xi: u64 = match (x as u64) < cap {
             true -> x as u64,
-            _ -> 0u64
+            false -> 0u64
         };
         let p: u16 = classes[xi].parent_id;
         let pi: u64 = match (p as u64) < cap {
             true -> p as u64,
-            _ -> xi
+            false -> xi
         };
         transition pi != xi && steps < cap {
             true -> {
@@ -515,7 +515,7 @@ public machine check_float_meaning_congruence(
                 classes[xi].parent_id = gp;
                 uf_root(classes, cap, gp, steps + 1u64)
             },
-            _ -> xi as u16
+            false -> xi as u16
         }
     }
 
@@ -532,19 +532,19 @@ public machine check_float_meaning_congruence(
         let rb: u16 = uf_root(classes, cap, b, 0u64);
         match ra == rb {
             true -> FM_OK,
-            _ -> {
+            false -> {
                 let ia: u64 = ra as u64;
                 let ib: u64 = rb as u64;
                 match nodes[ia].fmt != nodes[ib].fmt {
                     true -> FM_ERR_FORMAT_MISMATCH,
-                    _ -> {
+                    false -> {
                         let keep: u64 = match classes[ia].size >= classes[ib].size {
                             true -> ia,
-                            _ -> ib
+                            false -> ib
                         };
                         let drop: u64 = match classes[ia].size >= classes[ib].size {
                             true -> ib,
-                            _ -> ia
+                            false -> ia
                         };
                         classes[drop].parent_id = keep as u16;
                         let sum_sz: u64 = (classes[keep].size as u64) + (classes[drop].size as u64);
@@ -552,7 +552,7 @@ public machine check_float_meaning_congruence(
                             true -> {
                                 classes[keep].size = sum_sz as u16;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         classes[keep].represented = classes[keep].represented || classes[drop].represented;
                         FM_OK
@@ -578,16 +578,16 @@ public machine check_float_meaning_congruence(
                 let eq: FloatMeaningEq = premises[i];
                 match (eq.left as u64) >= nlen || (eq.right as u64) >= nlen {
                     true -> FM_ERR_LIMIT,
-                    _ -> {
+                    false -> {
                         let st: u8 = uf_join(nodes, cap, classes, eq.left, eq.right);
                         match st != FM_OK {
                             true -> st,
-                            _ -> apply_premises(premises, nodes, nlen, cap, classes, i + 1u64)
+                            false -> apply_premises(premises, nodes, nlen, cap, classes, i + 1u64)
                         }
                     }
                 }
             },
-            _ -> FM_OK
+            false -> FM_OK
         }
     }
 
@@ -600,23 +600,23 @@ public machine check_float_meaning_congruence(
         requires cap >= 1u64 && cap <= 65535u64 && classes.length >= cap {
         match a.kind != FM_VAL_APP || b.kind != FM_VAL_APP || a.fmt != b.fmt || a.op != b.op {
             true -> false,
-            _ -> {
+            false -> {
                 let ra0: u16 = uf_root(classes, cap, a.a, 0u64);
                 let rb0: u16 = uf_root(classes, cap, b.a, 0u64);
                 match ra0 != rb0 {
                     true -> false,
-                    _ ->
+                    false ->
                         match a.op == FM_OP_CONVERT {
                             true -> true,
-                            _ -> {
+                            false -> {
                                 let ra1: u16 = uf_root(classes, cap, a.b, 0u64);
                                 let rb1: u16 = uf_root(classes, cap, b.b, 0u64);
                                 match ra1 != rb1 {
                                     true -> false,
-                                    _ ->
+                                    false ->
                                         match a.op == FM_OP_FMA {
                                             true -> uf_root(classes, cap, a.c, 0u64) == uf_root(classes, cap, b.c, 0u64),
-                                            _ -> true
+                                            false -> true
                                         }
                                 }
                             }
@@ -641,15 +641,15 @@ public machine check_float_meaning_congruence(
             true ->
                 match apps_congruent(nodes[i], cand, cap, classes) {
                     true -> i,
-                    _ -> find_or_push_app(nodes, nlen, cap, classes, cand, i + 1u64)
+                    false -> find_or_push_app(nodes, nlen, cap, classes, cand, i + 1u64)
                 },
-            _ ->
+            false ->
                 match nlen < cap {
                     true -> {
                         nodes[nlen] = cand;
                         nlen
                     },
-                    _ -> cap
+                    false -> cap
                 }
         }
     }
@@ -676,13 +676,13 @@ public machine check_float_meaning_congruence(
                         let st: u8 = uf_join(nodes, cap, classes, i as u16, j as u16);
                         match st != FM_OK {
                             true -> PassResult { status: st, changed: true, nlen: nlen },
-                            _ -> congruence_inner(nodes, nlen, cap, classes, i, j + 1u64, true)
+                            false -> congruence_inner(nodes, nlen, cap, classes, i, j + 1u64, true)
                         }
                     },
-                    _ -> congruence_inner(nodes, nlen, cap, classes, i, j + 1u64, changed)
+                    false -> congruence_inner(nodes, nlen, cap, classes, i, j + 1u64, changed)
                 }
             },
-            _ -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
+            false -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
         }
     }
 
@@ -704,7 +704,7 @@ public machine check_float_meaning_congruence(
                 let cr: PassResult = congruence_inner(nodes, nlen, cap, classes, i, i + 1u64, changed);
                 match cr.status != FM_OK {
                     true -> PassResult { status: cr.status, changed: cr.changed, nlen: nlen },
-                    _ -> {
+                    false -> {
                         let n: FloatMeaningNode = nodes[i];
                         match n.kind == FM_VAL_APP && n.op == FM_OP_CONVERT && n.fmt == FMT_F64 {
                             true -> {
@@ -724,24 +724,24 @@ public machine check_float_meaning_congruence(
                                         let inv_idx: u64 = find_or_push_app(nodes, nlen, cap, classes, inv_cand, 0u64);
                                         match inv_idx >= cap {
                                             true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen },
-                                            _ -> {
+                                            false -> {
                                                 let next_nlen: u64 = match inv_idx == nlen {
                                                     true -> nlen + 1u64,
-                                                    _ -> nlen
+                                                    false -> nlen
                                                 };
                                                 let before_eq: bool8 = uf_root(classes, cap, inv_idx as u16, 0u64) == src_root;
                                                 let st: u8 = uf_join(nodes, cap, classes, inv_idx as u16, src_root);
                                                 match st != FM_OK {
                                                     true -> PassResult { status: st, changed: true, nlen: next_nlen },
-                                                    _ -> rewrite_and_merge_pass(nodes, next_nlen, cap, classes, i + 1u64, cr.changed || !before_eq)
+                                                    false -> rewrite_and_merge_pass(nodes, next_nlen, cap, classes, i + 1u64, cr.changed || !before_eq)
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> rewrite_and_merge_pass(nodes, nlen, cap, classes, i + 1u64, cr.changed)
+                                    false -> rewrite_and_merge_pass(nodes, nlen, cap, classes, i + 1u64, cr.changed)
                                 }
                             },
-                            _ ->
+                            false ->
                                 match n.kind == FM_VAL_APP && n.op == FM_OP_FMA {
                                     true -> {
                                         let mul_cand: FloatMeaningNode = FloatMeaningNode {
@@ -756,10 +756,10 @@ public machine check_float_meaning_congruence(
                                         let mul_idx: u64 = find_or_push_app(nodes, nlen, cap, classes, mul_cand, 0u64);
                                         match mul_idx >= cap {
                                             true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen },
-                                            _ -> {
+                                            false -> {
                                                 let nlen1: u64 = match mul_idx == nlen {
                                                     true -> nlen + 1u64,
-                                                    _ -> nlen
+                                                    false -> nlen
                                                 };
                                                 let add_cand: FloatMeaningNode = FloatMeaningNode {
                                                     kind: FM_VAL_APP,
@@ -773,10 +773,10 @@ public machine check_float_meaning_congruence(
                                                 let add_idx: u64 = find_or_push_app(nodes, nlen1, cap, classes, add_cand, 0u64);
                                                 match add_idx >= cap {
                                                     true -> PassResult { status: FM_ERR_LIMIT, changed: cr.changed, nlen: nlen1 },
-                                                    _ -> {
+                                                    false -> {
                                                         let nlen2: u64 = match add_idx == nlen1 {
                                                             true -> nlen1 + 1u64,
-                                                            _ -> nlen1
+                                                            false -> nlen1
                                                         };
                                                         let before_eq: bool8 = uf_root(classes, cap, i as u16, 0u64) == uf_root(
                                                             classes,
@@ -787,20 +787,20 @@ public machine check_float_meaning_congruence(
                                                         let st: u8 = uf_join(nodes, cap, classes, i as u16, add_idx as u16);
                                                         match st != FM_OK {
                                                             true -> PassResult { status: st, changed: true, nlen: nlen2 },
-                                                            _ -> rewrite_and_merge_pass(nodes, nlen2, cap, classes, i + 1u64, cr.changed || !before_eq)
+                                                            false -> rewrite_and_merge_pass(nodes, nlen2, cap, classes, i + 1u64, cr.changed || !before_eq)
                                                         }
                                                     }
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> rewrite_and_merge_pass(nodes, nlen, cap, classes, i + 1u64, cr.changed)
+                                    false -> rewrite_and_merge_pass(nodes, nlen, cap, classes, i + 1u64, cr.changed)
                                 }
                         }
                     }
                 }
             },
-            _ -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
+            false -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
         }
     }
 
@@ -823,14 +823,14 @@ public machine check_float_meaning_congruence(
                 let pr: PassResult = rewrite_and_merge_pass(nodes, nlen, cap, classes, 0u64, false);
                 match pr.status != FM_OK {
                     true -> pr.status,
-                    _ ->
+                    false ->
                         match pr.changed {
                             true -> saturate(nodes, pr.nlen, cap, classes, round + 1u64),
-                            _ -> FM_OK
+                            false -> FM_OK
                         }
                 }
             },
-            _ -> FM_ERR_LIMIT
+            false -> FM_ERR_LIMIT
         }
     }
 }
@@ -866,7 +866,7 @@ public machine evaluate_value_equality_substitution(
                 value: 0i64,
                 steps_used: 0u32
             },
-        _ -> {
+        false -> {
             // Index the first definition of each value. A missing slot must
             // not silently turn a defined value into a free variable.
             fill_u16(def_rhs, 65535u16, 0u64);
@@ -893,7 +893,7 @@ public machine evaluate_value_equality_substitution(
                 buf[i] = v;
                 fill_u16(buf, v, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -964,7 +964,7 @@ public machine evaluate_value_equality_substitution(
                             value: 0i64,
                             steps_used: steps
                         },
-                    _ -> {
+                    false -> {
                         let next_steps: u32 = steps + 1u32;
                         let idx: u64 = top - 1u64;
                         let h: u16 = stack[idx].node;
@@ -977,7 +977,7 @@ public machine evaluate_value_equality_substitution(
                                     value: 0i64,
                                     steps_used: next_steps
                                 },
-                            _ -> {
+                            false -> {
                                 let node: SubTermNode = nodes[slot];
                                 match leaving {
                                     true -> {
@@ -993,10 +993,10 @@ public machine evaluate_value_equality_substitution(
                                                                 memo[slot].is_closed = memo[r].is_closed;
                                                                 memo[slot].value = memo[r].value;
                                                             },
-                                                            _ -> {}
+                                                            false -> {}
                                                         }
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         memo[slot].is_closed = false;
                                                         memo[slot].value = 0i64;
                                                     }
@@ -1018,12 +1018,12 @@ public machine evaluate_value_equality_substitution(
                                                                 memo[slot].is_closed = true;
                                                                 memo[slot].value = lv + rv;
                                                             },
-                                                            _ -> {
+                                                            false -> {
                                                                 memo[slot].is_closed = false;
                                                             }
                                                         }
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         memo[slot].is_closed = false;
                                                     }
                                                 }
@@ -1040,12 +1040,12 @@ public machine evaluate_value_equality_substitution(
                                                                 memo[slot].is_closed = true;
                                                                 memo[slot].value = lv - rv;
                                                             },
-                                                            _ -> {
+                                                            false -> {
                                                                 memo[slot].is_closed = false;
                                                             }
                                                         }
                                                     },
-                                                    _ -> {
+                                                    false -> {
                                                         memo[slot].is_closed = false;
                                                     }
                                                 }
@@ -1056,7 +1056,7 @@ public machine evaluate_value_equality_substitution(
                                         };
                                         run(nodes, def_rhs, root, memo, stack, idx, next_steps, budget)
                                     },
-                                    _ ->
+                                    false ->
                                         match memo[slot].phase {
                                             2u8 -> run(nodes, def_rhs, root, memo, stack, idx, next_steps, budget),
                                             1u8 -> DenoteEvalResult {
@@ -1079,7 +1079,7 @@ public machine evaluate_value_equality_substitution(
                                                                             value: 0i64,
                                                                             steps_used: next_steps
                                                                         },
-                                                                    _ -> {
+                                                                    false -> {
                                                                         memo[slot].phase = 1u8;
                                                                         stack[idx].node = h;
                                                                         stack[idx].leaving = true;
@@ -1088,7 +1088,7 @@ public machine evaluate_value_equality_substitution(
                                                                         run(nodes, def_rhs, root, memo, stack, idx + 2u64, next_steps, budget)
                                                                     }
                                                                 },
-                                                            _ -> {
+                                                            false -> {
                                                                 memo[slot].phase = 2u8;
                                                                 memo[slot].is_closed = false;
                                                                 memo[slot].value = 0i64;
@@ -1111,7 +1111,7 @@ public machine evaluate_value_equality_substitution(
                                                                     value: 0i64,
                                                                     steps_used: next_steps
                                                                 },
-                                                            _ -> {
+                                                            false -> {
                                                                 memo[slot].phase = 1u8;
                                                                 stack[idx].node = h;
                                                                 stack[idx].leaving = true;
@@ -1131,7 +1131,7 @@ public machine evaluate_value_equality_substitution(
                                                                     value: 0i64,
                                                                     steps_used: next_steps
                                                                 },
-                                                            _ -> {
+                                                            false -> {
                                                                 memo[slot].phase = 1u8;
                                                                 stack[idx].node = h;
                                                                 stack[idx].leaving = true;
@@ -1155,7 +1155,7 @@ public machine evaluate_value_equality_substitution(
                         }
                     }
                 },
-            _ -> DenoteEvalResult {
+            false -> DenoteEvalResult {
                     status: DENOTE_OK,
                     is_closed: memo[root as u64].is_closed,
                     value: memo[root as u64].value,

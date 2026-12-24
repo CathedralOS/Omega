@@ -128,13 +128,13 @@ machine check_all_service_parents(
                 true -> {
                     transition node.parent_len <= 18446744073709551615u64 - steps {
                         true -> check_all_service_parents(services, parent_pool, slot + 1u64, steps + node.parent_len),
-                        _ -> CheckedParents { status: DAG_ERR_CAPACITY, steps: 0u64 }
+                        false -> CheckedParents { status: DAG_ERR_CAPACITY, steps: 0u64 }
                     }
                 },
-                _ -> CheckedParents { status: status, steps: 0u64 }
+                false -> CheckedParents { status: status, steps: 0u64 }
             }
         },
-        _ -> CheckedParents { status: DAG_OK, steps: steps }
+        false -> CheckedParents { status: DAG_OK, steps: steps }
     }
 }
 
@@ -208,13 +208,13 @@ machine check_service_path(
                     };
                     transition step.status == DAG_OK {
                         true -> check_service_path(services, parent_pool, colors, stack, step.depth, remaining - 1u64),
-                        _ -> step.status
+                        false -> step.status
                     }
                 },
-                _ -> DAG_ERR_CAPACITY
+                false -> DAG_ERR_CAPACITY
             }
         },
-        _ ->
+        false ->
             match depth == 0u64 {
                 true -> DAG_OK,
                 false -> DAG_ERR_CAPACITY
@@ -233,7 +233,7 @@ machine clear_service_colors(
             colors[count - 1u64] = 0u8;
             clear_service_colors(colors, count - 1u64)
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -256,10 +256,10 @@ machine check_dag_roots(
             };
             transition status == DAG_OK {
                 true -> check_dag_roots(services, parent_pool, colors, stack, root + 1u64, steps),
-                _ -> status
+                false -> status
             }
         },
-        _ -> DAG_OK
+        false -> DAG_OK
     }
 }
 
@@ -313,15 +313,15 @@ machine find_service_pos(
             let candidate: u64 = services[middle].id;
             transition candidate == target_id {
                 true -> middle,
-                _ -> {
+                false -> {
                     transition candidate < target_id {
                         true -> find_service_pos(services, target_id, middle + 1u64, end),
-                        _ -> find_service_pos(services, target_id, start, middle)
+                        false -> find_service_pos(services, target_id, start, middle)
                     }
                 }
             }
         },
-        _ -> services.length
+        false -> services.length
     }
 }
 
@@ -350,15 +350,15 @@ machine find_id_position(
             let candidate: u64 = items[middle];
             transition candidate == target_id {
                 true -> middle,
-                _ -> {
+                false -> {
                     transition candidate < target_id {
                         true -> find_id_position(items, target_id, middle + 1u64, end),
-                        _ -> find_id_position(items, target_id, start, middle)
+                        false -> find_id_position(items, target_id, start, middle)
                     }
                 }
             }
         },
-        _ -> items.length
+        false -> items.length
     }
 }
 
@@ -405,7 +405,7 @@ machine advance_to_service(
     terminates by services.length - position {
     transition position < services.length && services[position] < service {
         true -> advance_to_service(services, position + 1u64, service),
-        _ -> position
+        false -> position
     }
 }
 
@@ -425,10 +425,10 @@ machine missing_service_count(
             let candidate: u64 = advance_to_service(services, position, service);
             transition candidate < services.length && services[candidate] == service {
                 true -> missing_service_count(services, source, candidate + 1u64, source_index + 1u64, matches + 1u64),
-                _ -> missing_service_count(services, source, candidate, source_index + 1u64, matches)
+                false -> missing_service_count(services, source, candidate, source_index + 1u64, matches)
             }
         },
-        _ -> {
+        false -> {
             source.length - matches
         }
     }
@@ -454,7 +454,7 @@ machine merge_service_tail(
                     services[write] = services[target_end - 1u64];
                     merge_service_tail(services, source, target_end - 1u64, source_end, write)
                 },
-                _ -> {
+                false -> {
                     let next_end: u64 = match target_end > 0u64 && services[target_end - 1u64] == service {
                         true -> target_end - 1u64,
                         false -> target_end
@@ -464,7 +464,7 @@ machine merge_service_tail(
                 }
             }
         },
-        _ -> target_end
+        false -> target_end
     }
 }
 
@@ -512,13 +512,13 @@ machine check_row_parents_present(
                     let parent_id: u64 = services[parent].id;
                     transition (parent < row.length && row[parent] == parent_id) || find_id_position(row, parent_id, 0u64, row.length) < row.length {
                         true -> check_row_parents_present(services, parent_pool, row, start + 1u64, remaining - 1u64),
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> {
+        false -> {
             remaining == 0u64
         }
     }
@@ -540,13 +540,13 @@ machine check_row_membership(
                     let node: ServiceNode = services[slot];
                     transition check_row_parents_present(services, parent_pool, row, node.parent_start, node.parent_len) {
                         true -> check_row_membership(services, parent_pool, row, index + 1u64),
-                        _ -> ROW_ERR_MISSING_PARENT
+                        false -> ROW_ERR_MISSING_PARENT
                     }
                 },
-                _ -> ROW_ERR_ABSENT_SERVICE
+                false -> ROW_ERR_ABSENT_SERVICE
             }
         },
-        _ -> ROW_OK
+        false -> ROW_OK
     }
 }
 
@@ -560,10 +560,10 @@ machine row_is_canonical(
         true -> {
             transition row[remaining - 2u64] < row[remaining - 1u64] {
                 true -> row_is_canonical(row, remaining - 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -608,7 +608,7 @@ machine push_new_parents(
             };
             push_new_parents(parents, start + 1u64, count - 1u64, service_count, marks, stamp, pending, next_depth)
         },
-        _ -> depth
+        false -> depth
     }
 }
 
@@ -638,10 +638,10 @@ machine expand_service_parents(
                     let next_depth: u64 = push_new_parents(parents, node.parent_start, node.parent_len, services.length, marks, stamp, pending, depth - 1u64);
                     expand_service_parents(services, parents, marks, stamp, pending, next_depth, next_mask, remaining - 1u64)
                 },
-                _ -> mask
+                false -> mask
             }
         },
-        _ -> mask
+        false -> mask
     }
 }
 
@@ -663,7 +663,7 @@ public machine expand_service_closure_mask(
                         false -> 0u64
                     }
                 },
-                _ -> {
+                false -> {
                     transition services.length <= marks.length && services.length <= pending.length && stamp != 0u64 {
                         true -> {
                             marks[start_pos] = stamp;
@@ -675,7 +675,7 @@ public machine expand_service_closure_mask(
                 }
             }
         },
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -724,7 +724,7 @@ machine seed_caller_queue(
             };
             seed_caller_queue(predecessors, rows, next, slot + 1u64, seeded)
         },
-        _ -> queue
+        false -> queue
     }
 }
 
@@ -762,7 +762,7 @@ machine relax_callers(
             };
             relax_callers(predecessors, callers, start + 1u64, count - 1u64, services, rows, next, pending)
         },
-        _ -> queue
+        false -> queue
     }
 }
 
@@ -791,7 +791,7 @@ machine propagate_pending_services(
             let updated: CallerQueue = relax_callers(predecessors, callers, span.pred_start, span.pred_len, services, rows, next, pending);
             propagate_pending_services(predecessors, callers, rows, next, updated, remaining - 1u64)
         },
-        _ -> queue.first
+        false -> queue.first
     }
 }
 
@@ -931,7 +931,7 @@ public machine issuer_route_authorizes(
 ) -> bool8 {
     transition route.issuer_decl == 0u64 || route.target_identity == 0u64 || declaration.callable_identity == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             transition route.kind {
                 0u8 -> {
                     let direct: bool8 = route.issuer_decl == declaration.semantic_declaration && route.target_identity == declaration.evidence_identity;

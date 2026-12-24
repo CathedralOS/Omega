@@ -52,7 +52,7 @@ public machine tri_from_bool(
 ) -> u8 {
     match v {
         true -> TRI_TRUE,
-        _ -> TRI_FALSE
+        false -> TRI_FALSE
     }
 }
 
@@ -72,7 +72,7 @@ public machine meaning_from_bits(
 ) -> |bn|::ExactFloat {
     match format == IEEE_FMT_BINARY32 {
         true -> |bn|::ef_from_f32_bits((bits & 4294967295u64) as u32),
-        _ -> |bn|::ef_from_f64_bits(bits)
+        false -> |bn|::ef_from_f64_bits(bits)
     }
 }
 
@@ -87,10 +87,10 @@ public machine observed_meaning(
             let fmt: u8 = scalar_ieee_format(s);
             transition s.kind == |bud|::SCALAR_IEEE_FLOAT && fmt != IEEE_FMT_NONE {
                 true -> OptFloatMeaning { some: true, value: meaning_from_bits(fmt, s.val_lo) },
-                _ -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
+                false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
             }
         },
-        _ -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
+        false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
     }
 }
 
@@ -107,7 +107,7 @@ public machine meaning_structural_eq(
                 1u8 -> a.neg == b.neg, // Infinity sign match
                 _ -> a.val.neg_zero == b.val.neg_zero && |bn|::br_eq(a.val, b.val)
             },
-        _ -> false
+        false -> false
     }
 }
 
@@ -148,13 +148,13 @@ public machine closed_ieee_relation(
                     let rm: OptFloatMeaning = observed_meaning(scalars, right_id);
                     transition lm.some && rm.some {
                         true -> tri_from_bool(ieee_compare_meanings(cmp_kind, lm.value, rm.value)),
-                        _ -> TRI_UNKNOWN
+                        false -> TRI_UNKNOWN
                     }
                 },
-                _ -> TRI_UNKNOWN
+                false -> TRI_UNKNOWN
             }
         },
-        _ -> TRI_UNKNOWN
+        false -> TRI_UNKNOWN
     }
 }
 
@@ -179,14 +179,14 @@ public machine raw_float_literal_identity(
                         true ->
                             match lf == IEEE_FMT_BINARY32 {
                                 true -> tri_from_bool((ls.val_lo & 4294967295u64) == (rs.val_lo & 4294967295u64)),
-                                _ -> tri_from_bool(ls.val_lo == rs.val_lo)
+                                false -> tri_from_bool(ls.val_lo == rs.val_lo)
                             },
-                        _ -> TRI_FALSE
+                        false -> TRI_FALSE
                     },
-                _ -> TRI_UNKNOWN
+                false -> TRI_UNKNOWN
             }
         },
-        _ -> TRI_UNKNOWN
+        false -> TRI_UNKNOWN
     }
 }
 
@@ -196,7 +196,7 @@ machine round_meaning_to_format(
 ) -> |bn|::ExactFloat {
     match format == IEEE_FMT_BINARY32 {
         true -> |bn|::ef_from_f32_bits(|bn|::ef_to_f32_bits(value, |bn|::IEEE_RNE)),
-        _ -> |bn|::ef_from_f64_bits(|bn|::ef_to_f64_bits(value, |bn|::IEEE_RNE))
+        false -> |bn|::ef_from_f64_bits(|bn|::ef_to_f64_bits(value, |bn|::IEEE_RNE))
     }
 }
 
@@ -212,9 +212,11 @@ machine expected_float_op_arity(
         6u8 -> 2u8,
         7u8 -> 3u8,
         8u8 -> 3u8,
-        _ -> 0u8
+        _ -> FLOAT_OP_ARITY_INVALID
     }
 }
+
+const FLOAT_OP_ARITY_INVALID: u8 = 0u8;
 
 machine eval_float_op(
     op: u8,
@@ -228,7 +230,7 @@ machine eval_float_op(
         2u8 ->
             match |bn|::ef_is_neg(a) {
                 true -> |bn|::ef_negate(a),
-                _ -> a
+                false -> a
             },
         3u8 -> round_meaning_to_format(|bn|::ef_add(a, b, |bn|::IEEE_RNE), format),
         4u8 -> round_meaning_to_format(|bn|::ef_sub(a, b, |bn|::IEEE_RNE), format),
@@ -256,7 +258,7 @@ public machine closed_float_meaning_equality(
         && (right_slot as u64) < row_len;
     transition bounds_ok {
         true -> eval_rows(rows, row_start, row_len, left_slot as u64, right_slot as u64, scalars, values_scratch, 0u64),
-        _ -> TRI_UNKNOWN
+        false -> TRI_UNKNOWN
     }
 
     machine eval_app_value(
@@ -277,18 +279,18 @@ public machine closed_float_meaning_equality(
                 let va: |bn|::ExactFloat = values[arg0_index];
                 let vb: |bn|::ExactFloat = match row.arity >= 2u8 && arg1_index < row_index {
                     true -> values[arg1_index],
-                    _ -> |bn|::ef_nan()
+                    false -> |bn|::ef_nan()
                 };
                 let vc: |bn|::ExactFloat = match row.arity >= 3u8 && arg2_index < row_index {
                     true -> values[arg2_index],
-                    _ -> |bn|::ef_nan()
+                    false -> |bn|::ef_nan()
                 };
                 OptFloatMeaning {
                     some: true,
                     value: eval_float_op(row.op, row.format, va, vb, vc)
                 }
             },
-            _ -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
+            false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
         }
     }
 
@@ -315,10 +317,10 @@ public machine closed_float_meaning_equality(
                                 values[row_index] = obs.value;
                                 eval_rows(rows, row_start, row_len, left_slot, right_slot, scalars, values, row_index + 1u64)
                             },
-                            _ -> TRI_UNKNOWN
+                            false -> TRI_UNKNOWN
                         }
                     },
-                    _ -> {
+                    false -> {
                         transition row.kind == FM_ROW_APPLICATION {
                             true -> {
                                 let app_res: OptFloatMeaning = eval_app_value(@values[..], row_index, row);
@@ -327,15 +329,15 @@ public machine closed_float_meaning_equality(
                                         values[row_index] = app_res.value;
                                         eval_rows(rows, row_start, row_len, left_slot, right_slot, scalars, values, row_index + 1u64)
                                     },
-                                    _ -> TRI_UNKNOWN
+                                    false -> TRI_UNKNOWN
                                 }
                             },
-                            _ -> TRI_UNKNOWN
+                            false -> TRI_UNKNOWN
                         }
                     }
                 }
             },
-            _ -> tri_from_bool(meaning_structural_eq(values[left_slot], values[right_slot]))
+            false -> tri_from_bool(meaning_structural_eq(values[left_slot], values[right_slot]))
         }
     }
 }

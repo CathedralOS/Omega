@@ -89,31 +89,31 @@ public machine validate_normal_return(
         true ->
             match inp.expected_kind == RES_UNIT {
                 true -> RET_OK,
-                _ -> RET_ERR_UNIT_MISMATCH
+                false -> RET_ERR_UNIT_MISMATCH
             },
-        _ ->
+        false ->
             match inp.term_kind == TERM_RETURN_SCALAR {
                 true ->
                     match inp.expected_kind == RES_SCALAR && inp.has_actual_source && inp.actual_type == inp.expected_type {
                         true -> RET_OK,
-                        _ -> RET_ERR_SCALAR_MISMATCH
+                        false -> RET_ERR_SCALAR_MISMATCH
                     },
-                _ ->
+                false ->
                     match inp.term_kind == TERM_RETURN_STRUCTURAL {
                         true ->
                             match !inp.has_actual_source {
                                 true -> RET_ERR_STRUCTURAL_MISSING,
-                                _ ->
+                                false ->
                                     match inp.expected_kind == RES_STRUCTURAL && inp.actual_type == inp.expected_type {
                                         true -> RET_OK,
-                                        _ ->
+                                        false ->
                                             match is_uninhabited_return(inp.term_kind, inp.has_actual_source, inp.actual_access, inp.actual_proved_empty) {
                                                 true -> RET_OK,
-                                                _ -> RET_ERR_STRUCTURAL_MISMATCH
+                                                false -> RET_ERR_STRUCTURAL_MISMATCH
                                             }
                                     }
                             },
-                        _ -> RET_OK
+                        false -> RET_OK
                     }
             }
     }
@@ -125,26 +125,26 @@ public machine validate_whole_discard(
 ) -> u32 {
     match !inp.has_source || !inp.has_type_decl {
         true -> DISCARD_ERR_WRONG_CUSTODY,
-        _ -> {
+        false -> {
             let declared: u32 = match inp.source_access == ACCESS_OWNED {
                 true -> inp.decl_mult,
-                _ -> MULT_UNRESTRICTED
+                false -> MULT_UNRESTRICTED
             };
             let actual: u32 = match inp.has_explicit_mult {
                 true -> inp.explicit_mult,
-                _ -> declared
+                false -> declared
             };
             let required: u32 = match inp.has_required_result_mult {
                 true -> inp.required_result_mult,
-                _ ->
+                false ->
                     match inp.is_carried_param {
                         true -> MULT_AFFINE,
-                        _ -> declared
+                        false -> declared
                     }
             };
             match actual != required || inp.source_access != ACCESS_OWNED || actual != MULT_AFFINE || inp.decl_owns_linear_claim {
                 true -> DISCARD_ERR_WRONG_CUSTODY,
-                _ -> DISCARD_OK
+                false -> DISCARD_OK
             }
         }
     }

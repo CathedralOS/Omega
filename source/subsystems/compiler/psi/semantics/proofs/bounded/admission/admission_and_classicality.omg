@@ -79,7 +79,7 @@ public machine accepted_rule_foundation(
         _ ->
             match rule <= 37u8 {
                 true -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
-                _ -> FOUNDATION_CLASSICAL
+                false -> FOUNDATION_CLASSICAL
             }
     }
 }
@@ -113,11 +113,11 @@ public machine proof_evidence_worst_foundation(
                 let f: u8 = accepted_rule_foundation(rules[i]);
                 let next_worst: u8 = match f > worst {
                     true -> f,
-                    _ -> worst
+                    false -> worst
                 };
                 scan(rules, i + 1u64, next_worst)
             },
-            _ -> worst
+            false -> worst
         }
     }
 }
@@ -166,10 +166,10 @@ public machine check_non_derivation_route(
         2u8 ->
             match has_primitive_derivation || !class.is_admission_authorized {
                 true -> EVIDENCE_ERR_ADMISSION_CANNOT_REPLACE_DERIVATION,
-                _ ->
+                false ->
                     match evidence.site != class.authorized.site || evidence.kind != class.authorized.kind || evidence.authority_identity != class.authorized.authority_identity {
                         true -> EVIDENCE_ERR_ADMISSION_SITE_MISMATCH,
-                        _ -> EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE
+                        false -> EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE
                     }
             },
         3u8 -> EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION,
@@ -215,7 +215,7 @@ public machine fixed_carrier_min(
                 },
                 _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
             },
-        _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
+        false -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
     }
 }
 
@@ -233,7 +233,7 @@ public machine fixed_carrier_max(
                                 is_negative: false,
                                 magnitude: 18446744073709551615u64
                             },
-                        _ -> {
+                        false -> {
                             let shift: u64 = bits as u64;
                             SignedEndpoint {
                                 valid: true,
@@ -252,7 +252,7 @@ public machine fixed_carrier_max(
                 },
                 _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
             },
-        _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
+        false -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
     }
 }
 
@@ -339,7 +339,7 @@ public machine utf8_floor_char_boundary(
     ensures result <= pos {
     match pos == bytes.length {
         true -> pos,
-        _ -> walk_back(bytes, pos)
+        false -> walk_back(bytes, pos)
     }
 
     machine walk_back(
@@ -354,10 +354,10 @@ public machine utf8_floor_char_boundary(
                 let b: u8 = bytes[p];
                 match (b & 192u8) == 128u8 {
                     true -> walk_back(bytes, p - 1u64),
-                    _ -> p
+                    false -> p
                 }
             },
-            _ -> p
+            false -> p
         }
     }
 }
@@ -374,7 +374,7 @@ public machine excerpt_render_bytes(
             copy_n(src, dst, 0u64, src.length);
             ExcerptResult { len: src.length, truncated: false }
         },
-        _ -> {
+        false -> {
             let cut: u64 = utf8_floor_char_boundary(src, EXCERPT_LIMIT);
             copy_n(src, dst, 0u64, cut);
             dst[cut] = 226u8;
@@ -397,7 +397,7 @@ public machine excerpt_render_bytes(
                 dst[i] = src[i];
                 copy_n(src, dst, i + 1u64, n)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

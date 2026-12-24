@@ -1322,14 +1322,17 @@ machine record_publication(
     kind: u64,
     target: u64
 ) {
-    match {
-        kind == STEP_ENABLE_MASK && publications.page == 1 -> {
+    match kind == STEP_ENABLE_MASK && publications.page == 1 {
+        true -> {
             publications.signals = publications.signals | target;
         },
-        kind == STEP_ENABLE_SIGNAL && publications.page == (target >> 6) + 1 -> {
-            publications.signals = publications.signals | (1u64 << (target & 63));
-        },
-        _ -> {}
+        false ->
+            match kind == STEP_ENABLE_SIGNAL && publications.page == (target >> 6) + 1 {
+                true -> {
+                    publications.signals = publications.signals | (1u64 << (target & 63));
+                },
+                false -> {}
+            }
     };
 }
 
@@ -1349,7 +1352,7 @@ machine may_publish(
             publications.signals = 0;
             collect_publishers(parts, steps, request, publications, 0);
         },
-        _ -> {}
+        false -> {}
     };
     (publications.signals & (1u64 << (signal & 63))) != 0
 
@@ -1372,7 +1375,7 @@ machine may_publish(
                 collect_steps(steps, protocol.step_start, length, publications);
                 collect_publishers(parts, steps, request, publications, participant + 1)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1388,7 +1391,7 @@ machine may_publish(
                 record_publication(publications, steps[start].kind, steps[start].target_id);
                 collect_steps(steps, start + 1, remaining - 1, publications)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }

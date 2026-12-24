@@ -236,7 +236,7 @@ machine push_frame_and_next(
             frames[frame_top] = frame;
             step_next_operation(operation, term_len, level_len, ctx_len, frame_top + 1u64, budget)
         },
-        _ -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget)
+        false -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget)
     }
 }
 
@@ -286,7 +286,7 @@ machine push_node(
                 handle: push_result.handle,
                 next_len: push_result.next_len
             },
-        _ -> PushTermOutcome { ok: false, handle: 0u32, next_len: term_len }
+        false -> PushTermOutcome { ok: false, handle: 0u32, next_len: term_len }
     }
 }
 
@@ -360,7 +360,7 @@ public machine check_inferred_sort(
                 next_term_len: whnf_result.next_len,
                 budget: whnf_result.budget
             },
-        _ -> {
+        false -> {
             let head_index: u64 = whnf_result.handle as u64;
             match head_index < (whnf_result.next_len as u64) && head_index < terms.length {
                 false ->
@@ -372,7 +372,7 @@ public machine check_inferred_sort(
                         next_term_len: whnf_result.next_len,
                         budget: whnf_result.budget
                     },
-                _ -> {
+                true -> {
                     let head_node: |terms_mod|::TermNode = terms[head_index];
                     match head_node.tag == |terms_mod|::TERM_SORT {
                         true ->
@@ -383,13 +383,13 @@ public machine check_inferred_sort(
                                         handle: whnf_result.handle,
                                         sort_kind: match head_node.payload == 0u32 {
                                             true -> |levels_mod|::SORT_TYPE,
-                                            _ -> |levels_mod|::SORT_STRICT
+                                            false -> |levels_mod|::SORT_STRICT
                                         },
                                         level: head_node.c0,
                                         next_term_len: whnf_result.next_len,
                                         budget: whnf_result.budget
                                     },
-                                _ ->
+                                false ->
                                     SortCheckResult {
                                         handle: 0,
                                         status: TYPE_ERR_INVALID_HANDLE,
@@ -399,7 +399,7 @@ public machine check_inferred_sort(
                                         budget: whnf_result.budget
                                     }
                             },
-                        _ ->
+                        false ->
                             SortCheckResult {
                                 handle: 0,
                                 status: TYPE_ERR_NOT_A_SORT,
@@ -440,7 +440,7 @@ public machine infer_leaf_type(
     let term_index: u64 = term as u64;
     match term_index >= (term_len as u64) || term_index >= terms.length {
         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
-        _ -> {
+        false -> {
             let node: |terms_mod|::TermNode = terms[term_index];
             match node.tag {
                 0u8 -> error_judgment(TYPE_ERR_DUMMY, term_len, level_len, budget),
@@ -448,7 +448,7 @@ public machine infer_leaf_type(
                     let binding_pos: |terms_mod|::BindingPositionResult = |terms_mod|::context_binding_position(ctx_len, node.payload);
                     match !binding_pos.found || binding_pos.position >= ctx_len {
                         true -> error_judgment(TYPE_ERR_UNBOUND_VAR, term_len, level_len, budget),
-                        _ -> {
+                        false -> {
                             let stored_type: u32 = ctx[binding_pos.position];
                             let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::shift(
                                 term_info,
@@ -471,7 +471,7 @@ public machine infer_leaf_type(
                                         next_level_len: level_len,
                                         budget: budget
                                     },
-                                _ -> error_judgment(map_kernel_error(shifted_type.status), shifted_type.next_len, level_len, budget)
+                                false -> error_judgment(map_kernel_error(shifted_type.status), shifted_type.next_len, level_len, budget)
                             }
                         }
                     }
@@ -479,7 +479,7 @@ public machine infer_leaf_type(
                 2u8 ->
                     match node.payload > 1u32 {
                         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
-                        _ -> {
+                        false -> {
                             let required: |levels_mod|::LevelGraph = |levels_mod|::index_level(@levels[..], level_len, node.c0, level_visits);
                             transition {
                                 required.status == |levels_mod|::LEVEL_ERR_STACK_OVERFLOW ->
@@ -492,9 +492,9 @@ public machine infer_leaf_type(
                                         true ->
                                             match succ_level.status == |levels_mod|::LEVEL_ERR_OVERFLOW {
                                                 true -> error_judgment(TYPE_ERR_LEVEL_OVERFLOW, term_len, succ_level.next_len, budget),
-                                                _ -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, succ_level.next_len, budget)
+                                                false -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, succ_level.next_len, budget)
                                             },
-                                        _ -> {
+                                        false -> {
                                             let pushed_sort: PushTermOutcome = push_sort_node(
                                                 intern_slots,
                                                 intern_count,
@@ -513,7 +513,7 @@ public machine infer_leaf_type(
                                                         next_level_len: succ_level.next_len,
                                                         budget: budget
                                                     },
-                                                _ -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, succ_level.next_len, budget)
+                                                false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, succ_level.next_len, budget)
                                             }
                                         }
                                     }
@@ -525,7 +525,7 @@ public machine infer_leaf_type(
                     let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::intern_constant(levels, level_len, 0u32);
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, budget),
-                        _ -> {
+                        false -> {
                             let pushed_sort: PushTermOutcome = push_sort_node(
                                 intern_slots,
                                 intern_count,
@@ -544,7 +544,7 @@ public machine infer_leaf_type(
                                         next_level_len: level_zero.next_len,
                                         budget: budget
                                     },
-                                _ -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, budget)
+                                false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, budget)
                             }
                         }
                     }
@@ -574,7 +574,7 @@ public machine infer_leaf_type(
                                 next_level_len: level_len,
                                 budget: budget
                             },
-                        _ -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_two.next_len, level_len, budget)
+                        false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_two.next_len, level_len, budget)
                     }
                 },
                 12u8 -> {
@@ -602,14 +602,14 @@ public machine infer_leaf_type(
                                 next_level_len: level_len,
                                 budget: budget
                             },
-                        _ -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_two.next_len, level_len, budget)
+                        false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_two.next_len, level_len, budget)
                     }
                 },
                 17u8 -> {
                     let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::intern_constant(levels, level_len, 0u32);
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, budget),
-                        _ -> {
+                        false -> {
                             let pushed_sort: PushTermOutcome = push_sort_node(
                                 intern_slots,
                                 intern_count,
@@ -628,7 +628,7 @@ public machine infer_leaf_type(
                                         next_level_len: level_zero.next_len,
                                         budget: budget
                                     },
-                                _ -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, budget)
+                                false -> error_judgment(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, budget)
                             }
                         }
                     }
@@ -637,7 +637,7 @@ public machine infer_leaf_type(
                     let decl_index: u64 = node.payload as u64;
                     match decl_index >= decls.length {
                         true -> error_judgment(TYPE_ERR_UNKNOWN_DECL, term_len, level_len, budget),
-                        _ -> {
+                        false -> {
                             let decl: |terms_mod|::SignatureEntry = decls[decl_index];
                             let args: |levels_mod|::Arguments = |terms_mod|::constant_arguments(node);
                             transition decl.level_arity != args.count {
@@ -802,12 +802,12 @@ machine enter_heads_once(
             normal_params
         ) {
         true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
-        _ -> {
+        false -> {
             let left_index: u64 = left as u64;
             let right_index: u64 = right as u64;
             match left_index >= (term_len as u64) || left_index >= terms.length || right_index >= (term_len as u64) || right_index >= terms.length {
                 true -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
+                false -> {
                     let left_node: |terms_mod|::TermNode = terms[left_index];
                     let right_node: |terms_mod|::TermNode = terms[right_index];
                     match left_node.tag == right_node.tag {
@@ -824,18 +824,18 @@ machine enter_heads_once(
                                                 frame_top,
                                                 budget
                                             ),
-                                        _ -> {
+                                        false -> {
                                             let left_sort: |levels_mod|::Sort = |levels_mod|::Sort {
                                                 kind: match left_node.payload == 0u32 {
                                                     true -> |levels_mod|::SORT_TYPE,
-                                                    _ -> |levels_mod|::SORT_STRICT
+                                                    false -> |levels_mod|::SORT_STRICT
                                                 },
                                                 level: left_node.c0
                                             };
                                             let right_sort: |levels_mod|::Sort = |levels_mod|::Sort {
                                                 kind: match right_node.payload == 0u32 {
                                                     true -> |levels_mod|::SORT_TYPE,
-                                                    _ -> |levels_mod|::SORT_STRICT
+                                                    false -> |levels_mod|::SORT_STRICT
                                                 },
                                                 level: right_node.c0
                                             };
@@ -959,7 +959,7 @@ machine enter_heads_once(
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
-                                        _ -> {
+                                        false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI
                                                     && ctx_len < ctx.length {
@@ -982,7 +982,7 @@ machine enter_heads_once(
                                                         whnf_type.budget
                                                     )
                                                 },
-                                                _ ->
+                                                false ->
                                                     step_value(
                                                         ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                         whnf_type.next_len,
@@ -1016,7 +1016,7 @@ machine enter_heads_once(
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
-                                        _ -> {
+                                        false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
                                                 true -> {
@@ -1044,7 +1044,7 @@ machine enter_heads_once(
                                                         whnf_type.budget
                                                     )
                                                 },
-                                                _ ->
+                                                false ->
                                                     step_value(
                                                         ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                         whnf_type.next_len,
@@ -1152,7 +1152,7 @@ machine enter_heads_once(
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
-                                        _ -> {
+                                        false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_ID {
                                                 true -> {
@@ -1170,7 +1170,7 @@ machine enter_heads_once(
                                                         whnf_type.budget
                                                     )
                                                 },
-                                                _ ->
+                                                false ->
                                                     step_value(
                                                         ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                         whnf_type.next_len,
@@ -1230,7 +1230,7 @@ machine enter_heads_once(
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
-                                        _ -> {
+                                        false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_BOX {
                                                 true -> {
@@ -1248,7 +1248,7 @@ machine enter_heads_once(
                                                         whnf_type.budget
                                                     )
                                                 },
-                                                _ ->
+                                                false ->
                                                     step_value(
                                                         ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                         whnf_type.next_len,
@@ -1263,7 +1263,7 @@ machine enter_heads_once(
                                 },
                                 _ -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget)
                             },
-                        _ ->
+                        false ->
                             match left_node.tag == |terms_mod|::TERM_LAMBDA || right_node.tag == |terms_mod|::TERM_LAMBDA {
                                 true -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
@@ -1286,7 +1286,7 @@ machine enter_heads_once(
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
-                                        _ -> {
+                                        false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI
                                                     && ctx_len < ctx.length {
@@ -1295,11 +1295,11 @@ machine enter_heads_once(
                                                     let codomain_type: u32 = terms[head_index].c1;
                                                     let lambda_body: u32 = match left_node.tag == |terms_mod|::TERM_LAMBDA {
                                                         true -> left_node.c1,
-                                                        _ -> right_node.c1
+                                                        false -> right_node.c1
                                                     };
                                                     let other: u32 = match left_node.tag == |terms_mod|::TERM_LAMBDA {
                                                         true -> right,
-                                                        _ -> left
+                                                        false -> left
                                                     };
                                                     let lifted: |terms_mod|::TermOpResult = |terms_mod|::shift(
                                                         term_info,
@@ -1322,7 +1322,7 @@ machine enter_heads_once(
                                                                 frame_top,
                                                                 whnf_type.budget
                                                             ),
-                                                        _ -> {
+                                                        false -> {
                                                             let var_zero: PushTermOutcome = push_node(
                                                                 intern_slots,
                                                                 intern_count,
@@ -1347,7 +1347,7 @@ machine enter_heads_once(
                                                                         frame_top,
                                                                         whnf_type.budget
                                                                     ),
-                                                                _ -> {
+                                                                false -> {
                                                                     let applied_term: PushTermOutcome = push_node(
                                                                         intern_slots,
                                                                         intern_count,
@@ -1372,7 +1372,7 @@ machine enter_heads_once(
                                                                                 frame_top,
                                                                                 whnf_type.budget
                                                                             ),
-                                                                        _ -> {
+                                                                        false -> {
                                                                             ctx[ctx_len] = domain_type;
                                                                             push_frame_and_next(
                                                                                 frames,
@@ -1395,7 +1395,7 @@ machine enter_heads_once(
                                                         }
                                                     }
                                                 },
-                                                _ ->
+                                                false ->
                                                     step_value(
                                                         ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                         whnf_type.next_len,
@@ -1408,7 +1408,7 @@ machine enter_heads_once(
                                         }
                                     }
                                 },
-                                _ ->
+                                false ->
                                     match left_node.tag == |terms_mod|::TERM_PAIR || right_node.tag == |terms_mod|::TERM_PAIR {
                                         true -> {
                                             let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
@@ -1438,7 +1438,7 @@ machine enter_heads_once(
                                                         frame_top,
                                                         whnf_type.budget
                                                     ),
-                                                _ -> {
+                                                false -> {
                                                     let head_index: u64 = whnf_type.handle as u64;
                                                     match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
                                                         true -> {
@@ -1446,15 +1446,15 @@ machine enter_heads_once(
                                                             let codomain_type: u32 = terms[head_index].c1;
                                                             let pair_first: u32 = match left_node.tag == |terms_mod|::TERM_PAIR {
                                                                 true -> left_node.c0,
-                                                                _ -> right_node.c0
+                                                                false -> right_node.c0
                                                             };
                                                             let pair_second: u32 = match left_node.tag == |terms_mod|::TERM_PAIR {
                                                                 true -> left_node.c1,
-                                                                _ -> right_node.c1
+                                                                false -> right_node.c1
                                                             };
                                                             let other: u32 = match left_node.tag == |terms_mod|::TERM_PAIR {
                                                                 true -> right,
-                                                                _ -> left
+                                                                false -> left
                                                             };
                                                             let other_fst: PushTermOutcome = push_node(
                                                                 intern_slots,
@@ -1480,7 +1480,7 @@ machine enter_heads_once(
                                                                         frame_top,
                                                                         whnf_type.budget
                                                                     ),
-                                                                _ -> {
+                                                                false -> {
                                                                     let other_snd: PushTermOutcome = push_node(
                                                                         intern_slots,
                                                                         intern_count,
@@ -1505,7 +1505,7 @@ machine enter_heads_once(
                                                                                 frame_top,
                                                                                 whnf_type.budget
                                                                             ),
-                                                                        _ ->
+                                                                        false ->
                                                                             push_frame_and_next(
                                                                                 frames,
                                                                                 frame_top,
@@ -1531,7 +1531,7 @@ machine enter_heads_once(
                                                                 }
                                                             }
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             step_value(
                                                                 ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                                 whnf_type.next_len,
@@ -1544,7 +1544,7 @@ machine enter_heads_once(
                                                 }
                                             }
                                         },
-                                        _ ->
+                                        false ->
                                             step_value(
                                                 ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                                 term_len,
@@ -1611,7 +1611,7 @@ machine start_non_strict_once(
         _ ->
             match delta_result.outcome in |delta|::Outcome::Proven {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, delta_result.budget),
-                _ -> {
+                false -> {
                     let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                         term_info,
                         intern_slots,
@@ -1631,7 +1631,7 @@ machine start_non_strict_once(
                     );
                     match whnf_left.status != |terms_mod|::KERNEL_OK {
                         true -> step_error(map_kernel_error(whnf_left.status), whnf_left.next_len, level_len, ctx_len, frame_top, whnf_left.budget),
-                        _ -> {
+                        false -> {
                             let whnf_right: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                 term_info,
                                 intern_slots,
@@ -1651,7 +1651,7 @@ machine start_non_strict_once(
                             );
                             match whnf_right.status != |terms_mod|::KERNEL_OK {
                                 true -> step_error(map_kernel_error(whnf_right.status), whnf_right.next_len, level_len, ctx_len, frame_top, whnf_right.budget),
-                                _ ->
+                                false ->
                                     enter_heads_once(
                                         term_info,
                                         intern_slots,
@@ -1751,7 +1751,7 @@ machine step_op_once(
             let term_index: u64 = term as u64;
             match term_index >= (term_len as u64) || term_index >= terms.length {
                 true -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
+                false -> {
                     let node: |terms_mod|::TermNode = terms[term_index];
                     match node.tag {
                         3u8 ->
@@ -2021,7 +2021,7 @@ machine step_op_once(
                                         frame_top,
                                         leaf.budget
                                     ),
-                                _ -> step_error(leaf.status, leaf.next_term_len, leaf.next_level_len, ctx_len, frame_top, leaf.budget)
+                                false -> step_error(leaf.status, leaf.next_term_len, leaf.next_level_len, ctx_len, frame_top, leaf.budget)
                             }
                         }
                     }
@@ -2103,7 +2103,7 @@ machine step_op_once(
                     normal_params
                 ) {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
+                false -> {
                     let shared_type_index: u64 = shared_type as u64;
                     match shared_type_index < (term_len as u64) && shared_type_index < terms.length && terms[shared_type_index].tag == |terms_mod|::TERM_SORT
                             && terms[shared_type_index].payload <= 1u32 {
@@ -2134,7 +2134,7 @@ machine step_op_once(
                                 level_visits,
                                 normal_params
                             ),
-                        _ ->
+                        false ->
                             push_frame_and_next(
                                 frames,
                                 frame_top,
@@ -2386,7 +2386,7 @@ machine resume_inferred_once(
             );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                _ ->
+                false ->
                     match ctx_len < ctx.length {
                         true -> {
                             ctx[ctx_len] = frame.a;
@@ -2408,7 +2408,7 @@ machine resume_inferred_once(
                                 domain_sort.budget
                             )
                         },
-                        _ -> step_error(TYPE_ERR_STACK_OVERFLOW, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget)
+                        false -> step_error(TYPE_ERR_STACK_OVERFLOW, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget)
                     }
             }
         },
@@ -2432,21 +2432,21 @@ machine resume_inferred_once(
             );
             match codomain_sort.status != TYPE_OK {
                 true -> step_error(codomain_sort.status, codomain_sort.next_term_len, level_len, ctx_len, frame_top, codomain_sort.budget),
-                _ -> {
+                false -> {
                     let prev_ctx_len: u64 = match (frame.c as u64) <= ctx.length {
                         true -> frame.c as u64,
-                        _ -> 0u64
+                        false -> 0u64
                     };
                     let max_level: |levels_mod|::LevelAllocResult = |levels_mod|::level_maximum(levels, level_len, frame.b, codomain_sort.level);
                     match max_level.status != |levels_mod|::LEVEL_OK {
                         true -> step_error(TYPE_ERR_ARENA_FULL, codomain_sort.next_term_len, max_level.next_len, prev_ctx_len, frame_top, codomain_sort.budget),
-                        _ -> {
+                        false -> {
                             let result_sort_kind: u8 = match frame.flag == 0u8 {
                                 true -> codomain_sort.sort_kind,
-                                _ ->
+                                false ->
                                     match frame.a == (|levels_mod|::SORT_STRICT as u32) && codomain_sort.sort_kind == |levels_mod|::SORT_STRICT {
                                         true -> |levels_mod|::SORT_STRICT,
-                                        _ -> |levels_mod|::SORT_TYPE
+                                        false -> |levels_mod|::SORT_TYPE
                                     }
                             };
                             let pushed_sort: PushTermOutcome = push_sort_node(
@@ -2467,7 +2467,8 @@ machine resume_inferred_once(
                                         frame_top,
                                         codomain_sort.budget
                                     ),
-                                _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, max_level.next_len, prev_ctx_len, frame_top, codomain_sort.budget)
+                                false ->
+                                    step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, max_level.next_len, prev_ctx_len, frame_top, codomain_sort.budget)
                             }
                         }
                     }
@@ -2494,12 +2495,12 @@ machine resume_inferred_once(
             );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                _ ->
+                false ->
                     match frame.flag == 0u8 {
                         true ->
                             match domain_sort.sort_kind == |levels_mod|::SORT_STRICT {
                                 true -> step_error(TYPE_ERR_STRICT_SQUASH_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                                _ -> {
+                                false -> {
                                     let pushed_sort: PushTermOutcome = push_sort_node(
                                         intern_slots,
                                         intern_count,
@@ -2518,14 +2519,14 @@ machine resume_inferred_once(
                                                 frame_top,
                                                 domain_sort.budget
                                             ),
-                                        _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_len, ctx_len, frame_top, domain_sort.budget)
+                                        false -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_len, ctx_len, frame_top, domain_sort.budget)
                                     }
                                 }
                             },
-                        _ ->
+                        false ->
                             match domain_sort.sort_kind != |levels_mod|::SORT_STRICT {
                                 true -> step_error(TYPE_ERR_NON_STRICT_BOX_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                                _ -> {
+                                false -> {
                                     let pushed_sort: PushTermOutcome = push_sort_node(
                                         intern_slots,
                                         intern_count,
@@ -2544,7 +2545,7 @@ machine resume_inferred_once(
                                                 frame_top,
                                                 domain_sort.budget
                                             ),
-                                        _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_len, ctx_len, frame_top, domain_sort.budget)
+                                        false -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_len, ctx_len, frame_top, domain_sort.budget)
                                     }
                                 }
                             }
@@ -2571,7 +2572,7 @@ machine resume_inferred_once(
             );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                _ ->
+                false ->
                     match ctx_len < ctx.length {
                         true -> {
                             ctx[ctx_len] = frame.a;
@@ -2586,14 +2587,14 @@ machine resume_inferred_once(
                                 domain_sort.budget
                             )
                         },
-                        _ -> step_error(TYPE_ERR_STACK_OVERFLOW, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget)
+                        false -> step_error(TYPE_ERR_STACK_OVERFLOW, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget)
                     }
             }
         },
         5u8 -> {
             let prev_ctx_len: u64 = match (frame.b as u64) <= ctx.length {
                 true -> frame.b as u64,
-                _ -> 0u64
+                false -> 0u64
             };
             let pushed_pi: PushTermOutcome = push_node(
                 intern_slots,
@@ -2619,7 +2620,7 @@ machine resume_inferred_once(
                         frame_top,
                         budget
                     ),
-                _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_pi.next_len, level_len, prev_ctx_len, frame_top, budget)
+                false -> step_error(TYPE_ERR_ARENA_FULL, pushed_pi.next_len, level_len, prev_ctx_len, frame_top, budget)
             }
         },
         6u8 ->
@@ -2647,7 +2648,7 @@ machine resume_inferred_once(
             );
             match shifted_second.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(shifted_second.status), shifted_second.next_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
+                false -> {
                     let pushed_sigma: PushTermOutcome = push_node(
                         intern_slots,
                         intern_count,
@@ -2672,7 +2673,7 @@ machine resume_inferred_once(
                                 frame_top,
                                 budget
                             ),
-                        _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_sigma.next_len, level_len, ctx_len, frame_top, budget)
+                        false -> step_error(TYPE_ERR_ARENA_FULL, pushed_sigma.next_len, level_len, ctx_len, frame_top, budget)
                     }
                 }
             }
@@ -2697,7 +2698,7 @@ machine resume_inferred_once(
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
-                _ -> {
+                false -> {
                     let head_index: u64 = whnf_result.handle as u64;
                     match head_index < (whnf_result.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI {
                         true -> {
@@ -2714,7 +2715,7 @@ machine resume_inferred_once(
                                 whnf_result.budget
                             )
                         },
-                        _ -> step_error(TYPE_ERR_NOT_A_FUNCTION, whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget)
+                        false -> step_error(TYPE_ERR_NOT_A_FUNCTION, whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget)
                     }
                 }
             }
@@ -2734,7 +2735,7 @@ machine resume_inferred_once(
             );
             match substituted_type.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
-                _ ->
+                false ->
                     step_value(
                         ValueState {
                             kind: VAL_INFERRED,
@@ -2769,7 +2770,7 @@ machine resume_inferred_once(
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
-                _ -> {
+                false -> {
                     let head_index: u64 = whnf_result.handle as u64;
                     match head_index < (whnf_result.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
                         true -> {
@@ -2785,7 +2786,7 @@ machine resume_inferred_once(
                                         frame_top,
                                         whnf_result.budget
                                     ),
-                                _ -> {
+                                false -> {
                                     let fst_node: PushTermOutcome = push_node(
                                         intern_slots,
                                         intern_count,
@@ -2802,7 +2803,7 @@ machine resume_inferred_once(
                                     );
                                     match !fst_node.ok {
                                         true -> step_error(TYPE_ERR_ARENA_FULL, fst_node.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
-                                        _ -> {
+                                        false -> {
                                             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                                                 intern_slots,
                                                 intern_count,
@@ -2825,7 +2826,7 @@ machine resume_inferred_once(
                                                         frame_top,
                                                         whnf_result.budget
                                                     ),
-                                                _ ->
+                                                false ->
                                                     step_value(
                                                         ValueState {
                                                             kind: VAL_INFERRED,
@@ -2844,7 +2845,7 @@ machine resume_inferred_once(
                                 }
                             }
                         },
-                        _ -> step_error(TYPE_ERR_NOT_A_PAIR, whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget)
+                        false -> step_error(TYPE_ERR_NOT_A_PAIR, whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget)
                     }
                 }
             }
@@ -2869,10 +2870,10 @@ machine resume_inferred_once(
             );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                _ ->
+                false ->
                     match domain_sort.sort_kind == |levels_mod|::SORT_STRICT {
                         true -> step_error(TYPE_ERR_STRICT_ID_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                        _ ->
+                        false ->
                             match frame.flag == 0u8 {
                                 true ->
                                     push_frame_and_next(
@@ -2892,7 +2893,7 @@ machine resume_inferred_once(
                                         ctx_len,
                                         domain_sort.budget
                                     ),
-                                _ ->
+                                false ->
                                     push_frame_and_next(
                                         frames,
                                         frame_top,
@@ -2930,7 +2931,7 @@ machine resume_inferred_once(
                         frame_top,
                         budget
                     ),
-                _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_len, ctx_len, frame_top, budget)
+                false -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_len, ctx_len, frame_top, budget)
             }
         },
         14u8 -> {
@@ -2958,7 +2959,7 @@ machine resume_inferred_once(
                         frame_top,
                         budget
                     ),
-                _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_id.next_len, level_len, ctx_len, frame_top, budget)
+                false -> step_error(TYPE_ERR_ARENA_FULL, pushed_id.next_len, level_len, ctx_len, frame_top, budget)
             }
         },
         15u8 -> {
@@ -2981,13 +2982,13 @@ machine resume_inferred_once(
             );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                _ ->
+                false ->
                     match frame.flag == 0u8 && domain_sort.sort_kind == |levels_mod|::SORT_STRICT {
                         true -> step_error(TYPE_ERR_STRICT_SQUASH_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                        _ ->
+                        false ->
                             match frame.flag == 1u8 && domain_sort.sort_kind != |levels_mod|::SORT_STRICT {
                                 true -> step_error(TYPE_ERR_NON_STRICT_BOX_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                                _ ->
+                                false ->
                                     push_frame_and_next(
                                         frames,
                                         frame_top,
@@ -3005,7 +3006,7 @@ machine resume_inferred_once(
         16u8 -> {
             let layer_tag: u8 = match frame.flag == 0u8 {
                 true -> |terms_mod|::TERM_SQUASH,
-                _ -> |terms_mod|::TERM_BOX
+                false -> |terms_mod|::TERM_BOX
             };
             let pushed_layer: PushTermOutcome = push_node(
                 intern_slots,
@@ -3031,7 +3032,7 @@ machine resume_inferred_once(
                         frame_top,
                         budget
                     ),
-                _ -> step_error(TYPE_ERR_ARENA_FULL, pushed_layer.next_len, level_len, ctx_len, frame_top, budget)
+                false -> step_error(TYPE_ERR_ARENA_FULL, pushed_layer.next_len, level_len, ctx_len, frame_top, budget)
             }
         },
         17u8 -> {
@@ -3054,7 +3055,7 @@ machine resume_inferred_once(
             );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                _ -> {
+                false -> {
                     let pushed_empty: PushTermOutcome = push_node(
                         intern_slots,
                         intern_count,
@@ -3071,7 +3072,7 @@ machine resume_inferred_once(
                     );
                     match !pushed_empty.ok {
                         true -> step_error(TYPE_ERR_ARENA_FULL, pushed_empty.next_len, level_len, ctx_len, frame_top, domain_sort.budget),
-                        _ ->
+                        false ->
                             push_frame_and_next(
                                 frames,
                                 frame_top,
@@ -3438,12 +3439,12 @@ machine resume_conv_once(
         20u8 ->
             match value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget)
+                false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget)
             },
         21u8 -> {
             let prev_ctx_len: u64 = match (frame.a as u64) <= ctx.length {
                 true -> frame.a as u64,
-                _ -> 0u64
+                false -> 0u64
             };
             step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, prev_ctx_len, frame_top, budget)
         },
@@ -3462,7 +3463,7 @@ machine resume_conv_once(
             );
             match substituted_type.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
-                _ ->
+                false ->
                     step_next_operation(
                         Operation::CheckFormed { term: frame.b, expected: substituted_type.handle },
                         substituted_type.next_len,
@@ -3493,7 +3494,7 @@ machine resume_conv_once(
             );
             match shared_sort.status != TYPE_OK {
                 true -> step_error(shared_sort.status, shared_sort.next_term_len, level_len, ctx_len, frame_top, shared_sort.budget),
-                _ ->
+                false ->
                     match shared_sort.sort_kind == |levels_mod|::SORT_STRICT {
                         true ->
                             step_value(
@@ -3504,7 +3505,7 @@ machine resume_conv_once(
                                 frame_top,
                                 shared_sort.budget
                             ),
-                        _ ->
+                        false ->
                             start_non_strict_once(
                                 term_info,
                                 intern_slots,
@@ -3545,19 +3546,19 @@ machine resume_conv_once(
                         frame_top,
                         budget
                     ),
-                _ -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget)
+                false -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget)
             },
         25u8 -> {
             let prev_ctx_len: u64 = match (frame.a as u64) <= ctx.length {
                 true -> frame.a as u64,
-                _ -> 0u64
+                false -> 0u64
             };
             step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: value_state.flag }, term_len, level_len, prev_ctx_len, frame_top, budget)
         },
         26u8 ->
             match !value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
-                _ ->
+                false ->
                     match ctx_len < ctx.length {
                         true -> {
                             ctx[ctx_len] = frame.a;
@@ -3572,13 +3573,13 @@ machine resume_conv_once(
                                 budget
                             )
                         },
-                        _ -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget)
+                        false -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget)
                     }
             },
         27u8 ->
             match !value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
+                false -> {
                     let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                         intern_slots,
                         intern_count,
@@ -3593,7 +3594,7 @@ machine resume_conv_once(
                     );
                     match substituted_type.status != |terms_mod|::KERNEL_OK {
                         true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
-                        _ ->
+                        false ->
                             step_next_operation(
                                 Operation::Compare {
                                     left: frame.a,
@@ -3630,7 +3631,7 @@ machine resume_conv_once(
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
-                _ -> {
+                false -> {
                     let head_index: u64 = whnf_result.handle as u64;
                     match head_index < (whnf_result.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI {
                         true -> {
@@ -3652,7 +3653,7 @@ machine resume_conv_once(
                                 whnf_result.budget
                             )
                         },
-                        _ ->
+                        false ->
                             step_value(
                                 ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                 whnf_result.next_len,
@@ -3685,7 +3686,7 @@ machine resume_conv_once(
             );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
-                _ -> {
+                false -> {
                     let head_index: u64 = whnf_result.handle as u64;
                     match head_index < (whnf_result.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
                         true ->
@@ -3701,7 +3702,7 @@ machine resume_conv_once(
                                 frame_top,
                                 whnf_result.budget
                             ),
-                        _ ->
+                        false ->
                             step_value(
                                 ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false },
                                 whnf_result.next_len,
@@ -3717,7 +3718,7 @@ machine resume_conv_once(
         30u8 ->
             match !value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
-                _ ->
+                false ->
                     push_frame_and_next(
                         frames,
                         frame_top,
@@ -3850,7 +3851,7 @@ public machine drive_judgment(
     mutable type_count: |types|::State;
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
-        _ -> {
+        false -> {
             copy_context_entries(init_ctx, ctx, 0u64);
             run_judgment_loop(
                 term_info,
@@ -3901,7 +3902,7 @@ public machine drive_judgment(
                 dest_ctx[ctx_index] = source_ctx[ctx_index];
                 copy_context_entries(source_ctx, dest_ctx, ctx_index + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -3941,7 +3942,7 @@ public machine drive_judgment(
         let running: bool8 = !(pending in Pending::Resume);
         transition remaining_steps == 0u32 && running {
             true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
-            _ -> {
+            false -> {
                 let step_budget: |terms_mod|::Budget = match running && remaining_steps > 0 {
                     true -> |terms_mod|::Budget { remaining_steps: remaining_steps - 1 },
                     false -> current_budget

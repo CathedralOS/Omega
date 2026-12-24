@@ -104,10 +104,10 @@ machine compare_u64(
     reaches none {
     transition left < right {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition left > right {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -120,10 +120,10 @@ machine compare_u32(
     reaches none {
     transition left < right {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition left > right {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -137,7 +137,7 @@ public machine compare_descriptor_position(
     let block_order: i8 = compare_u64(left.block_id, right.block_id);
     transition block_order != 0i8 {
         true -> block_order,
-        _ -> compare_u32(left.operation_ordinal, right.operation_ordinal)
+        false -> compare_u32(left.operation_ordinal, right.operation_ordinal)
     }
 }
 
@@ -166,10 +166,10 @@ public machine compare_path_slice(
                 let segment_order: i8 = compare_u64(left[segment_index], right[segment_index]);
                 transition segment_order != 0i8 {
                     true -> segment_order,
-                    _ -> compare_segments(left, right, shared_length, segment_index + 1u64)
+                    false -> compare_segments(left, right, shared_length, segment_index + 1u64)
                 }
             },
-            _ -> compare_u64(left.length, right.length)
+            false -> compare_u64(left.length, right.length)
         }
     }
 }
@@ -181,7 +181,7 @@ public machine path_starts_with_slice(
     reaches none {
     transition prefix_path.length > full_path.length {
         true -> false,
-        _ -> check_prefix_segments(full_path, prefix_path, 0u64)
+        false -> check_prefix_segments(full_path, prefix_path, 0u64)
     }
 
     machine check_prefix_segments(
@@ -196,10 +196,10 @@ public machine path_starts_with_slice(
             true -> {
                 transition full_path[segment_index] == prefix_path[segment_index] {
                     true -> check_prefix_segments(full_path, prefix_path, segment_index + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }
@@ -225,7 +225,7 @@ machine find_live_position_slot(
                     let order: i8 = compare_descriptor_position(positions[middle_index], target_position);
                     transition order < 0i8 {
                         true -> find_live_position_slot(positions, target_position, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_live_position_slot(positions, target_position, low_index, half_span)
+                        false -> find_live_position_slot(positions, target_position, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -247,7 +247,7 @@ machine shift_live_positions_slice_right(
             positions[move_index] = positions[move_index - 1u64];
             shift_live_positions_slice_right(positions, insert_index, move_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -261,7 +261,7 @@ public machine residence_insert_position_slice(
     let count: u64 = $live_count;
     transition count > live_positions.length {
         true -> false,
-        _ -> {
+        false -> {
             let insert_index: u64 = find_live_position_slot(@live_positions[0u64..count], position, 0u64, count);
             let already_present: bool8 = match insert_index < count {
                 true -> compare_descriptor_position(live_positions[insert_index], position) == 0i8,
@@ -269,10 +269,10 @@ public machine residence_insert_position_slice(
             };
             transition already_present {
                 true -> true,
-                _ -> {
+                false -> {
                     transition count >= live_positions.length || insert_index > count {
                         true -> false,
-                        _ -> {
+                        false -> {
                             match insert_index < count {
                                 true -> {
                                     shift_live_positions_slice_right(live_positions, insert_index, count);
@@ -299,7 +299,7 @@ public machine residence_is_live_at_slice(
     let count: u64 = live_positions.length;
     transition count == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let found_index: u64 = find_live_position_slot(live_positions, query_position, 0u64, count);
             match found_index < count {
                 true -> compare_descriptor_position(live_positions[found_index], query_position) == 0i8,
@@ -324,14 +324,14 @@ public machine classify_fenced_call(
                 place_id: 0u64,
                 fence_code: 0u8
             },
-        _ -> {
+        false -> {
             transition reach_kind > FENCE_REACH_FENCED {
                 true -> FencedCallResult {
                         outcome: FENCED_OUTCOME_MALFORMED_NO_MODULE,
                         place_id: window.place_id,
                         fence_code: 0u8
                     },
-                _ -> {
+                false -> {
                     let needs_module: bool8 = reach_kind == FENCE_REACH_CALLS || reach_kind == FENCE_REACH_BOUNDARY;
                     transition needs_module && (!has_module) {
                         true -> FencedCallResult {
@@ -339,14 +339,14 @@ public machine classify_fenced_call(
                                 place_id: window.place_id,
                                 fence_code: 0u8
                             },
-                        _ -> {
+                        false -> {
                             transition (!has_resolved_fence) {
                                 true -> FencedCallResult {
                                         outcome: FENCED_OUTCOME_NONE,
                                         place_id: 0u64,
                                         fence_code: 0u8
                                     },
-                                _ -> {
+                                false -> {
                                     transition window.initializing_root {
                                         true ->
                                             FencedCallResult {
@@ -354,7 +354,7 @@ public machine classify_fenced_call(
                                                 place_id: window.place_id,
                                                 fence_code: resolved_fence_code
                                             },
-                                        _ ->
+                                        false ->
                                             FencedCallResult {
                                                 outcome: FENCED_OUTCOME_FENCED_CALL,
                                                 place_id: window.place_id,
@@ -391,7 +391,7 @@ machine find_place_slot(
                     let middle_index: u64 = low_index + half_span;
                     transition places[middle_index] < place_id {
                         true -> find_place_slot(places, place_id, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_place_slot(places, place_id, low_index, half_span)
+                        false -> find_place_slot(places, place_id, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -413,7 +413,7 @@ machine shift_places_slice_right(
             places[move_index] = places[move_index - 1u64];
             shift_places_slice_right(places, insert_index, move_index - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -426,7 +426,7 @@ public machine insert_unique_place_slice(
     let count: u64 = $place_count;
     transition count > places.length {
         true -> false,
-        _ -> {
+        false -> {
             let insert_index: u64 = find_place_slot(@places[0u64..count], place_id, 0u64, count);
             let already_present: bool8 = match insert_index < count {
                 true -> places[insert_index] == place_id,
@@ -434,10 +434,10 @@ public machine insert_unique_place_slice(
             };
             transition already_present {
                 true -> true,
-                _ -> {
+                false -> {
                     transition count >= places.length || insert_index > count {
                         true -> false,
-                        _ -> {
+                        false -> {
                             match insert_index < count {
                                 true -> {
                                     shift_places_slice_right(places, insert_index, count);
@@ -470,7 +470,7 @@ public machine find_stable_accessor(
                 schema_type: 0u64,
                 schema_field: 0u64
             },
-        _ -> scan_access_view_operations(operations, boundary_id, 0u64)
+        false -> scan_access_view_operations(operations, boundary_id, 0u64)
     }
 
     machine scan_access_view_operations(
@@ -496,12 +496,12 @@ public machine find_stable_accessor(
                                     schema_type: operations[operation_index].schema_type,
                                     schema_field: operations[operation_index].schema_field
                                 },
-                            _ -> scan_access_view_operations(operations, boundary_id, operation_index + 1u64)
+                            false -> scan_access_view_operations(operations, boundary_id, operation_index + 1u64)
                         }
                     }
                 }
             },
-            _ -> StableAccessorMatch {
+            false -> StableAccessorMatch {
                     found: false,
                     accessor_kind: 0u8,
                     carrier_type: 0u64,
@@ -739,7 +739,7 @@ machine find_qualified_path_span_slot(
                     let order: i8 = compare_path_span(spans[middle_index], segment_pool, target_segments);
                     transition order < 0i8 {
                         true -> find_qualified_path_span_slot(spans, segment_pool, target_segments, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_qualified_path_span_slot(spans, segment_pool, target_segments, low_index, half_span)
+                        false -> find_qualified_path_span_slot(spans, segment_pool, target_segments, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -767,7 +767,7 @@ public machine decomposition_protect_slice(
     let cur_used: u64 = $segment_used;
     transition cur_kind == DECOMPOSITION_QUALIFIED_ROOT {
         true -> {},
-        _ -> {
+        false -> {
             let bad_header: bool8 = cur_kind > DECOMPOSITION_QUALIFIED_ROOT || (!has_path) || path_segments.length == 0u64 || cur_count > field_spans.length
                 || cur_used > segment_pool.length;
             match bad_header {
@@ -883,10 +883,14 @@ public machine decomposition_requires_conservation_at_slice(
     query_segments: @[u64]
 ) -> bool8
     reaches none {
-    transition kind {
-        0u8 -> false,
-        1u8 -> scan_spans(field_spans, segment_pool, query_segments, 0u64),
-        _ -> true
+    transition kind == 0u8 {
+        true -> false,
+        false -> {
+            transition kind == 1u8 {
+                true -> scan_spans(field_spans, segment_pool, query_segments, 0u64),
+                false -> true
+            }
+        }
     }
 
     machine span_matches_prefix(
@@ -932,7 +936,7 @@ public machine delegated_cleanup_covers_field_slice(
     reaches none {
     transition delegated_spans.length == 0u64 {
         true -> false,
-        _ ->
+        false ->
             match spans_valid_and_sorted(delegated_spans, segment_pool, 0u64) {
                 false -> false,
                 true -> check_prefixes(delegated_spans, segment_pool, field_segments, 0u64)
@@ -1031,14 +1035,14 @@ public machine find_open_window_slice(
                 place_id: vacant_resident_place,
                 initializing_root: false
             },
-        _ -> {
+        false -> {
             let residence_hit: OpenWindowResult = match has_current_position {
                 true -> scan_residences(residences, live_positions, current_position, 0u64),
                 false -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false }
             };
             transition residence_hit.found {
                 true -> residence_hit,
-                _ -> scan_regions(regions, placed_transfers, 0u64)
+                false -> scan_regions(regions, placed_transfers, 0u64)
             }
         }
     }
@@ -1092,10 +1096,10 @@ public machine find_open_window_slice(
                             place_id: status.place_id,
                             initializing_root: status.initializing_root
                         },
-                    _ -> scan_regions(regions, placed_transfers, region_index + 1u64)
+                    false -> scan_regions(regions, placed_transfers, region_index + 1u64)
                 }
             },
-            _ -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false }
+            false -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false }
         }
     }
 }
@@ -1255,7 +1259,7 @@ machine find_backing_span_slot(
                     let order: i8 = compare_descriptor_position(entries[middle_index].position, target_position);
                     transition order < 0i8 {
                         true -> find_backing_span_slot(entries, target_position, middle_index + 1u64, remaining_minus_one - half_span),
-                        _ -> find_backing_span_slot(entries, target_position, low_index, half_span)
+                        false -> find_backing_span_slot(entries, target_position, low_index, half_span)
                     }
                 },
                 false -> low_index
@@ -1397,7 +1401,7 @@ public machine reference_backing_lookup_slice(
     let count: u64 = entries.length;
     transition count == 0u64 {
         true -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 },
-        _ -> {
+        false -> {
             let slot_index: u64 = find_backing_span_slot(entries, position, 0u64, count);
             match slot_index < count {
                 false -> BackingLookupResult { found: false, entry_index: 0u64, place_count: 0u64 },

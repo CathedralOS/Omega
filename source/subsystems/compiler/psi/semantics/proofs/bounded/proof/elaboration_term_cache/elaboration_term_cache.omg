@@ -76,7 +76,7 @@ machine clear_cache_buckets_loop(
             buckets[bucket_index] = EMPTY_CACHE_BUCKET;
             clear_cache_buckets_loop(buckets, bucket_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -111,7 +111,7 @@ machine probe_scoped_lookup_loop(
                         uses_local: false,
                         shift_amount: 0u32
                     },
-                _ -> {
+                false -> {
                     let entry_index: u64 = entry_slot as u64;
                     match entry_index < scoped_entry_count && entry_index < scoped_entries.length {
                         true -> {
@@ -124,10 +124,10 @@ machine probe_scoped_lookup_loop(
                                         uses_local: entry.uses_local,
                                         shift_amount: 0u32
                                     },
-                                _ -> {
+                                false -> {
                                     let next_bucket_index: u64 = match bucket_index + 1u64 < scoped_buckets.length {
                                         true -> bucket_index + 1u64,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     };
                                     probe_scoped_lookup_loop(
                                         scoped_entries,
@@ -141,7 +141,7 @@ machine probe_scoped_lookup_loop(
                                 }
                             }
                         },
-                        _ -> CachedTermLookup {
+                        false -> CachedTermLookup {
                                 outcome: CACHE_LOOKUP_MISS,
                                 term_handle: 0u32,
                                 uses_local: false,
@@ -151,7 +151,7 @@ machine probe_scoped_lookup_loop(
                 }
             }
         },
-        _ -> CachedTermLookup {
+        false -> CachedTermLookup {
                 outcome: CACHE_LOOKUP_MISS,
                 term_handle: 0u32,
                 uses_local: false,
@@ -182,7 +182,7 @@ machine probe_ambient_lookup_loop(
                         uses_local: false,
                         shift_amount: 0u32
                     },
-                _ -> {
+                false -> {
                     let entry_index: u64 = entry_slot as u64;
                     match entry_index < ambient_entry_count && entry_index < ambient_entries.length {
                         true -> {
@@ -197,7 +197,7 @@ machine probe_ambient_lookup_loop(
                                                 uses_local: false,
                                                 shift_amount: current_depth - entry.binder_depth
                                             },
-                                        _ -> CachedTermLookup {
+                                        false -> CachedTermLookup {
                                                 outcome: CACHE_LOOKUP_MISS,
                                                 term_handle: 0u32,
                                                 uses_local: false,
@@ -205,10 +205,10 @@ machine probe_ambient_lookup_loop(
                                             }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     let next_bucket_index: u64 = match bucket_index + 1u64 < ambient_buckets.length {
                                         true -> bucket_index + 1u64,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     };
                                     probe_ambient_lookup_loop(
                                         ambient_entries,
@@ -222,7 +222,7 @@ machine probe_ambient_lookup_loop(
                                 }
                             }
                         },
-                        _ -> CachedTermLookup {
+                        false -> CachedTermLookup {
                                 outcome: CACHE_LOOKUP_MISS,
                                 term_handle: 0u32,
                                 uses_local: false,
@@ -232,7 +232,7 @@ machine probe_ambient_lookup_loop(
                 }
             }
         },
-        _ -> CachedTermLookup {
+        false -> CachedTermLookup {
                 outcome: CACHE_LOOKUP_MISS,
                 term_handle: 0u32,
                 uses_local: false,
@@ -265,14 +265,14 @@ public machine elaboration_term_cache_lookup(
                 uses_local: false,
                 shift_amount: 0u32
             },
-        _ -> {
+        false -> {
             let start_bucket_index: u64 = hash_scoped_key(scope_id, node_identity) % scoped_capacity;
             probe_scoped_lookup_loop(scoped_entries, scoped_entry_count, scoped_buckets, scope_id, node_identity, start_bucket_index, scoped_capacity)
         }
     };
     match scoped_hit.outcome == CACHE_LOOKUP_EXACT {
         true -> scoped_hit,
-        _ -> {
+        false -> {
             let ambient_capacity: u64 = ambient_buckets.length;
             match ambient_entry_count == 0u64 || ambient_capacity == 0u64 {
                 true -> CachedTermLookup {
@@ -281,7 +281,7 @@ public machine elaboration_term_cache_lookup(
                         uses_local: false,
                         shift_amount: 0u32
                     },
-                _ -> {
+                false -> {
                     let start_bucket_index: u64 = hash_node_identity(node_identity) % ambient_capacity;
                     probe_ambient_lookup_loop(
                         ambient_entries,
@@ -329,10 +329,10 @@ machine probe_scoped_insert_loop(
                             scoped_buckets[bucket_index] = scoped_entry_count as u32;
                             CacheCountOutcome { inserted: true, entry_count: scoped_entry_count + 1u64 }
                         },
-                        _ -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count }
+                        false -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count }
                     }
                 },
-                _ -> {
+                false -> {
                     let entry_index: u64 = entry_slot as u64;
                     match entry_index < scoped_entry_count && entry_index < scoped_entries.length {
                         true -> {
@@ -343,10 +343,10 @@ machine probe_scoped_insert_loop(
                                     scoped_entries[entry_index].uses_local = uses_local;
                                     CacheCountOutcome { inserted: true, entry_count: scoped_entry_count }
                                 },
-                                _ -> {
+                                false -> {
                                     let next_bucket_index: u64 = match bucket_index + 1u64 < scoped_buckets.length {
                                         true -> bucket_index + 1u64,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     };
                                     probe_scoped_insert_loop(
                                         scoped_entries,
@@ -362,12 +362,12 @@ machine probe_scoped_insert_loop(
                                 }
                             }
                         },
-                        _ -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count }
+                        false -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count }
                     }
                 }
             }
         },
-        _ -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count }
+        false -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count }
     }
 }
 
@@ -400,10 +400,10 @@ machine probe_ambient_record_loop(
                             ambient_buckets[bucket_index] = ambient_entry_count as u32;
                             CacheCountOutcome { inserted: true, entry_count: ambient_entry_count + 1u64 }
                         },
-                        _ -> CacheCountOutcome { inserted: false, entry_count: ambient_entry_count }
+                        false -> CacheCountOutcome { inserted: false, entry_count: ambient_entry_count }
                     }
                 },
-                _ -> {
+                false -> {
                     let entry_index: u64 = entry_slot as u64;
                     match entry_index < ambient_entry_count && entry_index < ambient_entries.length {
                         true -> {
@@ -416,13 +416,13 @@ machine probe_ambient_record_loop(
                                             ambient_entries[entry_index].term_handle = term_handle;
                                             CacheCountOutcome { inserted: true, entry_count: ambient_entry_count }
                                         },
-                                        _ -> CacheCountOutcome { inserted: true, entry_count: ambient_entry_count }
+                                        false -> CacheCountOutcome { inserted: true, entry_count: ambient_entry_count }
                                     }
                                 },
-                                _ -> {
+                                false -> {
                                     let next_bucket_index: u64 = match bucket_index + 1u64 < ambient_buckets.length {
                                         true -> bucket_index + 1u64,
-                                        _ -> 0u64
+                                        false -> 0u64
                                     };
                                     probe_ambient_record_loop(
                                         ambient_entries,
@@ -437,12 +437,12 @@ machine probe_ambient_record_loop(
                                 }
                             }
                         },
-                        _ -> CacheCountOutcome { inserted: false, entry_count: ambient_entry_count }
+                        false -> CacheCountOutcome { inserted: false, entry_count: ambient_entry_count }
                     }
                 }
             }
         },
-        _ -> CacheCountOutcome { inserted: false, entry_count: ambient_entry_count }
+        false -> CacheCountOutcome { inserted: false, entry_count: ambient_entry_count }
     }
 }
 
@@ -461,7 +461,7 @@ public machine elaboration_term_cache_insert_scoped(
     let bucket_capacity: u64 = scoped_buckets.length;
     match bucket_capacity == 0u64 {
         true -> CacheCountOutcome { inserted: false, entry_count: scoped_entry_count },
-        _ -> {
+        false -> {
             let start_bucket_index: u64 = hash_scoped_key(scope_id, node_identity) % bucket_capacity;
             probe_scoped_insert_loop(
                 scoped_entries,
@@ -512,14 +512,14 @@ public machine elaboration_term_cache_record(
                 scoped_entry_count: scoped_outcome.entry_count,
                 ambient_entry_count: ambient_entry_count
             },
-        _ -> {
+        false -> {
             match uses_local {
                 true -> CacheRecordOutcome {
                         recorded: true,
                         scoped_entry_count: scoped_outcome.entry_count,
                         ambient_entry_count: ambient_entry_count
                     },
-                _ -> {
+                false -> {
                     let ambient_capacity: u64 = ambient_buckets.length;
                     match ambient_capacity == 0u64 {
                         true -> CacheRecordOutcome {
@@ -527,7 +527,7 @@ public machine elaboration_term_cache_record(
                                 scoped_entry_count: scoped_outcome.entry_count,
                                 ambient_entry_count: ambient_entry_count
                             },
-                        _ -> {
+                        false -> {
                             let start_bucket_index: u64 = hash_node_identity(node_identity) % ambient_capacity;
                             let ambient_outcome: CacheCountOutcome = probe_ambient_record_loop(
                                 ambient_entries,

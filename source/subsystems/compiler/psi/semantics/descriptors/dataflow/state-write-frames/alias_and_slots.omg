@@ -471,7 +471,10 @@ public machine resolution_is_unavailable(
         StorageResolution::CapturedEntry { location as local, entry as captured } -> local == 0u64 || captured == 0u64,
         StorageResolution::Projected { origin as address } -> address == 0u64,
         StorageResolution::Alternatives -> false,
-        _ -> true
+        StorageResolution::Missing -> true,
+        StorageResolution::OpaqueLocation { location as _ } -> true,
+        StorageResolution::OpaqueProjection { origin as _ } -> true,
+        StorageResolution::OpaqueAlternatives -> true
     }
 }
 

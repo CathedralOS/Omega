@@ -61,7 +61,7 @@ machine contains_overflow_source(
             true ->
                 match overflow_sources[slot_index] == target_source {
                     true -> true,
-                    _ -> walk(overflow_sources, overflow_count, target_source, slot_index + 1u64)
+                    false -> walk(overflow_sources, overflow_count, target_source, slot_index + 1u64)
                 }
         }
     }
@@ -75,11 +75,11 @@ public machine validate_returned_loan_family(
 ) -> bool8 {
     match candidates.length == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let first: ReturnedOriginCandidate = candidates[0u64];
             match candidates.length == first.alternatives {
                 false -> false,
-                _ -> walk(candidates, first.leaf_id, first.alternatives, overflow_sources, 0u64, 0u64, 0u64)
+                true -> walk(candidates, first.leaf_id, first.alternatives, overflow_sources, 0u64, 0u64, 0u64)
             }
         }
     }
@@ -102,14 +102,14 @@ public machine validate_returned_loan_family(
                 let candidate: ReturnedOriginCandidate = candidates[candidate_index];
                 match candidate.leaf_id != expected_leaf_id || candidate.alternatives != expected_alternatives {
                     true -> false,
-                    _ ->
+                    false ->
                         match candidate.source_index < 64u64 {
                             true -> {
                                 let shift_amount: u64 = candidate.source_index;
                                 let source_bit: u64 = 1u64 << shift_amount;
                                 match (seen_mask & source_bit) != 0u64 {
                                     true -> false,
-                                    _ ->
+                                    false ->
                                         walk(
                                             candidates,
                                             expected_leaf_id,
@@ -121,13 +121,13 @@ public machine validate_returned_loan_family(
                                         )
                                 }
                             },
-                            _ ->
+                            false ->
                                 match contains_overflow_source(@overflow_sources[..], overflow_count, candidate.source_index) {
                                     true -> false,
-                                    _ ->
+                                    false ->
                                         match overflow_count < overflow_sources.length {
                                             false -> false,
-                                            _ -> {
+                                            true -> {
                                                 overflow_sources[overflow_count] = candidate.source_index;
                                                 walk(
                                                     candidates,
@@ -157,7 +157,7 @@ public machine normalize_element_loans(
     let n: u64 = loans.length;
     match n <= 1u64 {
         true -> n,
-        _ ->
+        false ->
             match is_strictly_sorted_loans(loans, n, 1u64) {
                 true -> n,
                 false -> {
@@ -279,12 +279,12 @@ public machine normalize_element_loans(
                 let current_loan: u64 = loans[read_index];
                 match current_loan == last_written_loan {
                     true -> dedup_sorted(loans, read_index + 1u64, write_count, last_written_loan),
-                    _ -> {
+                    false -> {
                         match write_count < read_index {
                             true -> {
                                 loans[write_count] = current_loan;
                             },
-                            _ -> {}
+                            false -> {}
                         };
                         dedup_sorted(loans, read_index + 1u64, write_count + 1u64, current_loan)
                     }
@@ -333,15 +333,15 @@ public machine select_unique_predecessor_source(
                             status: PREDECESSOR_MATCH_UNIQUE,
                             matched_source_id: matched_source_id
                         },
-                    _ -> PredecessorCandidateMatch { status: PREDECESSOR_MATCH_NONE, matched_source_id: 0u64 }
+                    false -> PredecessorCandidateMatch { status: PREDECESSOR_MATCH_NONE, matched_source_id: 0u64 }
                 },
             true ->
                 match reaches_target[source_index] {
                     false -> walk(source_ids, reaches_target, source_index + 1u64, has_match, matched_source_id),
-                    _ ->
+                    true ->
                         match has_match {
                             true -> PredecessorCandidateMatch { status: PREDECESSOR_MATCH_AMBIGUOUS, matched_source_id: 0u64 },
-                            _ -> walk(source_ids, reaches_target, source_index + 1u64, true, source_ids[source_index])
+                            false -> walk(source_ids, reaches_target, source_index + 1u64, true, source_ids[source_index])
                         }
                 }
         }
@@ -377,11 +377,11 @@ machine any_arrival_source_grounded(
                 let source_node_index: u64 = arrival_sources[arrival_start + offset_index];
                 let source_is_grounded: bool8 = match source_node_index < grounded.length {
                     true -> grounded[source_node_index],
-                    _ -> false
+                    false -> false
                 };
                 match source_is_grounded {
                     true -> true,
-                    _ -> walk(arrival_sources, grounded, arrival_start, arrival_count, offset_index + 1u64)
+                    false -> walk(arrival_sources, grounded, arrival_start, arrival_count, offset_index + 1u64)
                 }
             }
         }
@@ -400,10 +400,10 @@ public machine verify_inductive_grounding(
     let initial_grounded_count: u64 = seed_base_nodes(nodes, grounded, 0u64, 0u64);
     match initial_grounded_count == nodes.length {
         true -> true,
-        _ ->
+        false ->
             match initial_grounded_count == 0u64 {
                 true -> false,
-                _ -> propagate(nodes, arrival_sources, grounded, nodes.length - initial_grounded_count)
+                false -> propagate(nodes, arrival_sources, grounded, nodes.length - initial_grounded_count)
             }
     }
 
@@ -426,7 +426,7 @@ public machine verify_inductive_grounding(
                 grounded[node_index] = is_base;
                 let next_count: u64 = match is_base {
                     true -> grounded_count + 1u64,
-                    _ -> grounded_count
+                    false -> grounded_count
                 };
                 seed_base_nodes(nodes, grounded, node_index + 1u64, next_count)
             }
@@ -450,14 +450,14 @@ public machine verify_inductive_grounding(
             true ->
                 match grounded[node_index] {
                     true -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded),
-                    _ -> {
+                    false -> {
                         let node: LoanChoiceNode = nodes[node_index];
                         let can_ground: bool8 = match node.node_kind == NODE_KIND_ARRIVALS {
                             false -> false,
-                            _ ->
+                            true ->
                                 match node.arrival_start <= arrival_sources.length && node.arrival_count <= arrival_sources.length - node.arrival_start {
                                     true -> any_arrival_source_grounded(@arrival_sources[..], @grounded[..], node.arrival_start, node.arrival_count),
-                                    _ -> false
+                                    false -> false
                                 }
                         };
                         match can_ground {
@@ -465,7 +465,7 @@ public machine verify_inductive_grounding(
                                 grounded[node_index] = true;
                                 propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded + 1u64)
                             },
-                            _ -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded)
+                            false -> propagate_pass(nodes, arrival_sources, grounded, node_index + 1u64, newly_grounded)
                         }
                     }
                 }
@@ -487,10 +487,10 @@ public machine verify_inductive_grounding(
                 let newly_grounded: u64 = propagate_pass(nodes, arrival_sources, grounded, 0u64, 0u64);
                 match newly_grounded == 0u64 {
                     true -> false,
-                    _ ->
+                    false ->
                         match newly_grounded < ungrounded_remaining {
                             true -> propagate(nodes, arrival_sources, grounded, ungrounded_remaining - newly_grounded),
-                            _ -> true
+                            false -> true
                         }
                 }
             }

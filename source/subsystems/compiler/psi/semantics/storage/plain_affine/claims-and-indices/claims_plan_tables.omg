@@ -58,22 +58,22 @@ public machine site_cmp(
     reaches none {
     transition a.kind < b.kind {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a.kind > b.kind {
                 true -> 1i8,
-                _ -> {
+                false -> {
                     transition a.primary < b.primary {
                         true -> -1i8,
-                        _ -> {
+                        false -> {
                             transition a.primary > b.primary {
                                 true -> 1i8,
-                                _ -> {
+                                false -> {
                                     transition a.action_ordinal < b.action_ordinal {
                                         true -> -1i8,
-                                        _ -> {
+                                        false -> {
                                             transition a.action_ordinal > b.action_ordinal {
                                                 true -> 1i8,
-                                                _ -> 0i8
+                                                false -> 0i8
                                             }
                                         }
                                     }
@@ -621,10 +621,10 @@ public machine roster_check_and_insert_slice(
     reaches none {
     transition id == 0u64 {
         true -> ROSTER_ERR_ZERO,
-        _ -> {
+        false -> {
             transition id == U64_MAX_VAL {
                 true -> ROSTER_ERR_OVERFLOW,
-                _ -> {
+                false -> {
                     let zero_based: u64 = id - 1u64;
                     let word_index: u64 = zero_based >> 6u64;
                     match word_index < dense_words.length {
@@ -647,7 +647,7 @@ public machine roster_check_and_insert_slice(
                                             state.next_id = candidate_next;
                                             ROSTER_OK
                                         },
-                                        _ -> ROSTER_OK
+                                        false -> ROSTER_OK
                                     }
                                 }
                             }
@@ -686,7 +686,7 @@ public machine roster_check_and_insert_slice(
                                                                     state.next_id = candidate_next;
                                                                     ROSTER_OK
                                                                 },
-                                                                _ -> ROSTER_OK
+                                                                false -> ROSTER_OK
                                                             }
                                                         }
                                                     }

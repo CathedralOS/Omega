@@ -158,7 +158,7 @@ machine seen_shift_right(
             seen[cur] = seen[cur - 1u64];
             seen_shift_right(seen, slot, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

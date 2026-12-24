@@ -85,7 +85,7 @@ machine next_bucket_slot(
     ensures result < cap {
     match slot < cap - 1u64 {
         true -> slot + 1u64,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -100,7 +100,7 @@ machine zero_u32_slice(
             buckets[i] = 0u32;
             zero_u32_slice(buckets, i + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -117,7 +117,7 @@ machine count_empty_u32_buckets(
         true ->
             match buckets[idx] == 0u32 {
                 true -> count_empty_u32_buckets(buckets, idx + 1u64, acc + 1u64),
-                _ -> count_empty_u32_buckets(buckets, idx + 1u64, acc)
+                false -> count_empty_u32_buckets(buckets, idx + 1u64, acc)
             }
     }
 }
@@ -193,13 +193,13 @@ machine value_defs_lower_bound(
                                             false -> lo
                                         }
                                     },
-                                    _ -> search(rows, len, value_id, lo, half)
+                                    false -> search(rows, len, value_id, lo, half)
                                 }
                         }
                     }
                 }
             },
-            _ -> lo
+            false -> lo
         }
     }
 }
@@ -224,27 +224,27 @@ machine find_value_def_start(
     ensures result <= len {
     transition len == 0u64 {
         true -> 0u64,
-        _ -> {
+        false -> {
             let first: u64 = rows[0u64].value_id;
             transition value_id < first {
                 true -> len,
-                _ -> {
+                false -> {
                     transition value_id == first {
                         true -> 0u64,
-                        _ -> {
+                        false -> {
                             let last: u64 = rows[len - 1u64].value_id;
                             transition value_id > last {
                                 true -> len,
-                                _ -> {
+                                false -> {
                                     let delta: u64 = value_id - first;
                                     transition delta > 0u64 && delta < len && delta < rows.length {
                                         true -> {
                                             transition value_def_probe_hit(rows, delta, value_id) {
                                                 true -> delta,
-                                                _ -> value_defs_lower_bound(rows, len, value_id)
+                                                false -> value_defs_lower_bound(rows, len, value_id)
                                             }
                                         },
-                                        _ -> value_defs_lower_bound(rows, len, value_id)
+                                        false -> value_defs_lower_bound(rows, len, value_id)
                                     }
                                 }
                             }
@@ -274,14 +274,14 @@ machine probe_other_index_slice(
             let raw: u32 = index_buckets[slot];
             match raw == 0u32 {
                 true -> defs.length,
-                _ -> {
+                false -> {
                     let e_idx: u64 = (raw - 1u32) as u64;
                     match e_idx < index_entries.length && e_idx < h.index_len {
                         true -> {
                             let e: TermBucketEntry = index_entries[e_idx];
                             match e.hash == hash && e.pos < defs.length && e.pos < h.def_len && scalar_key_eq(defs[e.pos].left, target) {
                                 true -> e.pos,
-                                _ ->
+                                false ->
                                     probe_other_index_slice(
                                         h,
                                         defs,
@@ -294,12 +294,12 @@ machine probe_other_index_slice(
                                     )
                             }
                         },
-                        _ -> defs.length
+                        false -> defs.length
                     }
                 }
             }
         },
-        _ -> defs.length
+        false -> defs.length
     }
 }
 
@@ -313,7 +313,7 @@ machine insert_into_other_index_slice(
     let n: u64 = h.index_len;
     match n >= index_entries.length || n >= 4294967294u64 || index_buckets.length == 0u64 {
         true -> VE_ERR_FULL,
-        _ -> find_empty(h, index_entries, index_buckets, hash, pos, n, hash % index_buckets.length, 0u64)
+        false -> find_empty(h, index_entries, index_buckets, hash, pos, n, hash % index_buckets.length, 0u64)
     }
 
     machine find_empty(
@@ -337,9 +337,9 @@ machine insert_into_other_index_slice(
                         index_buckets[slot] = (n + 1u64) as u32;
                         VE_OK
                     },
-                    _ -> find_empty(h, index_entries, index_buckets, hash, pos, n, next_bucket_slot(slot, index_buckets.length), steps + 1u64)
+                    false -> find_empty(h, index_entries, index_buckets, hash, pos, n, next_bucket_slot(slot, index_buckets.length), steps + 1u64)
                 },
-            _ -> VE_ERR_FULL
+            false -> VE_ERR_FULL
         }
     }
 }
@@ -388,7 +388,7 @@ public machine ve_lookup_slice(
     };
     match h.def_len > defs.length || h.value_def_len > value_defs.length || h.other_def_len > other_defs.length {
         true -> not_found,
-        _ -> {
+        false -> {
             let def_n: u64 = h.def_len;
             match original.kind == SCALAR_VALUE {
                 true -> {
@@ -401,15 +401,15 @@ public machine ve_lookup_slice(
                         }
                     }
                 },
-                _ ->
+                false ->
                     match !is_definition_subject(original.kind) {
                         true -> not_found,
-                        _ ->
+                        false ->
                             match h.index_active {
                                 true ->
                                     match index_buckets.length == 0u64 {
                                         true -> not_found,
-                                        _ -> {
+                                        false -> {
                                             let hash: u64 = scalar_key_hash(original);
                                             let pos: u64 = probe_other_index_slice(
                                                 h,
@@ -423,11 +423,11 @@ public machine ve_lookup_slice(
                                             );
                                             match pos < def_n {
                                                 true -> LookupDefResult { found: true, pos: pos, right: defs[pos].right },
-                                                _ -> not_found
+                                                false -> not_found
                                             }
                                         }
                                     },
-                                _ -> scan_other(defs, other_defs, def_n, h.other_def_len, original, 0u64)
+                                false -> scan_other(defs, other_defs, def_n, h.other_def_len, original, 0u64)
                             }
                     }
             }
@@ -453,14 +453,14 @@ public machine ve_lookup_slice(
                             pos: 0u64,
                             right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
                         },
-                    _ ->
+                    false ->
                         match entry.pos < def_n && scalar_key_eq(defs[entry.pos].left, original) {
                             true -> LookupDefResult { found: true, pos: entry.pos, right: defs[entry.pos].right },
-                            _ -> scan_value_run(defs, value_defs, def_n, vn, original, i + 1u64)
+                            false -> scan_value_run(defs, value_defs, def_n, vn, original, i + 1u64)
                         }
                 }
             },
-            _ -> LookupDefResult {
+            false -> LookupDefResult {
                     found: false,
                     pos: 0u64,
                     right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
@@ -483,10 +483,10 @@ public machine ve_lookup_slice(
                 let pos: u64 = other_defs[i];
                 match pos < def_n && scalar_key_eq(defs[pos].left, original) {
                     true -> LookupDefResult { found: true, pos: pos, right: defs[pos].right },
-                    _ -> scan_other(defs, other_defs, def_n, on, original, i + 1u64)
+                    false -> scan_other(defs, other_defs, def_n, on, original, i + 1u64)
                 }
             },
-            _ -> LookupDefResult {
+            false -> LookupDefResult {
                     found: false,
                     pos: 0u64,
                     right: ScalarKey { kind: 0u8, value_id: 0u64, type_tag: 0u32, payload: 0u64 }
@@ -508,17 +508,17 @@ public machine ve_add_equality_slice(
 ) -> u8 {
     match h.def_len > defs.length || h.value_def_len > value_defs.length || h.other_def_len > other_defs.length || h.index_len > index_entries.length {
         true -> VE_ERR_FULL,
-        _ ->
+        false ->
             match !is_definition_subject(left.kind) || scalar_key_eq(left, right) {
                 true -> VE_OK,
-                _ ->
+                false ->
                     match ve_lookup_slice(h, defs, value_defs, other_defs, index_entries, index_buckets, left).found {
                         true -> VE_OK,
-                        _ -> {
+                        false -> {
                             let pos: u64 = h.def_len;
                             match pos >= defs.length {
                                 true -> VE_ERR_FULL,
-                                _ ->
+                                false ->
                                     match left.kind == SCALAR_VALUE {
                                         true -> {
                                             let vn: u64 = h.value_def_len;
@@ -533,14 +533,14 @@ public machine ve_add_equality_slice(
                                                             h.value_def_len = 1u64;
                                                             VE_OK
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             transition value_defs[vn - 1u64].value_id <= left.value_id {
                                                                 true -> {
                                                                     value_defs[vn] = ValueDefEntry { value_id: left.value_id, pos: pos };
                                                                     h.value_def_len = vn + 1u64;
                                                                     VE_OK
                                                                 },
-                                                                _ -> {
+                                                                false -> {
                                                                     let slot: u64 = value_defs_lower_bound(value_defs, vn, left.value_id);
                                                                     shift_value_defs(value_defs, slot, vn);
                                                                     value_defs[slot] = ValueDefEntry { value_id: left.value_id, pos: pos };
@@ -553,22 +553,22 @@ public machine ve_add_equality_slice(
                                                 }
                                             }
                                         },
-                                        _ -> {
+                                        false -> {
                                             let on: u64 = h.other_def_len;
                                             match on >= other_defs.length {
                                                 true -> VE_ERR_FULL,
-                                                _ -> {
+                                                false -> {
                                                     let need_buckets: u64 = match h.index_active {
                                                         true -> 1u64,
-                                                        _ ->
+                                                        false ->
                                                             match on + 1u64 >= VE_HASH_THRESHOLD {
                                                                 true -> on + 1u64,
-                                                                _ -> 0u64
+                                                                false -> 0u64
                                                             }
                                                     };
                                                     let index_can_fit: bool8 = match need_buckets == 0u64 {
                                                         true -> true,
-                                                        _ ->
+                                                        false ->
                                                             index_buckets.length > 0u64 && index_entries.length >= need_buckets && h.index_len <= index_entries.length - need_buckets
                                                                 && h.index_len + need_buckets <= 4294967294u64 && count_empty_u32_buckets(
                                                                 index_buckets,
@@ -578,7 +578,7 @@ public machine ve_add_equality_slice(
                                                     };
                                                     match !index_can_fit {
                                                         true -> VE_ERR_FULL,
-                                                        _ -> {
+                                                        false -> {
                                                             defs[pos] = ScalarDef { left: left, right: right };
                                                             h.def_len = pos + 1u64;
                                                             other_defs[on] = pos;
@@ -586,13 +586,13 @@ public machine ve_add_equality_slice(
                                                             match h.index_active {
                                                                 true ->
                                                                     insert_into_other_index_slice(h, index_entries, index_buckets, scalar_key_hash(left), pos),
-                                                                _ ->
+                                                                false ->
                                                                     match on + 1u64 >= VE_HASH_THRESHOLD {
                                                                         true -> {
                                                                             h.index_active = true;
                                                                             build_index_loop(h, defs, other_defs, index_entries, index_buckets, on + 1u64, 0u64)
                                                                         },
-                                                                        _ -> VE_OK
+                                                                        false -> VE_OK
                                                                     }
                                                             }
                                                         }
@@ -620,7 +620,7 @@ public machine ve_add_equality_slice(
                 rows[idx] = rows[prev];
                 shift_value_defs(rows, slot, prev)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -644,13 +644,13 @@ public machine ve_add_equality_slice(
                         let st: u8 = insert_into_other_index_slice(h, index_entries, index_buckets, hash, p);
                         match st != VE_OK {
                             true -> st,
-                            _ -> build_index_loop(h, defs, other_defs, index_entries, index_buckets, count, i + 1u64)
+                            false -> build_index_loop(h, defs, other_defs, index_entries, index_buckets, count, i + 1u64)
                         }
                     },
-                    _ -> VE_ERR_FULL
+                    false -> VE_ERR_FULL
                 }
             },
-            _ -> VE_OK
+            false -> VE_OK
         }
     }
 }
@@ -672,7 +672,7 @@ public machine dis_clear_slice(
                 words[i] = 0u64;
                 zero_words(words, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -690,7 +690,7 @@ public machine dis_insert_slice(
             words[word] = cur | bit;
             was_unset
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -704,7 +704,7 @@ public machine dis_contains_slice(
             let bit: u64 = 1u64 << ((index & 63u32) as u64);
             (words[word] & bit) != 0u64
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -736,14 +736,14 @@ public machine rmemo_get_slice(
 ) -> ReplacementMemoLookup {
     match h.entry_len > entries.length {
         true -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 },
-        _ -> {
+        false -> {
             let n: u64 = h.entry_len;
             match h.buckets_active {
                 false -> linear_scan(entries, n, arena_index, depth, 0u64),
                 true ->
                     match buckets.length == 0u64 {
                         true -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 },
-                        _ -> probe_memo(entries, buckets, n, arena_index, depth, rmemo_hash(arena_index, depth) % buckets.length, 0u64)
+                        false -> probe_memo(entries, buckets, n, arena_index, depth, rmemo_hash(arena_index, depth) % buckets.length, 0u64)
                     }
             }
         }
@@ -763,10 +763,10 @@ public machine rmemo_get_slice(
                 let e: ReplacementMemoEntry = rows[i];
                 match e.arena_index == arena_index && e.depth == depth {
                     true -> ReplacementMemoLookup { found: true, rewritten: e.rewritten, context: e.context },
-                    _ -> linear_scan(rows, n, arena_index, depth, i + 1u64)
+                    false -> linear_scan(rows, n, arena_index, depth, i + 1u64)
                 }
             },
-            _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
+            false -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
         }
     }
 
@@ -786,22 +786,22 @@ public machine rmemo_get_slice(
                 let raw: u32 = buckets[slot];
                 match raw == 0u32 {
                     true -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 },
-                    _ -> {
+                    false -> {
                         let e_idx: u64 = (raw - 1u32) as u64;
                         match e_idx < n {
                             true -> {
                                 let e: ReplacementMemoEntry = entries[e_idx];
                                 match e.arena_index == arena_index && e.depth == depth {
                                     true -> ReplacementMemoLookup { found: true, rewritten: e.rewritten, context: e.context },
-                                    _ -> probe_memo(entries, buckets, n, arena_index, depth, next_bucket_slot(slot, buckets.length), steps + 1u64)
+                                    false -> probe_memo(entries, buckets, n, arena_index, depth, next_bucket_slot(slot, buckets.length), steps + 1u64)
                                 }
                             },
-                            _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
+                            false -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
                         }
                     }
                 }
             },
-            _ -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
+            false -> ReplacementMemoLookup { found: false, rewritten: 0u32, context: 0u32 }
         }
     }
 }
@@ -817,7 +817,7 @@ public machine rmemo_insert_slice(
 ) -> u8 {
     match h.entry_len > entries.length {
         true -> VE_ERR_FULL,
-        _ -> {
+        false -> {
             let n: u64 = h.entry_len;
             match h.buckets_active {
                 false -> {
@@ -828,10 +828,10 @@ public machine rmemo_insert_slice(
                             entries[existing].context = context;
                             VE_OK
                         },
-                        _ ->
+                        false ->
                             match n >= entries.length || n >= 4294967294u64 {
                                 true -> VE_ERR_FULL,
-                                _ -> {
+                                false -> {
                                     let needs_rehash: bool8 = n + 1u64 >= RMEMO_LINEAR_LIMIT;
                                     let buckets_fit: bool8 = match needs_rehash {
                                         false -> true,
@@ -839,7 +839,7 @@ public machine rmemo_insert_slice(
                                     };
                                     match !buckets_fit {
                                         true -> VE_ERR_FULL,
-                                        _ -> {
+                                        false -> {
                                             entries[n] = ReplacementMemoEntry {
                                                 arena_index: arena_index,
                                                 depth: depth,
@@ -852,7 +852,7 @@ public machine rmemo_insert_slice(
                                                     h.buckets_active = true;
                                                     rehash_all(entries, buckets, n + 1u64, 0u64)
                                                 },
-                                                _ -> VE_OK
+                                                false -> VE_OK
                                             }
                                         }
                                     }
@@ -863,7 +863,7 @@ public machine rmemo_insert_slice(
                 true ->
                     match buckets.length == 0u64 {
                         true -> VE_ERR_FULL,
-                        _ ->
+                        false ->
                             insert_bucketed(
                                 h,
                                 entries,
@@ -896,10 +896,10 @@ public machine rmemo_insert_slice(
                 let e: ReplacementMemoEntry = rows[i];
                 match e.arena_index == arena_index && e.depth == depth {
                     true -> i,
-                    _ -> find_linear(rows, n, arena_index, depth, i + 1u64)
+                    false -> find_linear(rows, n, arena_index, depth, i + 1u64)
                 }
             },
-            _ -> n
+            false -> n
         }
     }
 
@@ -918,9 +918,9 @@ public machine rmemo_insert_slice(
                         buckets[slot] = (idx + 1u64) as u32;
                         VE_OK
                     },
-                    _ -> place_in_bucket(buckets, idx, next_bucket_slot(slot, buckets.length), steps + 1u64)
+                    false -> place_in_bucket(buckets, idx, next_bucket_slot(slot, buckets.length), steps + 1u64)
                 },
-            _ -> VE_ERR_FULL
+            false -> VE_ERR_FULL
         }
     }
 
@@ -938,10 +938,10 @@ public machine rmemo_insert_slice(
                 let st: u8 = place_in_bucket(buckets, i, rmemo_hash(e.arena_index, e.depth) % buckets.length, 0u64);
                 match st != VE_OK {
                     true -> st,
-                    _ -> rehash_all(entries, buckets, count, i + 1u64)
+                    false -> rehash_all(entries, buckets, count, i + 1u64)
                 }
             },
-            _ -> VE_OK
+            false -> VE_OK
         }
     }
 
@@ -966,7 +966,7 @@ public machine rmemo_insert_slice(
                     true ->
                         match n >= entries.length || n >= 4294967294u64 {
                             true -> VE_ERR_FULL,
-                            _ -> {
+                            false -> {
                                 entries[n] = ReplacementMemoEntry {
                                     arena_index: arena_index,
                                     depth: depth,
@@ -978,7 +978,7 @@ public machine rmemo_insert_slice(
                                 VE_OK
                             }
                         },
-                    _ -> {
+                    false -> {
                         let e_idx: u64 = (raw - 1u32) as u64;
                         match e_idx < n {
                             true -> {
@@ -989,7 +989,7 @@ public machine rmemo_insert_slice(
                                         entries[e_idx].context = context;
                                         VE_OK
                                     },
-                                    _ ->
+                                    false ->
                                         insert_bucketed(
                                             h,
                                             entries,
@@ -1004,12 +1004,12 @@ public machine rmemo_insert_slice(
                                         )
                                 }
                             },
-                            _ -> VE_ERR_FULL
+                            false -> VE_ERR_FULL
                         }
                     }
                 }
             },
-            _ -> VE_ERR_FULL
+            false -> VE_ERR_FULL
         }
     }
 }

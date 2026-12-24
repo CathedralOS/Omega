@@ -61,10 +61,10 @@ machine u64_cmp(
     reaches none {
     transition a < b {
         true -> -1i8,
-        _ -> {
+        false -> {
             transition a > b {
                 true -> 1i8,
-                _ -> 0i8
+                false -> 0i8
             }
         }
     }
@@ -78,27 +78,27 @@ public machine slot_cmp(
     let c0: i8 = u64_cmp(a.owner_place, b.owner_place);
     transition c0 != 0i8 {
         true -> c0,
-        _ -> {
+        false -> {
             let c1: i8 = bool_cmp(a.has_owner_seg, b.has_owner_seg);
             transition c1 != 0i8 {
                 true -> c1,
-                _ -> {
+                false -> {
                     let c2: i8 = u64_cmp(a.owner_seg, b.owner_seg);
                     transition c2 != 0i8 {
                         true -> c2,
-                        _ -> {
+                        false -> {
                             let c3: i8 = u64_cmp(a.carrier, b.carrier);
                             transition c3 != 0i8 {
                                 true -> c3,
-                                _ -> {
+                                false -> {
                                     let c4: i8 = u64_cmp(a.field_seg, b.field_seg);
                                     transition c4 != 0i8 {
                                         true -> c4,
-                                        _ -> {
+                                        false -> {
                                             let c5: i8 = bool_cmp(a.has_elem_seg, b.has_elem_seg);
                                             transition c5 != 0i8 {
                                                 true -> c5,
-                                                _ -> u64_cmp(a.elem_seg, b.elem_seg)
+                                                false -> u64_cmp(a.elem_seg, b.elem_seg)
                                             }
                                         }
                                     }
@@ -215,7 +215,7 @@ machine rc_shift_right_slice(
             entries[cur] = entries[cur - 1u64];
             rc_shift_right_slice(entries, pos, cur - 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -232,7 +232,7 @@ machine rc_shift_left_slice(
             entries[idx] = entries[idx + 1u64];
             rc_shift_left_slice(entries, idx + 1u64, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -272,14 +272,14 @@ public machine rc_insert_slice(
             let pos: u64 = rc_lower_bound(@entries[0u64..cur_len], 0u64, cur_len, entry.slot);
             let hit: bool8 = match pos < cur_len {
                 true -> slot_cmp(entries[pos].slot, entry.slot) == 0i8,
-                _ -> false
+                false -> false
             };
             transition hit {
                 true -> {
                     entries[pos] = entry;
                     true
                 },
-                _ -> {
+                false -> {
                     transition cur_len < entries.length && pos <= cur_len {
                         true -> {
                             rc_shift_right_slice(entries, pos, cur_len);
@@ -287,12 +287,12 @@ public machine rc_insert_slice(
                             $len = cur_len + 1u64;
                             true
                         },
-                        _ -> false
+                        false -> false
                     }
                 }
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -318,13 +318,13 @@ public machine rc_remove_slice(
                             $len = last;
                             true
                         },
-                        _ -> false
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> false
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -341,10 +341,10 @@ machine rc_vacant_owner_slice_loop(
             let e: ResidentEntry = entries[idx];
             transition e.field_kind == RC_FIELD_VACANT {
                 true -> VacantOwnerResult { found: true, place: e.slot.owner_place },
-                _ -> rc_vacant_owner_slice_loop(entries, idx + 1u64, len)
+                false -> rc_vacant_owner_slice_loop(entries, idx + 1u64, len)
             }
         },
-        _ -> VacantOwnerResult { found: false, place: 0u64 }
+        false -> VacantOwnerResult { found: false, place: 0u64 }
     }
 }
 
@@ -356,7 +356,7 @@ public machine rc_vacant_owner_slice(
     reaches none {
     transition len <= entries.length {
         true -> rc_vacant_owner_slice_loop(entries, 0u64, len),
-        _ -> VacantOwnerResult { found: false, place: 0u64 }
+        false -> VacantOwnerResult { found: false, place: 0u64 }
     }
 }
 
@@ -545,10 +545,10 @@ machine rc_meet_slice_loop(
             let eb: ResidentEntry = b[idx];
             transition slot_same_location(ea.slot, eb.slot) && field_eq(ea, eb, claims) {
                 true -> rc_meet_slice_loop(a, b, claims, idx + 1u64, len),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -563,7 +563,7 @@ public machine rc_meet_agrees_slice(
     reaches none {
     transition a_len != b_len || a_len > a.length || b_len > b.length {
         true -> RC_ERR_MEET_MISMATCH,
-        _ -> {
+        false -> {
             match rc_meet_slice_loop(a, b, claims, 0u64, a_len) {
                 true -> RC_OK,
                 false -> RC_ERR_MEET_MISMATCH
@@ -598,10 +598,10 @@ machine rc_has_aliased_vacancy_slice(
             let e: ResidentEntry = entries[idx];
             transition e.field_kind == RC_FIELD_VACANT && rc_owner_aliases(e.slot, place, has_seg, seg) {
                 true -> true,
-                _ -> rc_has_aliased_vacancy_slice(entries, place, has_seg, seg, idx + 1u64, len)
+                false -> rc_has_aliased_vacancy_slice(entries, place, has_seg, seg, idx + 1u64, len)
             }
         },
-        _ -> false
+        false -> false
     }
 }
 
@@ -646,24 +646,24 @@ public machine rc_expose_owner_slice(
     let cur_len: u64 = $len;
     transition cur_len == 0u64 {
         true -> RC_OK,
-        _ -> {
+        false -> {
             transition cur_len <= entries.length {
                 true -> {
                     transition rc_has_aliased_vacancy_slice(@entries[..], place, has_seg, seg, 0u64, cur_len) {
                         true -> RC_ERR_UNRESTORED,
-                        _ -> {
+                        false -> {
                             transition may_replace {
                                 true -> {
                                     let new_len: u64 = rc_retain_unaliased_slice(entries, place, has_seg, seg, 0u64, 0u64, cur_len);
                                     $len = new_len;
                                     RC_OK
                                 },
-                                _ -> RC_OK
+                                false -> RC_OK
                             }
                         }
                     }
                 },
-                _ -> RC_ERR_UNRESTORED
+                false -> RC_ERR_UNRESTORED
             }
         }
     }

@@ -179,7 +179,7 @@ public machine hash_logical(
                 let stepped: u64 = (rotl64_5(h) ^ (children[idx] as u64)) *% LOGICAL_HASH_MIX;
                 mix_children(children, idx + 1u64, stepped)
             },
-            _ -> h
+            false -> h
         }
     }
 }
@@ -246,7 +246,7 @@ public machine logical_table_intern_atom_into(
                     true -> LogicalInternResult { status: LOGICAL_OK, key: keys[idx], existed: true },
                     false -> find_atom(ids, keys, limit, atom_id, idx + 1u64)
                 },
-            _ -> LogicalInternResult { status: LOGICAL_OK, key: 0u32, existed: false }
+            false -> LogicalInternResult { status: LOGICAL_OK, key: 0u32, existed: false }
         }
     }
 }
@@ -267,7 +267,7 @@ machine pool_slice_equals(
                 true -> pool_slice_equals(pool, start, children, idx + 1u64),
                 false -> false
             },
-        _ -> true
+        false -> true
     }
 }
 
@@ -286,7 +286,7 @@ machine copy_to_pool(
             pool[dst_start + idx] = children[idx];
             copy_to_pool(pool, dst_start, children, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -435,7 +435,7 @@ public machine logical_table_intern_logical_into(
                     }
                 }
             },
-            _ -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false }
+            false -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false }
         }
     }
 }
@@ -575,7 +575,7 @@ public machine denote_logical_dag_into(
                 work_arg1[wsp] = 0u32;
                 push_children_rev(edges, start, prev_end, work_is_close, work_arg0, work_arg1, work_cap, wsp + 1u64)
             },
-            _ -> wsp
+            false -> wsp
         }
     }
 
@@ -903,7 +903,7 @@ public machine neutral_atom_is_two(
                     false -> false
                 }
             },
-            _ -> ty == two_handle
+            false -> ty == two_handle
         }
     }
 
@@ -944,7 +944,7 @@ public machine neutral_atom_is_two(
                     false -> false
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 }
@@ -1320,7 +1320,7 @@ public machine first_boolean_atom_into(
                     }
                 }
             },
-            _ -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: rem }
+            false -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: rem }
         }
     }
 }

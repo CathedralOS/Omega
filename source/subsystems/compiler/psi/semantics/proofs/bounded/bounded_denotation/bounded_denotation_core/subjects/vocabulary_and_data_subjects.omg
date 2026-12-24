@@ -672,7 +672,7 @@ public machine affine_equality_for(
                         }
                 }
             },
-            _ -> AffineEqualityMatch {
+            false -> AffineEqualityMatch {
                     found: false,
                     other_term: 0u32,
                     evidence_handle: 0u32,
@@ -775,7 +775,7 @@ public machine data_tables_find_declaration(
                     true -> LookupIndexResult { found: true, index: idx },
                     false -> scan(decls, limit, structural_type, idx + 1u64)
                 },
-            _ -> LookupIndexResult { found: false, index: 0u64 }
+            false -> LookupIndexResult { found: false, index: 0u64 }
         }
     }
 }
@@ -804,7 +804,7 @@ public machine data_tables_find_subject(
                     true -> LookupIndexResult { found: true, index: idx },
                     false -> scan(subjects, limit, place_id, idx + 1u64)
                 },
-            _ -> LookupIndexResult { found: false, index: 0u64 }
+            false -> LookupIndexResult { found: false, index: 0u64 }
         }
     }
 }
@@ -974,7 +974,7 @@ public machine data_case_position(
                     true -> LookupIndexResult { found: true, index: idx },
                     false -> scan(case_ids, target_case, idx + 1u64)
                 },
-            _ -> LookupIndexResult { found: false, index: 0u64 }
+            false -> LookupIndexResult { found: false, index: 0u64 }
         }
     }
 }
@@ -1052,7 +1052,7 @@ public machine data_validate_case_exhaustion(
                 buf[idx] = sentinel;
                 init_map(buf, len, sentinel, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -1070,7 +1070,7 @@ public machine data_validate_case_exhaustion(
                     true -> DATA_SUBJECT_ERR_OMITTED_CASE,
                     false -> verify_complete(buf, len, sentinel, idx + 1u64)
                 },
-            _ -> DATA_SUBJECT_OK
+            false -> DATA_SUBJECT_OK
         }
     }
 
@@ -1098,7 +1098,7 @@ public machine data_validate_case_exhaustion(
                     false -> DATA_SUBJECT_ERR_UNKNOWN_CASE
                 }
             },
-            _ -> verify_complete(@buf[..], declared_cases.length, sentinel, 0u64)
+            false -> verify_complete(@buf[..], declared_cases.length, sentinel, 0u64)
         }
     }
 }
@@ -1137,7 +1137,7 @@ public machine data_validate_payload_read(
                         },
                     false -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, idx + 1u64)
                 },
-            _ -> LookupIndexResult { found: false, index: 0u64 }
+            false -> LookupIndexResult { found: false, index: 0u64 }
         }
     }
 }
@@ -1248,7 +1248,7 @@ public machine validate_theorem_subjects_unique(
                     true -> is_strictly_increasing(ids, idx + 1u64),
                     false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 
@@ -1265,7 +1265,7 @@ public machine validate_theorem_subjects_unique(
                     true -> true,
                     false -> scan_inner(ids, target, j + 1u64)
                 },
-            _ -> false
+            false -> false
         }
     }
 
@@ -1285,7 +1285,7 @@ public machine validate_theorem_subjects_unique(
                         },
                     false -> scan_outer(ids, i + 1u64)
                 },
-            _ -> DuplicateCheckResult {
+            false -> DuplicateCheckResult {
                     unique: true,
                     duplicate_value: 0u32,
                     was_sorted_fast_path: false

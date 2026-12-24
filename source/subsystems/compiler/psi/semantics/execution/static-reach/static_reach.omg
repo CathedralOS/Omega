@@ -80,7 +80,7 @@ public machine bit_u64(
 ) -> u64 {
     match idx < 64u64 {
         true -> 1u64 << idx,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -132,7 +132,7 @@ machine clear_bools(
             flags[idx] = false;
             clear_bools(flags, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -214,7 +214,7 @@ machine find_arg(
     ensures result <= args.length {
     match start <= args.length && len <= args.length - start {
         false -> args.length,
-        _ -> scan(args, start, len, req, 0u64)
+        true -> scan(args, start, len, req, 0u64)
     }
 
     machine scan(
@@ -231,9 +231,9 @@ machine find_arg(
             true ->
                 match args[start + offset].requirement == req {
                     true -> start + offset,
-                    _ -> scan(args, start, len, req, offset + 1u64)
+                    false -> scan(args, start, len, req, offset + 1u64)
                 },
-            _ -> args.length
+            false -> args.length
         }
     }
 }
@@ -284,11 +284,11 @@ public machine substitute_reach_into(
             true ->
                 match (pmask & bit_u64(req)) == 0u64 {
                     true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
-                    _ -> {
+                    false -> {
                         let aidx: u64 = find_arg(args, astart, alen, req);
                         match aidx < args.length {
                             false -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params | bit_u64(req)),
-                            _ ->
+                            true ->
                                 match used_args[aidx] {
                                     true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
                                     false -> {
@@ -421,11 +421,11 @@ public machine substitute_operational_into(
             true ->
                 match (pmask & bit_u64(req)) == 0u64 {
                     true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
-                    _ -> {
+                    false -> {
                         let aidx: u64 = find_arg(args, astart, alen, req);
                         match aidx < args.length {
                             false -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params | bit_u64(req)),
-                            _ ->
+                            true ->
                                 match used_args[aidx] {
                                     true -> expand_params(published, args, astart, alen, pmask, stack, used_args, sp, req + 1u64, out_params),
                                     false -> {
@@ -473,7 +473,7 @@ public machine substitute_operational_into(
                         let frame: OpSubFrame = stack[top];
                         match frame.concrete {
                             true -> OpTerm { concrete: true, params: 0u64 },
-                            _ ->
+                            false ->
                                 match frame.astart <= args.length && frame.alen <= args.length - frame.astart {
                                     false -> OpTerm { concrete: true, params: 0u64 },
                                     true -> {
@@ -521,7 +521,7 @@ machine join_op(
 ) -> OpTerm {
     match a.concrete || b.concrete {
         true -> OpTerm { concrete: true, params: 0u64 },
-        _ -> OpTerm { concrete: false, params: a.params | b.params }
+        false -> OpTerm { concrete: false, params: a.params | b.params }
     }
 }
 
@@ -533,13 +533,13 @@ machine apply_declared_axis(
 ) -> OpTerm {
     match (axis == 2u32 || axis == 3u32) && declared == DECL_FALSE {
         true -> OpTerm { concrete: false, params: 0u64 },
-        _ ->
+        false ->
             match axis == 4u32 && declared == DECL_TRUE {
                 true -> OpTerm { concrete: true, params: 0u64 },
-                _ ->
+                false ->
                     match conservative && declared == DECL_TRUE && !op_possible(term) {
                         true -> OpTerm { concrete: true, params: 0u64 },
-                        _ -> term
+                        false -> term
                     }
             }
     }
@@ -636,7 +636,7 @@ public machine derive_static_reach_into(
                 out_diverge[idx] = m.init_diverge;
                 init_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, idx + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 
@@ -658,11 +658,11 @@ public machine derive_static_reach_into(
             true ->
                 match start <= contribs.length && offset < contribs.length - start {
                     false -> ReachTerm { concrete: REACH_CEILING_MASK, params: REACH_CEILING_MASK },
-                    _ -> {
+                    true -> {
                         let c: ContribDesc = contribs[start + offset];
                         let next_acc: ReachTerm = match c.kind == CONTRIB_FIXED {
                             true -> ReachTerm { concrete: acc.concrete | c.fixed_reach, params: acc.params },
-                            _ ->
+                            false ->
                                 match c.kind == CONTRIB_CALL {
                                     true ->
                                         match c.callee < published.length {
@@ -683,7 +683,7 @@ public machine derive_static_reach_into(
                                                 }
                                             }
                                         },
-                                    _ -> acc
+                                    false -> acc
                                 }
                         };
                         fold_reach(contribs, args, published, reach_stack, used_args, start, len, offset + 1u64, next_acc)
@@ -711,15 +711,15 @@ public machine derive_static_reach_into(
             true ->
                 match start <= contribs.length && offset < contribs.length - start {
                     false -> OpTerm { concrete: true, params: 0u64 },
-                    _ -> {
+                    true -> {
                         let c: ContribDesc = contribs[start + offset];
                         let next_acc: OpTerm = match c.kind == CONTRIB_FIXED {
                             true ->
                                 match (c.fixed_op_mask & axis_bit) != 0u32 {
                                     true -> OpTerm { concrete: true, params: 0u64 },
-                                    _ -> acc
+                                    false -> acc
                                 },
-                            _ ->
+                            false ->
                                 match c.kind == CONTRIB_CALL {
                                     true ->
                                         match c.callee < published.length {
@@ -737,14 +737,14 @@ public machine derive_static_reach_into(
                                                 join_op(acc, sub)
                                             }
                                         },
-                                    _ ->
+                                    false ->
                                         match c.kind == CONTRIB_OP_CALL {
                                             true ->
                                                 match c.callee < published.length {
                                                     false -> OpTerm { concrete: true, params: 0u64 },
                                                     true -> join_op(acc, published[c.callee])
                                                 },
-                                            _ -> acc
+                                            false -> acc
                                         }
                                 }
                         };
@@ -836,7 +836,7 @@ public machine derive_static_reach_into(
                 let m: MachineStaticDesc = machines[idx];
                 let c_reach: bool8 = match m.reach_fixed {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let next_r: ReachTerm = fold_reach(
                             contribs,
                             args,
@@ -854,13 +854,13 @@ public machine derive_static_reach_into(
                                 out_reach[idx] = next_r;
                                 true
                             },
-                            _ -> false
+                            false -> false
                         }
                     }
                 };
                 let c_ops: bool8 = match m.op_fixed {
                     true -> false,
-                    _ -> {
+                    false -> {
                         let zero_op: OpTerm = OpTerm { concrete: false, params: 0u64 };
                         let s0: OpTerm = apply_declared_axis(
                             fold_op_axis(contribs, args, @out_suspend[..], op_stack, used_args, 1u32, m.contrib_start, m.contrib_len, 0u64, zero_op),
@@ -996,7 +996,7 @@ public machine derive_static_reach_into(
                     false -> widen_non_fixed_rows(machines, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64)
                 }
             },
-            _ -> {}
+            false -> {}
         }
     }
 }
@@ -1162,7 +1162,7 @@ machine merge_service_rows(
     terminates by output.length - written {
     transition left_cursor == left.length && right_cursor == right.length {
         true -> UnionResult { written: written, capacity_error: false },
-        _ -> {
+        false -> {
             transition written < output.length {
                 false -> UnionResult { written: 0u64, capacity_error: true },
                 true -> {

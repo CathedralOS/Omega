@@ -57,7 +57,7 @@ public machine bit_u64(
 ) -> u64 {
     match idx < 64u64 {
         true -> 1u64 << idx,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -83,24 +83,24 @@ public machine require_acyclic_relevant_into(
 ) -> u8 {
     match node_count == 0u64 || relevant_nodes.length < node_count || relevant_edges.length < edges.length || indegree.length < node_count || worklist.length < node_count {
         true -> ACYCLIC_CROSSES_CYCLE,
-        _ ->
+        false ->
             match entry >= node_count || !relevant_nodes[entry] {
                 true -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
-                _ -> {
+                false -> {
                     zero_u64(indegree, node_count, 0u64);
                     let target_ok: bool8 = count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, 0u64);
                     match !target_ok {
                         true -> ACYCLIC_EDGE_NO_TARGET,
-                        _ ->
+                        false ->
                             match indegree[entry] != 0u64 {
                                 true -> ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
-                                _ -> {
+                                false -> {
                                     let rel_count: u64 = count_relevant(node_count, relevant_nodes, 0u64, 0u64);
                                     worklist[0u64] = entry;
                                     let visited: u64 = kahn_pop(node_count, edges, relevant_edges, indegree, worklist, 0u64, 1u64);
                                     match visited == rel_count {
                                         true -> ACYCLIC_OK,
-                                        _ -> ACYCLIC_CROSSES_CYCLE
+                                        false -> ACYCLIC_CROSSES_CYCLE
                                     }
                                 }
                             }
@@ -140,7 +140,7 @@ public machine require_acyclic_relevant_into(
             true -> {
                 let next_acc: u64 = match relevant_nodes[idx] {
                     true -> acc + 1u64,
-                    _ -> acc
+                    false -> acc
                 };
                 count_relevant(node_count, relevant_nodes, idx + 1u64, next_acc)
             }
@@ -165,11 +165,11 @@ public machine require_acyclic_relevant_into(
             true ->
                 match !relevant_edges[ei] {
                     true -> count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, ei + 1u64),
-                    _ -> {
+                    false -> {
                         let e: CutEdge = edges[ei];
                         match e.src >= node_count || !relevant_nodes[e.src] {
                             true -> count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, ei + 1u64),
-                            _ ->
+                            false ->
                                 match e.dst < node_count && relevant_nodes[e.dst] {
                                     false -> false,
                                     true -> {
@@ -179,7 +179,7 @@ public machine require_acyclic_relevant_into(
                                                 indegree[e.dst] = cur + 1u64;
                                                 count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, ei + 1u64)
                                             },
-                                            _ -> false
+                                            false -> false
                                         }
                                     }
                                 }
@@ -222,13 +222,13 @@ public machine require_acyclic_relevant_into(
                                         worklist[work_len] = e.dst;
                                         work_len + 1u64
                                     },
-                                    _ -> work_len
+                                    false -> work_len
                                 }
                             },
-                            _ -> work_len
+                            false -> work_len
                         }
                     },
-                    _ -> work_len
+                    false -> work_len
                 };
                 relax_outgoing(node_count, pos, edges, relevant_edges, indegree, worklist, ei + 1u64, next_len)
             }
@@ -258,7 +258,7 @@ public machine require_acyclic_relevant_into(
                 let next_head: u64 = head + 1u64;
                 match next_head <= next_len && next_len <= node_count {
                     true -> kahn_pop(node_count, edges, relevant_edges, indegree, worklist, next_head, next_len),
-                    _ -> next_head
+                    false -> next_head
                 }
             }
         }
@@ -293,7 +293,7 @@ public machine require_acyclic_relevant(
 ) -> u8 {
     match node_count == 0u64 || node_count > MAX_POSITIONS || edges.length > MAX_EDGES {
         true -> ACYCLIC_CROSSES_CYCLE,
-        _ -> {
+        false -> {
             mutable rel_nodes: [bool8; 16];
             mutable rel_edges: [bool8; 32];
             mutable indegree: [u64; 16];
@@ -336,36 +336,36 @@ public machine check_value_identity_into(
 ) -> u8 {
     match site_kind == SITE_CLEANUP {
         true -> ID_CLEANUP_UNSERVED,
-        _ ->
+        false ->
             match site_kind > SITE_CLEANUP || seed_kind > SEED_RESULT {
                 true -> ID_SEED_NOT_PRECEDING,
-                _ ->
+                false ->
                     match seed_kind == SEED_RESULT && establishment == observation {
                         true -> ID_RESULT_NOT_COMPLETED,
-                        _ ->
+                        false ->
                             match steps.length == 0u64 || loc_types.length > 64u64 || relevant_nodes.length < steps.length || relevant_edges.length < edges.length
                                     || indegree.length < steps.length || worklist.length < steps.length || before_masks.length < steps.length
                                     || initialized.length < steps.length || entry >= steps.length || establishment >= steps.length || observation >= steps.length
                                     || seed_loc >= loc_types.length || observed_loc >= loc_types.length || (seed_kind == SEED_PARAMETER && establishment != entry) {
                                 true -> ID_SEED_NOT_PRECEDING,
-                                _ ->
+                                false ->
                                     match !relevant_nodes[establishment] || !relevant_nodes[entry] || !relevant_nodes[observation] {
                                         true -> ID_SEED_NOT_PRECEDING,
-                                        _ ->
+                                        false ->
                                             match require_acyclic_relevant_into(steps.length, entry, relevant_nodes, edges, relevant_edges, indegree, worklist) != ACYCLIC_OK {
                                                 true -> ID_CYCLIC_OR_UNAVAILABLE,
-                                                _ ->
+                                                false ->
                                                     match loc_types[seed_loc] != loc_types[observed_loc] {
                                                         true -> ID_TYPE_MISMATCH,
-                                                        _ -> {
+                                                        false -> {
                                                             let step_err: u8 = validate_steps(steps, loc_types, relevant_nodes, observation, 0u64);
                                                             match step_err != ID_OK {
                                                                 true -> step_err,
-                                                                _ -> {
+                                                                false -> {
                                                                     let edge_err: u8 = validate_edge_bindings(edges, loc_types, relevant_edges, 0u64);
                                                                     match edge_err != ID_OK {
                                                                         true -> edge_err,
-                                                                        _ ->
+                                                                        false ->
                                                                             propagate_identity(
                                                                                 seed_kind,
                                                                                 entry,
@@ -406,18 +406,18 @@ public machine check_value_identity_into(
             true ->
                 match !relevant_nodes[idx] || idx == observation {
                     true -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64),
-                    _ -> {
+                    false -> {
                         let s: PositionStep = steps[idx];
                         match s.unresolved_write || s.op_kind > OP_STORE_STRUCTURAL_FIELD {
                             true -> ID_UNRESOLVED_WRITE,
-                            _ ->
+                            false ->
                                 match is_identity_operation(s.op_kind) && s.has_derivation {
                                     true ->
                                         match s.deriv_src_loc >= loc_types.length || s.deriv_dst_loc >= loc_types.length || loc_types[s.deriv_src_loc] != loc_types[s.deriv_dst_loc] {
                                             true -> ID_TYPE_MISMATCH,
-                                            _ -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64)
+                                            false -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64)
                                         },
-                                    _ -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64)
+                                    false -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64)
                                 }
                         }
                     }
@@ -442,9 +442,9 @@ public machine check_value_identity_into(
                     true ->
                         match e.bind_src_loc >= loc_types.length || e.bind_dst_loc >= loc_types.length || loc_types[e.bind_src_loc] != loc_types[e.bind_dst_loc] {
                             true -> ID_TYPE_MISMATCH,
-                            _ -> validate_edge_bindings(edges, loc_types, relevant_edges, ei + 1u64)
+                            false -> validate_edge_bindings(edges, loc_types, relevant_edges, ei + 1u64)
                         },
-                    _ -> validate_edge_bindings(edges, loc_types, relevant_edges, ei + 1u64)
+                    false -> validate_edge_bindings(edges, loc_types, relevant_edges, ei + 1u64)
                 }
             }
         }
@@ -459,9 +459,9 @@ public machine check_value_identity_into(
             true ->
                 match (before & bit_u64(step.deriv_src_loc)) != 0u64 {
                     true -> kept | bit_u64(step.deriv_dst_loc),
-                    _ -> kept
+                    false -> kept
                 },
-            _ -> kept
+            false -> kept
         }
     }
 
@@ -475,7 +475,7 @@ public machine check_value_identity_into(
                 let cleared: u64 = after_src & (0xFFFF_FFFF_FFFF_FFFFu64 ^ bit_u64(edge.bind_dst_loc));
                 match (after_src & bit_u64(edge.bind_src_loc)) != 0u64 {
                     true -> cleared | bit_u64(edge.bind_dst_loc),
-                    _ -> cleared
+                    false -> cleared
                 }
             }
         }
@@ -525,7 +525,7 @@ public machine check_value_identity_into(
                         let after_src_raw: u64 = step_after_locs(steps[e.src], before_masks[e.src]);
                         let after_src: u64 = match seed_kind == SEED_RESULT && e.src == establishment {
                             true -> after_src_raw | bit_u64(seed_loc),
-                            _ -> after_src_raw
+                            false -> after_src_raw
                         };
                         let arrived: u64 = edge_transport_locs(e, after_src);
                         match !initialized[e.dst] {
@@ -534,7 +534,7 @@ public machine check_value_identity_into(
                                 initialized[e.dst] = true;
                                 true
                             },
-                            _ -> {
+                            false -> {
                                 let prev: u64 = before_masks[e.dst];
                                 let merged: u64 = prev & arrived;
                                 before_masks[e.dst] = merged;
@@ -542,7 +542,7 @@ public machine check_value_identity_into(
                             }
                         }
                     },
-                    _ -> changed
+                    false -> changed
                 };
                 apply_edges_round(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, ei + 1u64, next_changed)
             }
@@ -570,7 +570,7 @@ public machine check_value_identity_into(
                 let changed: bool8 = apply_edges_round(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, 0u64, false);
                 match changed {
                     true -> relax_rounds(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, remaining - 1u64),
-                    _ -> {}
+                    false -> {}
                 }
             }
         }
@@ -602,12 +602,12 @@ public machine check_value_identity_into(
             true -> {
                 before_masks[entry] = bit_u64(seed_loc);
             },
-            _ -> {}
+            false -> {}
         };
         relax_rounds(seed_kind, establishment, seed_loc, steps, edges, relevant_edges, before_masks, initialized, steps.length);
         match initialized[observation] && (before_masks[observation] & bit_u64(observed_loc)) != 0u64 {
             true -> ID_OK,
-            _ -> ID_NOT_UNCHANGED
+            false -> ID_NOT_UNCHANGED
         }
     }
 }
@@ -631,16 +631,16 @@ public machine check_value_identity(
 ) -> u8 {
     match site_kind == SITE_CLEANUP {
         true -> ID_CLEANUP_UNSERVED,
-        _ ->
+        false ->
             match site_kind > SITE_CLEANUP || seed_kind > SEED_RESULT {
                 true -> ID_SEED_NOT_PRECEDING,
-                _ ->
+                false ->
                     match seed_kind == SEED_RESULT && establishment == observation {
                         true -> ID_RESULT_NOT_COMPLETED,
-                        _ ->
+                        false ->
                             match steps.length == 0u64 || steps.length > MAX_POSITIONS || edges.length > MAX_EDGES {
                                 true -> ID_SEED_NOT_PRECEDING,
-                                _ -> {
+                                false -> {
                                     mutable rel_nodes: [bool8; 16];
                                     mutable rel_edges: [bool8; 32];
                                     mutable indegree: [u64; 16];

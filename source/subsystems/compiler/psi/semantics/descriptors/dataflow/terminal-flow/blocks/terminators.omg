@@ -55,10 +55,10 @@ machine check_scalar_exit_operands_loop(
             let operand: ScalarExitOperandSpec = operands[operand_index];
             match operand.declared_is_non_address_integer && operand.actual_has_unique_type && operand.actual_type_id == operand.declared_type_id {
                 true -> check_scalar_exit_operands_loop(operands, operand_index + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -78,7 +78,7 @@ public machine is_scalar_process_exit_valid(
     match structural_argument_count == 0u64 && has_unique_boundary_declaration && boundary_is_process_exit && boundary_structural_parameter_count == 0u64
             && !boundary_has_attachment && operands.length == boundary_scalar_parameter_count {
         true -> check_scalar_exit_operands_loop(operands, 0u64),
-        _ -> false
+        false -> false
     }
 }
 
@@ -110,7 +110,7 @@ public machine classify_arrival_binding_flow(
                 may_escape: may_escape
             }
         },
-        _ -> ArrivalBindingOutcome {
+        false -> ArrivalBindingOutcome {
                 valid: false,
                 defines_consumed_source: false,
                 may_escape: false
@@ -133,7 +133,7 @@ public machine classify_structural_return_exit(
                 records_normal_exit: true,
                 may_escape: true
             },
-        _ -> {
+        false -> {
             match actual_type_id == expected_type_id {
                 true -> StructuralReturnOutcome {
                         kind: RETURN_EXIT_NORMAL,
@@ -141,7 +141,7 @@ public machine classify_structural_return_exit(
                         records_normal_exit: true,
                         may_escape: true
                     },
-                _ -> {
+                false -> {
                     match is_uninhabited_return {
                         true -> StructuralReturnOutcome {
                                 kind: RETURN_EXIT_UNINHABITED,
@@ -149,7 +149,7 @@ public machine classify_structural_return_exit(
                                 records_normal_exit: false,
                                 may_escape: false
                             },
-                        _ -> StructuralReturnOutcome {
+                        false -> StructuralReturnOutcome {
                                 kind: RETURN_EXIT_REFUSED,
                                 records_return: false,
                                 records_normal_exit: false,
@@ -185,10 +185,10 @@ machine validate_unknown_contents_handback_loop(
             let entry: UnknownContentsHandbackEntry = entries[entry_index];
             match entry.contents_kind == UNKNOWN_CONTENTS_VALUE && entry.ends_with_unknown_contents_segment {
                 true -> validate_unknown_contents_handback_loop(entries, entry_index + 1u64),
-                _ -> false
+                false -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -201,6 +201,6 @@ public machine validate_normal_exit_unknown_contents(
     reaches none {
     match !parameter_is_exclusive_borrow {
         true -> true,
-        _ -> validate_unknown_contents_handback_loop(entries, 0u64)
+        false -> validate_unknown_contents_handback_loop(entries, 0u64)
     }
 }

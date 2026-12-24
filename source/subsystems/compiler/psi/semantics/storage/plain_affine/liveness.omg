@@ -7,7 +7,7 @@ public machine bit_u64(
 ) -> u64 {
     match idx < 64u64 {
         true -> 1u64 << idx,
-        _ -> 0u64
+        false -> 0u64
     }
 }
 
@@ -21,10 +21,10 @@ public machine borrowed_address_is_live(
     // Returns 0 = out-of-range (None), 1 = dead (Some(false)), 2 = live (Some(true)).
     match query_pos > block_end {
         true -> 0u32,
-        _ ->
+        false ->
             match has_last_use && query_pos <= last_use_pos {
                 true -> 2u32,
-                _ -> 1u32
+                false -> 1u32
             }
     }
 }
@@ -109,7 +109,7 @@ public machine compute_live_entries_csr(
                 live_out[i] = 0u64;
                 zero_live_csr(block_count, live_out, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 

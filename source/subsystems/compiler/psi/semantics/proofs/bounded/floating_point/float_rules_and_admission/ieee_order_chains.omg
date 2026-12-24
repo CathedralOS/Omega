@@ -55,7 +55,9 @@ machine is_order_kind(
 ) -> bool8 {
     match kind {
         IeeeOrderKind::NotOrder -> false,
-        _ -> true
+        IeeeOrderKind::LessThan -> true,
+        IeeeOrderKind::LessOrEqual -> true,
+        IeeeOrderKind::Equal -> true
     }
 }
 

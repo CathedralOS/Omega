@@ -113,7 +113,7 @@ machine clear_bools(
             flags[idx] = false;
             clear_bools(flags, count, idx + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -231,7 +231,7 @@ public machine accessor_signature_matches(
 ) -> bool8 {
     match kind > ACCESSOR_SWAP || !boundary.is_callable_role || !boundary.is_normal_return {
         true -> false,
-        _ -> {
+        false -> {
             let consumes: bool8 = kind == ACCESSOR_WRITE || kind == ACCESSOR_SWAP;
             let returns: bool8 = kind != ACCESSOR_WRITE;
             match leaf {
@@ -240,39 +240,39 @@ public machine accessor_signature_matches(
                         true ->
                             boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_SCALAR
                                 && boundary.scalar_param_count == 1u32 && boundary.scalar_param0_tag == tag,
-                        _ -> boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.scalar_param_count == 0u32
+                        false -> boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.scalar_param_count == 0u32
                     };
                     let res_ok: bool8 = match returns {
                         true -> boundary.result_kind == BRES_SCALAR && boundary.result_scalar_tag == tag,
-                        _ -> boundary.result_kind == BRES_UNIT
+                        false -> boundary.result_kind == BRES_UNIT
                     };
                     params_ok && boundary.structural_param_count == 1u32 && res_ok
                 },
                 FieldType::Structural { id } ->
                     match id >= 1u64 {
                         false -> false,
-                        _ -> {
+                        true -> {
                             let vidx: u64 = id - 1u64;
                             match vidx < types.length {
                                 false -> false,
-                                _ -> {
+                                true -> {
                                     let val: TypeDecl = types[vidx];
                                     match kind == ACCESSOR_READ && !val.is_copyable {
                                         true -> false,
-                                        _ -> {
+                                        false -> {
                                             let params_ok: bool8 = match consumes {
                                                 true ->
                                                     boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_STRUCTURAL
                                                         && boundary.structural_param_count == 2u32 && boundary.struct_param1_type == id && boundary.struct_param1_access == ACCESS_OWNED
                                                         && boundary.struct_param1_mult == val.multiplicity,
-                                                _ ->
+                                                false ->
                                                     boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.structural_param_count == 1u32
                                             };
                                             let res_ok: bool8 = match returns {
                                                 true ->
                                                     boundary.result_kind == BRES_STRUCTURAL && boundary.result_struct_type == id && boundary.result_struct_mult == val.multiplicity
                                                         && boundary.result_quals_empty,
-                                                _ -> boundary.result_kind == BRES_UNIT
+                                                false -> boundary.result_kind == BRES_UNIT
                                             };
                                             boundary.scalar_param_count == 0u32 && params_ok && res_ok
                                         }
@@ -293,7 +293,7 @@ public machine validate_input_order(
 ) -> bool8 {
     match inputs.length <= 1u64 {
         true -> true,
-        _ -> check(inputs, 1u64)
+        false -> check(inputs, 1u64)
     }
 
     machine check(
@@ -309,10 +309,10 @@ public machine validate_input_order(
                 let strictly_less: bool8 = (prev.machine < cur.machine) || (prev.machine == cur.machine && prev.runtime_position < cur.runtime_position);
                 match strictly_less {
                     true -> check(inputs, i + 1u64),
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

@@ -268,7 +268,7 @@ machine all_entries_non_empty(
             true ->
                 match entry_has_origins[entry_index] {
                     false -> false,
-                    _ -> walk(entry_has_origins, entry_index + 1u64)
+                    true -> walk(entry_has_origins, entry_index + 1u64)
                 }
         }
     }
@@ -341,27 +341,27 @@ public machine validate_prepared_worker_summary(
             false ->
                 match all_entries_non_empty(@covered[..]) {
                     true -> WORKER_SUMMARY_ACCEPTED,
-                    _ -> WORKER_SUMMARY_EMPTY_RESULT_ENTRY
+                    false -> WORKER_SUMMARY_EMPTY_RESULT_ENTRY
                 },
             true -> {
                 let slot: BodyResultSlot = body_slots[slot_index];
                 let handle: u64 = worker_result_handle(worker_result_paths, slot.path_id);
                 match handle > 0u64 && handle - 1u64 < covered.length {
                     false -> WORKER_SUMMARY_MISSING_RESULT_PATH,
-                    _ -> {
+                    true -> {
                         let range_valid: bool8 = slot.origin_start <= body_origins.length && slot.origin_count <= body_origins.length - slot.origin_start;
                         let origins_valid: bool8 = match range_valid {
                             true -> all_slot_origins_allowed(@body_origins[slot.origin_start..slot.origin_start + slot.origin_count], 0u64),
-                            _ -> false
+                            false -> false
                         };
                         match origins_valid {
                             false -> WORKER_SUMMARY_DISALLOWED_ORIGIN,
-                            _ -> {
+                            true -> {
                                 match slot.origin_count > 0u64 {
                                     true -> {
                                         covered[handle - 1u64] = true;
                                     },
-                                    _ -> {}
+                                    false -> {}
                                 };
                                 validate_slots(worker_result_paths, covered, body_slots, body_origins, slot_index + 1u64)
                             }

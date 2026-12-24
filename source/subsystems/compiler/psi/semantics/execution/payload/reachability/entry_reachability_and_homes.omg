@@ -91,7 +91,7 @@ machine home_shift_left_slice(
             ids[cur] = ids[cur + 1u64];
             home_shift_left_slice(ids, cur + 1u64, last)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -126,9 +126,9 @@ public machine pending_homes_remove(
                                                 new_len: next_len
                                             }
                                         },
-                                        _ -> PendingHomesRemoveResult { valid: true, removed: false, empty: false, new_len: len }
+                                        false -> PendingHomesRemoveResult { valid: true, removed: false, empty: false, new_len: len }
                                     },
-                                _ -> PendingHomesRemoveResult { valid: true, removed: false, empty: false, new_len: len }
+                                false -> PendingHomesRemoveResult { valid: true, removed: false, empty: false, new_len: len }
                             }
                         }
                     }

@@ -133,10 +133,10 @@ machine find_occurrence(
                         _ -> find_occurrence(occurrences, identity, ordered_count, probe + 1u64, last - offset)
                     }
                 },
-                _ -> missing
+                false -> missing
             }
         },
-        _ -> missing
+        false -> missing
     }
 }
 
@@ -152,10 +152,10 @@ machine unique_suffix(
             let previous: LookupU64 = find_occurrence(occurrences, occurrences[position].identity, ordered_count, 0u64, position);
             transition previous.found {
                 true -> false,
-                _ -> unique_suffix(occurrences, ordered_count, position + 1u64)
+                false -> unique_suffix(occurrences, ordered_count, position + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -430,7 +430,7 @@ machine clear_completion_marks(
             closing[index] = false;
             clear_completion_marks(visited, closing, index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

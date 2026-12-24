@@ -96,10 +96,10 @@ machine find_interned_term(
     terminates by terms.length - term_index {
     match term_index >= (count as u64) || term_index >= terms.length || term_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
-        _ ->
+        false ->
             match eq_term_equal(terms[term_index], target_term) {
                 true -> term_index as u32,
-                _ -> find_interned_term(terms, count, target_term, term_index + 1u64)
+                false -> find_interned_term(terms, count, target_term, term_index + 1u64)
             }
     }
 }
@@ -157,10 +157,10 @@ public machine eq_intern_slice(
             let existing_id: u32 = find_interned_term(terms, header.count, term, 0u64);
             match existing_id != INVALID_U32 {
                 true -> existing_id,
-                _ ->
+                false ->
                     match (header.count as u64) >= terms.length || header.count >= 4294967294u32 {
                         true -> INVALID_U32,
-                        _ -> {
+                        false -> {
                             let term_id: u32 = header.count;
                             terms[term_id as u64] = term;
                             header.count = term_id + 1u32;
@@ -273,7 +273,7 @@ machine get_term_slice(
     reaches none {
     match term_id < header.count && (term_id as u64) < terms.length {
         true -> terms[term_id as u64],
-        _ -> EqTerm {
+        false -> EqTerm {
                 kind: 255u8,
                 a: INVALID_U32,
                 b: INVALID_U32,
@@ -382,12 +382,12 @@ public machine symmetry_evidence_slice(
     reaches none {
     match premise == goal {
         true -> evidence,
-        _ -> {
+        false -> {
             let premise_term: EqTerm = get_term_slice(header, terms, premise);
             let goal_term: EqTerm = get_term_slice(header, terms, goal);
             match premise_term.kind == 8u8 && goal_term.kind == 8u8 && premise_term.a == goal_term.a && goal_term.b == premise_term.c && goal_term.c == premise_term.b {
                 true -> make_sym_slice(header, terms, premise_term.b, premise_term.c, evidence),
-                _ -> INVALID_U32
+                false -> INVALID_U32
             }
         }
     }
@@ -402,7 +402,7 @@ machine orient_equation_slice(
     reaches none {
     match start == equation.from {
         true -> equation,
-        _ ->
+        false ->
             match start == equation.to {
                 true ->
                     Equation {
@@ -411,7 +411,7 @@ machine orient_equation_slice(
                         to: equation.from,
                         evidence: make_sym_slice(header, terms, equation.from, equation.to, equation.evidence)
                     },
-                _ -> Equation {
+                false -> Equation {
                         carrier: INVALID_U32,
                         from: INVALID_U32,
                         to: INVALID_U32,
@@ -436,7 +436,7 @@ public machine transitivity_evidence_slice(
     let goal_term: EqTerm = get_term_slice(header, terms, goal);
     match first_term.kind == 8u8 && second_term.kind == 8u8 && goal_term.kind == 8u8 && first_term.a == goal_term.a && second_term.a == goal_term.a {
         false -> INVALID_U32,
-        _ -> {
+        true -> {
             let first_equation: Equation = Equation {
                 carrier: first_term.a,
                 from: first_term.b,
@@ -455,24 +455,24 @@ public machine transitivity_evidence_slice(
                     let forward_second: Equation = orient_equation_slice(header, terms, second_equation, forward_first.to);
                     match forward_second.evidence != INVALID_U32 && forward_second.to == goal_term.c {
                         true -> make_trans_slice(header, terms, forward_first.to, forward_first.evidence, forward_second.evidence),
-                        _ -> INVALID_U32
+                        false -> INVALID_U32
                     }
                 },
-                _ -> INVALID_U32
+                false -> INVALID_U32
             };
             match forward_evidence != INVALID_U32 {
                 true -> forward_evidence,
-                _ -> {
+                false -> {
                     let reverse_first: Equation = orient_equation_slice(header, terms, second_equation, goal_term.b);
                     match reverse_first.evidence != INVALID_U32 {
                         true -> {
                             let reverse_second: Equation = orient_equation_slice(header, terms, first_equation, reverse_first.to);
                             match reverse_second.evidence != INVALID_U32 && reverse_second.to == goal_term.c {
                                 true -> make_trans_slice(header, terms, reverse_first.to, reverse_first.evidence, reverse_second.evidence),
-                                _ -> INVALID_U32
+                                false -> INVALID_U32
                             }
                         },
-                        _ -> INVALID_U32
+                        false -> INVALID_U32
                     }
                 }
             }
@@ -527,7 +527,7 @@ machine fill_u32_prefix(
     terminates by limit - slot_index {
     match slot_index >= limit {
         true -> {},
-        _ -> {
+        false -> {
             values[slot_index] = fill_value;
             fill_u32_prefix(values, limit, fill_value, slot_index + 1u64)
         }
@@ -544,7 +544,7 @@ machine fill_u8_slice(
     terminates by values.length - slot_index {
     match slot_index >= values.length {
         true -> {},
-        _ -> {
+        false -> {
             values[slot_index] = fill_value;
             fill_u8_slice(values, fill_value, slot_index + 1u64)
         }
@@ -561,7 +561,7 @@ machine fill_bool_slice(
     terminates by values.length - slot_index {
     match slot_index >= values.length {
         true -> {},
-        _ -> {
+        false -> {
             values[slot_index] = fill_value;
             fill_bool_slice(values, fill_value, slot_index + 1u64)
         }
@@ -579,10 +579,10 @@ machine find_vertex_linear(
     terminates by verts.length - vertex_index {
     match vertex_index >= (vert_count as u64) || vertex_index >= verts.length || vertex_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
-        _ ->
+        false ->
             match verts[vertex_index].term == term {
                 true -> vertex_index as u32,
-                _ -> find_vertex_linear(verts, vert_count, term, vertex_index + 1u64)
+                false -> find_vertex_linear(verts, vert_count, term, vertex_index + 1u64)
             }
     }
 }
@@ -596,7 +596,7 @@ machine find_graph_vertex(
     reaches none {
     match term < graph.term_map_len && (term as u64) < term_to_vert.length {
         true -> term_to_vert[term as u64],
-        _ -> find_vertex_linear(verts, graph.vert_count, term, 0u64)
+        false -> find_vertex_linear(verts, graph.vert_count, term, 0u64)
     }
 }
 
@@ -610,13 +610,13 @@ machine intern_graph_vertex(
     let existing_vertex: u32 = find_graph_vertex(graph, verts, term_to_vert, term);
     match existing_vertex != INVALID_U32 {
         true -> existing_vertex,
-        _ ->
+        false ->
             match (graph.vert_count as u64) >= verts.length || graph.vert_count >= 4294967294u32 {
                 true -> {
                     graph.overflow = true;
                     INVALID_U32
                 },
-                _ -> {
+                false -> {
                     let vertex_id: u32 = graph.vert_count;
                     verts[vertex_id as u64] = IdVertSlot {
                         term: term,
@@ -629,7 +629,7 @@ machine intern_graph_vertex(
                         true -> {
                             term_to_vert[term as u64] = vertex_id;
                         },
-                        _ -> {}
+                        false -> {}
                     };
                     vertex_id
                 }
@@ -657,7 +657,7 @@ machine add_directed_graph_edge(
             verts[from_vertex as u64].adj_head = edge_id;
             graph.edge_count = edge_id + 1u32;
         },
-        _ -> {
+        false -> {
             graph.overflow = true;
         }
     }
@@ -680,7 +680,7 @@ machine build_identity_graph(
     terminates by id_types.length - entry_index {
     match entry_index >= id_types.length || entry_index >= id_evs.length || graph.overflow {
         true -> {},
-        _ -> {
+        false -> {
             let term: EqTerm = get_term_slice(header, terms, id_types[entry_index]);
             match term.kind == 8u8 && term.a == carrier && term.b != term.c {
                 true -> {
@@ -697,10 +697,10 @@ machine build_identity_graph(
                             add_directed_graph_edge(graph, verts, edges, from_vertex, to_vertex, equation);
                             add_directed_graph_edge(graph, verts, edges, to_vertex, from_vertex, equation);
                         },
-                        _ -> {}
+                        false -> {}
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             build_identity_graph(header, terms, graph, verts, term_to_vert, edges, carrier, id_types, id_evs, entry_index + 1u64)
         }
@@ -720,7 +720,7 @@ machine relax_bfs_neighbors(
     terminates by current_edge {
     match current_edge == INVALID_U32 || (current_edge as u64) >= edges.length || bfs_state.overflow {
         true -> {},
-        _ -> {
+        false -> {
             let edge: IdEdgeSlot = edges[current_edge as u64];
             let next_vertex: u32 = edge.to;
             let next_edge: u32 = edge.next;
@@ -734,16 +734,16 @@ machine relax_bfs_neighbors(
                             queue[queue_length as u64] = next_vertex;
                             bfs_state.q_len = queue_length + 1u32;
                         },
-                        _ -> {
+                        false -> {
                             bfs_state.overflow = true;
                         }
                     };
                 },
-                _ -> {}
+                false -> {}
             };
             match next_edge < current_edge {
                 true -> relax_bfs_neighbors(edges, current_vertex, end_vertex, next_edge, verts, queue, bfs_state),
-                _ -> {}
+                false -> {}
             }
         }
     }
@@ -763,11 +763,11 @@ machine search_identity_bfs(
     terminates by queue.length - cursor {
     match cursor >= (bfs_state.q_len as u64) || cursor >= queue.length || bfs_state.overflow {
         true -> {},
-        _ -> {
+        false -> {
             let current_vertex: u32 = queue[cursor];
             match current_vertex == stop_vertex || (current_vertex as u64) >= verts.length {
                 true -> {},
-                _ -> {
+                false -> {
                     let edge_head: u32 = verts[current_vertex as u64].adj_head;
                     relax_bfs_neighbors(edges, current_vertex, end_vertex, edge_head, verts, queue, bfs_state);
                     search_identity_bfs(edges, end_vertex, stop_vertex, cursor + 1u64, verts, queue, bfs_state)
@@ -792,18 +792,18 @@ machine extract_identity_path(
     terminates by path.length - path_len {
     match current_vertex == end_vertex {
         true -> path_len,
-        _ ->
+        false ->
             match (current_vertex as u64) >= verts.length || path_len >= path.length {
                 true -> 0u64,
-                _ -> {
+                false -> {
                     let slot: IdVertSlot = verts[current_vertex as u64];
                     match slot.pred_next == INVALID_U32 {
                         true -> 0u64,
-                        _ -> {
+                        false -> {
                             let oriented: Equation = orient_equation_slice(header, terms, slot.pred_eq, slot.term);
                             match oriented.evidence == INVALID_U32 {
                                 true -> 0u64,
-                                _ -> {
+                                false -> {
                                     path[path_len] = oriented;
                                     extract_identity_path(header, terms, verts, slot.pred_next, end_vertex, path, path_len + 1u64)
                                 }
@@ -829,7 +829,7 @@ machine reduce_equation_pairs(
     terminates by equation_count - read_index {
     match read_index >= equation_count {
         true -> write_index,
-        _ -> {
+        false -> {
             let right_index: u64 = read_index + 1u64;
             match right_index < equation_count {
                 true -> {
@@ -838,7 +838,7 @@ machine reduce_equation_pairs(
                     let joined_evidence: u32 = make_trans_slice(header, terms, left_equation.to, left_equation.evidence, right_equation.evidence);
                     match joined_evidence == INVALID_U32 {
                         true -> equation_count,
-                        _ -> {
+                        false -> {
                             let joined: Equation = Equation {
                                 carrier: left_equation.carrier,
                                 from: left_equation.from,
@@ -850,7 +850,7 @@ machine reduce_equation_pairs(
                         }
                     }
                 },
-                _ -> {
+                false -> {
                     equations[write_index] = equations[read_index];
                     write_index + 1u64
                 }
@@ -870,14 +870,14 @@ machine join_equations_balanced(
     terminates by equation_count {
     match equation_count == 0u64 {
         true -> INVALID_U32,
-        _ ->
+        false ->
             match equation_count == 1u64 {
                 true -> equations[0u64].evidence,
-                _ -> {
+                false -> {
                     let next_count: u64 = reduce_equation_pairs(header, terms, equations, equation_count, 0u64, 0u64);
                     match next_count < equation_count {
                         true -> join_equations_balanced(header, terms, equations, next_count),
-                        _ -> INVALID_U32
+                        false -> INVALID_U32
                     }
                 }
             }
@@ -899,19 +899,19 @@ machine find_direct_identity_edge(
     terminates by id_types.length - edge_index {
     match edge_index >= id_types.length || edge_index >= id_evs.length {
         true -> INVALID_U32,
-        _ -> {
+        false -> {
             let term: EqTerm = get_term_slice(header, terms, id_types[edge_index]);
             match term.kind == 8u8 && term.a == carrier && term.b != term.c {
                 true ->
                     match term.b == start_term && term.c == end_term {
                         true -> id_evs[edge_index],
-                        _ ->
+                        false ->
                             match term.b == end_term && term.c == start_term {
                                 true -> make_sym_slice(header, terms, term.b, term.c, id_evs[edge_index]),
-                                _ -> find_direct_identity_edge(header, terms, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
+                                false -> find_direct_identity_edge(header, terms, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
                             }
                     },
-                _ -> find_direct_identity_edge(header, terms, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
+                false -> find_direct_identity_edge(header, terms, carrier, start_term, end_term, id_types, id_evs, edge_index + 1u64)
             }
         }
     }
@@ -933,22 +933,22 @@ public machine identity_chain_evidence_slice(
     let goal_term: EqTerm = get_term_slice(header, terms, goal);
     match goal_term.kind == 8u8 {
         false -> INVALID_U32,
-        _ ->
+        true ->
             match goal_term.b == goal_term.c {
                 true -> make_refl_slice(header, terms, goal_term.a, goal_term.b),
-                _ -> {
+                false -> {
                     // Direct 1-edge fast path (forward or symmetric) avoids graph build & BFS.
                     let direct_evidence: u32 = find_direct_identity_edge(header, terms, goal_term.a, goal_term.b, goal_term.c, id_types, id_evs, 0u64);
                     match direct_evidence != INVALID_U32 {
                         true -> direct_evidence,
-                        _ -> {
+                        false -> {
                             let map_limit_u64: u64 = match (header.count as u64) <= term_to_vert.length {
                                 true -> header.count as u64,
-                                _ -> term_to_vert.length
+                                false -> term_to_vert.length
                             };
                             let map_limit_clamped: u64 = match map_limit_u64 <= 4294967294u64 {
                                 true -> map_limit_u64,
-                                _ -> 4294967294u64
+                                false -> 4294967294u64
                             };
                             mutable graph: IdGraphHeader = IdGraphHeader {
                                 vert_count: 0u32,
@@ -960,22 +960,22 @@ public machine identity_chain_evidence_slice(
                             build_identity_graph(header, terms, @mutable graph, verts, term_to_vert, edges, goal_term.a, id_types, id_evs, 0u64);
                             match graph.overflow {
                                 true -> INVALID_U32,
-                                _ -> {
+                                false -> {
                                     let start_vertex: u32 = find_graph_vertex(@graph, verts, term_to_vert, goal_term.b);
                                     let end_vertex: u32 = find_graph_vertex(@graph, verts, term_to_vert, goal_term.c);
                                     match start_vertex == INVALID_U32 || end_vertex == INVALID_U32 || queue.length == 0u64 {
                                         true -> INVALID_U32,
-                                        _ -> {
+                                        false -> {
                                             queue[0u64] = end_vertex;
                                             mutable bfs_state: BfsState = BfsState { q_len: 1u32, overflow: false };
                                             search_identity_bfs(edges, end_vertex, start_vertex, 0u64, verts, queue, @mutable bfs_state);
                                             match bfs_state.overflow {
                                                 true -> INVALID_U32,
-                                                _ -> {
+                                                false -> {
                                                     let path_length: u64 = extract_identity_path(header, terms, verts, start_vertex, end_vertex, path, 0u64);
                                                     match path_length == 0u64 {
                                                         true -> INVALID_U32,
-                                                        _ -> join_equations_balanced(header, terms, path, path_length)
+                                                        false -> join_equations_balanced(header, terms, path, path_length)
                                                     }
                                                 }
                                             }
@@ -1002,27 +1002,27 @@ public machine weakening_evidence_slice(
     let goal_term: EqTerm = get_term_slice(header, terms, goal_type);
     match goal_term.kind == 10u8 {
         false -> INVALID_U32,
-        _ ->
+        true ->
             match premise_term.kind {
                 9u8 ->
                     match premise_term.a == goal_term.a && premise_term.b == goal_term.b {
                         true -> eq_intern_slice(header, terms, EqTerm { kind: TK_LE_OF_LT, a: evidence, b: 0u32, c: 0u32, val: 0i64 }),
-                        _ -> INVALID_U32
+                        false -> INVALID_U32
                     },
                 8u8 -> {
                     let int_type: u32 = header.int_ty;
                     match premise_term.a == int_type {
                         false -> INVALID_U32,
-                        _ ->
+                        true ->
                             match premise_term.b == goal_term.a && premise_term.c == goal_term.b {
                                 true -> eq_intern_slice(header, terms, EqTerm { kind: TK_LE_OF_EQ, a: evidence, b: 0u32, c: 0u32, val: 0i64 }),
-                                _ ->
+                                false ->
                                     match premise_term.b == goal_term.b && premise_term.c == goal_term.a {
                                         true -> {
                                             let symmetric_evidence: u32 = make_sym_slice(header, terms, premise_term.b, premise_term.c, evidence);
                                             eq_intern_slice(header, terms, EqTerm { kind: TK_LE_OF_EQ, a: symmetric_evidence, b: 0u32, c: 0u32, val: 0i64 })
                                         },
-                                        _ -> INVALID_U32
+                                        false -> INVALID_U32
                                     }
                             }
                     }
@@ -1050,19 +1050,19 @@ public machine order_transitivity_evidence_slice(
     let goal_is_order: bool8 = goal_term.kind == 9u8 || goal_term.kind == 10u8;
     match first_is_order && second_is_order && goal_is_order {
         false -> INVALID_U32,
-        _ -> {
+        true -> {
             let first_is_strict: bool8 = first_term.kind == 9u8;
             let second_is_strict: bool8 = second_term.kind == 9u8;
             let goal_is_strict: bool8 = goal_term.kind == 9u8;
             match goal_is_strict == (first_is_strict || second_is_strict) && first_term.b == second_term.a && first_term.a == goal_term.a && second_term.b == goal_term.b {
                 false -> INVALID_U32,
-                _ -> {
+                true -> {
                     let flags: u32 = match first_is_strict {
                         true -> 1u32,
-                        _ -> 0u32
+                        false -> 0u32
                     } | match second_is_strict {
                         true -> 2u32,
-                        _ -> 0u32
+                        false -> 0u32
                     };
                     eq_intern_slice(header, terms, EqTerm { kind: TK_ORD_TRANS, a: first_evidence, b: second_evidence, c: flags, val: 0i64 })
                 }
@@ -1088,38 +1088,38 @@ public machine order_substitution_evidence_slice(
     let int_type: u32 = header.int_ty;
     match (relation_term.kind == 9u8 || relation_term.kind == 10u8) && goal_term.kind == relation_term.kind && equation_term.kind == 8u8 && equation_term.a == int_type {
         false -> INVALID_U32,
-        _ -> {
+        true -> {
             let strict: bool8 = relation_term.kind == 9u8;
             let left_ok: bool8 = endpoint_side == 0u8 && relation_term.b == goal_term.b;
             let right_ok: bool8 = endpoint_side == 1u8 && relation_term.a == goal_term.a;
             match left_ok || right_ok {
                 false -> INVALID_U32,
-                _ -> {
+                true -> {
                     let old_term: u32 = match left_ok {
                         true -> relation_term.a,
-                        _ -> relation_term.b
+                        false -> relation_term.b
                     };
                     let new_term: u32 = match left_ok {
                         true -> goal_term.a,
-                        _ -> goal_term.b
+                        false -> goal_term.b
                     };
                     let directed_equality: u32 = match equation_term.b == old_term && equation_term.c == new_term {
                         true -> equation_evidence,
-                        _ ->
+                        false ->
                             match equation_term.b == new_term && equation_term.c == old_term {
                                 true -> make_sym_slice(header, terms, equation_term.b, equation_term.c, equation_evidence),
-                                _ -> INVALID_U32
+                                false -> INVALID_U32
                             }
                     };
                     match directed_equality == INVALID_U32 {
                         true -> INVALID_U32,
-                        _ -> {
+                        false -> {
                             let tag: u32 = match strict {
                                 true -> 1u32,
-                                _ -> 0u32
+                                false -> 0u32
                             } | match left_ok {
                                 true -> 2u32,
-                                _ -> 0u32
+                                false -> 0u32
                             };
                             eq_intern_slice(header, terms, EqTerm { kind: TK_ORD_SUBST, a: directed_equality, b: relation_evidence, c: tag, val: 0i64 })
                         }
@@ -1141,14 +1141,14 @@ public machine closed_atomic_inhabitant_slice(
         8u8 ->
             match term.b == term.c {
                 true -> make_refl_slice(header, terms, term.a, term.b),
-                _ -> INVALID_U32
+                false -> INVALID_U32
             },
         9u8 -> {
             let left_term: EqTerm = get_term_slice(header, terms, term.a);
             let right_term: EqTerm = get_term_slice(header, terms, term.b);
             match left_term.kind == 5u8 && right_term.kind == 5u8 && left_term.val < right_term.val {
                 true -> eq_intern_slice(header, terms, EqTerm { kind: TK_LIT_ORDER, a: term.a, b: term.b, c: 0u32, val: 0i64 }),
-                _ -> INVALID_U32
+                false -> INVALID_U32
             }
         },
         10u8 -> {
@@ -1158,7 +1158,7 @@ public machine closed_atomic_inhabitant_slice(
                 true ->
                     match left_term.val == right_term.val {
                         true -> eq_intern_slice(header, terms, EqTerm { kind: TK_LE_REFL, a: term.a, b: 0u32, c: 0u32, val: 0i64 }),
-                        _ ->
+                        false ->
                             match left_term.val < right_term.val {
                                 true -> {
                                     let strict_evidence: u32 = eq_intern_slice(
@@ -1168,10 +1168,10 @@ public machine closed_atomic_inhabitant_slice(
                                     );
                                     eq_intern_slice(header, terms, EqTerm { kind: TK_LE_OF_LT, a: strict_evidence, b: 0u32, c: 0u32, val: 0i64 })
                                 },
-                                _ -> INVALID_U32
+                                false -> INVALID_U32
                             }
                     },
-                _ -> INVALID_U32
+                false -> INVALID_U32
             }
         },
         _ -> INVALID_U32
@@ -1191,11 +1191,11 @@ public machine order_contradiction_slice(
     reaches none {
     match strict && left_value == right_value {
         true -> eq_intern_slice(header, terms, EqTerm { kind: TK_IRREFL, a: left_term, b: evidence, c: 0u32, val: 0i64 }),
-        _ -> {
+        false -> {
             let reverse_order: u32 = eq_intern_slice(header, terms, EqTerm { kind: TK_LIT_ORDER, a: right_term, b: left_term, c: 0u32, val: 0i64 });
             let flags: u32 = match strict {
                 true -> 3u32,
-                _ -> 2u32
+                false -> 2u32
             };
             let cyclic_order: u32 = eq_intern_slice(header, terms, EqTerm { kind: TK_ORD_TRANS, a: evidence, b: reverse_order, c: flags, val: 0i64 });
             eq_intern_slice(header, terms, EqTerm { kind: TK_IRREFL, a: left_term, b: cyclic_order, c: 0u32, val: 0i64 })
@@ -1233,32 +1233,32 @@ machine closed_relation_refutation_core_slice(
                                     a: goal,
                                     b: match is_10 {
                                         true -> 1u32,
-                                        _ -> 0u32
+                                        false -> 0u32
                                     },
                                     c: evidence,
                                     val: 0i64
                                 }
                             ),
-                        _ -> INVALID_U32
+                        false -> INVALID_U32
                     }
                 },
-                _ -> {
+                false -> {
                     let left_term: EqTerm = get_term_slice(header, terms, premise_term.b);
                     let right_term: EqTerm = get_term_slice(header, terms, premise_term.c);
                     match left_term.kind == 5u8 && right_term.kind == 5u8 && left_term.val != right_term.val {
                         false -> INVALID_U32,
-                        _ -> {
+                        true -> {
                             let lower_term: u32 = match left_term.val < right_term.val {
                                 true -> premise_term.b,
-                                _ -> premise_term.c
+                                false -> premise_term.c
                             };
                             let upper_term: u32 = match left_term.val < right_term.val {
                                 true -> premise_term.c,
-                                _ -> premise_term.b
+                                false -> premise_term.b
                             };
                             let equality_evidence: u32 = match left_term.val < right_term.val {
                                 true -> evidence,
-                                _ -> make_sym_slice(header, terms, premise_term.b, premise_term.c, evidence)
+                                false -> make_sym_slice(header, terms, premise_term.b, premise_term.c, evidence)
                             };
                             let strict_evidence: u32 = eq_intern_slice(
                                 header,
@@ -1294,12 +1294,12 @@ machine closed_relation_refutation_core_slice(
                     let absurd: u32 = eq_intern_slice(header, terms, EqTerm { kind: TK_IRREFL, a: premise_term.a, b: evidence, c: 0u32, val: 0i64 });
                     eq_intern_slice(header, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                 },
-                _ -> {
+                false -> {
                     let left_term: EqTerm = get_term_slice(header, terms, premise_term.a);
                     let right_term: EqTerm = get_term_slice(header, terms, premise_term.b);
                     match left_term.kind == 5u8 && right_term.kind == 5u8 && left_term.val >= right_term.val {
                         false -> INVALID_U32,
-                        _ -> {
+                        true -> {
                             let absurd: u32 = order_contradiction_slice(
                                 header,
                                 terms,
@@ -1320,7 +1320,7 @@ machine closed_relation_refutation_core_slice(
             let right_term: EqTerm = get_term_slice(header, terms, premise_term.b);
             match left_term.kind == 5u8 && right_term.kind == 5u8 && left_term.val > right_term.val {
                 false -> INVALID_U32,
-                _ -> {
+                true -> {
                     let absurd: u32 = order_contradiction_slice(header, terms, false, premise_term.a, premise_term.b, left_term.val, right_term.val, evidence);
                     eq_intern_slice(header, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                 }
@@ -1375,7 +1375,7 @@ machine search_closed_inhabitant(
                         term_val,
                         remaining_unvisited
                     ),
-                _ -> {
+                false -> {
                     let visit_state: u8 = term_state[current_term as u64];
                     match visit_state == 2u8 {
                         true ->
@@ -1392,7 +1392,7 @@ machine search_closed_inhabitant(
                                 term_val,
                                 remaining_unvisited
                             ),
-                        _ ->
+                        false ->
                             match visit_state == 1u8 || remaining_unvisited == 0u32 {
                                 true ->
                                     search_closed_inhabitant(
@@ -1408,7 +1408,7 @@ machine search_closed_inhabitant(
                                         term_val,
                                         remaining_unvisited
                                     ),
-                                _ -> {
+                                false -> {
                                     term_state[current_term as u64] = 1u8;
                                     let next_remaining_unvisited: u32 = remaining_unvisited - 1u32;
                                     let atomic: u32 = closed_atomic_inhabitant_slice(header, terms, current_term);
@@ -1430,7 +1430,7 @@ machine search_closed_inhabitant(
                                                 next_remaining_unvisited
                                             )
                                         },
-                                        _ -> {
+                                        false -> {
                                             let term: EqTerm = get_term_slice(header, terms, current_term);
                                             match term.kind {
                                                 11u8 ->
@@ -1451,7 +1451,7 @@ machine search_closed_inhabitant(
                                                                 next_remaining_unvisited
                                                             )
                                                         },
-                                                        _ -> INVALID_U32
+                                                        false -> INVALID_U32
                                                     },
                                                 12u8 ->
                                                     match (stack_depth as u64) < stack.length && stack_depth < 1000000u32 && remaining_second_branches < 1000000u32 {
@@ -1471,7 +1471,7 @@ machine search_closed_inhabitant(
                                                                 next_remaining_unvisited
                                                             )
                                                         },
-                                                        _ -> INVALID_U32
+                                                        false -> INVALID_U32
                                                     },
                                                 13u8 -> {
                                                     let bound_var: u32 = make_var_slice(header, terms, 0u32);
@@ -1494,7 +1494,7 @@ machine search_closed_inhabitant(
                                                                 next_remaining_unvisited
                                                             )
                                                         },
-                                                        _ -> {
+                                                        false -> {
                                                             let refutation: u32 = closed_relation_refutation_core_slice(
                                                                 header,
                                                                 terms,
@@ -1521,7 +1521,7 @@ machine search_closed_inhabitant(
                                                                         next_remaining_unvisited
                                                                     )
                                                                 },
-                                                                _ ->
+                                                                false ->
                                                                     match (stack_depth as u64) < stack.length && stack_depth < 1000000u32 {
                                                                         true -> {
                                                                             stack[stack_depth as u64] = InhFrame { kind: 4u8, orig: current_term, arg: term.a };
@@ -1539,7 +1539,7 @@ machine search_closed_inhabitant(
                                                                                 next_remaining_unvisited
                                                                             )
                                                                         },
-                                                                        _ -> INVALID_U32
+                                                                        false -> INVALID_U32
                                                                     }
                                                             }
                                                         }
@@ -1570,17 +1570,17 @@ machine search_closed_inhabitant(
                     }
                 }
             },
-        _ ->
+        false ->
             match stack_depth == 0u32 {
                 true -> current_result,
-                _ -> {
+                false -> {
                     let top_index: u32 = stack_depth - 1u32;
                     let frame: InhFrame = stack[top_index as u64];
                     match frame.kind {
                         0u8 ->
                             match remaining_second_branches == 0u32 {
                                 true -> INVALID_U32,
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             stack[top_index as u64] = InhFrame { kind: 1u8, orig: frame.orig, arg: current_result };
@@ -1598,13 +1598,13 @@ machine search_closed_inhabitant(
                                                 remaining_unvisited
                                             )
                                         },
-                                        _ -> {
+                                        false -> {
                                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
                                                 true -> {
                                                     term_state[frame.orig as u64] = 2u8;
                                                     term_val[frame.orig as u64] = INVALID_U32;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             search_closed_inhabitant(
                                                 header,
@@ -1625,14 +1625,14 @@ machine search_closed_inhabitant(
                         1u8 -> {
                             let paired: u32 = match current_result != INVALID_U32 {
                                 true -> make_pair_slice(header, terms, frame.arg, current_result),
-                                _ -> INVALID_U32
+                                false -> INVALID_U32
                             };
                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
                                 true -> {
                                     term_state[frame.orig as u64] = 2u8;
                                     term_val[frame.orig as u64] = paired;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             search_closed_inhabitant(
                                 header,
@@ -1651,7 +1651,7 @@ machine search_closed_inhabitant(
                         2u8 ->
                             match remaining_second_branches == 0u32 {
                                 true -> INVALID_U32,
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             let two_zero: u32 = header.two_zero;
@@ -1661,7 +1661,7 @@ machine search_closed_inhabitant(
                                                     term_state[frame.orig as u64] = 2u8;
                                                     term_val[frame.orig as u64] = tagged;
                                                 },
-                                                _ -> {}
+                                                false -> {}
                                             };
                                             search_closed_inhabitant(
                                                 header,
@@ -1677,7 +1677,7 @@ machine search_closed_inhabitant(
                                                 remaining_unvisited
                                             )
                                         },
-                                        _ -> {
+                                        false -> {
                                             stack[top_index as u64] = InhFrame { kind: 3u8, orig: frame.orig, arg: 0u32 };
                                             search_closed_inhabitant(
                                                 header,
@@ -1701,14 +1701,14 @@ machine search_closed_inhabitant(
                                     let two_one: u32 = header.two_one;
                                     make_pair_slice(header, terms, two_one, current_result)
                                 },
-                                _ -> INVALID_U32
+                                false -> INVALID_U32
                             };
                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
                                 true -> {
                                     term_state[frame.orig as u64] = 2u8;
                                     term_val[frame.orig as u64] = tagged;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             search_closed_inhabitant(
                                 header,
@@ -1727,14 +1727,14 @@ machine search_closed_inhabitant(
                         4u8 -> {
                             let abstracted_term: u32 = match current_result != INVALID_U32 {
                                 true -> make_lam_slice(header, terms, frame.arg, current_result),
-                                _ -> INVALID_U32
+                                false -> INVALID_U32
                             };
                             match (frame.orig as u64) < term_state.length && (frame.orig as u64) < term_val.length {
                                 true -> {
                                     term_state[frame.orig as u64] = 2u8;
                                     term_val[frame.orig as u64] = abstracted_term;
                                 },
-                                _ -> {}
+                                false -> {}
                             };
                             search_closed_inhabitant(
                                 header,
@@ -1768,16 +1768,16 @@ public machine closed_inhabitant_slice(
     reaches none {
     let state_limit: u64 = match (header.count as u64) <= term_state.length {
         true -> header.count as u64,
-        _ -> term_state.length
+        false -> term_state.length
     };
     let limit: u64 = match state_limit <= term_val.length {
         true -> state_limit,
-        _ -> term_val.length
+        false -> term_val.length
     };
     fill_u8_slice(@mutable term_state[0u64..limit], 0u8, 0u64);
     let unvisited_limit: u64 = match limit <= 1000000u64 {
         true -> limit,
-        _ -> 1000000u64
+        false -> 1000000u64
     };
     search_closed_inhabitant(
         header,
@@ -1815,10 +1815,10 @@ public machine closed_relation_refutation_slice(
                     let absurd: u32 = make_app_slice(header, terms, evidence, inhabitant);
                     eq_intern_slice(header, terms, EqTerm { kind: TK_EMPTY_ELIM, a: goal, b: absurd, c: 0u32, val: 0i64 })
                 },
-                _ -> INVALID_U32
+                false -> INVALID_U32
             }
         },
-        _ -> closed_relation_refutation_core_slice(header, terms, premise, evidence, goal)
+        false -> closed_relation_refutation_core_slice(header, terms, premise, evidence, goal)
     }
 }
 
@@ -1855,10 +1855,10 @@ machine memo_contains_key(
     terminates by memo.length - memo_index {
     match memo_index >= memo_count || memo_index >= memo.length {
         true -> false,
-        _ ->
+        false ->
             match memo[memo_index] == key {
                 true -> true,
-                _ -> memo_contains_key(memo, memo_count, key, memo_index + 1u64)
+                false -> memo_contains_key(memo, memo_count, key, memo_index + 1u64)
             }
     }
 }
@@ -1873,13 +1873,13 @@ machine memo_insert(
     let memo_count: u32 = memo_len[0u64];
     match memo_contains_key(memo, memo_count as u64, key, 0u64) {
         true -> {},
-        _ ->
+        false ->
             match memo_count < 0xffffffffu32 && (memo_count as u64) < memo.length {
                 true -> {
                     memo[memo_count as u64] = key;
                     memo_len[0u64] = memo_count + 1u32;
                 },
-                _ -> {}
+                false -> {}
             }
     }
 }
@@ -1910,7 +1910,7 @@ machine search_conjunction_refutation(
     terminates by 2u64 * remaining_unvisited + stack_depth {
     match stack_depth == 0u64 {
         true -> INVALID_U32,
-        _ -> {
+        false -> {
             let top_index: u64 = stack_depth - 1u64;
             let premise_term_id: u32 = premise_stack[top_index];
             let evidence_term_id: u32 = evidence_stack[top_index];
@@ -1929,10 +1929,10 @@ machine search_conjunction_refutation(
                         term_state,
                         term_val
                     ),
-                _ ->
+                false ->
                     match remaining_unvisited == 0u64 {
                         true -> INVALID_U32,
-                        _ -> {
+                        false -> {
                             visited[premise_term_id as u64] = true;
                             let next_remaining_unvisited: u64 = remaining_unvisited - 1u64;
                             let premise_term: EqTerm = get_term_slice(header, terms, premise_term_id);
@@ -1945,7 +1945,7 @@ machine search_conjunction_refutation(
                                             let second_evidence: u32 = make_snd_slice(header, terms, evidence_term_id);
                                             match first_evidence == INVALID_U32 || second_evidence == INVALID_U32 {
                                                 true -> INVALID_U32,
-                                                _ -> {
+                                                false -> {
                                                     premise_stack[top_index] = premise_term.b;
                                                     evidence_stack[top_index] = second_evidence;
                                                     premise_stack[top_index + 1u64] = premise_term.a;
@@ -1966,9 +1966,9 @@ machine search_conjunction_refutation(
                                                 }
                                             }
                                         },
-                                        _ -> INVALID_U32
+                                        false -> INVALID_U32
                                     },
-                                _ -> {
+                                false -> {
                                     let refutation: u32 = closed_relation_refutation_slice(
                                         header,
                                         terms,
@@ -1981,7 +1981,7 @@ machine search_conjunction_refutation(
                                     );
                                     match refutation != INVALID_U32 {
                                         true -> refutation,
-                                        _ ->
+                                        false ->
                                             search_conjunction_refutation(
                                                 header,
                                                 terms,
@@ -2018,7 +2018,7 @@ machine leaf_may_be_refutable(
             match premise_term.a == header.two {
                 true ->
                     (premise_term.b == header.two_one && premise_term.c == header.two_zero) || (premise_term.b == header.two_zero && premise_term.c == header.two_one),
-                _ -> {
+                false -> {
                     let left_term: EqTerm = get_term_slice(header, terms, premise_term.b);
                     let right_term: EqTerm = get_term_slice(header, terms, premise_term.c);
                     left_term.kind == 5u8 && right_term.kind == 5u8 && left_term.val != right_term.val
@@ -2027,7 +2027,7 @@ machine leaf_may_be_refutable(
         9u8 ->
             match premise_term.a == premise_term.b {
                 true -> true,
-                _ -> {
+                false -> {
                     let left_term: EqTerm = get_term_slice(header, terms, premise_term.a);
                     let right_term: EqTerm = get_term_slice(header, terms, premise_term.b);
                     left_term.kind == 5u8 && right_term.kind == 5u8 && left_term.val >= right_term.val
@@ -2056,15 +2056,15 @@ machine conjunction_has_refutable_leaf(
     terminates by 2u64 * remaining_unvisited + stack_depth {
     match stack_depth == 0u64 {
         true -> false,
-        _ -> {
+        false -> {
             let top_index: u64 = stack_depth - 1u64;
             let premise_term_id: u32 = premise_stack[top_index];
             match (premise_term_id as u64) >= visited.length || visited[premise_term_id as u64] {
                 true -> conjunction_has_refutable_leaf(header, terms, premise_stack, top_index, visited, remaining_unvisited),
-                _ ->
+                false ->
                     match remaining_unvisited == 0u64 {
                         true -> false,
-                        _ -> {
+                        false -> {
                             visited[premise_term_id as u64] = true;
                             let next_remaining_unvisited: u64 = remaining_unvisited - 1u64;
                             let premise_term: EqTerm = get_term_slice(header, terms, premise_term_id);
@@ -2076,12 +2076,12 @@ machine conjunction_has_refutable_leaf(
                                             premise_stack[top_index + 1u64] = premise_term.a;
                                             conjunction_has_refutable_leaf(header, terms, premise_stack, top_index + 2u64, visited, next_remaining_unvisited)
                                         },
-                                        _ -> false
+                                        false -> false
                                     },
-                                _ ->
+                                false ->
                                     match leaf_may_be_refutable(header, terms, premise_term_id) {
                                         true -> true,
-                                        _ -> conjunction_has_refutable_leaf(header, terms, premise_stack, top_index, visited, next_remaining_unvisited)
+                                        false -> conjunction_has_refutable_leaf(header, terms, premise_stack, top_index, visited, next_remaining_unvisited)
                                     }
                             }
                         }
@@ -2107,14 +2107,14 @@ public machine refute_conjunction_slice(
     reaches none {
     match premise_stack.length == 0u64 || evidence_stack.length == 0u64 {
         true -> INVALID_U32,
-        _ -> {
+        false -> {
             let visited_limit: u64 = match (header.count as u64) <= visited.length {
                 true -> header.count as u64,
-                _ -> visited.length
+                false -> visited.length
             };
             let unvisited_limit: u64 = match visited_limit <= 1000000u64 {
                 true -> visited_limit,
-                _ -> 1000000u64
+                false -> 1000000u64
             };
             fill_bool_slice(@mutable visited[0u64..visited_limit], false, 0u64);
             premise_stack[0u64] = premise;
@@ -2193,7 +2193,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     run_coercion_search(
                                         header,
                                         terms,
@@ -2214,7 +2214,7 @@ machine run_coercion_search(
                                         ref_visited
                                     )
                             },
-                        _ -> {
+                        false -> {
                             let next_budget: u32 = remaining_budget - 1u32;
                             frames[stack_depth as u64] = CoerceFrame {
                                 kind: 0u8,
@@ -2256,7 +2256,7 @@ machine run_coercion_search(
                                         ref_e_stack,
                                         ref_visited
                                     ),
-                                _ -> {
+                                false -> {
                                     let inhabitant: u32 = closed_inhabitant_slice(header, terms, work.goal, inh_stack, term_state, term_val);
                                     match inhabitant != INVALID_U32 {
                                         true ->
@@ -2279,7 +2279,7 @@ machine run_coercion_search(
                                                 ref_e_stack,
                                                 ref_visited
                                             ),
-                                        _ -> {
+                                        false -> {
                                             let refutation: u32 = refute_conjunction_slice(
                                                 header,
                                                 terms,
@@ -2314,7 +2314,7 @@ machine run_coercion_search(
                                                         ref_e_stack,
                                                         ref_visited
                                                     ),
-                                                _ ->
+                                                false ->
                                                     run_coercion_search(
                                                         header,
                                                         terms,
@@ -2356,7 +2356,7 @@ machine run_coercion_search(
                                 remaining_budget: remaining_budget,
                                 memo_fails: memo_len[0u64]
                             },
-                        _ ->
+                        false ->
                             match premise_term.kind == 8u8 && goal_term.kind == 8u8 && premise_term.a == goal_term.a && goal_term.b == premise_term.c
                                     && goal_term.c == premise_term.b {
                                 true -> {
@@ -2381,7 +2381,7 @@ machine run_coercion_search(
                                         ref_visited
                                     )
                                 },
-                                _ ->
+                                false ->
                                     match premise_term.kind == 13u8 && goal_term.kind == 13u8 && (stack_depth as u64) < frames.length && stack_depth < 1000000u32 {
                                         true -> {
                                             let bound_var: u32 = make_var_slice(header, terms, 0u32);
@@ -2418,7 +2418,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             match premise_term.kind == 11u8 && goal_term.kind == 11u8 && (stack_depth as u64) < frames.length
                                                     && stack_depth < 1000000u32 {
                                                 true -> {
@@ -2456,7 +2456,7 @@ machine run_coercion_search(
                                                         ref_visited
                                                     )
                                                 },
-                                                _ ->
+                                                false ->
                                                     match premise_term.kind == 12u8 && goal_term.kind == 12u8 && (stack_depth as u64) < frames.length
                                                             && stack_depth < 1000000u32 {
                                                         true -> {
@@ -2494,7 +2494,7 @@ machine run_coercion_search(
                                                                 ref_visited
                                                             )
                                                         },
-                                                        _ ->
+                                                        false ->
                                                             run_coercion_search(
                                                                 header,
                                                                 terms,
@@ -2527,7 +2527,7 @@ machine run_coercion_search(
                                 remaining_budget: remaining_budget,
                                 memo_fails: memo_len[0u64]
                             },
-                        _ -> {
+                        false -> {
                             let premise_term: EqTerm = get_term_slice(header, terms, work.premise);
                             match premise_term.kind == 11u8 && (stack_depth as u64) < frames.length && stack_depth < 1000000u32 {
                                 true -> {
@@ -2565,7 +2565,7 @@ machine run_coercion_search(
                                         ref_visited
                                     )
                                 },
-                                _ ->
+                                false ->
                                     run_coercion_search(
                                         header,
                                         terms,
@@ -2600,7 +2600,7 @@ machine run_coercion_search(
                                 remaining_budget: remaining_budget,
                                 memo_fails: memo_len[0u64]
                             },
-                        _ -> {
+                        false -> {
                             let premise_term: EqTerm = get_term_slice(header, terms, work.premise);
                             match premise_term.kind == 12u8 && (stack_depth as u64) < frames.length && stack_depth < 1000000u32 {
                                 true -> {
@@ -2638,7 +2638,7 @@ machine run_coercion_search(
                                         ref_visited
                                     )
                                 },
-                                _ ->
+                                false ->
                                     run_coercion_search(
                                         header,
                                         terms,
@@ -2673,7 +2673,7 @@ machine run_coercion_search(
                                 remaining_budget: remaining_budget,
                                 memo_fails: memo_len[0u64]
                             },
-                        _ -> {
+                        false -> {
                             let goal_term: EqTerm = get_term_slice(header, terms, work.goal);
                             match goal_term.kind == 11u8 && (stack_depth as u64) < frames.length && stack_depth < 1000000u32 {
                                 true -> {
@@ -2710,7 +2710,7 @@ machine run_coercion_search(
                                         ref_visited
                                     )
                                 },
-                                _ ->
+                                false ->
                                     match goal_term.kind == 12u8 && (stack_depth as u64) < frames.length && stack_depth < 1000000u32 {
                                         true -> {
                                             frames[stack_depth as u64] = CoerceFrame {
@@ -2746,7 +2746,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -2776,14 +2776,14 @@ machine run_coercion_search(
                         memo_fails: memo_len[0u64]
                     }
             },
-        _ ->
+        false ->
             match stack_depth == 0u32 {
                 true -> CoercionResult {
                         term_id: current_result,
                         remaining_budget: remaining_budget,
                         memo_fails: memo_len[0u64]
                     },
-                _ -> {
+                false -> {
                     let top_index: u32 = stack_depth - 1u32;
                     let frame: CoerceFrame = frames[top_index as u64];
                     match frame.kind {
@@ -2794,12 +2794,12 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ -> {
+                                false -> {
                                     match current_result == INVALID_U32 && remaining_budget > 0u32 {
                                         true -> {
                                             memo_insert(memo, memo_len, pack_pair_key(frame.a, frame.b));
                                         },
-                                        _ -> {}
+                                        false -> {}
                                     };
                                     run_coercion_search(
                                         header,
@@ -2829,7 +2829,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result == INVALID_U32 {
                                         true ->
                                             run_coercion_search(
@@ -2856,7 +2856,7 @@ machine run_coercion_search(
                                                 ref_e_stack,
                                                 ref_visited
                                             ),
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -2885,7 +2885,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             let applied_evidence: u32 = make_app_slice(header, terms, frame.a, current_result);
@@ -2915,7 +2915,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -2944,10 +2944,10 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ -> {
+                                false -> {
                                     let next_result: u32 = match current_result != INVALID_U32 {
                                         true -> make_lam_slice(header, terms, frame.a, current_result),
-                                        _ -> INVALID_U32
+                                        false -> INVALID_U32
                                     };
                                     run_coercion_search(
                                         header,
@@ -2977,7 +2977,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             let second_evidence: u32 = make_snd_slice(header, terms, frame.c);
@@ -3014,7 +3014,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -3043,10 +3043,10 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ -> {
+                                false -> {
                                     let next_result: u32 = match current_result != INVALID_U32 {
                                         true -> make_pair_slice(header, terms, frame.a, current_result),
-                                        _ -> INVALID_U32
+                                        false -> INVALID_U32
                                     };
                                     run_coercion_search(
                                         header,
@@ -3076,7 +3076,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             let zero_branch_lambda: u32 = make_lam_slice(header, terms, frame.a, current_result);
@@ -3114,7 +3114,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -3143,7 +3143,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ -> {
+                                false -> {
                                     let next_result: u32 = match current_result != INVALID_U32 {
                                         true -> {
                                             let one_branch_lambda: u32 = make_lam_slice(header, terms, frame.a, current_result);
@@ -3159,7 +3159,7 @@ machine run_coercion_search(
                                                 }
                                             )
                                         },
-                                        _ -> INVALID_U32
+                                        false -> INVALID_U32
                                     };
                                     run_coercion_search(
                                         header,
@@ -3189,7 +3189,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result == INVALID_U32 {
                                         true -> {
                                             let second_evidence: u32 = make_snd_slice(header, terms, frame.c);
@@ -3226,7 +3226,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -3255,7 +3255,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result == INVALID_U32 {
                                         true ->
                                             run_coercion_search(
@@ -3282,7 +3282,7 @@ machine run_coercion_search(
                                                 ref_e_stack,
                                                 ref_visited
                                             ),
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -3311,7 +3311,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             frames[top_index as u64] = CoerceFrame {
@@ -3347,7 +3347,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ ->
+                                        false ->
                                             run_coercion_search(
                                                 header,
                                                 terms,
@@ -3376,7 +3376,7 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ ->
+                                false ->
                                     match current_result != INVALID_U32 {
                                         true -> {
                                             let two_zero: u32 = header.two_zero;
@@ -3401,7 +3401,7 @@ machine run_coercion_search(
                                                 ref_visited
                                             )
                                         },
-                                        _ -> {
+                                        false -> {
                                             frames[top_index as u64] = CoerceFrame { kind: 14u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32, f: 0u32 };
                                             run_coercion_search(
                                                 header,
@@ -3437,13 +3437,13 @@ machine run_coercion_search(
                                         remaining_budget: remaining_budget,
                                         memo_fails: memo_len[0u64]
                                     },
-                                _ -> {
+                                false -> {
                                     let tagged: u32 = match current_result != INVALID_U32 {
                                         true -> {
                                             let two_one: u32 = header.two_one;
                                             make_pair_slice(header, terms, two_one, current_result)
                                         },
-                                        _ -> INVALID_U32
+                                        false -> INVALID_U32
                                     };
                                     run_coercion_search(
                                         header,
@@ -3498,7 +3498,7 @@ public machine oriented_coercion_slice(
     memo_len[0u64] = 0u32;
     let clamped_budget: u32 = match budget <= 4000000u32 {
         true -> budget,
-        _ -> 4000000u32
+        false -> 4000000u32
     };
     run_coercion_search(
         header,
