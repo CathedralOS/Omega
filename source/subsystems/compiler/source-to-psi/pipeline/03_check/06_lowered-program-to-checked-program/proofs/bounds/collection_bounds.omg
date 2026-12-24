@@ -32,13 +32,15 @@ machine same_window_endpoint(
     depth: u64
 ) -> bool8
     terminates by depth {
-    let a: u64 = left as u64;
-    let b: u64 = right as u64;
+    let l: u32 = |bounds|::before_widening(program, facts, left);
+    let r: u32 = |bounds|::before_widening(program, facts, right);
+    let a: u64 = l as u64;
+    let b: u64 = r as u64;
     transition {
         depth == 0u64 || a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
-        left == right -> true,
-        |bounds|::stable_local(program, left) != 0u32 && |bounds|::stable_local(program, left) == |bounds|::stable_local(program, right) -> true,
-        |projection|::same_path_with_types(program, facts, history, left, right, 0u64, 16u64) -> true,
+        l == r -> true,
+        |bounds|::stable_local(program, l) != 0u32 && |bounds|::stable_local(program, l) == |bounds|::stable_local(program, r) -> true,
+        |projection|::same_path_with_types(program, facts, history, l, r, 0u64, 16u64) -> true,
         _ -> {
             let x: |ir|::LoweredInst = program.insts[a - 1u64];
             let y: |ir|::LoweredInst = program.insts[b - 1u64];

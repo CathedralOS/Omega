@@ -857,11 +857,11 @@ machine narrow_projection_single(
 ) -> |checks|::Interval {
     let a: u32 = match observation {
         Observation::Length -> branch.left_collection,
-        Observation::Value -> |bounds|::before_widening(program, branch.left_value)
+        Observation::Value -> |bounds|::before_widening(program, facts, branch.left_value)
     };
     let b: u32 = match observation {
         Observation::Length -> branch.right_collection,
-        Observation::Value -> |bounds|::before_widening(program, branch.right_value)
+        Observation::Value -> |bounds|::before_widening(program, facts, branch.right_value)
     };
     let left_s: ShiftedMatch = match observation {
         Observation::Length -> ShiftedMatch {
@@ -1299,7 +1299,7 @@ machine narrow_projected_single(
                 matched: matches_projected_field_read(program, facts, history, receiver_val, field_offset, branch.left_collection),
                 delta: 0i128
             },
-        false -> shifted_projected_field(program, facts, history, receiver_val, field_offset, |bounds|::before_widening(program, branch.left_value))
+        false -> shifted_projected_field(program, facts, history, receiver_val, field_offset, |bounds|::before_widening(program, facts, branch.left_value))
     };
     let right_s: ShiftedMatch = match is_length {
         true ->
@@ -1307,7 +1307,7 @@ machine narrow_projected_single(
                 matched: matches_projected_field_read(program, facts, history, receiver_val, field_offset, branch.right_collection),
                 delta: 0i128
             },
-        false -> shifted_projected_field(program, facts, history, receiver_val, field_offset, |bounds|::before_widening(program, branch.right_value))
+        false -> shifted_projected_field(program, facts, history, receiver_val, field_offset, |bounds|::before_widening(program, facts, branch.right_value))
     };
     narrow_shifted_branch(branch, yes, left_s, right_s, prior)
 }
