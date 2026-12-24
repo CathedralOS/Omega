@@ -6,9 +6,16 @@ use structural_case.omg as sc;
 public data ProgramStorageTestBufs {
     edge_hdr: |sc|::SelectedStructuralCaseEdgeHeader;
     edge_payloads: [|sc|::SelectedCasePayloadBinding; 4];
-    func: |sf|::SelectedFunctionSummary;
-    base_tbl: |sf|::SelectedFunctionsTable;
-    cur_tbl: |sf|::SelectedFunctionsTable;
+    fn_header: |sf|::SelectedFunctionHeader;
+    block_ids: [u32; 4];
+    vregs: [|sf|::VRegDescriptor; 4];
+    param_blocks: [|sf|::StructuralBlockParamEntry; 4];
+    base_hdr: |sf|::SelectedFunctionsHeader;
+    base_pages: [|sf|::FunctionPageMeta; 2];
+    base_entries: [|sf|::FunctionSlotRef; 16];
+    cur_hdr: |sf|::SelectedFunctionsHeader;
+    cur_pages: [|sf|::FunctionPageMeta; 2];
+    cur_entries: [|sf|::FunctionSlotRef; 16];
 }
 
 public trait ProgramStorageTests {
@@ -106,15 +113,18 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
 )
     satisfies ProgramStorageTests::run
     crashes? Trap {
-    bufs.func.machine_id = 1u64;
-    bufs.func.entry_block = 0u32;
-    bufs.func.has_structural_result = true;
-    bufs.func.structural_result_place = 77u64;
-    bufs.func.block_len = 2u64;
-    bufs.func.block_ids[0u64] = 0u32;
-    bufs.func.block_ids[1u64] = 1u32;
-    bufs.func.vreg_len = 2u64;
-    bufs.func.vregs[0u64] = |sf|::VRegDescriptor {
+    bufs.fn_header = |sf|::SelectedFunctionHeader {
+        machine_id: 1u64,
+        entry_block: 0u32,
+        has_structural_result: true,
+        structural_result_place: 77u64,
+        block_len: 2u64,
+        vreg_len: 2u64,
+        param_block_len: 2u64
+    };
+    bufs.block_ids[0u64] = 0u32;
+    bufs.block_ids[1u64] = 1u32;
+    bufs.vregs[0u64] = |sf|::VRegDescriptor {
         id: 0u32,
         origin_kind: |sf|::VREG_ORIGIN_ENTRY_PARAM,
         inst_id: 0u32,
@@ -123,7 +133,7 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
         has_entry_fixed_view: false,
         has_definition_site: false
     };
-    bufs.func.vregs[1u64] = |sf|::VRegDescriptor {
+    bufs.vregs[1u64] = |sf|::VRegDescriptor {
         id: 1u32,
         origin_kind: |sf|::VREG_ORIGIN_ABI_TRANSPORT,
         inst_id: 0u32,
@@ -132,57 +142,94 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
         has_entry_fixed_view: true,
         has_definition_site: false
     };
-    bufs.func.param_block_len = 2u64;
-    bufs.func.param_blocks[0u64] = |sf|::StructuralBlockParamEntry { block_id: 1u64, row_count: 1u64 };
-    bufs.func.param_blocks[1u64] = |sf|::StructuralBlockParamEntry { block_id: 4u64, row_count: 2u64 };
+    bufs.param_blocks[0u64] = |sf|::StructuralBlockParamEntry { block_id: 1u64, row_count: 1u64 };
+    bufs.param_blocks[1u64] = |sf|::StructuralBlockParamEntry { block_id: 4u64, row_count: 2u64 };
 
-    require_true(|sf|::fn_ids_are_positions(@bufs.func));
-    let b1: |sf|::OptionalIndex = |sf|::fn_block_index(@bufs.func, 1u32);
+    require_true(|sf|::fn_ids_are_positions_slice(@bufs.block_ids[..], 2u64, @bufs.vregs[..], 2u64, @bufs.param_blocks[..], 2u64));
+    let b1: |sf|::OptionalIndex = |sf|::fn_block_index_slice(@bufs.block_ids[..], 2u64, 1u32);
     require_true(b1.present && b1.index == 1u64);
-    require_true(!|sf|::fn_block_index(@bufs.func, 5u32).present);
-    require_true(|sf|::fn_is_entry_register(@bufs.func, bufs.func.vregs[0u64]));
-    require_true(|sf|::fn_is_entry_register(@bufs.func, bufs.func.vregs[1u64]));
+    require_true(!|sf|::fn_block_index_slice(@bufs.block_ids[..], 2u64, 5u32).present);
+    require_true(|sf|::fn_is_entry_register_header(@bufs.fn_header, bufs.vregs[0u64]));
+    require_true(|sf|::fn_is_entry_register_header(@bufs.fn_header, bufs.vregs[1u64]));
 
-    // Out-of-order block param table fails `ids_are_positions`.
-    bufs.func.param_blocks[1u64].block_id = 1u64;
-    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
+    // Out-of-order block param table fails `ids_are_positions_slice`.
+    bufs.param_blocks[1u64].block_id = 1u64;
+    require_true(!|sf|::fn_ids_are_positions_slice(@bufs.block_ids[..], 2u64, @bufs.vregs[..], 2u64, @bufs.param_blocks[..], 2u64));
 
     // Oversized block_len / vreg_len / param_block_len fail closed instead of clamping.
-    bufs.func.param_blocks[1u64].block_id = 4u64;
-    require_true(|sf|::fn_ids_are_positions(@bufs.func));
-    bufs.func.block_len = |sf|::SF_MAX_BLOCKS + 1u64;
-    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
-    require_true(!|sf|::fn_block_index(@bufs.func, 0u32).present);
-    bufs.func.block_len = 2u64;
-    bufs.func.vreg_len = |sf|::SF_MAX_VREGS + 1u64;
-    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
-    bufs.func.vreg_len = 2u64;
-    bufs.func.param_block_len = |sf|::SF_MAX_BLOCK_PARAMS + 1u64;
-    require_true(!|sf|::fn_ids_are_positions(@bufs.func));
-    bufs.func.param_block_len = 2u64;
+    bufs.param_blocks[1u64].block_id = 4u64;
+    require_true(|sf|::fn_ids_are_positions_slice(@bufs.block_ids[..], 2u64, @bufs.vregs[..], 2u64, @bufs.param_blocks[..], 2u64));
+    require_true(!|sf|::fn_ids_are_positions_slice(@bufs.block_ids[..], 5u64, @bufs.vregs[..], 2u64, @bufs.param_blocks[..], 2u64));
+    require_true(!|sf|::fn_block_index_slice(@bufs.block_ids[..], 5u64, 0u32).present);
+    require_true(!|sf|::fn_ids_are_positions_slice(@bufs.block_ids[..], 2u64, @bufs.vregs[..], 5u64, @bufs.param_blocks[..], 2u64));
+    require_true(!|sf|::fn_ids_are_positions_slice(@bufs.block_ids[..], 2u64, @bufs.vregs[..], 2u64, @bufs.param_blocks[..], 5u64));
 
-    // Paged SelectedFunctionsTable: no-op replace preserves page storage id; real replace detaches page.
-    |sf|::functions_table_init(@mutable bufs.base_tbl);
-    require_true(|sf|::functions_table_push(@mutable bufs.base_tbl, 10u64));
-    require_true(|sf|::functions_table_push(@mutable bufs.base_tbl, 11u64));
-    bufs.cur_tbl = bufs.base_tbl;
-    require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 0u64);
+    // Paged SelectedFunctionsHeader + slices: no-op replace preserves page storage id; real replace detaches page.
+    |sf|::functions_table_init_header(@mutable bufs.base_hdr);
+    require_true(|sf|::functions_table_push_slice(@mutable bufs.base_hdr, @mutable bufs.base_pages[..], @mutable bufs.base_entries[..], 10u64));
+    require_true(|sf|::functions_table_push_slice(@mutable bufs.base_hdr, @mutable bufs.base_pages[..], @mutable bufs.base_entries[..], 11u64));
+    bufs.cur_hdr = bufs.base_hdr;
+    copy_page_metas(@mutable bufs.cur_pages[..], @bufs.base_pages[..], 0u64, 2u64);
+    copy_entries(@mutable bufs.cur_entries[..], @bufs.base_entries[..], 0u64, 2u64);
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        bufs.cur_hdr.page_count,
+        @bufs.cur_pages[..],
+        @bufs.cur_entries[..],
+        bufs.base_hdr.page_count,
+        @bufs.base_pages[..],
+        @bufs.base_entries[..]
+    ) == 0u64);
 
-    let orig_page_id: u64 = bufs.cur_tbl.pages[0u64].page_storage_id;
-    let orig_slot_id: u64 = bufs.cur_tbl.pages[0u64].entries[1u64].storage_id;
-    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, orig_slot_id));
-    require_true(bufs.cur_tbl.pages[0u64].page_storage_id == orig_page_id);
-    require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 0u64);
+    let orig_page_id: u64 = bufs.cur_pages[0u64].page_storage_id;
+    let orig_slot_id: u64 = bufs.cur_entries[1u64].storage_id;
+    require_true(|sf|::functions_table_replace_shared_slice(
+        @mutable bufs.cur_hdr,
+        @mutable bufs.cur_pages[..],
+        @mutable bufs.cur_entries[..],
+        1u64,
+        11u64,
+        orig_slot_id
+    ));
+    require_true(bufs.cur_pages[0u64].page_storage_id == orig_page_id);
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        bufs.cur_hdr.page_count,
+        @bufs.cur_pages[..],
+        @bufs.cur_entries[..],
+        bufs.base_hdr.page_count,
+        @bufs.base_pages[..],
+        @bufs.base_entries[..]
+    ) == 0u64);
 
     // Changing machine_id with the same storage_id must detach and update machine_id.
-    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 22u64, orig_slot_id));
-    require_true(bufs.cur_tbl.pages[0u64].page_storage_id != orig_page_id);
-    require_true(bufs.cur_tbl.pages[0u64].entries[1u64].machine_id == 22u64);
+    require_true(|sf|::functions_table_replace_shared_slice(
+        @mutable bufs.cur_hdr,
+        @mutable bufs.cur_pages[..],
+        @mutable bufs.cur_entries[..],
+        1u64,
+        22u64,
+        orig_slot_id
+    ));
+    require_true(bufs.cur_pages[0u64].page_storage_id != orig_page_id);
+    require_true(bufs.cur_entries[1u64].machine_id == 22u64);
 
-    let detached_page_id: u64 = bufs.cur_tbl.pages[0u64].page_storage_id;
-    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, 999u64));
-    require_true(bufs.cur_tbl.pages[0u64].page_storage_id != detached_page_id);
-    require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 1u64);
+    let detached_page_id: u64 = bufs.cur_pages[0u64].page_storage_id;
+    require_true(|sf|::functions_table_replace_shared_slice(
+        @mutable bufs.cur_hdr,
+        @mutable bufs.cur_pages[..],
+        @mutable bufs.cur_entries[..],
+        1u64,
+        11u64,
+        999u64
+    ));
+    require_true(bufs.cur_pages[0u64].page_storage_id != detached_page_id);
+    require_true(|sf|::functions_table_count_changed_since_slice(
+        bufs.cur_hdr.page_count,
+        @bufs.cur_pages[..],
+        @bufs.cur_entries[..],
+        bufs.base_hdr.page_count,
+        @bufs.base_pages[..],
+        @bufs.base_entries[..]
+    ) == 1u64);
 
     // Block instruction lookup: O(1) contiguous relative-offset fast path and non-contiguous fallback.
     let contiguous_ids: [u32; 4] = [10u32, 11u32, 12u32, 13u32];
