@@ -235,3 +235,162 @@ public machine verify_explicit_git_selection_slice(
         }
     }
 }
+
+// Frozen `PATH` snapshot validation (mirrors `source-rust/.../git/executable.rs`).
+public const PATH_OK: u64 = 0u64;
+public const PATH_ERR_EMPTY: u64 = 1u64;
+public const PATH_ERR_NUL: u64 = 2u64;
+public const PATH_ERR_NOT_ABSOLUTE: u64 = 3u64;
+public const PATH_ERR_DOT_COMPONENT: u64 = 4u64;
+public const PATH_ERR_EXCLUDED_ROOT: u64 = 5u64;
+public const PATH_ERR_NO_ENTRIES: u64 = 6u64;
+
+public data FrozenPathOutcome [copy] {
+    err: u64;
+    entry_count: u64;
+}
+
+machine has_nul_byte_loop(
+    buf: @[u8],
+    pos: u64
+) -> bool8
+    requires pos <= buf.length
+    terminates by buf.length - pos {
+    transition pos >= buf.length {
+        true -> false,
+        false -> {
+            transition buf[pos] == 0u8 {
+                true -> true,
+                false -> has_nul_byte_loop(buf, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine is_sep_byte(
+    b: u8,
+    is_windows: bool8
+) -> bool8 {
+    b == 47u8 || (is_windows && b == 92u8)
+}
+
+machine is_ascii_letter(
+    b: u8
+) -> bool8 {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+machine is_absolute_path_entry(
+    entry: @[u8],
+    is_windows: bool8
+) -> bool8 {
+    transition entry.length == 0u64 {
+        true -> false,
+        false -> {
+            transition is_windows {
+                false -> entry[0u64] == 47u8,
+                true ->
+                    (entry.length >= 3u64 && is_ascii_letter(entry[0u64]) && entry[1u64] == 58u8 && is_sep_byte(entry[2u64], true)) || (entry.length >= 2u64
+                        && entry[0u64] == 92u8 && entry[1u64] == 92u8)
+            }
+        }
+    }
+}
+
+machine is_dot_component(
+    comp: @[u8]
+) -> bool8 {
+    match comp.length {
+        1u64 -> comp[0u64] == 46u8,
+        2u64 -> comp[0u64] == 46u8 && comp[1u64] == 46u8,
+        _ -> false
+    }
+}
+
+machine has_dot_component_loop(
+    entry: @[u8],
+    pos: u64,
+    comp_start: u64,
+    is_windows: bool8
+) -> bool8
+    requires pos <= entry.length
+    requires comp_start <= pos
+    terminates by entry.length - pos {
+    transition pos >= entry.length {
+        true -> is_dot_component(@entry[comp_start..pos]),
+        false -> {
+            transition is_sep_byte(entry[pos], is_windows) {
+                true -> {
+                    transition is_dot_component(@entry[comp_start..pos]) {
+                        true -> true,
+                        false -> has_dot_component_loop(entry, pos + 1u64, pos + 1u64, is_windows)
+                    }
+                },
+                false -> has_dot_component_loop(entry, pos + 1u64, comp_start, is_windows)
+            }
+        }
+    }
+}
+
+// Rejects empty, NUL-bearing, relative, dot-segment (`.`/`..`), and
+// excluded-root entries when freezing the immutable `PATH` snapshot.
+public machine verify_frozen_path_entry_slice(
+    entry: @[u8],
+    is_windows: bool8,
+    in_excluded_root: bool8
+) -> u64 {
+    transition {
+        entry.length == 0u64 -> PATH_ERR_EMPTY,
+        has_nul_byte_loop(entry, 0u64) -> PATH_ERR_NUL,
+        !is_absolute_path_entry(entry, is_windows) -> PATH_ERR_NOT_ABSOLUTE,
+        has_dot_component_loop(entry, 0u64, 0u64, is_windows) -> PATH_ERR_DOT_COMPONENT,
+        in_excluded_root -> PATH_ERR_EXCLUDED_ROOT,
+        _ -> PATH_OK
+    }
+}
+
+machine verify_frozen_path_snapshot_loop(
+    snapshot: @[u8],
+    pos: u64,
+    entry_start: u64,
+    separator_byte: u8,
+    is_windows: bool8,
+    count: u64
+) -> FrozenPathOutcome
+    requires pos <= snapshot.length
+    requires entry_start <= pos
+    terminates by snapshot.length - pos {
+    transition pos >= snapshot.length {
+        true -> {
+            let err: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..pos], is_windows, false);
+            transition err != PATH_OK {
+                true -> FrozenPathOutcome { err: err, entry_count: count },
+                false -> FrozenPathOutcome { err: PATH_OK, entry_count: count +| 1u64 }
+            }
+        },
+        false -> {
+            transition snapshot[pos] == separator_byte {
+                true -> {
+                    let err: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..pos], is_windows, false);
+                    transition err != PATH_OK {
+                        true -> FrozenPathOutcome { err: err, entry_count: count },
+                        false -> verify_frozen_path_snapshot_loop(snapshot, pos + 1u64, pos + 1u64, separator_byte, is_windows, count +| 1u64)
+                    }
+                },
+                false -> verify_frozen_path_snapshot_loop(snapshot, pos + 1u64, entry_start, separator_byte, is_windows, count)
+            }
+        }
+    }
+}
+
+// Validates a complete separator-delimited frozen `PATH` snapshot without allocating.
+public machine verify_frozen_path_snapshot_slice(
+    snapshot: @[u8],
+    separator_byte: u8,
+    is_windows: bool8
+) -> FrozenPathOutcome {
+    transition snapshot.length == 0u64 {
+        true -> FrozenPathOutcome { err: PATH_ERR_NO_ENTRIES, entry_count: 0u64 },
+        false -> verify_frozen_path_snapshot_loop(snapshot, 0u64, 0u64, separator_byte, is_windows, 0u64)
+    }
+}

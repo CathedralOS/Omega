@@ -340,3 +340,115 @@ public machine summarize_frozen_entries_slice(
     let seed: u64 = mix_commitment(4u64, entries.length);
     fold_frozen_entries_slice_loop(entries, 0u64, max_bytes, 0u64, 0u64, false, seed, sorted)
 }
+
+// Shared in-root symlink target validation blocking escapes, NUL bytes,
+// absolute/drive/UNC prefixes, `.git` anywhere, and root `omega.lock` / `build/`.
+public const SYMLINK_OK: u64 = 0u64;
+public const SYMLINK_ERR_EMPTY_OR_NUL: u64 = 1u64;
+public const SYMLINK_ERR_ESCAPE_ROOT: u64 = 2u64;
+public const SYMLINK_ERR_CONTROL_PATH: u64 = 3u64;
+
+machine symlink_has_nul_loop(
+    target: @[u8],
+    pos: u64
+) -> bool8
+    requires pos <= target.length
+    terminates by target.length - pos {
+    transition pos >= target.length {
+        true -> false,
+        false -> {
+            transition target [pos] == 0u8 {
+                true -> true,
+                false -> symlink_has_nul_loop(target, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine symlink_is_sep(
+    b: u8
+) -> bool8 {
+    b == 47u8 || b == 92u8
+}
+
+machine is_forbidden_symlink_component(
+    component: @[u8],
+    depth_before: u64,
+    fold_ascii: bool8
+) -> bool8 {
+    name_matches(component, ".git", fold_ascii, 0u64) || (depth_before == 0u64 && (name_matches(component, "build", fold_ascii, 0u64) || name_matches(
+        component,
+        "omega.lock",
+        true,
+        0u64
+    )))
+}
+
+machine validate_symlink_walk_loop(
+    target: @[u8],
+    pos: u64,
+    comp_start: u64,
+    depth: u64,
+    fold_ascii: bool8
+) -> u64
+    requires pos <= target.length
+    requires comp_start <= pos
+    terminates by target.length - pos {
+    transition pos >= target.length {
+        true -> {
+            let comp_len: u64 = pos - comp_start;
+            transition comp_len == 0u64 {
+                true -> SYMLINK_OK,
+                false -> {
+                    let comp: @[u8] = @target [comp_start..pos];
+                    let is_dot: bool8 = comp_len == 1u64 && comp[0u64] == 46u8;
+                    let is_parent: bool8 = comp_len == 2u64 && comp[0u64] == 46u8 && comp[1u64] == 46u8;
+                    transition {
+                        is_dot -> SYMLINK_OK,
+                        is_parent && depth == 0u64 -> SYMLINK_ERR_ESCAPE_ROOT,
+                        is_parent -> SYMLINK_OK,
+                        is_forbidden_symlink_component(comp, depth, fold_ascii) -> SYMLINK_ERR_CONTROL_PATH,
+                        _ -> SYMLINK_OK
+                    }
+                }
+            }
+        },
+        false -> {
+            transition symlink_is_sep(target [pos]) {
+                false -> validate_symlink_walk_loop(target, pos + 1u64, comp_start, depth, fold_ascii),
+                true -> {
+                    let comp_len: u64 = pos - comp_start;
+                    transition comp_len == 0u64 {
+                        true -> validate_symlink_walk_loop(target, pos + 1u64, pos + 1u64, depth, fold_ascii),
+                        false -> {
+                            let comp: @[u8] = @target [comp_start..pos];
+                            let is_dot: bool8 = comp_len == 1u64 && comp[0u64] == 46u8;
+                            let is_parent: bool8 = comp_len == 2u64 && comp[0u64] == 46u8 && comp[1u64] == 46u8;
+                            transition {
+                                is_dot -> validate_symlink_walk_loop(target, pos + 1u64, pos + 1u64, depth, fold_ascii),
+                                is_parent && depth == 0u64 -> SYMLINK_ERR_ESCAPE_ROOT,
+                                is_parent -> validate_symlink_walk_loop(target, pos + 1u64, pos + 1u64, depth - 1u64, fold_ascii),
+                                is_forbidden_symlink_component(comp, depth, fold_ascii) -> SYMLINK_ERR_CONTROL_PATH,
+                                _ -> validate_symlink_walk_loop(target, pos + 1u64, pos + 1u64, depth +| 1u64, fold_ascii)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_in_root_symlink_from_dir_slice(
+    link_parent_depth: u64,
+    target: @[u8],
+    fold_ascii: bool8
+) -> u64 {
+    let has_drive_prefix: bool8 = target.length >= 2u64 && ((target [0u64] >= 65u8 && target [0u64] <= 90u8) || (target [0u64] >= 97u8 && target [0u64] <= 122u8))
+        && target [1u64] == 58u8;
+    transition {
+        target.length == 0u64 || symlink_has_nul_loop(target, 0u64) -> SYMLINK_ERR_EMPTY_OR_NUL,
+        symlink_is_sep(target [0u64]) || has_drive_prefix -> SYMLINK_ERR_ESCAPE_ROOT,
+        _ -> validate_symlink_walk_loop(target, 0u64, 0u64, link_parent_depth, fold_ascii)
+    }
+}

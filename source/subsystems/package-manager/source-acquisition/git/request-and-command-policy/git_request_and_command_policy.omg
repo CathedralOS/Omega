@@ -197,3 +197,55 @@ public machine reconcile_git_cache_operation_result(
         }
     }
 }
+
+// Closed Git launch/environment hardening gate (mirrors `git/git_command/policy.rs`).
+public const HARDENED_OK: u64 = 0u64;
+public const HARDENED_ERR_TRANSPORT: u64 = 1u64;
+public const HARDENED_ERR_REDIRECTS: u64 = 2u64;
+public const HARDENED_ERR_HOOKS: u64 = 3u64;
+public const HARDENED_ERR_FILTERS: u64 = 4u64;
+public const HARDENED_ERR_SUBMODULES: u64 = 5u64;
+public const HARDENED_ERR_SYMLINKS: u64 = 6u64;
+public const HARDENED_ERR_FSMONITOR: u64 = 7u64;
+public const HARDENED_ERR_REPLACE_OBJECTS: u64 = 8u64;
+public const HARDENED_ERR_GRAFTS: u64 = 9u64;
+public const HARDENED_ERR_ALTERNATES: u64 = 10u64;
+public const HARDENED_ERR_AMBIENT_CONFIG: u64 = 11u64;
+
+public data HardenedGitPolicySnapshot [copy] {
+    http_follow_redirects: bool8;
+    hooks_path_non_empty: bool8;
+    filters_enabled: bool8;
+    submodules_enabled: bool8;
+    symlinks_enabled: bool8;
+    fsmonitor_enabled: bool8;
+    replace_objects_enabled: bool8;
+    grafts_present: bool8;
+    alternates_present: bool8;
+    uses_system_config: bool8;
+    uses_global_config: bool8;
+    no_replace_objects_env: bool8;
+    config_nosystem_env: bool8;
+}
+
+public machine verify_hardened_git_policy(
+    policy: HardenedGitPolicySnapshot,
+    active_transport: u64,
+    target_transport: u64,
+    allow_test_file: bool8
+) -> u64 {
+    transition {
+        !transport_permits(active_transport, target_transport, allow_test_file) -> HARDENED_ERR_TRANSPORT,
+        policy.http_follow_redirects -> HARDENED_ERR_REDIRECTS,
+        policy.hooks_path_non_empty -> HARDENED_ERR_HOOKS,
+        policy.filters_enabled -> HARDENED_ERR_FILTERS,
+        policy.submodules_enabled -> HARDENED_ERR_SUBMODULES,
+        policy.symlinks_enabled -> HARDENED_ERR_SYMLINKS,
+        policy.fsmonitor_enabled -> HARDENED_ERR_FSMONITOR,
+        policy.replace_objects_enabled || !policy.no_replace_objects_env -> HARDENED_ERR_REPLACE_OBJECTS,
+        policy.grafts_present -> HARDENED_ERR_GRAFTS,
+        policy.alternates_present -> HARDENED_ERR_ALTERNATES,
+        policy.uses_system_config || policy.uses_global_config || !policy.config_nosystem_env -> HARDENED_ERR_AMBIENT_CONFIG,
+        _ -> HARDENED_OK
+    }
+}

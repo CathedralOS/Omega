@@ -242,3 +242,42 @@ public machine may_preserve_cache(
     error_kind == RESOLVE_ERR_GIT || error_kind == RESOLVE_ERR_GIT_TIMED_OUT || error_kind == RESOLVE_ERR_GIT_OUTPUT_OVERFLOW || error_kind == RESOLVE_ERR_RESOLUTION_TIMED_OUT
         || error_kind == RESOLVE_ERR_COMMAND_LIMIT || error_kind == RESOLVE_ERR_CAPTURED_OUTPUT_LIMIT
 }
+
+// Quarantine-before-promotion object authentication gate.
+public const QUARANTINE_OK: u64 = 0u64;
+public const QUARANTINE_ERR_NOT_QUARANTINED: u64 = 1u64;
+public const QUARANTINE_ERR_OID_MISMATCH: u64 = 2u64;
+public const QUARANTINE_ERR_KIND_MISMATCH: u64 = 3u64;
+public const QUARANTINE_ERR_TREE_UNAUTHENTICATED: u64 = 4u64;
+public const QUARANTINE_ERR_MEMBER_PATH: u64 = 5u64;
+public const QUARANTINE_ERR_FORBIDDEN_INDIRECTION: u64 = 6u64;
+public const QUARANTINE_ERR_FORBIDDEN_ENTRY: u64 = 7u64;
+
+public data QuarantineAuthSnapshot [copy] {
+    in_quarantine_dir: bool8;
+    expected_oid_matched: bool8;
+    expected_kind_matched: bool8;
+    tree_entries_authenticated: bool8;
+    member_paths_valid: bool8;
+    has_alternates: bool8;
+    has_grafts: bool8;
+    has_shallow: bool8;
+    has_replace_refs: bool8;
+    has_symlink_entries: bool8;
+    has_submodule_entries: bool8;
+}
+
+public machine verify_quarantine_promotion(
+    info: QuarantineAuthSnapshot
+) -> u64 {
+    transition {
+        !info.in_quarantine_dir -> QUARANTINE_ERR_NOT_QUARANTINED,
+        !info.expected_oid_matched -> QUARANTINE_ERR_OID_MISMATCH,
+        !info.expected_kind_matched -> QUARANTINE_ERR_KIND_MISMATCH,
+        !info.tree_entries_authenticated -> QUARANTINE_ERR_TREE_UNAUTHENTICATED,
+        !info.member_paths_valid -> QUARANTINE_ERR_MEMBER_PATH,
+        info.has_alternates || info.has_grafts || info.has_shallow || info.has_replace_refs -> QUARANTINE_ERR_FORBIDDEN_INDIRECTION,
+        info.has_symlink_entries || info.has_submodule_entries -> QUARANTINE_ERR_FORBIDDEN_ENTRY,
+        _ -> QUARANTINE_OK
+    }
+}

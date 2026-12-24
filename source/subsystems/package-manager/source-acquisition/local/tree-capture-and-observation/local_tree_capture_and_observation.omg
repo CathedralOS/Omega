@@ -244,3 +244,34 @@ public machine build_observation_envelope(
         }
     }
 }
+
+// Cross-platform open-handle identity comparison matching
+// `source-rust/.../source-acquisition/tree/filesystem.rs` (including optional
+// Windows `volume_serial_number`).
+public data HandleIdentity [copy] {
+    platform_tag: u64;
+    is_dir: bool8;
+    has_dev_ino: bool8;
+    dev_id: u64;
+    ino_id: u64;
+    has_volume_serial: bool8;
+    volume_serial: u32;
+}
+
+public machine verify_handle_identity_match(
+    opening: HandleIdentity,
+    closing: HandleIdentity
+) -> u64 {
+    let valid_platform: bool8 = (opening.platform_tag == PLATFORM_UNIX || opening.platform_tag == PLATFORM_WINDOWS) && opening.platform_tag == closing.platform_tag;
+    transition {
+        !valid_platform -> ERR_SOURCE_CHANGED,
+        opening.is_dir != closing.is_dir -> ERR_SOURCE_CHANGED,
+        opening.has_volume_serial != closing.has_volume_serial -> ERR_SOURCE_CHANGED,
+        opening.has_volume_serial && opening.volume_serial != closing.volume_serial -> ERR_SOURCE_CHANGED,
+        opening.has_dev_ino != closing.has_dev_ino -> ERR_SOURCE_CHANGED,
+        opening.has_dev_ino && (opening.dev_id != closing.dev_id || opening.ino_id != closing.ino_id) -> ERR_SOURCE_CHANGED,
+        opening.platform_tag == PLATFORM_UNIX && !opening.has_dev_ino -> ERR_SOURCE_CHANGED,
+        opening.platform_tag == PLATFORM_WINDOWS && !opening.has_volume_serial && !opening.has_dev_ino -> ERR_SOURCE_CHANGED,
+        _ -> STATUS_OK
+    }
+}

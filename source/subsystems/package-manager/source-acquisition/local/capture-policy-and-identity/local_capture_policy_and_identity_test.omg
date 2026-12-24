@@ -388,3 +388,18 @@ machine all_sentinel_loop(
             }
     }
 }
+
+public machine test_in_root_symlink_target_validation()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap {
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../src/lib.omg", false) == |lc|::SYMLINK_OK);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../../escape.omg", false) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "/etc/passwd", false) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "C:\\Windows\\win.ini", true) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../.git/config", false) == |lc|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../omega.lock", false) == |lc|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../OMEGA.LOCK", true) == |lc|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../build/out", false) == |lc|::SYMLINK_ERR_CONTROL_PATH);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "build/helper.omg", false) == |lc|::SYMLINK_OK);
+    assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "", false) == |lc|::SYMLINK_ERR_EMPTY_OR_NUL);
+}

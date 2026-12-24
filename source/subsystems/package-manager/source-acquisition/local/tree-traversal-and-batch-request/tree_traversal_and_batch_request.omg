@@ -272,3 +272,15 @@ public machine count_orphan_member_parents_sorted_merge(
     requires directory_count <= directory_paths.length {
     count_orphan_parents_loop(member_parents, member_parent_count, 0u64, directory_paths, directory_count, 0u64, 0u64)
 }
+
+// Combined close-time directory identity + sorted membership re-enumeration gate.
+public machine verify_close_time_directory_bookend(
+    same_identity: bool8,
+    listed_names: @[u64],
+    closed_names: @[u64]
+) -> u64 {
+    transition !same_identity {
+        true -> ERR_SOURCE_CHANGED,
+        false -> verify_directory_member_names_slice(listed_names, closed_names)
+    }
+}

@@ -12,7 +12,14 @@
 use driver/driver.omg as pm_driver;
 use driver/transactions/proposal_recovery.omg as proposal_codec;
 use driver/transactions/publication_lifecycle.omg as pub_lifecycle;
+use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
+use {pm_lockfile_compilation_text}/compilation_wire.omg as cw;
+use {pm_lockfile_decisions}/historical_decisions.omg as hd;
+use {pm_lockfile_decisions}/text_codec.omg as dtc;
+use {package_manager_lockfile_primitives}/lockfile.omg as lf;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lfw;
+use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_review_decision}/model/decision_model.omg as review_decision;
 use {package_manager_transaction_primitives}/proposal_encode.omg as prop_encode;
@@ -1272,4 +1279,623 @@ public machine plan_and_encode_publication_journal(
         @mutable receipts_buf[..],
         journal_out
     )
+}
+
+// Real `omega.lock` v4 verification & publication engine (1:1 parity with
+// `prepare_project.rs:360-408` and `review/package_change/package_change.rs`).
+public const LOCK_VERIFY_OK: u64 = 0u64;
+public const LOCK_VERIFY_ERR_EMPTY_TARGETS: u64 = 1u64;
+public const LOCK_VERIFY_ERR_COMPILER_IDENTITY: u64 = 2u64;
+public const LOCK_VERIFY_ERR_REJECTED_CHANGES: u64 = 3u64;
+public const LOCK_VERIFY_ERR_INVALID_SPAN: u64 = 4u64;
+public const LOCK_VERIFY_ERR_ENCODE: u64 = 5u64;
+public const LOCK_VERIFY_ERR_RECOVER: u64 = 6u64;
+public const LOCK_VERIFY_ERR_SOURCE: u64 = 7u64;
+public const LOCK_VERIFY_ERR_COVERAGE: u64 = 8u64;
+public const LOCK_VERIFY_ERR_ACCEPTANCE: u64 = 9u64;
+public const LOCK_VERIFY_ERR_COMPILATION: u64 = 10u64;
+public const LOCK_VERIFY_ERR_DECISIONS: u64 = 11u64;
+public const LOCK_VERIFY_ERR_COMPARISON_MISMATCH: u64 = 12u64;
+public const LOCK_VERIFY_ERR_SOURCE_GRAPH_MISMATCH: u64 = 13u64;
+public const LOCK_VERIFY_ERR_TARGET_MISMATCH: u64 = 14u64;
+
+public data VerifiedLockTargetInput [copy] {
+    target_id: u64;
+    package_index: u64;
+    purpose: u64;
+    execution_target_id: u64;
+    checked_target_id: u64;
+    source_offset: u64;
+    source_length: u64;
+    acceptance_offset: u64;
+    acceptance_length: u64;
+    compilation_offset: u64;
+    compilation_length: u64;
+    decisions_offset: u64;
+    decisions_length: u64;
+    expected_source_subject: [u8; 32];
+    expected_package: [u8; 32];
+    expected_compiler_identity: [u8; 32];
+    expected_comparison: [u8; 32];
+    compiler_identity_before: [u8; 32];
+    compiler_identity_after: [u8; 32];
+    all_required_changes_accepted: bool8;
+}
+
+public data VerifiedLockExpectation [copy] {
+    target_id: u64;
+    expected_source_subject: [u8; 32];
+    expected_package: [u8; 32];
+    expected_compiler_identity: [u8; 32];
+    check_comparison: bool8;
+    expected_comparison: [u8; 32];
+}
+
+public data VerifiedLockOutcome [copy] {
+    ok: bool8;
+    status: u64;
+    detail_code: u64;
+    written: u64;
+    target_count: u64;
+    occurrence_count: u64;
+    failed_target_index: u64;
+}
+
+machine verified_lock_err(
+    status: u64,
+    detail_code: u64,
+    failed_target_index: u64
+) -> VerifiedLockOutcome
+    ensures result.written == 0u64 {
+    VerifiedLockOutcome {
+        ok: false,
+        status: status,
+        detail_code: detail_code,
+        written: 0u64,
+        target_count: 0u64,
+        occurrence_count: 0u64,
+        failed_target_index: failed_target_index
+    }
+}
+
+machine span_in_bounds(
+    offset: u64,
+    length: u64,
+    total: u64
+) -> bool8 {
+    offset <= total && length <= total - offset
+}
+
+public machine verify_compiler_identity_pair(
+    expected: @[u8; 32],
+    before: @[u8; 32],
+    after: @[u8; 32]
+) -> u64 {
+    transition {
+        !|cw|::digest_is_nonzero(expected) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
+        !|cw|::digests_equal(expected, before) || !|cw|::digests_equal(expected, after) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
+        _ -> LOCK_VERIFY_OK
+    }
+}
+
+machine assemble_verified_inputs_loop(
+    inputs: @[VerifiedLockTargetInput],
+    idx: u64,
+    pool_len: u64,
+    targets_out: @mutable [|lfw|::LockTargetWireRecord],
+    occs_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+) -> VerifiedLockOutcome
+    requires idx <= inputs.length
+    requires inputs.length <= targets_out.length
+    requires inputs.length <= occs_out.length
+    ensures result.written == 0u64
+    terminates by inputs.length - idx {
+    transition idx >= inputs.length {
+        true ->
+            VerifiedLockOutcome {
+                ok: true,
+                status: LOCK_VERIFY_OK,
+                detail_code: 0u64,
+                written: 0u64,
+                target_count: inputs.length,
+                occurrence_count: inputs.length,
+                failed_target_index: 0u64
+            },
+        false -> {
+            let item: VerifiedLockTargetInput = inputs[idx];
+            let id_err: u64 = verify_compiler_identity_pair(@item.expected_compiler_identity, @item.compiler_identity_before, @item.compiler_identity_after);
+            let spans_ok: bool8 = span_in_bounds(item.source_offset, item.source_length, pool_len) && span_in_bounds(
+                item.acceptance_offset,
+                item.acceptance_length,
+                pool_len
+            ) && span_in_bounds(item.compilation_offset, item.compilation_length, pool_len) && span_in_bounds(
+                item.decisions_offset,
+                item.decisions_length,
+                pool_len
+            );
+            transition {
+                id_err != LOCK_VERIFY_OK -> verified_lock_err(id_err, 0u64, idx),
+                !item.all_required_changes_accepted -> verified_lock_err(LOCK_VERIFY_ERR_REJECTED_CHANGES, 0u64, idx),
+                !spans_ok -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, idx),
+                _ -> {
+                    occs_out[idx] = |lfw|::LockOccurrenceWireRecord {
+                        package_index: item.package_index,
+                        purpose: item.purpose,
+                        execution_target_id: item.execution_target_id,
+                        checked_target_id: item.checked_target_id,
+                        acceptance_offset: item.acceptance_offset,
+                        acceptance_length: item.acceptance_length,
+                        compilation_offset: item.compilation_offset,
+                        compilation_length: item.compilation_length
+                    };
+                    targets_out[idx] = |lfw|::LockTargetWireRecord {
+                        target_id: item.target_id,
+                        source_offset: item.source_offset,
+                        source_length: item.source_length,
+                        occurrence_offset: idx,
+                        occurrence_count: 1u64,
+                        decisions_offset: item.decisions_offset,
+                        decisions_length: item.decisions_length
+                    };
+                    assemble_verified_inputs_loop(inputs, idx + 1u64, pool_len, targets_out, occs_out)
+                }
+            }
+        }
+    }
+}
+
+machine verify_recovered_occurrence_sections_loop(
+    lock_text: @[u8],
+    target_record: @|lfw|::LockTargetWireRecord,
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    occ_idx: u64,
+    occ_end: u64,
+    source_header: @|scw|::WireSubjectHeader,
+    expected_source_subject: @[u8; 32],
+    expected_package: @[u8; 32],
+    expected_compiler_identity: @[u8; 32],
+    check_comparison: bool8,
+    expected_comparison: @[u8; 32],
+    target_index: u64,
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+) -> VerifiedLockOutcome
+    requires occ_idx <= occ_end
+    requires occ_end <= occurrences.length
+    terminates by occ_end - occ_idx {
+    transition occ_idx >= occ_end {
+        true ->
+            VerifiedLockOutcome {
+                ok: true,
+                status: LOCK_VERIFY_OK,
+                detail_code: 0u64,
+                written: 0u64,
+                target_count: 0u64,
+                occurrence_count: 0u64,
+                failed_target_index: 0u64
+            },
+        false -> {
+            let occ: |lfw|::LockOccurrenceWireRecord = occurrences[occ_idx];
+            let cov: u64 = |lf|::lockfile_verify_occurrence_package_coverage(source_header, @occ);
+            transition cov != |lfw|::LOCK_WIRE_OK {
+                true -> verified_lock_err(LOCK_VERIFY_ERR_COVERAGE, cov, target_index),
+                false -> {
+                    transition occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset
+                            && occ.compilation_offset <= lock_text.length && occ.compilation_length <= lock_text.length - occ.compilation_offset
+                            && target_record.decisions_offset <= lock_text.length && target_record.decisions_length <= lock_text.length - target_record.decisions_offset {
+                        false -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, target_index),
+                        true -> {
+                            let acc_slice: @[u8] = @lock_text[occ.acceptance_offset..occ.acceptance_offset + occ.acceptance_length];
+                            let acc_res: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(
+                                acc_slice,
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                acc_rows_out
+                            );
+                            transition acc_res.status != 0u64 {
+                                true -> verified_lock_err(LOCK_VERIFY_ERR_ACCEPTANCE, acc_res.status, target_index),
+                                false -> {
+                                    let comp_slice: @[u8] = @lock_text[occ.compilation_offset..occ.compilation_offset + occ.compilation_length];
+                                    let purpose_bytes: @[u8] = match occ.purpose {
+                                        0u64 -> "product",
+                                        _ -> "build"
+                                    };
+                                    let exec_bytes: @[u8] = match occ.execution_target_id == |lfw|::TARGET_NONE {
+                                        true -> "none",
+                                        false -> |prop_encode|::target_profile_identity_bytes(occ.execution_target_id)
+                                    };
+                                    let comp_res: |cw|::CompilationRecoveryResult = |cw|::recover_compilation_section(
+                                        comp_slice,
+                                        expected_package,
+                                        purpose_bytes,
+                                        |prop_encode|::target_profile_identity_bytes(occ.checked_target_id),
+                                        exec_bytes,
+                                        comp_budget,
+                                        comp_bindings_out,
+                                        comp_perms_out,
+                                        comp_native_out
+                                    );
+                                    transition {
+                                        comp_res.status != |ct|::COMP_OK -> verified_lock_err(LOCK_VERIFY_ERR_COMPILATION, comp_res.status, target_index),
+                                        !|cw|::digest_is_nonzero(@comp_res.compiler_identity) || !|cw|::digests_equal(@comp_res.compiler_identity, expected_compiler_identity) ->
+                                            verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 1u64, target_index),
+                                        _ -> {
+                                            let dec_slice: @[u8] = @lock_text[target_record.decisions_offset..target_record.decisions_offset + target_record.decisions_length];
+                                            let dec_res: |dtc|::DecisionsTextRecoveryResult = |dtc|::recover_decisions_text(
+                                                dec_slice,
+                                                expected_source_subject,
+                                                dec_limits,
+                                                dec_maximum_owned,
+                                                dec_rows_out
+                                            );
+                                            transition {
+                                                dec_res.status != |hd|::DEC_OK -> verified_lock_err(LOCK_VERIFY_ERR_DECISIONS, dec_res.status, target_index),
+                                                check_comparison && !|dtc|::digests_equal(@dec_res.comparison, expected_comparison) ->
+                                                    verified_lock_err(LOCK_VERIFY_ERR_COMPARISON_MISMATCH, 0u64, target_index),
+                                                _ ->
+                                                    verify_recovered_occurrence_sections_loop(
+                                                        lock_text,
+                                                        target_record,
+                                                        occurrences,
+                                                        occ_idx + 1u64,
+                                                        occ_end,
+                                                        source_header,
+                                                        expected_source_subject,
+                                                        expected_package,
+                                                        expected_compiler_identity,
+                                                        check_comparison,
+                                                        expected_comparison,
+                                                        target_index,
+                                                        maximum_acceptance_rows,
+                                                        maximum_acceptance_owned,
+                                                        comp_budget,
+                                                        dec_limits,
+                                                        dec_maximum_owned,
+                                                        acc_rows_out,
+                                                        comp_bindings_out,
+                                                        comp_perms_out,
+                                                        comp_native_out,
+                                                        dec_rows_out
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_recovered_targets_loop(
+    lock_text: @[u8],
+    targets: @[|lfw|::LockTargetWireRecord],
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    target_count: u64,
+    occ_count: u64,
+    expectations: @[VerifiedLockExpectation],
+    idx: u64,
+    source_limits: |scw|::WireLimits,
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    pool_out: @mutable [u8],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+) -> VerifiedLockOutcome
+    requires idx <= target_count
+    requires target_count <= targets.length
+    requires target_count <= expectations.length
+    requires occ_count <= occurrences.length
+    terminates by target_count - idx {
+    transition idx >= target_count {
+        true ->
+            VerifiedLockOutcome {
+                ok: true,
+                status: LOCK_VERIFY_OK,
+                detail_code: 0u64,
+                written: lock_text.length,
+                target_count: target_count,
+                occurrence_count: occ_count,
+                failed_target_index: 0u64
+            },
+        false -> {
+            let target_rec: |lfw|::LockTargetWireRecord = targets[idx];
+            let exp: VerifiedLockExpectation = expectations[idx];
+            transition {
+                target_rec.target_id != exp.target_id -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, target_rec.target_id, idx),
+                !|cw|::digest_is_nonzero(@exp.expected_compiler_identity) -> verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 0u64, idx),
+                !(target_rec.occurrence_offset <= occ_count && target_rec.occurrence_count <= occ_count - target_rec.occurrence_offset) ->
+                    verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, idx),
+                _ -> {
+                    let src_res: |lfw|::LockSourceCatalogVerifyResult = |lf|::lockfile_verify_recovered_source_with_catalog(
+                        lock_text,
+                        @target_rec,
+                        source_limits,
+                        packages_out,
+                        authored_out,
+                        services_out,
+                        edges_out,
+                        catalogs_out,
+                        pool_out
+                    );
+                    transition src_res.status != |lfw|::LOCK_WIRE_OK {
+                        true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE, src_res.status, idx),
+                        false -> {
+                            let occ_end: u64 = target_rec.occurrence_offset + target_rec.occurrence_count;
+                            let occ_res: VerifiedLockOutcome = verify_recovered_occurrence_sections_loop(
+                                lock_text,
+                                @target_rec,
+                                occurrences,
+                                target_rec.occurrence_offset,
+                                occ_end,
+                                @src_res.header,
+                                @exp.expected_source_subject,
+                                @exp.expected_package,
+                                @exp.expected_compiler_identity,
+                                exp.check_comparison,
+                                @exp.expected_comparison,
+                                idx,
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                comp_budget,
+                                dec_limits,
+                                dec_maximum_owned,
+                                acc_rows_out,
+                                comp_bindings_out,
+                                comp_perms_out,
+                                comp_native_out,
+                                dec_rows_out
+                            );
+                            transition !occ_res.ok {
+                                true -> occ_res,
+                                false ->
+                                    verify_recovered_targets_loop(
+                                        lock_text,
+                                        targets,
+                                        occurrences,
+                                        target_count,
+                                        occ_count,
+                                        expectations,
+                                        idx + 1u64,
+                                        source_limits,
+                                        packages_out,
+                                        authored_out,
+                                        services_out,
+                                        edges_out,
+                                        catalogs_out,
+                                        pool_out,
+                                        maximum_acceptance_rows,
+                                        maximum_acceptance_owned,
+                                        comp_budget,
+                                        dec_limits,
+                                        dec_maximum_owned,
+                                        acc_rows_out,
+                                        comp_bindings_out,
+                                        comp_perms_out,
+                                        comp_native_out,
+                                        dec_rows_out
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Recovers an existing `omega.lock` v4 document and verifies every target's
+// source closure v8 (with catalog), occurrence package coverage, acceptance,
+// compilation (including exact non-zero compiler identity and package digest),
+// decisions (including optional comparison fingerprint), and cross-target
+// source graph agreement.
+public machine recover_and_verify_lock_v4_with_scratch(
+    lock_text: @[u8],
+    expectations: @[VerifiedLockExpectation],
+    wire_limits: |lfw|::LockWireLimits,
+    source_limits: |scw|::WireLimits,
+    targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    pool_out: @mutable [u8],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
+) -> VerifiedLockOutcome {
+    transition expectations.length == 0u64 || expectations.length > targets_scratch.length {
+        true -> verified_lock_err(LOCK_VERIFY_ERR_EMPTY_TARGETS, 0u64, 0u64),
+        false -> {
+            let rec: |lfw|::LockWireRecoveryResult = |lf|::lockfile_recover_omega_lock_v4(lock_text, wire_limits, targets_scratch, occs_scratch);
+            transition {
+                rec.status != |lfw|::LOCK_WIRE_OK -> verified_lock_err(LOCK_VERIFY_ERR_RECOVER, rec.status, 0u64),
+                rec.target_count != expectations.length -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, rec.target_count, 0u64),
+                _ -> {
+                    let same_graph: u64 = |lf|::lockfile_verify_targets_same_source_graph(lock_text, @targets_scratch[0u64..rec.target_count], rec.target_count);
+                    transition same_graph != |lfw|::LOCK_WIRE_OK {
+                        true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE_GRAPH_MISMATCH, same_graph, 0u64),
+                        false ->
+                            verify_recovered_targets_loop(
+                                lock_text,
+                                @targets_scratch[0u64..rec.target_count],
+                                @occs_scratch[0u64..rec.occurrence_count],
+                                rec.target_count,
+                                rec.occurrence_count,
+                                expectations,
+                                0u64,
+                                source_limits,
+                                packages_out,
+                                authored_out,
+                                services_out,
+                                edges_out,
+                                catalogs_out,
+                                pool_out,
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                comp_budget,
+                                dec_limits,
+                                dec_maximum_owned,
+                                acc_rows_out,
+                                comp_bindings_out,
+                                comp_perms_out,
+                                comp_native_out,
+                                dec_rows_out
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_expectations_from_inputs_loop(
+    inputs: @[VerifiedLockTargetInput],
+    idx: u64,
+    expectations_out: @mutable [VerifiedLockExpectation]
+)
+    requires idx <= inputs.length
+    requires inputs.length <= expectations_out.length
+    terminates by inputs.length - idx {
+    transition idx >= inputs.length {
+        true -> {},
+        false -> {
+            let item: VerifiedLockTargetInput = inputs[idx];
+            expectations_out[idx] = VerifiedLockExpectation {
+                target_id: item.target_id,
+                expected_source_subject: item.expected_source_subject,
+                expected_package: item.expected_package,
+                expected_compiler_identity: item.expected_compiler_identity,
+                check_comparison: true,
+                expected_comparison: item.expected_comparison
+            };
+            fill_expectations_from_inputs_loop(inputs, idx + 1u64, expectations_out)
+        }
+    }
+}
+
+// Publishes a real `omega.lock` v4 document from caller-supplied verified
+// section bytes (no synthetic source closure, acceptance, compilation, or
+// decision placeholders), then round-trip recovers and cryptographically
+// verifies every target, occurrence, compiler identity, and comparison hash.
+public machine publish_verified_lock_v4_with_scratch(
+    inputs: @[VerifiedLockTargetInput],
+    payload_pool: @[u8],
+    wire_limits: |lfw|::LockWireLimits,
+    source_limits: |scw|::WireLimits,
+    targets_scratch: @mutable [|lfw|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
+    expectations_scratch: @mutable [VerifiedLockExpectation],
+    packages_out: @mutable [|scw|::WirePackageEntry],
+    authored_out: @mutable [|scw|::WireAuthoredUse],
+    services_out: @mutable [|scw|::WireSpan],
+    edges_out: @mutable [|scw|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw|::WireCatalogDependency],
+    pool_out: @mutable [u8],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct|::CompBudget,
+    dec_limits: |hd|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
+    output: @mutable [u8]
+) -> VerifiedLockOutcome
+    ensures result.written <= output.length {
+    transition inputs.length == 0u64 || inputs.length > targets_scratch.length || inputs.length > occs_scratch.length || inputs.length > expectations_scratch.length {
+        true -> verified_lock_err(LOCK_VERIFY_ERR_EMPTY_TARGETS, 0u64, 0u64),
+        false -> {
+            let assembled: VerifiedLockOutcome = assemble_verified_inputs_loop(inputs, 0u64, payload_pool.length, targets_scratch, occs_scratch);
+            transition !assembled.ok {
+                true -> assembled,
+                false -> {
+                    let encoded: |lfw|::LockWireEncodeResult = |lf|::lockfile_encode_omega_lock_v4(
+                        @targets_scratch[0u64..inputs.length],
+                        inputs.length,
+                        @occs_scratch[0u64..inputs.length],
+                        payload_pool,
+                        wire_limits,
+                        output
+                    );
+                    transition encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
+                        true -> verified_lock_err(LOCK_VERIFY_ERR_ENCODE, encoded.status, 0u64),
+                        false -> {
+                            fill_expectations_from_inputs_loop(inputs, 0u64, expectations_scratch);
+                            let verified: VerifiedLockOutcome = recover_and_verify_lock_v4_with_scratch(
+                                @output[0u64..encoded.written],
+                                @expectations_scratch[0u64..inputs.length],
+                                wire_limits,
+                                source_limits,
+                                targets_scratch,
+                                occs_scratch,
+                                packages_out,
+                                authored_out,
+                                services_out,
+                                edges_out,
+                                catalogs_out,
+                                pool_out,
+                                maximum_acceptance_rows,
+                                maximum_acceptance_owned,
+                                comp_budget,
+                                dec_limits,
+                                dec_maximum_owned,
+                                acc_rows_out,
+                                comp_bindings_out,
+                                comp_perms_out,
+                                comp_native_out,
+                                dec_rows_out
+                            );
+                            transition !verified.ok {
+                                true -> verified_lock_err(verified.status, verified.detail_code, verified.failed_target_index),
+                                false ->
+                                    VerifiedLockOutcome {
+                                        ok: true,
+                                        status: LOCK_VERIFY_OK,
+                                        detail_code: 0u64,
+                                        written: encoded.written,
+                                        target_count: verified.target_count,
+                                        occurrence_count: verified.occurrence_count,
+                                        failed_target_index: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

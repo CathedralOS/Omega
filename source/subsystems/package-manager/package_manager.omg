@@ -25,7 +25,13 @@ use driver/transactions/publication_recovery.omg as precov;
 use driver/transactions/transaction_driver.omg as txdrv;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_lockfile_primitives}/lockfile.omg as lock_core;
+use {pm_lockfile_compilation_text}/compilation_text.omg as ct_pm;
+use {pm_lockfile_compilation_text}/compilation_wire.omg as cw_pm;
+use {pm_lockfile_decisions}/historical_decisions.omg as hd_pm;
+use {pm_lockfile_decisions}/text_codec.omg as dtc_pm;
+use {pm_lockfile_text_and_framing}/acceptance_wire.omg as aw_pm;
 use {package_manager_lockfile_primitives}/wire/lockfile_wire.omg as lock_wire;
+use {package_manager_subject_text_framing}/source_closure_wire.omg as scw_wire;
 use {package_manager_review_compare}/graph/assembly.omg as compare_assembly;
 use {package_manager_review_compare}/diff/limits.omg as compare_limits;
 use {package_manager_review_compare}/diff/merge.omg as compare_merge;
@@ -548,5 +554,118 @@ public machine pm_evaluate_upgrade_review_diff_with_scratch(
         new_dep_order_scratch,
         replacement_records_scratch,
         row_changes_scratch
+    )
+}
+
+public machine pm_verify_compiler_identity_pair(
+    expected: @[u8; 32],
+    before: @[u8; 32],
+    after: @[u8; 32]
+) -> u64 {
+    |txdrv|::verify_compiler_identity_pair(expected, before, after)
+}
+
+public machine pm_recover_and_verify_lock_v4_with_scratch(
+    lock_text: @[u8],
+    expectations: @[|txdrv|::VerifiedLockExpectation],
+    wire_limits: |lock_wire|::LockWireLimits,
+    source_limits: |scw_wire|::WireLimits,
+    targets_scratch: @mutable [|lock_wire|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lock_wire|::LockOccurrenceWireRecord],
+    packages_out: @mutable [|scw_wire|::WirePackageEntry],
+    authored_out: @mutable [|scw_wire|::WireAuthoredUse],
+    services_out: @mutable [|scw_wire|::WireSpan],
+    edges_out: @mutable [|scw_wire|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw_wire|::WireCatalogDependency],
+    pool_out: @mutable [u8],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct_pm|::CompBudget,
+    dec_limits: |hd_pm|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw_pm|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw_pm|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw_pm|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc_pm|::CanonicalDecisionRecord]
+) -> |txdrv|::VerifiedLockOutcome {
+    |txdrv|::recover_and_verify_lock_v4_with_scratch(
+        lock_text,
+        expectations,
+        wire_limits,
+        source_limits,
+        targets_scratch,
+        occs_scratch,
+        packages_out,
+        authored_out,
+        services_out,
+        edges_out,
+        catalogs_out,
+        pool_out,
+        maximum_acceptance_rows,
+        maximum_acceptance_owned,
+        comp_budget,
+        dec_limits,
+        dec_maximum_owned,
+        acc_rows_out,
+        comp_bindings_out,
+        comp_perms_out,
+        comp_native_out,
+        dec_rows_out
+    )
+}
+
+public machine pm_publish_verified_lock_v4_with_scratch(
+    inputs: @[|txdrv|::VerifiedLockTargetInput],
+    payload_pool: @[u8],
+    wire_limits: |lock_wire|::LockWireLimits,
+    source_limits: |scw_wire|::WireLimits,
+    targets_scratch: @mutable [|lock_wire|::LockTargetWireRecord],
+    occs_scratch: @mutable [|lock_wire|::LockOccurrenceWireRecord],
+    expectations_scratch: @mutable [|txdrv|::VerifiedLockExpectation],
+    packages_out: @mutable [|scw_wire|::WirePackageEntry],
+    authored_out: @mutable [|scw_wire|::WireAuthoredUse],
+    services_out: @mutable [|scw_wire|::WireSpan],
+    edges_out: @mutable [|scw_wire|::WireEdgeEntry],
+    catalogs_out: @mutable [|scw_wire|::WireCatalogDependency],
+    pool_out: @mutable [u8],
+    maximum_acceptance_rows: u64,
+    maximum_acceptance_owned: u64,
+    comp_budget: @mutable |ct_pm|::CompBudget,
+    dec_limits: |hd_pm|::PolicyLimits,
+    dec_maximum_owned: u64,
+    acc_rows_out: @mutable [|aw_pm|::CanonicalAcceptanceRow],
+    comp_bindings_out: @mutable [|cw_pm|::CanonicalBindingRecord],
+    comp_perms_out: @mutable [|cw_pm|::CanonicalPermissionRecord],
+    comp_native_out: @mutable [u8],
+    dec_rows_out: @mutable [|dtc_pm|::CanonicalDecisionRecord],
+    output: @mutable [u8]
+) -> |txdrv|::VerifiedLockOutcome
+    ensures result.written <= output.length {
+    |txdrv|::publish_verified_lock_v4_with_scratch(
+        inputs,
+        payload_pool,
+        wire_limits,
+        source_limits,
+        targets_scratch,
+        occs_scratch,
+        expectations_scratch,
+        packages_out,
+        authored_out,
+        services_out,
+        edges_out,
+        catalogs_out,
+        pool_out,
+        maximum_acceptance_rows,
+        maximum_acceptance_owned,
+        comp_budget,
+        dec_limits,
+        dec_maximum_owned,
+        acc_rows_out,
+        comp_bindings_out,
+        comp_perms_out,
+        comp_native_out,
+        dec_rows_out,
+        output
     )
 }

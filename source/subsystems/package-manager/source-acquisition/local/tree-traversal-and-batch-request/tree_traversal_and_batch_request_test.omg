@@ -200,3 +200,13 @@ public machine test_unbounded_slice_directory_member_names_48()
     closed[47u64] = 999999u64;
     assert_eq_u64(|ttbr|::verify_directory_member_names_slice(@listed[..], @closed[..]), |ttbr|::ERR_SOURCE_CHANGED);
 }
+
+public machine test_close_time_directory_bookend()
+    satisfies TreeTraversalAndBatchRequestTests::run
+    crashes? Trap {
+    let names: [u64; 3] = [10u64, 20u64, 30u64];
+    let changed: [u64; 3] = [10u64, 21u64, 30u64];
+    assert_eq_u64(|ttbr|::verify_close_time_directory_bookend(true, @names[..], @names[..]), |ttbr|::STATUS_OK);
+    assert_eq_u64(|ttbr|::verify_close_time_directory_bookend(false, @names[..], @names[..]), |ttbr|::ERR_SOURCE_CHANGED);
+    assert_eq_u64(|ttbr|::verify_close_time_directory_bookend(true, @names[..], @changed[..]), |ttbr|::ERR_SOURCE_CHANGED);
+}
