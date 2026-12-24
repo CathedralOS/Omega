@@ -19,6 +19,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {wire}/codec_bytes.omg as wire;
@@ -32,8 +33,6 @@ const INTENT_LIMIT: u64 = 4 * FILE_LIMIT + 256;
 const REVIEW_DOC_BUFFER: u64 = |tx_driver|::ROOT_REVIEW_BYTES;
 
 data Workspace {
-    intent: [u8; INTENT_LIMIT];
-    current: [u8; INTENT_LIMIT];
     proposal: [u8; FILE_LIMIT];
     declaration: [u8; FILE_LIMIT];
     lock: [u8; FILE_LIMIT];
@@ -42,6 +41,23 @@ data Workspace {
     after_lock: [u8; FILE_LIMIT];
     review_doc: [u8; REVIEW_DOC_BUFFER];
     review_rewritten: [u8; REVIEW_DOC_BUFFER];
+}
+
+machine allocate_bytes_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<u8>
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<u8>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |db|::CreateOutcome::<u8>::Failed
+                }
+            }
+    }
 }
 
 public data Outcome [copy] {
@@ -135,18 +151,20 @@ machine observe(
 
 machine inspect(
     lease: @Lease,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    intent_buf: @[u8],
+    current_buf: @mutable [u8]
 ) -> |recovery|::Action
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", @mutable workspace.current[..]);
+    let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", current_buf);
     let build: Observation = blocks? observe(@lease.root, "build.omg", @mutable workspace.declaration[..]);
     let lock: Observation = blocks? observe(@lease.root, "omega.lock", @mutable workspace.lock[..]);
     let proposal: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable workspace.proposal[..]);
     let held: bool8 = blocks? still_held(lease);
     match {
-        !held || !pending.ok || !same(lease.pending, pending.info) || pending.length > INTENT_LIMIT || lease.pending.size_bytes > INTENT_LIMIT ->
+        !held || !pending.ok || !same(lease.pending, pending.info) || pending.length > current_buf.length || lease.pending.size_bytes > intent_buf.length ->
             |recovery|::Action::ChangedJournal,
         !build.ok || !build.present || build.length > FILE_LIMIT -> |recovery|::Action::ChangedBuild,
         !lock.ok || lock.length > FILE_LIMIT -> |recovery|::Action::ChangedLock,
@@ -154,8 +172,8 @@ machine inspect(
         _ ->
             |recovery|::next_action(
                 lease.request,
-                @workspace.intent[..lease.pending.size_bytes],
-                @workspace.current[..pending.length],
+                @intent_buf[..lease.pending.size_bytes],
+                @current_buf[..pending.length],
                 proposal.present,
                 @workspace.proposal[..proposal.length],
                 @workspace.declaration[..build.length],
@@ -307,6 +325,8 @@ machine preserve_mode(
 machine install(
     lease: @Lease,
     workspace: @mutable Workspace,
+    intent_buf: @[u8],
+    current_buf: @mutable [u8],
     stage: @[u8],
     staged: |custody|::HostStatOutcome,
     name: @[u8],
@@ -318,7 +338,7 @@ machine install(
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let next: |recovery|::Action = blocks? inspect(lease, workspace);
+    let next: |recovery|::Action = blocks? inspect(lease, workspace, intent_buf, current_buf);
     let authorized: bool8 = match next {
         |recovery|::Action::ReplaceBuild { offset as begin, length as size } -> declaration && !create && begin == offset && size == length,
         |recovery|::Action::ReplaceLock { offset as begin, length as size, create as fresh } ->
@@ -327,7 +347,7 @@ machine install(
     };
     let checked: Observation = blocks? observe(@lease.root, stage, @mutable workspace.check[..]);
     transition !authorized || !checked.ok || !same(staged, checked.info) || checked.length != length || checked.length > FILE_LIMIT || !|views|::view_bytes_equal(
-            @workspace.intent[..],
+            intent_buf,
             |views|::FieldSpan { offset: offset, length: length },
             @workspace.check[..checked.length]
         ) {
@@ -349,6 +369,8 @@ machine install(
 machine replace(
     lease: @Lease,
     workspace: @mutable Workspace,
+    intent_buf: @[u8],
+    current_buf: @mutable [u8],
     name: @[u8],
     declaration: bool8,
     create: bool8,
@@ -362,8 +384,8 @@ machine replace(
     mutable storage: [u8; 128];
     let prefix: |wire|::WriteResult = |wire|::write_bytes(@mutable storage[..], 0, "build/package-manager/");
     let formatted: |record|::FormatNameResult = |record|::format_record_stage_name(lease.owner.identity.object_id, attempt, @mutable storage[22..]);
-    transition !prefix.ok || prefix.next_pos != 22 || formatted.status != |record|::REC_FILE_OK || formatted.len > 106 || offset > INTENT_LIMIT
-            || length > INTENT_LIMIT - offset {
+    transition !prefix.ok || prefix.next_pos != 22 || formatted.status != |record|::REC_FILE_OK || formatted.len > 106 || offset > intent_buf.length
+            || length > intent_buf.length - offset {
         true -> false,
         false -> {
             let stage: @[u8] = @storage[..22 + formatted.len];
@@ -378,10 +400,7 @@ machine replace(
                     let mode_ok: bool8 = blocks? preserve_mode(@lease.root, name, opened.file, create);
                     let written: bool8 = match regular(staged) && mode_ok {
                         true -> {
-                            let write: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(
-                                opened.file,
-                                @workspace.intent[offset..offset + length]
-                            );
+                            let write: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(opened.file, @intent_buf[offset..offset + length]);
                             let flush: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(opened.file);
                             write.status == |custody|::HOST_OK && flush.status == |custody|::HOST_OK
                         },
@@ -390,7 +409,7 @@ machine replace(
                     let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
                     let installed: bool8 = match written && closed.status == |custody|::HOST_OK {
                         false -> false,
-                        true -> blocks? install(lease, workspace, stage, staged, name, declaration, create, offset, length)
+                        true -> blocks? install(lease, workspace, intent_buf, current_buf, stage, staged, name, declaration, create, offset, length)
                     };
                     let left: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, stage, false);
                     let cleanup: bool8 = match same(staged, left) {
@@ -405,7 +424,7 @@ machine replace(
                     installed && cleanup && project_sync && state_sync
                 },
                 (opened.os_error in |fs|::ErrorKind::AlreadyExists) && attempt < 255 ->
-                    blocks? replace(lease, workspace, name, declaration, create, offset, length, attempt + 1),
+                    blocks? replace(lease, workspace, intent_buf, current_buf, name, declaration, create, offset, length, attempt + 1),
                 _ -> false
             }
         }
@@ -427,12 +446,14 @@ machine remove_record(
 machine advance(
     lease: @Lease,
     workspace: @mutable Workspace,
+    intent_buf: @[u8],
+    current_buf: @mutable [u8],
     remaining: u64
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let action: |recovery|::Action = blocks? inspect(lease, workspace);
+    let action: |recovery|::Action = blocks? inspect(lease, workspace, intent_buf, current_buf);
     transition action {
         |recovery|::Action::DifferentCommand -> Outcome::DifferentCommand,
         |recovery|::Action::InvalidJournal -> Outcome::InvalidIntent,
@@ -449,14 +470,15 @@ machine advance(
                 false -> Outcome::Conflict,
                 true -> {
                     let changed: bool8 = match action {
-                        |recovery|::Action::ReplaceBuild { offset, length } -> blocks? replace(lease, workspace, "build.omg", true, false, offset, length, 0),
+                        |recovery|::Action::ReplaceBuild { offset, length } ->
+                            blocks? replace(lease, workspace, intent_buf, current_buf, "build.omg", true, false, offset, length, 0),
                         |recovery|::Action::ReplaceLock { offset, length, create } ->
-                            blocks? replace(lease, workspace, "omega.lock", false, create, offset, length, 0),
+                            blocks? replace(lease, workspace, intent_buf, current_buf, "omega.lock", false, create, offset, length, 0),
                         |recovery|::Action::RemoveProposal -> blocks? remove_record(lease, "build/package-manager/proposal"),
                         _ -> false
                     };
                     transition changed {
-                        true -> blocks? advance(lease, workspace, remaining - 1),
+                        true -> blocks? advance(lease, workspace, intent_buf, current_buf, remaining - 1),
                         false -> Outcome::Conflict
                     }
                 }
@@ -1341,6 +1363,8 @@ machine under_lock(
     requested_profiles: @[u8],
     arguments: @|capture|::BuildArguments,
     workspace: @mutable Workspace,
+    intent_buf: @mutable [u8],
+    current_buf: @mutable [u8],
     manual_proposal_out: @mutable [u8]
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -1355,7 +1379,7 @@ machine under_lock(
     transition blocks? acquire(root, mode) {
         Access::Busy -> Outcome::Busy,
         Access::Locked { lease as held, file } -> {
-            let frozen: Observation = blocks? observe(root, "build/package-manager/pending", @mutable workspace.intent[..]);
+            let frozen: Observation = blocks? observe(root, "build/package-manager/pending", intent_buf);
             mutable lease: Lease = held;
             lease.request = request;
             lease.pending = frozen.info;
@@ -1371,7 +1395,7 @@ machine under_lock(
                     let project_sync: bool8 = blocks? sync_directory(root, ".", lease.directory);
                     let state_sync: bool8 = blocks? sync_directory(root, "build/package-manager", lease.state);
                     match project_sync && state_sync {
-                        true -> blocks? advance(@lease, workspace, 3),
+                        true -> blocks? advance(@lease, workspace, @intent_buf[..], current_buf, 3),
                         false -> Outcome::Unavailable
                     }
                 }
@@ -1383,6 +1407,76 @@ machine under_lock(
             }
         },
         _ -> Outcome::Unavailable
+    }
+}
+
+machine in_slots_with_current(
+    root: @|custody|::CapabilityRoot,
+    request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    requested_profiles: @[u8],
+    arguments: @|capture|::BuildArguments,
+    workspace: @mutable Workspace,
+    intent_buf: @mutable [u8],
+    manual_proposal_out: @mutable [u8]
+) -> Outcome
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_buffer(INTENT_LIMIT) {
+        |db|::CreateOutcome::Failed -> Outcome::Unavailable,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let result: Outcome = blocks? under_lock(
+                root,
+                request,
+                selection,
+                requested_profiles,
+                arguments,
+                workspace,
+                intent_buf,
+                |db|::as_mut_slice::<u8>(@mutable active),
+                manual_proposal_out
+            );
+            |db|::release::<u8>(move active);
+            result
+        }
+    }
+}
+
+machine in_slots_with_intent(
+    root: @|custody|::CapabilityRoot,
+    request: |recovery|::Request,
+    selection: @|planning|::Selection,
+    requested_profiles: @[u8],
+    arguments: @|capture|::BuildArguments,
+    workspace: @mutable Workspace,
+    manual_proposal_out: @mutable [u8]
+) -> Outcome
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition allocate_bytes_buffer(INTENT_LIMIT) {
+        |db|::CreateOutcome::Failed -> Outcome::Unavailable,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let result: Outcome = blocks? in_slots_with_current(
+                root,
+                request,
+                selection,
+                requested_profiles,
+                arguments,
+                workspace,
+                |db|::as_mut_slice::<u8>(@mutable active),
+                manual_proposal_out
+            );
+            |db|::release::<u8>(move active);
+            result
+        }
     }
 }
 
@@ -1402,7 +1496,7 @@ machine in_slots(
     crashes? Abort {
     transition slots.length > 0 {
         false -> Outcome::Unavailable,
-        true -> blocks? under_lock(root, request, selection, requested_profiles, arguments, @mutable slots[0], manual_proposal_out)
+        true -> blocks? in_slots_with_intent(root, request, selection, requested_profiles, arguments, @mutable slots[0], manual_proposal_out)
     }
 }
 
