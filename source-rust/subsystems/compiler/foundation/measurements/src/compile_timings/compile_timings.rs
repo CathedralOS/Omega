@@ -3,6 +3,7 @@
 pub mod counters;
 pub mod source;
 
+use std::sync::Arc;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +129,7 @@ impl BoundaryCounts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseTiming {
-    pub phase: String, // Formatted `"name: input -> output"` label; unique within a `CompileTimings`.
+    pub phase: Arc<str>, // Formatted `"name: input -> output"` label; unique within a `CompileTimings`.
     pub microseconds: u128, // Saturating sum of wall time across all `measurements`.
     pub measurements: u64, // Number of completed recordings merged into this row.
     pub input_units: Option<u64>, // Summed input count, or `None` if uncounted or unit kinds disagreed.
@@ -237,7 +238,7 @@ impl CompileTimings {
             update_phase(existing, microseconds, measurements, counts);
         } else {
             self.phases.push(PhaseTiming {
-                phase: stage.label(),
+                phase: Arc::from(stage.label()),
                 microseconds,
                 measurements,
                 input_units: counts.input_units,
@@ -260,7 +261,7 @@ impl CompileTimings {
         // during this loop cannot match later items in `shared.phases`.
         let initial_phase_count = self.phases.len();
         for timing in &shared.phases {
-            self.add_phase_str_within(
+            self.add_phase_within(
                 initial_phase_count,
                 &timing.phase,
                 timing.microseconds,
@@ -275,22 +276,22 @@ impl CompileTimings {
         }
     }
 
-    fn add_phase_str_within(
+    fn add_phase_within(
         &mut self,
         search_limit: usize,
-        phase: &str,
+        phase: &Arc<str>,
         microseconds: u128,
         measurements: u64,
         counts: BoundaryCounts,
     ) {
         if let Some(existing) = self.phases[..search_limit]
             .iter_mut()
-            .find(|timing| timing.phase == phase)
+            .find(|timing| timing.phase == *phase)
         {
             update_phase(existing, microseconds, measurements, counts);
         } else {
             self.phases.push(PhaseTiming {
-                phase: phase.to_owned(),
+                phase: Arc::clone(phase),
                 microseconds,
                 measurements,
                 input_units: counts.input_units,
@@ -362,10 +363,10 @@ mod tests {
         timings.add_completed(PARSE_FILES, 17);
 
         assert_eq!(timings.phases().len(), 2);
-        assert_eq!(timings.phases()[0].phase, PARSE_FILES.label());
+        assert_eq!(timings.phases()[0].phase.as_ref(), PARSE_FILES.label());
         assert_eq!(timings.phases()[0].microseconds, 24);
         assert_eq!(timings.phases()[0].measurements, 2);
-        assert_eq!(timings.phases()[1].phase, LOAD_FILES.label());
+        assert_eq!(timings.phases()[1].phase.as_ref(), LOAD_FILES.label());
     }
 
     #[test]
@@ -376,7 +377,7 @@ mod tests {
 
         assert_eq!(result, Err("retained base"));
         assert_eq!(timings.phases().len(), 1);
-        assert_eq!(timings.phases()[0].phase, PARSE_FILES.label());
+        assert_eq!(timings.phases()[0].phase.as_ref(), PARSE_FILES.label());
     }
 
     #[test]
@@ -462,9 +463,9 @@ mod tests {
         let mut empty_target = CompileTimings::enabled();
         empty_target.extend(&shared);
         assert_eq!(empty_target.phases().len(), 2);
-        assert_eq!(empty_target.phases()[0].phase, LOAD_FILES.label());
+        assert_eq!(empty_target.phases()[0].phase.as_ref(), LOAD_FILES.label());
         assert_eq!(empty_target.phases()[0].microseconds, 10);
-        assert_eq!(empty_target.phases()[1].phase, PARSE_FILES.label());
+        assert_eq!(empty_target.phases()[1].phase.as_ref(), PARSE_FILES.label());
         assert_eq!(empty_target.phases()[1].microseconds, 11);
 
         let mut mixed_target = CompileTimings::enabled();
@@ -472,12 +473,12 @@ mod tests {
         mixed_target.add_completed(LOAD_FILES, 5);
         mixed_target.extend(&shared);
         assert_eq!(mixed_target.phases().len(), 3);
-        assert_eq!(mixed_target.phases()[0].phase, LEX_FILES.label());
+        assert_eq!(mixed_target.phases()[0].phase.as_ref(), LEX_FILES.label());
         assert_eq!(mixed_target.phases()[0].microseconds, 4);
-        assert_eq!(mixed_target.phases()[1].phase, LOAD_FILES.label());
+        assert_eq!(mixed_target.phases()[1].phase.as_ref(), LOAD_FILES.label());
         assert_eq!(mixed_target.phases()[1].microseconds, 15);
         assert_eq!(mixed_target.phases()[1].measurements, 2);
-        assert_eq!(mixed_target.phases()[2].phase, PARSE_FILES.label());
+        assert_eq!(mixed_target.phases()[2].phase.as_ref(), PARSE_FILES.label());
         assert_eq!(mixed_target.phases()[2].microseconds, 11);
     }
 }

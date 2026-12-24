@@ -140,7 +140,7 @@ mod tests {
                 events
                     .counts()
                     .into_keys()
-                    .map(|(_, event)| event)
+                    .map(|(_, event)| event.to_string())
                     .collect()
             })
     }

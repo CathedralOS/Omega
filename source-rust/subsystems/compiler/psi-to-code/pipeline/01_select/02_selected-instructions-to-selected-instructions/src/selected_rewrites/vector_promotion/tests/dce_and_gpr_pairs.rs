@@ -2441,7 +2441,7 @@ fn dce_and_copy_prop_preserves_normalized_foreign_call_scalar_home_producer_copy
                         )
                         .unwrap(),
                         receipt: [0u8; 32],
-                        requirement_identity: "ReadFile".to_string(),
+                        requirement_identity: "ReadFile".into(),
                     },
                 },
                 scalar_arguments: vec![target_vocabulary::TargetUnitScalarCallArgument {

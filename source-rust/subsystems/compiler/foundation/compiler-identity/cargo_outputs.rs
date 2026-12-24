@@ -2,11 +2,12 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 // A nonempty `--target-dir` has no `CACHEDIR.TAG` and Cargo does not export the
 // CLI flag as an env var, so we fall back to the locked profile directory.
 pub(crate) struct CargoOutputs<'a> {
-    dedicated: Option<PathBuf>, // Configured `CARGO_TARGET_DIR` or `CACHEDIR.TAG` ancestor, never a package root.
+    dedicated: Option<Arc<Path>>, // Configured `CARGO_TARGET_DIR` or `CACHEDIR.TAG` ancestor, never a package root.
     profile: Option<&'a Path>, // Active `<profile>` directory holding `.cargo-lock` above `build/`.
     target_root: Option<&'a Path>, // Shared target root derived from `profile` (stripping `<TARGET>` when cross-compiling).
 }
@@ -19,13 +20,14 @@ impl<'a> CargoOutputs<'a> {
     ) -> Self {
         let dedicated = configured
             .filter(|path| output.starts_with(path) && !path.join("Cargo.toml").is_file())
+            .map(Arc::<Path>::from)
             .or_else(|| {
                 output
                     .ancestors()
                     .find(|path| {
                         path.join("CACHEDIR.TAG").is_file() && !path.join("Cargo.toml").is_file()
                     })
-                    .map(Path::to_owned)
+                    .map(Arc::<Path>::from)
             });
         let profile = output
             .ancestors()

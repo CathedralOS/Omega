@@ -24,6 +24,7 @@ mod custody;
 pub use custody::require_declaration_selection;
 
 use semantic_vocabulary::PackageKeyIdentity;
+use std::sync::Arc;
 
 pub trait DeclarationSelectionAuthority: Send + Sync {
     fn allows_declaration_selection(
@@ -40,7 +41,7 @@ pub struct PackageDeclarationScope {
     requesters: Vec<PackageKeyIdentity>, // Sorted, unique requesting packages.
     owner_offsets: Vec<u32>, // CSR prefix offsets into `owner_pool` (`len == requesters.len() + 1`).
     owner_pool: Vec<PackageKeyIdentity>, // Concatenated sorted, unique allowed owners per requester.
-    names: Option<Vec<(PackageKeyIdentity, String)>>, // Sorted diagnostic labels only; never affects selection authority.
+    names: Option<Vec<(PackageKeyIdentity, Arc<str>)>>, // Sorted diagnostic labels only; never affects selection authority.
 }
 
 pub use PackageDeclarationScope as ProductDeclarationScope;
@@ -122,7 +123,10 @@ impl PackageDeclarationScope {
         mut self,
         names: impl IntoIterator<Item = (PackageKeyIdentity, String)>,
     ) -> Self {
-        let mut flat: Vec<(PackageKeyIdentity, String)> = names.into_iter().collect();
+        let mut flat: Vec<(PackageKeyIdentity, Arc<str>)> = names
+            .into_iter()
+            .map(|(identity, name)| (identity, Arc::from(name)))
+            .collect();
         let (mut needs_sort, mut needs_dedup) = (false, false);
         for pair in flat.windows(2) {
             match pair[0].0.cmp(&pair[1].0) {
@@ -142,7 +146,7 @@ impl PackageDeclarationScope {
             let mut write_index = 0usize;
             for read_index in 0..flat.len() {
                 if write_index > 0 && flat[write_index - 1].0 == flat[read_index].0 {
-                    flat[write_index - 1].1 = std::mem::take(&mut flat[read_index].1);
+                    flat.swap(write_index - 1, read_index);
                 } else {
                     if write_index != read_index {
                         flat.swap(write_index, read_index);
@@ -289,7 +293,7 @@ fn find_sorted_package(
 }
 
 fn find_sorted_name(
-    entries: &[(PackageKeyIdentity, String)],
+    entries: &[(PackageKeyIdentity, Arc<str>)],
     target: PackageKeyIdentity,
 ) -> Option<usize> {
     let first = entries.first()?.0;

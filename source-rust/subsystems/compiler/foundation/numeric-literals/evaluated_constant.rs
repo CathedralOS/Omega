@@ -3,10 +3,11 @@
 // constants, separating concrete declaration encodings from payload-free NaNs.
 
 use crate::FloatFormat;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum EvaluatedConstant {
-    Encoded(String), // An existing declaration encoding; index consumers still validate eligibility.
+    Encoded(Arc<str>), // An existing declaration encoding; index consumers still validate eligibility.
     UndeterminedNaN(FloatFormat), // Format and NaN meaning are known, but no observable payload bits are fixed.
 }
 
@@ -21,12 +22,18 @@ impl EvaluatedConstant {
 
 impl Default for EvaluatedConstant {
     fn default() -> Self {
-        Self::Encoded(String::new())
+        Self::Encoded(Arc::from(""))
     }
 }
 
 impl From<String> for EvaluatedConstant {
     fn from(encoding: String) -> Self {
+        Self::Encoded(Arc::from(encoding))
+    }
+}
+
+impl From<Arc<str>> for EvaluatedConstant {
+    fn from(encoding: Arc<str>) -> Self {
         Self::Encoded(encoding)
     }
 }

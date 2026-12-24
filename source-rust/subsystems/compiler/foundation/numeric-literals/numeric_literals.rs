@@ -402,7 +402,7 @@ struct WideSmallInteger {
 
 #[derive(Clone, record_storage::Record)]
 struct LargeInteger {
-    text: String,
+    text: Arc<str>,
     landing: Option<IntegerLanding>,
 }
 
@@ -517,7 +517,7 @@ pub struct CanonicalIntegerSpelling<'literal> {
 
 enum IntegerSpellingStorage<'literal> {
     Borrowed(&'literal str),
-    Computed(String),
+    Computed(Arc<str>),
     Inline {
         bytes: [u8; 67], // Worst-case inline u64 spelling: `-` (1) + `0b` (2) + 64 binary digits = 67 ASCII bytes.
         start: u8,       // First valid byte index in `bytes` (filled right-to-left).
@@ -637,7 +637,7 @@ impl IntegerLiteral {
         }
         Ok(Self {
             representation: IntegerRepresentation::Large(Arc::new(LargeInteger {
-                text,
+                text: Arc::from(text),
                 landing: None,
             })),
         })
@@ -743,7 +743,7 @@ impl IntegerLiteral {
             },
             IntegerRepresentation::Large(large) => Self {
                 representation: IntegerRepresentation::Large(Arc::new(LargeInteger {
-                    text: large.text.clone(),
+                    text: Arc::clone(&large.text),
                     landing: Some(landing),
                 })),
             },
@@ -812,8 +812,8 @@ impl IntegerLiteral {
             IntegerRepresentation::Large(large) => Self {
                 representation: IntegerRepresentation::Large(Arc::new(LargeInteger {
                     text: match large.text.strip_prefix('-') {
-                        Some(positive) => positive.to_owned(),
-                        None => format!("-{}", large.text),
+                        Some(positive) => Arc::from(positive),
+                        None => Arc::from(format!("-{}", large.text)),
                     },
                     landing: large.landing,
                 })),
@@ -847,7 +847,7 @@ impl IntegerLiteral {
                 _ => None,
             },
             IntegerRepresentation::Large(large) => {
-                let text = large.text.as_str();
+                let text = large.text.as_ref();
                 let (radix, digits) = split_radix(text.strip_prefix('-').unwrap_or(text));
                 u128::from_str_radix(digits, radix).ok()
             }
@@ -878,7 +878,7 @@ impl IntegerLiteral {
                 })
             }
             IntegerRepresentation::Large(large) => {
-                let text = large.text.as_str();
+                let text = large.text.as_ref();
                 let (negative, unsigned) = text
                     .strip_prefix('-')
                     .map_or((false, text), |digits| (true, digits));
@@ -928,7 +928,7 @@ impl IntegerLiteral {
         let storage = match &self.representation {
             IntegerRepresentation::Large(large) => IntegerSpellingStorage::Borrowed(&large.text),
             IntegerRepresentation::Computed(computed) => {
-                IntegerSpellingStorage::Computed(computed.value.to_string())
+                IntegerSpellingStorage::Computed(Arc::from(computed.value.to_string()))
             }
             IntegerRepresentation::Small { .. } | IntegerRepresentation::WideSmall(_) => {
                 let (magnitude, radix, negative) = self

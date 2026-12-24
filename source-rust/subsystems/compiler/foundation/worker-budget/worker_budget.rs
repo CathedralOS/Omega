@@ -235,7 +235,7 @@ struct QueueState {
 /// Counts are scoped to one invocation and sorted independently of worker order.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EventCounts {
-    rows: Vec<((u64, String), usize)>, // Sorted by `(id, message)` for deterministic merge and binary-search lookup.
+    rows: Vec<((u64, Arc<str>), usize)>, // Sorted by `(id, message)` for deterministic merge and binary-search lookup.
 }
 
 impl EventCounts {
@@ -255,18 +255,19 @@ impl EventCounts {
         self.rows.clear();
     }
 
-    pub fn get(&self, key: &(u64, String)) -> Option<&usize> {
+    pub fn get<S: AsRef<str>>(&self, key: &(u64, S)) -> Option<&usize> {
+        let target = (key.0, key.1.as_ref());
         self.rows
-            .binary_search_by(|(existing, _)| existing.cmp(key))
+            .binary_search_by(|(existing, _)| (existing.0, existing.1.as_ref()).cmp(&target))
             .ok()
             .map(|idx| &self.rows[idx].1)
     }
 
-    pub fn into_keys(self) -> impl Iterator<Item = (u64, String)> {
+    pub fn into_keys(self) -> impl Iterator<Item = (u64, Arc<str>)> {
         self.rows.into_iter().map(|(key, _)| key)
     }
 
-    fn add(&mut self, key: (u64, String), delta: usize) {
+    fn add(&mut self, key: (u64, Arc<str>), delta: usize) {
         if delta == 0 {
             return;
         }
@@ -287,7 +288,7 @@ impl EventCounts {
 }
 
 impl IntoIterator for EventCounts {
-    type Item = ((u64, String), usize);
+    type Item = ((u64, Arc<str>), usize);
     type IntoIter = std::vec::IntoIter<Self::Item>;
 
     fn into_iter(self) -> Self::IntoIter {
@@ -295,10 +296,10 @@ impl IntoIterator for EventCounts {
     }
 }
 
-impl std::ops::Index<&(u64, String)> for EventCounts {
+impl<S: AsRef<str>> std::ops::Index<&(u64, S)> for EventCounts {
     type Output = usize;
 
-    fn index(&self, key: &(u64, String)) -> &Self::Output {
+    fn index(&self, key: &(u64, S)) -> &Self::Output {
         self.get(key).expect("event key not found in EventCounts")
     }
 }
@@ -426,18 +427,22 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
             .as_ref()
             .filter(|p| p.reporting.load(Ordering::Relaxed))
         {
+            let message: Arc<str> = match event.as_str() {
+                Some(literal) => Arc::from(literal),
+                None => Arc::from(event.to_string()),
+            };
             if pool.probing.load(Ordering::Acquire) {
                 let mut trial = pool
                     .trial_events
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
                 if let Some(events) = trial.as_mut() {
-                    events.add((id, event.to_string()), 1);
+                    events.add((id, message), 1);
                 }
                 return;
             }
             let mut events = pool.events.lock().unwrap_or_else(|e| e.into_inner());
-            events.add((id, event.to_string()), 1);
+            events.add((id, message), 1);
         }
     });
 }
@@ -1661,7 +1666,7 @@ fn only_accepted_trial_events_join_existing_counts() {
         assert_eq!(events.len(), 1);
         drop(report);
         assert!(!event_report_enabled());
-        assert_eq!(events[&(1, "retained".into())], 3);
+        assert_eq!(events[&(1, "retained")], 3);
     });
 }
 

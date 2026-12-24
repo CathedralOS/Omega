@@ -1042,7 +1042,7 @@ impl PreparedSideTable {
                 unreachable!("use push_evaluated_constant for external receipts")
             }
         }
-        self.intern_payload(payload, EvaluatedConstant::Encoded(output))
+        self.intern_payload(payload, EvaluatedConstant::from(output))
     }
 
     fn intern_payload(
@@ -2407,16 +2407,14 @@ mod spec_lookup_index_tests {
         let mut table = PreparedSideTable::new();
         let mut ids = Vec::new();
         for index in 0..40u32 {
-            let id = table.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
-                "string:entry-{index}"
-            )));
+            let id = table
+                .push_evaluated_constant(EvaluatedConstant::from(format!("string:entry-{index}")));
             ids.push(id);
         }
         assert_eq!(table.evaluated_constants.len(), 40);
         for (index, &expected) in ids.iter().enumerate() {
-            let duplicate = table.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
-                "string:entry-{index}"
-            )));
+            let duplicate = table
+                .push_evaluated_constant(EvaluatedConstant::from(format!("string:entry-{index}")));
             assert_eq!(duplicate, expected);
         }
         assert_eq!(table.evaluated_constants.len(), 40);
