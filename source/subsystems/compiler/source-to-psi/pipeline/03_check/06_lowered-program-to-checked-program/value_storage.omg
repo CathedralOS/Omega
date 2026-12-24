@@ -43,18 +43,47 @@ machine reference_free(
     }
 }
 
+const SMALL_VISIT_CAP: u64 = 256u64;
+
 machine walk(
     program: @|lpir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     root: u32
 ) -> bool8
     requires root > 0 && (root as u64) <= |types|::MAX_TYPES {
-    mutable visits: [Visit; |types|::MAX_TYPES];
-    visits[(root as u64) - 1].parent = root;
     // Each carrier finishes once. Allow even overlapping case field spans,
     // one pass over the type arguments and a step to finish a unary carrier.
     let steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
-    visit(program, facts, @mutable visits[..], root, |types|::MAX_TYPES * steps)
+    transition (root as u64) <= SMALL_VISIT_CAP && (facts.pool.count as u64) <= SMALL_VISIT_CAP {
+        true -> {
+            mutable small_visits: [Visit; SMALL_VISIT_CAP];
+            small_visits[(root as u64) - 1].parent = root;
+            visit(program, facts, @mutable small_visits[..], root, SMALL_VISIT_CAP * steps)
+        },
+        false -> walk_large(program, facts, root, steps, 0u8)
+    }
+
+    // 1-step recursion barrier prevents acyclic call inlining from hoisting
+    // the 1.25 MiB `MAX_TYPES` frame into `walk`'s hot prologue.
+    machine walk_large(
+        program: @|lpir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        root: u32,
+        steps: u64,
+        enter: u8
+    ) -> bool8
+        requires root > 0 && (root as u64) <= |types|::MAX_TYPES && enter <= 1u8
+        terminates by 1u8 - enter {
+        transition enter == 0u8 {
+            true -> walk_large(program, facts, root, steps, 1u8),
+            false -> {
+                mutable visits: [Visit; |types|::MAX_TYPES];
+                visits[(root as u64) - 1].parent = root;
+                let max_steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
+                visit(program, facts, @mutable visits[..], root, |types|::MAX_TYPES * max_steps)
+            }
+        }
+    }
 }
 
 machine visit(
