@@ -510,6 +510,7 @@ machine fill_tokens_fast(
                             true -> {
                                 let width: u64 = next -% position;
                                 let code: u8 = match {
+                                    width < 2u64 -> |tokens_ir|::KIND_IDENTIFIER,
                                     width <= 8u64 -> |prefixes|::short_identifier_kind(word, width),
                                     width == 10u64 && word == 7598814415774904948u64 ->
                                         match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 111u8
@@ -590,6 +591,7 @@ machine fill_tokens_fast(
                     true -> {
                         let width: u64 = next -% position;
                         let code: u8 = match {
+                            width < 2u64 -> |tokens_ir|::KIND_IDENTIFIER,
                             width <= 8u64 -> |prefixes|::short_identifier_kind(word, width),
                             width == 10u64 && word == 7598814415774904948u64 ->
                                 match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 111u8 && source[position + 9u64] == 110u8 {
@@ -649,9 +651,11 @@ machine fill_tokens_fast(
                     true -> 32u8,
                     false -> source[next]
                 };
-                let num_code: u8 = match width >= 1u64 && width <= 8u64 {
-                    true -> fast_decimal_kind(word, width, after_byte),
-                    false -> |tokens_ir|::TAG_INVALID
+                let num_code: u8 = match {
+                    width >= 1u64 && width <= 8u64 -> fast_decimal_kind(word, width, after_byte),
+                    width >= 9u64 && width <= 16u64 && source.length >= 16u64 && position <= source.length - 16u64 ->
+                        fast_decimal_kind_wide(word, |bytes|::load_u64_le(source, position + 8u64), width, after_byte),
+                    _ -> |tokens_ir|::TAG_INVALID
                 };
                 transition num_code == |tokens_ir|::TAG_INVALID {
                     true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
@@ -846,6 +850,7 @@ machine fill_tokens_fast_avx2(
                             true -> {
                                 let width: u64 = next -% position;
                                 let code: u8 = match {
+                                    width < 2u64 -> |tokens_ir|::KIND_IDENTIFIER,
                                     width <= 8u64 -> |prefixes|::short_identifier_kind(word, width),
                                     width == 10u64 && word == 7598814415774904948u64 ->
                                         match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 111u8
@@ -926,6 +931,7 @@ machine fill_tokens_fast_avx2(
                     true -> {
                         let width: u64 = next -% position;
                         let code: u8 = match {
+                            width < 2u64 -> |tokens_ir|::KIND_IDENTIFIER,
                             width <= 8u64 -> |prefixes|::short_identifier_kind(word, width),
                             width == 10u64 && word == 7598814415774904948u64 ->
                                 match position + 8u64 < source.length && position + 9u64 < source.length && source[position + 8u64] == 111u8 && source[position + 9u64] == 110u8 {
@@ -985,9 +991,11 @@ machine fill_tokens_fast_avx2(
                     true -> 32u8,
                     false -> source[next]
                 };
-                let num_code: u8 = match width >= 1u64 && width <= 8u64 {
-                    true -> fast_decimal_kind(word, width, after_byte),
-                    false -> |tokens_ir|::TAG_INVALID
+                let num_code: u8 = match {
+                    width >= 1u64 && width <= 8u64 -> fast_decimal_kind(word, width, after_byte),
+                    width >= 9u64 && width <= 16u64 && source.length >= 16u64 && position <= source.length - 16u64 ->
+                        fast_decimal_kind_wide(word, |bytes|::load_u64_le(source, position + 8u64), width, after_byte),
+                    _ -> |tokens_ir|::TAG_INVALID
                 };
                 transition num_code == |tokens_ir|::TAG_INVALID {
                     true -> position | (index <<% 32u64) | (1u64 <<% 56u64),
@@ -1115,16 +1123,20 @@ machine fill_tokens_fast_avx2(
 // Perfect-hash 16-slot table (64 B, one 64 B line) mapping unambiguous 2-byte
 // little-endian operator pairs to compact PUNCT_BASE + PUNCT_* codes.
 // Each slot packs `(pair_le << 8) | token_code`; empty slots carry `0x0000ff`.
-const WINDOW_PAIR_TABLE: [u32; 16] = [
-    0x3a3a41u32, 0x3d3c3fu32, 0x252d26u32, 0x3d2b24u32, 0x3d3d46u32, 0x0000ffu32, 0x7c7c51u32, 0x252a2cu32, 0x3d3e4au32, 0x0000ffu32, 0x3d2d2au32, 0x252b21u32,
-    0x26264fu32, 0x3e2d29u32, 0x0000ffu32, 0x3d2148u32
+const WINDOW_PAIR_TABLE: [u32; 64] = [
+    0x0000ffu32, 0x252b21u32, 0x0000ffu32, 0x3d3d46u32, 0x3a3a41u32, 0x3d2f34u32, 0x3d2148u32, 0x212a2eu32, 0x0000ffu32, 0x0000ffu32, 0x252536u32, 0x7c2a2du32,
+    0x3d3e4au32, 0x0000ffu32, 0x0000ffu32, 0x0000ffu32, 0x0000ffu32, 0x212b23u32, 0x0000ffu32, 0x252d26u32, 0x0000ffu32, 0x7c2b22u32, 0x0000ffu32, 0x3d2a2fu32,
+    0x0000ffu32, 0x0000ffu32, 0x212538u32, 0x0000ffu32, 0x0000ffu32, 0x0000ffu32, 0x7c2537u32, 0x26264fu32, 0x0000ffu32, 0x3d2b24u32, 0x0000ffu32, 0x212d28u32,
+    0x0000ffu32, 0x252f31u32, 0x0000ffu32, 0x7c2d27u32, 0x0000ffu32, 0x0000ffu32, 0x3d2539u32, 0x0000ffu32, 0x0000ffu32, 0x0000ffu32, 0x0000ffu32, 0x0000ffu32,
+    0x0000ffu32, 0x7c7c51u32, 0x0000ffu32, 0x3d2d2au32, 0x0000ffu32, 0x212f33u32, 0x0000ffu32, 0x252a2cu32, 0x0000ffu32, 0x7c2f32u32, 0x3d3c3fu32, 0x0000ffu32,
+    0x0000ffu32, 0x0000ffu32, 0x0000ffu32, 0x3e2d29u32
 ];
 
-// Unambiguous 2-byte operators (no 3-byte extension) from little-endian 16-bit pair.
+// All 28 unambiguous 2-byte operators (no 3-byte extension) from little-endian 16-bit pair.
 machine window_pair_kind(
     pair_le: u64
 ) -> u8 {
-    let slot: u64 = ((pair_le *% 931u64) >> 8u64) & 15u64;
+    let slot: u64 = ((pair_le *% 579u64) >> 6u64) & 63u64;
     let entry: u32 = WINDOW_PAIR_TABLE[slot];
     match ((entry >> 8u32) as u64) == pair_le {
         true -> (entry & 255u32) as u8,
@@ -1207,33 +1219,89 @@ machine window_single_kind(
     }
 }
 
+// Single-pass O(1) SWAR decimal-literal classifier for 1..=8 byte runs in a
+// little-endian u64. Exact across all 256 byte values: a byte `b` is in `'0'..'9'`
+// iff `((b ^ 0x30) & 0xf0) == 0 && ((b + 0x06) & 0x40) == 0` (zero carry across
+// byte lanes since `b + 6 <= 0x45` for `0x30..0x3f`). Matches `numbers::scan_number`
+// for plain decimals not followed by `.` and `u`/`i`-suffixed decimals.
 machine fast_decimal_kind(
     word: u64,
     width: u64,
     after_byte: u8
 ) -> u8
     requires width >= 1u64 && width <= 8u64 {
-    scan_bytes(word >> 8u64, width - 1u64, after_byte)
+    let shift: u64 = (64u64 -% (width <<% 3u64)) & 63u64;
+    let mask: u64 = 0xffffffffffffffffu64 >>% shift;
+    let non_digits: u64 = (((word ^ 0x3030303030303030u64) & 0xf0f0f0f0f0f0f0f0u64) | ((word +% 0x0606060606060606u64) & 0x4040404040404040u64)) & mask;
+    transition non_digits == 0u64 {
+        true ->
+            match after_byte != 46u8 {
+                true -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8,
+                false -> |tokens_ir|::TAG_INVALID
+            },
+        false -> {
+            let first_bad_byte: u64 = |int_ops|::trailing_zeros_u64(non_digits) >> 3u64;
+            transition first_bad_byte >= 1u64 && first_bad_byte < width {
+                false -> |tokens_ir|::TAG_INVALID,
+                true -> {
+                    let suffix_ch: u64 = (word >>% (first_bad_byte <<% 3u64)) & 255u64;
+                    match suffix_ch == 117u64 || suffix_ch == 105u64 {
+                        true -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8 + 1u8,
+                        false -> |tokens_ir|::TAG_INVALID
+                    }
+                }
+            }
+        }
+    }
+}
 
-    machine scan_bytes(
-        remaining_word: u64,
-        remaining_len: u64,
-        after_byte: u8
-    ) -> u8
-        requires remaining_len <= 7u64
-        terminates by remaining_len {
-        transition remaining_len == 0u64 {
-            true ->
-                match after_byte != 46u8 {
-                    true -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8,
-                    false -> |tokens_ir|::TAG_INVALID
-                },
-            false -> {
-                let lane_byte: u64 = remaining_word & 255u64;
-                transition {
-                    lane_byte >= 48u64 && lane_byte <= 57u64 -> scan_bytes(remaining_word >> 8u64, remaining_len - 1u64, after_byte),
-                    lane_byte == 117u64 || lane_byte == 105u64 -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8 + 1u8,
-                    _ -> |tokens_ir|::TAG_INVALID
+// Two-word O(1) SWAR decimal-literal classifier for 9..=16 byte runs
+// (e.g. `4294967295u64`, `1099511628211u64`, `9223372036854775807u64`).
+machine fast_decimal_kind_wide(
+    word_lo: u64,
+    word_hi: u64,
+    width: u64,
+    after_byte: u8
+) -> u8
+    requires width >= 9u64 && width <= 16u64 {
+    let bad_lo: u64 = ((word_lo ^ 0x3030303030303030u64) & 0xf0f0f0f0f0f0f0f0u64) | ((word_lo +% 0x0606060606060606u64) & 0x4040404040404040u64);
+    let hi_width: u64 = width - 8u64;
+    let hi_shift: u64 = (64u64 -% (hi_width <<% 3u64)) & 63u64;
+    let hi_mask: u64 = 0xffffffffffffffffu64 >>% hi_shift;
+    let bad_hi: u64 = (((word_hi ^ 0x3030303030303030u64) & 0xf0f0f0f0f0f0f0f0u64) | ((word_hi +% 0x0606060606060606u64) & 0x4040404040404040u64)) & hi_mask;
+    transition bad_lo != 0u64 {
+        true -> {
+            let first_bad_byte: u64 = |int_ops|::trailing_zeros_u64(bad_lo) >> 3u64;
+            transition first_bad_byte >= 1u64 && first_bad_byte < 8u64 {
+                false -> |tokens_ir|::TAG_INVALID,
+                true -> {
+                    let suffix_ch: u64 = (word_lo >>% (first_bad_byte <<% 3u64)) & 255u64;
+                    match suffix_ch == 117u64 || suffix_ch == 105u64 {
+                        true -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8 + 1u8,
+                        false -> |tokens_ir|::TAG_INVALID
+                    }
+                }
+            }
+        },
+        false -> {
+            transition bad_hi == 0u64 {
+                true ->
+                    match after_byte != 46u8 {
+                        true -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8,
+                        false -> |tokens_ir|::TAG_INVALID
+                    },
+                false -> {
+                    let first_bad_hi: u64 = |int_ops|::trailing_zeros_u64(bad_hi) >> 3u64;
+                    transition first_bad_hi < hi_width {
+                        false -> |tokens_ir|::TAG_INVALID,
+                        true -> {
+                            let suffix_ch: u64 = (word_hi >>% (first_bad_hi <<% 3u64)) & 255u64;
+                            match suffix_ch == 117u64 || suffix_ch == 105u64 {
+                                true -> |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8 + 1u8,
+                                false -> |tokens_ir|::TAG_INVALID
+                            }
+                        }
+                    }
                 }
             }
         }
