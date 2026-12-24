@@ -763,11 +763,9 @@ impl<'a> crate::StructuralDeclarations<'a> for TypeLookup<'a> {
     }
 }
 
-type SnapshotIndices<'a> = dyn Fn(PlaceId, &[StructuralPathSegment], u64) -> Option<Vec<u64>> + 'a;
-
 #[derive(Clone, Copy)]
-enum DefaultDemand<'a> {
-    Snapshot(&'a SnapshotIndices<'a>),
+enum DefaultDemand {
+    Snapshot,
     Restoration,
     PartialWrite,
 }

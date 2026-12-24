@@ -459,6 +459,7 @@ fn structural_tip_with_policy<'a>(
         |_| {},
         may_step,
         None,
+        |_| {},
     )? {
         ProjectionTip::Declared(tip) => Some(tip),
         ProjectionTip::ScalarField(_) => {
@@ -700,6 +701,7 @@ pub fn projection_stays_in_inline_storage<'a>(
             })
         },
         None,
+        |_| {},
     )
     .is_some()
 }
@@ -893,6 +895,7 @@ fn walk_primitive_projection<'a>(
         step,
         |_, _| true,
         None,
+        |_| {},
     )
 }
 
@@ -907,7 +910,6 @@ pub(crate) fn projection_storage_dependencies<'a>(
         Some((StructuralPathSegment::FixedRange { .. }, backing)) => backing,
         _ => path,
     };
-    let mut record = |id| dependencies.extend(std::iter::once(id));
     let tip = walk_primitive_projection_with_policy(
         declarations,
         root,
@@ -915,7 +917,8 @@ pub(crate) fn projection_storage_dependencies<'a>(
         plain_scalar_field,
         |_| {},
         |_, _| true,
-        Some((include_root, &mut record)),
+        Some(include_root),
+        |id| dependencies.extend(std::iter::once(id)),
     )?;
     Some(match tip {
         ProjectionTip::Declared(declaration) => Some(declaration.id),
@@ -923,6 +926,7 @@ pub(crate) fn projection_storage_dependencies<'a>(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn walk_primitive_projection_with_policy<'a>(
     declarations: impl StructuralDeclarations<'a>,
     root: StructuralTypeId,
@@ -930,7 +934,8 @@ fn walk_primitive_projection_with_policy<'a>(
     scalar_field: impl Fn(&StructuralFieldType) -> Option<ScalarType>,
     mut step: impl FnMut(Option<CanonicalStructuralPathSegment>),
     mut may_step: impl FnMut(Option<StructuralTypeId>, &StructuralPathSegment) -> bool,
-    mut dependencies: Option<(bool, &mut dyn FnMut(StructuralTypeId))>,
+    include_root: Option<bool>,
+    mut on_dependency: impl FnMut(StructuralTypeId),
 ) -> Option<ProjectionTip<'a>> {
     let mut position = Position::Declared(root);
     let mut payload_fields = None;
@@ -939,11 +944,10 @@ fn walk_primitive_projection_with_policy<'a>(
             Position::Declared(root) => Some(root),
             _ => None,
         };
-        if let (Some((include_root, dependencies)), Some(declared)) =
-            (dependencies.as_mut(), declared)
-            && (*include_root || ordinal > 0)
+        if let (Some(include_root), Some(declared)) = (include_root, declared)
+            && (include_root || ordinal > 0)
         {
-            dependencies(declared);
+            on_dependency(declared);
         }
         if !may_step(declared, segment) {
             return None;
@@ -1088,16 +1092,16 @@ fn walk_primitive_projection_with_policy<'a>(
             _ => return None,
         };
     }
-    if payload_fields.is_some() && dependencies.is_none() {
+    if payload_fields.is_some() && include_root.is_none() {
         return None;
     }
     match position {
         Position::Declared(root) => {
             let declaration = declarations.unique(root)?;
-            if let Some((include_root, dependencies)) = dependencies
+            if let Some(include_root) = include_root
                 && (include_root || !path.is_empty())
             {
-                dependencies(root);
+                on_dependency(root);
             }
             Some(ProjectionTip::Declared(declaration))
         }
@@ -1295,6 +1299,7 @@ pub fn visit_runtime_index_goals<'a>(
             true
         },
         None,
+        |_| {},
     );
     walked.ok_or(error).map(|_| ())
 }
@@ -1313,6 +1318,7 @@ pub(crate) fn projection_tip_with_policy<'a>(
         |_| {},
         may_step,
         None,
+        |_| {},
     )? {
         ProjectionTip::Declared(tip) => Some(Some(tip.id)),
         ProjectionTip::ScalarField(_) | ProjectionTip::ByteElement => Some(None),

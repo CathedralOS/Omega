@@ -71,7 +71,7 @@ pub fn inferred_published_write_frames_in(
 pub fn inferred_published_write_frames_for_in(
     analyses: &crate::module_analyses::ModuleAnalyses<'_>,
     _selected_operations: impl Iterator<Item = MachineId>,
-    include: &(dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+    include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     derive_write_frames(analyses.module(), Some(analyses), include, &|_| Ok(()))
 }
@@ -79,8 +79,8 @@ pub fn inferred_published_write_frames_for_in(
 fn derive_write_frames(
     module: &terminal_psi::TerminalModule,
     analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
-    include: &(dyn Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
-    unreadable: &dyn Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
+    include: &(impl Fn(&terminal_psi::TerminalMachine) -> bool + Sync),
+    unreadable: &impl Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     let mut frames = IdTable::default();
     let mut included_slots = Vec::new();

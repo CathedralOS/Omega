@@ -142,15 +142,15 @@ pub fn intrinsic_claim_required(
 
 /// Derive the root obligation from the declaration and owned components,
 /// including fields in every case, independently of the root's claim flag.
-pub fn intrinsic_claim_root_by(
-    possible: &ClaimTypes<'_>,
+pub fn intrinsic_claim_root_by<'types, L: complete_claims::DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
     intrinsic_claim_root(possible, root)
 }
 
-fn intrinsic_claim_root(
-    possible: &ClaimTypes<'_>,
+fn intrinsic_claim_root<'types, L: complete_claims::DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
     let row = possible
@@ -188,8 +188,8 @@ pub fn validate_intrinsic_claim_roots(
 
 /// The exact typed catalogue used by both publication and receiving. Its
 /// limit bounds the output roster, not a second interpretation of claims.
-pub fn claim_catalogue(
-    possible: &ClaimTypes<'_>,
+pub fn claim_catalogue<'types, L: complete_claims::DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     root: StructuralTypeId,
     maximum: usize,
 ) -> Result<Vec<Vec<StructuralPathSegment>>, &'static str> {
@@ -280,8 +280,8 @@ pub fn claim_catalogue(
 
 /// Zero-filled storage activates only the case selected by the zero tag.
 /// Common fields remain active even when the selected case has no payload.
-pub fn zero_establishes_linear_claim(
-    possible: &ClaimTypes<'_>,
+pub fn zero_establishes_linear_claim<'types, L: complete_claims::DeclarationLookup<'types>>(
+    possible: &ClaimTypes<'types, L>,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
     // A type identity may be arbitrarily sparse. Queue dense roster slots
@@ -590,8 +590,12 @@ impl<'a> ClaimFrontier<'a> {
     }
 }
 
-pub fn validate_owned_claim_frontier<'claims>(
-    possible: &ClaimTypes<'_>,
+pub fn validate_owned_claim_frontier<
+    'types,
+    'claims,
+    L: complete_claims::DeclarationLookup<'types>,
+>(
+    possible: &ClaimTypes<'types, L>,
     selected_type: StructuralTypeId,
     path: &[StructuralPathSegment],
     accounted: impl IntoIterator<Item = &'claims [StructuralPathSegment]>,
