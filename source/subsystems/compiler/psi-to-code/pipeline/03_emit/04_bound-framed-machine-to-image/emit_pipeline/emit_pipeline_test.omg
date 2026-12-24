@@ -40,6 +40,15 @@ public data TestEmitWorkspace {
     contributors: [u64; 32];
     alpha_symbols: [|alpha|::AlphaPackageSymbol; 32];
     alpha_patches: [|alpha|::AlphaCallPatch; 32];
+    block_ids: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    block_offsets: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    patch_text_offsets: [u64; |emitter|::DEFAULT_BRANCH_PATCH_CAPACITY];
+    patch_target_blocks: [u64; |emitter|::DEFAULT_BRANCH_PATCH_CAPACITY];
+    patch_kinds: [u8; |emitter|::DEFAULT_BRANCH_PATCH_CAPACITY];
+    patch_cond_codes: [u8; |emitter|::DEFAULT_BRANCH_PATCH_CAPACITY];
+    flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
+    signature_scratch: [u8; 1024];
+    container_scratch: [u8; 8192];
 }
 
 public data EmitTestBuffers {
@@ -109,6 +118,15 @@ machine emit_image_with_selections(
         @mutable workspace.stack[..],
         @mutable workspace.path[..],
         @mutable workspace.contributors[..],
+        @mutable workspace.block_ids[..],
+        @mutable workspace.block_offsets[..],
+        @mutable workspace.patch_text_offsets[..],
+        @mutable workspace.patch_target_blocks[..],
+        @mutable workspace.patch_kinds[..],
+        @mutable workspace.patch_cond_codes[..],
+        @mutable workspace.flags_dead_after_cache[..],
+        @mutable workspace.signature_scratch[..],
+        @mutable workspace.container_scratch[..],
         image_output,
         0,
         bound.function_count
@@ -261,6 +279,15 @@ public machine test_pending_batches_keep_the_admitted_entry(
             @mutable bufs.workspace.stack[..],
             @mutable bufs.workspace.path[..],
             @mutable bufs.workspace.contributors[..],
+            @mutable bufs.workspace.block_ids[..],
+            @mutable bufs.workspace.block_offsets[..],
+            @mutable bufs.workspace.patch_text_offsets[..],
+            @mutable bufs.workspace.patch_target_blocks[..],
+            @mutable bufs.workspace.patch_kinds[..],
+            @mutable bufs.workspace.patch_cond_codes[..],
+            @mutable bufs.workspace.flags_dead_after_cache[..],
+            @mutable bufs.workspace.signature_scratch[..],
+            @mutable bufs.workspace.container_scratch[..],
             @mutable bufs.image_output[..],
             first,
             2
@@ -2484,7 +2511,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let start: u64 = bufs.workspace.state.block_offsets[0];
+    let start: u64 = bufs.workspace.block_offsets[0];
     require_ok(image.admitted && start >= 3u64 && start <= 4096u64);
     require_ok(bufs.workspace.text_bytes[start - 3u64] == 72u8 && bufs.workspace.text_bytes[start - 2u64] == 137u8 && bufs.workspace.text_bytes[start - 1u64] == 251u8);
     // The seventh System V argument is read from the caller's stack.
@@ -2507,7 +2534,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let entry: u64 = bufs.workspace.state.block_offsets[0];
+    let entry: u64 = bufs.workspace.block_offsets[0];
     require_ok(stacked.admitted && entry >= 4 && entry <= 4096);
     let extend: [u8; 4] = [0x48, 0x0f, 0xbe, 0xdb];
     require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[entry - 4..entry], @extend[..]));
@@ -2518,7 +2545,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let first_narrow: u64 = bufs.workspace.state.block_offsets[0];
+    let first_narrow: u64 = bufs.workspace.block_offsets[0];
     require_ok(narrow.admitted && first_narrow >= 8 && first_narrow <= 4096);
     // SHL RBX, 40 followed by SAR RBX, 40 extends the low 24 bits.
     let shifts: [u8; 8] = [0x48, 0xc1, 0xe3, 40, 0x48, 0xc1, 0xfb, 40];
@@ -2552,7 +2579,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let first: u64 = bufs.workspace.state.block_offsets[0];
+    let first: u64 = bufs.workspace.block_offsets[0];
     require_ok(arm.admitted && first >= 4u64 && first <= 4096u64);
     require_ok(bufs.workspace.text_bytes[first - 4u64] == 243u8 && bufs.workspace.text_bytes[first - 3u64] == 3u8 && bufs.workspace.text_bytes[first - 2u64] == 0u8
         && bufs.workspace.text_bytes[first - 1u64] == 170u8);
@@ -2578,7 +2605,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let start24: u64 = bufs.workspace.state.block_offsets[0];
+    let start24: u64 = bufs.workspace.block_offsets[0];
     require_ok(stacked_arm.admitted && start24 >= 8 && start24 <= 4096);
     // SBFM X19, X19, #0, #23.
     require_ok(bufs.workspace.text_bytes[start24 - 4] == 0x73 && bufs.workspace.text_bytes[start24 - 3] == 0x5e && bufs.workspace.text_bytes[start24 - 2] == 0x40
@@ -5593,10 +5620,10 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.image_output[..]
     );
     require_ok(image.admitted && image.text_byte_length > 4098);
-    require_ok(bufs.workspace.state.patch_count == 1 && bufs.workspace.state.patch_text_offsets[0] == 4094);
+    require_ok(bufs.workspace.state.patch_count == 1 && bufs.workspace.patch_text_offsets[0] == 4094);
     require_ok(bufs.image_output[69629] == 233 && bufs.image_output[69630] > 0);
     require_ok(bufs.image_output[69631] == 0 && bufs.image_output[69632] == 0 && bufs.image_output[69633] == 0);
-    require_ok(bufs.workspace.state.block_offsets[2] == 4098u64 + (bufs.image_output[69630] as u64));
+    require_ok(bufs.workspace.block_offsets[2] == 4098u64 + (bufs.image_output[69630] as u64));
 
     // Insufficient text and an unresolved forward edge both fail before
     // opening the image writer. Neither can overwrite the previous product.
@@ -5617,6 +5644,15 @@ public machine test_jump_patch_crosses_text_page(
         @mutable bufs.workspace.stack[..],
         @mutable bufs.workspace.path[..],
         @mutable bufs.workspace.contributors[..],
+        @mutable bufs.workspace.block_ids[..],
+        @mutable bufs.workspace.block_offsets[..],
+        @mutable bufs.workspace.patch_text_offsets[..],
+        @mutable bufs.workspace.patch_target_blocks[..],
+        @mutable bufs.workspace.patch_kinds[..],
+        @mutable bufs.workspace.patch_cond_codes[..],
+        @mutable bufs.workspace.flags_dead_after_cache[..],
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..],
         0,
         bufs.bound.function_count
@@ -6247,6 +6283,15 @@ public machine test_emit_pipeline_entrypoints(
         @mutable bufs.workspace.stack[..],
         @mutable bufs.workspace.path[..],
         @mutable bufs.workspace.contributors[..],
+        @mutable bufs.workspace.block_ids[..],
+        @mutable bufs.workspace.block_offsets[..],
+        @mutable bufs.workspace.patch_text_offsets[..],
+        @mutable bufs.workspace.patch_target_blocks[..],
+        @mutable bufs.workspace.patch_kinds[..],
+        @mutable bufs.workspace.patch_cond_codes[..],
+        @mutable bufs.workspace.flags_dead_after_cache[..],
+        @mutable bufs.workspace.signature_scratch[..],
+        @mutable bufs.workspace.container_scratch[..],
         @mutable bufs.image_output[..],
         0u64,
         0u64

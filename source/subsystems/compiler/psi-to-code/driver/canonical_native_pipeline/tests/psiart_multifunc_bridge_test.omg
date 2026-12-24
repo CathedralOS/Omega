@@ -3613,15 +3613,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[3].terminator_kind == 7u8); // SEL_TERM_CRASH
-    let x64_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.block_offsets[2];
-    match x64_crash_off <= 4090u64 && x64_res.text_file_offset <= bufs.image_output.length - 4096u64 {
-        true -> {
-            require_ok(bufs.image_output[x64_res.text_file_offset + x64_crash_off] == 15u8 && bufs.image_output[x64_res.text_file_offset + x64_crash_off + 1u64] == 11u8);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    require_ok(checked_text_has_pair(@bufs.image_output[..], x64_res, 15u8, 11u8));
 
     // 2. Linux ARM64 ELF64: block 3 ends in `brk #0` (0xD420_0000).
     let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -3634,16 +3626,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[3].terminator_kind == 7u8);
-    let arm_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.block_offsets[2];
-    match arm_crash_off <= 4090u64 && arm_res.text_file_offset <= bufs.image_output.length - 4096u64 {
-        true -> {
-            require_ok(bufs.image_output[arm_res.text_file_offset + arm_crash_off] == 0u8 && bufs.image_output[arm_res.text_file_offset + arm_crash_off + 1u64] == 0u8
-                && bufs.image_output[arm_res.text_file_offset + arm_crash_off + 2u64] == 32u8 && bufs.image_output[arm_res.text_file_offset + arm_crash_off + 3u64] == 212u8);
-        },
-        false -> {
-            crash Trap;
-        }
-    };
+    require_ok(checked_text_has_u32(@bufs.image_output[..], arm_res, 0xD4200000u32));
 }
 
 public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_stage_native(

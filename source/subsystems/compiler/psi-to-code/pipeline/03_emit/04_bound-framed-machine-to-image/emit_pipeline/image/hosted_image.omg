@@ -36,6 +36,15 @@ machine emit_hosted_image(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8],
     first: u64,
     total: u64
@@ -54,6 +63,15 @@ machine emit_hosted_image(
         stack,
         path,
         contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_cond_codes,
+        flags_dead_after_cache,
+        signature_scratch,
+        container_scratch,
         image_output,
         first,
         total,
@@ -76,6 +94,13 @@ machine emit_single_function_raw(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
     image_output: @mutable [u8],
     fn_slot: u64,
     total_fns: u64,
@@ -84,6 +109,8 @@ machine emit_single_function_raw(
 ) -> |pipeline|::EmittedNativeImage {
     workspace.pending_length = text_start;
     workspace.pending_encoded = encoded_start;
+    mutable dummy_sig: [u8; 1] = [0u8];
+    mutable dummy_cnt: [u8; 1] = [0u8];
     emit_hosted_image_impl(
         text_store,
         bound,
@@ -98,6 +125,15 @@ machine emit_single_function_raw(
         stack,
         path,
         contributors,
+        block_ids,
+        block_offsets,
+        patch_text_offsets,
+        patch_target_blocks,
+        patch_kinds,
+        patch_cond_codes,
+        flags_dead_after_cache,
+        @mutable dummy_sig[..],
+        @mutable dummy_cnt[..],
         image_output,
         fn_slot,
         total_fns,
@@ -126,6 +162,8 @@ machine link_hosted_image(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage {
     let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
@@ -165,7 +203,7 @@ machine link_hosted_image(
                 text_len,
                 entry_offset
             );
-            transition !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length {
+            transition !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64 || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                 false ->
                     |container|::emit_container(
@@ -181,6 +219,8 @@ machine link_hosted_image(
                         entry.offset,
                         entry.reserve,
                         workspace,
+                        signature_scratch,
+                        container_scratch,
                         image_output
                     )
             }
@@ -202,6 +242,15 @@ machine emit_hosted_image_impl(
     stack: @mutable [|demand|::DfsFrame],
     path: @mutable [u64],
     contributors: @mutable [u64],
+    block_ids: @mutable [u64],
+    block_offsets: @mutable [u64],
+    patch_text_offsets: @mutable [u64],
+    patch_target_blocks: @mutable [u64],
+    patch_kinds: @mutable [u8],
+    patch_cond_codes: @mutable [u8],
+    flags_dead_after_cache: @mutable [u8],
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8],
     first: u64,
     total: u64,
@@ -260,7 +309,14 @@ machine emit_hosted_image_impl(
                         function_offsets,
                         slot_calls,
                         call_patch_offsets,
-                        calls
+                        calls,
+                        block_ids,
+                        block_offsets,
+                        patch_text_offsets,
+                        patch_target_blocks,
+                        patch_kinds,
+                        patch_cond_codes,
+                        flags_dead_after_cache
                     );
                     transition after_fns.status != |pipeline|::EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
                         true ->
@@ -330,7 +386,7 @@ machine emit_hosted_image_impl(
                                                 after_fns.text_len,
                                                 entry_offset
                                             );
-                                            transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length {
+                                            transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64 || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                                                 true ->
                                                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                                 false ->
@@ -347,6 +403,8 @@ machine emit_hosted_image_impl(
                                                         entry.offset,
                                                         entry.reserve,
                                                         workspace,
+                                                        signature_scratch,
+                                                        container_scratch,
                                                         image_output
                                                     )
                                             }
@@ -376,7 +434,14 @@ machine emit_hosted_image_impl(
         function_offsets: @mutable [u32],
         slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
-        calls: @mutable [|physical|::PhysicalStackCall]
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8]
     ) -> |text|::EncodeCursor
         requires fn_index <= fn_count
             && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
@@ -393,7 +458,7 @@ machine emit_hosted_image_impl(
                 let bstart: u64 = func.blocks_start;
                 let blen: u64 = func.blocks_len;
                 transition blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
-                        || blen > prog.block_count - bstart {
+                        || blen > prog.block_count - bstart || blen > block_ids.length || blen > block_offsets.length || blen > flags_dead_after_cache.length {
                     true ->
                         |text|::EncodeCursor {
                             status: |pipeline|::EMIT_REFUSAL_INVALID_SPAN,
@@ -470,7 +535,7 @@ machine emit_hosted_image_impl(
                                 // Only fall through when the first layout block is the declared entry.
                                 let after_pro: u64 = match after_parameters > |text|::REL32_SPAN || prog.blocks[bstart].block_id == func.entry_block_id {
                                     true -> after_parameters,
-                                    false -> |terminators|::emit_jump_target(text_store, prog.target_arch, 0, func.entry_block_id, after_parameters, ws)
+                                    false -> |terminators|::emit_jump_target(text_store, prog.target_arch, 0, func.entry_block_id, after_parameters, ws, block_ids, block_offsets, patch_text_offsets, patch_target_blocks, patch_kinds, patch_cond_codes)
                                 };
                                 transition after_pro > |text|::REL32_SPAN {
                                     true ->
@@ -488,7 +553,7 @@ machine emit_hosted_image_impl(
                                             encoded_count: cursor.encoded_count
                                         };
                                         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                                            true -> clear_dead_cache(@mutable ws.flags_dead_after_cache[..blen], 0u64),
+                                            true -> clear_dead_cache(@mutable flags_dead_after_cache[..blen], 0u64),
                                             false -> {}
                                         };
                                         let after_blocks: |text|::EncodeCursor = encode_function_blocks(
@@ -508,13 +573,20 @@ machine emit_hosted_image_impl(
                                             ws,
                                             slot_calls,
                                             call_patch_offsets,
-                                            calls
+                                            calls,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes,
+                                            flags_dead_after_cache
                                         );
                                         transition after_blocks.status != |pipeline|::EMIT_OK {
                                             true -> after_blocks,
                                             false -> {
                                                 let patched_ok: bool8 = match after_blocks.text_len <= text_store.length {
-                                                    true -> |patches|::apply_branch_patches(@mutable text_store[..after_blocks.text_len], ws, blen),
+                                                    true -> |patches|::apply_branch_patches(@mutable text_store[..after_blocks.text_len], ws, @block_ids[..], @block_offsets[..], @patch_text_offsets[..], @patch_target_blocks[..], @patch_kinds[..], @patch_cond_codes[..], blen),
                                                     false -> false
                                                 };
                                                 transition !patched_ok || !|hosted_stack|::insert_function(
@@ -547,7 +619,14 @@ machine emit_hosted_image_impl(
                                                             function_offsets,
                                                             slot_calls,
                                                             call_patch_offsets,
-                                                            calls
+                                                            calls,
+                                                            block_ids,
+                                                            block_offsets,
+                                                            patch_text_offsets,
+                                                            patch_target_blocks,
+                                                            patch_kinds,
+                                                            patch_cond_codes,
+                                                            flags_dead_after_cache
                                                         )
                                                 }
                                             }
@@ -594,10 +673,20 @@ machine emit_hosted_image_impl(
         ws: @mutable |pipeline|::EmitScratch,
         slot_calls: @mutable [|thk|::SlotCallSite],
         call_patch_offsets: @mutable [u32],
-        calls: @mutable [|physical|::PhysicalStackCall]
+        calls: @mutable [|physical|::PhysicalStackCall],
+        block_ids: @mutable [u64],
+        block_offsets: @mutable [u64],
+        patch_text_offsets: @mutable [u64],
+        patch_target_blocks: @mutable [u64],
+        patch_kinds: @mutable [u8],
+        patch_cond_codes: @mutable [u8],
+        flags_dead_after_cache: @mutable [u8]
     ) -> |text|::EncodeCursor
         requires boffset <= blen
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS
+            && blen <= block_ids.length
+            && blen <= block_offsets.length
+            && blen <= flags_dead_after_cache.length
             && bstart <= |bound_ir|::MAX_BOUND_BLOCKS
             && blen <= |bound_ir|::MAX_BOUND_BLOCKS - bstart
             && flag_events.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
@@ -608,8 +697,8 @@ machine emit_hosted_image_impl(
                 let bslot: u64 = bstart + boffset;
                 let blk: @|bound_ir|::BoundBlockEntry = @prog.blocks[bslot];
                 ws.dense_prefix = ws.dense_prefix && blk.block_id == bslot + 1;
-                ws.block_ids[boffset] = blk.block_id;
-                ws.block_offsets[boffset] = cursor.text_len;
+                block_ids[boffset] = blk.block_id;
+                block_offsets[boffset] = cursor.text_len;
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;
                 transition istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
@@ -631,7 +720,7 @@ machine emit_hosted_image_impl(
                             bstart,
                             blen,
                             bslot,
-                            @mutable ws.flags_dead_after_cache[..blen]
+                            @mutable flags_dead_after_cache[..blen]
                         );
                         let call_patches_before: u64 = ws.call_patch_count;
                         let raw_after_insts: |text|::EncodeCursor = encode_block_insts(
@@ -742,7 +831,13 @@ machine emit_hosted_image_impl(
                                             @term_entry,
                                             bslot,
                                             term_cursor,
-                                            ws
+                                            ws,
+                                            @block_ids[..],
+                                            @block_offsets[..],
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes
                                         );
                                         encode_function_blocks(
                                             text_store,
@@ -761,7 +856,14 @@ machine emit_hosted_image_impl(
                                             ws,
                                             slot_calls,
                                             call_patch_offsets,
-                                            calls
+                                            calls,
+                                            block_ids,
+                                            block_offsets,
+                                            patch_text_offsets,
+                                            patch_target_blocks,
+                                            patch_kinds,
+                                            patch_cond_codes,
+                                            flags_dead_after_cache
                                         )
                                     }
                                 }

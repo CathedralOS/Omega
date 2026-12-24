@@ -682,9 +682,11 @@ machine emit_container(
     entry_offset: u64,
     stack_reserve: u64,
     workspace: @mutable |pipeline|::EmitScratch,
+    signature_scratch: @mutable [u8],
+    container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
-    requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length {
+    requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length && container_scratch.length >= 8192u64 && container_scratch.length <= 67108864u64 && signature_scratch.length >= 1024u64 {
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
     let text_slice: @[u8] = @text_store[0u64..text_length];
@@ -701,18 +703,18 @@ machine emit_container(
             );
             transition emitted.status {
                 |elf_static|::ELF_OK -> {
-                    let elf_sym_cap: u64 = (workspace.pe_rdata_scratch.length / 48u64) * 24u64;
-                    let elf_str_cap: u64 = workspace.pe_rdata_scratch.length - elf_sym_cap;
+                    let elf_sym_cap: u64 = container_scratch.length / 2u64;
+                    let elf_str_cap: u64 = container_scratch.length - elf_sym_cap;
                     let elf_syms: LocalSymtabCounts = build_elf64_local_symtab(
                         functions,
                         function_offsets,
                         emitted.sections.text_address,
                         text_length,
-                        @mutable workspace.pe_rdata_scratch[..],
+                        @mutable container_scratch[..],
                         elf_sym_cap,
                         elf_str_cap
                     );
-                    let final_bytes: u64 = match elf_syms.nsyms > 1u64 {
+                    let final_bytes: u64 = match elf_syms.nsyms > 1u64 && elf_syms.nlist_len <= elf_sym_cap && elf_syms.strtab_len <= elf_str_cap {
                         true ->
                             |elf_static|::append_elf64_local_symtab(
                                 image_output,
@@ -720,8 +722,8 @@ machine emit_container(
                                 emitted.sections.text_address,
                                 emitted.sections.text_offset,
                                 text_length,
-                                @workspace.pe_rdata_scratch[0u64..elf_syms.nlist_len],
-                                @workspace.pe_rdata_scratch[elf_sym_cap..elf_sym_cap + elf_syms.strtab_len],
+                                @container_scratch[0u64..elf_syms.nlist_len],
+                                @container_scratch[elf_sym_cap..elf_sym_cap + elf_syms.strtab_len],
                                 elf_syms.nsyms
                             ),
                         false -> emitted.total_bytes
@@ -785,7 +787,7 @@ machine emit_container(
                         @mutable scratch_next[..import_count],
                         @mutable scratch_hints[..import_count],
                         @mutable out_iat_offsets[..import_count],
-                        @mutable workspace.pe_rdata_scratch[..],
+                        @mutable container_scratch[..],
                         image_output
                     );
                     transition emitted.ok {
@@ -800,23 +802,23 @@ machine emit_container(
                                     )
                             },
                         true -> {
-                            let pe_sym_cap: u64 = (workspace.pe_rdata_scratch.length / 36u64) * 18u64;
-                            let pe_str_cap: u64 = workspace.pe_rdata_scratch.length - pe_sym_cap;
+                            let pe_sym_cap: u64 = container_scratch.length / 2u64;
+                            let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
                             let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
                                 functions,
                                 function_offsets,
                                 text_length,
-                                @mutable workspace.pe_rdata_scratch[..],
+                                @mutable container_scratch[..],
                                 pe_sym_cap,
                                 pe_str_cap
                             );
-                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 {
+                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
                                 true ->
                                     |pe_emit|::append_pe_coff_symtab(
                                         image_output,
                                         emitted.bytes_written,
-                                        @workspace.pe_rdata_scratch[0u64..pe_syms.nlist_len],
-                                        @workspace.pe_rdata_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
+                                        @container_scratch[0u64..pe_syms.nlist_len],
+                                        @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
                                         pe_syms.nsyms
                                     ),
                                 false -> emitted.bytes_written
@@ -869,23 +871,23 @@ machine emit_container(
                                 false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
                             },
                         true -> {
-                            let pe_sym_cap: u64 = (workspace.pe_rdata_scratch.length / 36u64) * 18u64;
-                            let pe_str_cap: u64 = workspace.pe_rdata_scratch.length - pe_sym_cap;
+                            let pe_sym_cap: u64 = container_scratch.length / 2u64;
+                            let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
                             let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
                                 functions,
                                 function_offsets,
                                 text_length,
-                                @mutable workspace.pe_rdata_scratch[..],
+                                @mutable container_scratch[..],
                                 pe_sym_cap,
                                 pe_str_cap
                             );
-                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 {
+                            let final_bytes: u64 = match pe_syms.nsyms > 0u64 && pe_syms.nlist_len <= pe_sym_cap && pe_syms.strtab_len <= pe_str_cap {
                                 true ->
                                     |pe_emit|::append_pe_coff_symtab(
                                         image_output,
                                         emitted.bytes_written,
-                                        @workspace.pe_rdata_scratch[0u64..pe_syms.nlist_len],
-                                        @workspace.pe_rdata_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
+                                        @container_scratch[0u64..pe_syms.nlist_len],
+                                        @container_scratch[pe_sym_cap..pe_sym_cap + pe_syms.strtab_len],
                                         pe_syms.nsyms
                                     ),
                                 false -> emitted.bytes_written
@@ -966,21 +968,21 @@ machine emit_container(
                                         0u64
                                     );
                                     let data_len: u64 = import_count * 8u64;
-                                    zero_bytes_prefix(@mutable workspace.pe_rdata_scratch[..], data_len, 0u64);
+                                    zero_bytes_prefix(@mutable container_scratch[..], data_len, 0u64);
                                     let bind: |macho_imports|::BindEncodeResult = match thunks_ok {
                                         true ->
                                             |macho_imports|::encode_macho_bind_info(
                                                 @macho_pool[..pool_total],
                                                 @thunks[..import_count],
                                                 MACHO_DATA_SEGMENT_INDEX,
-                                                @mutable workspace.pe_rdata_scratch[MACHO_DATA_SCRATCH_BYTES..]
+                                                @mutable container_scratch[MACHO_DATA_SCRATCH_BYTES..]
                                             ),
                                         false -> |macho_imports|::BindEncodeResult {
                                                 status: |macho_imports|::IMPORT_ERR_BAD_THUNK,
                                                 bytes_written: 0u64
                                             }
                                     };
-                                    transition bind.status != |macho_imports|::IMPORT_OK || bind.bytes_written == 0u64 || bind.bytes_written > workspace.pe_rdata_scratch.length - MACHO_DATA_SCRATCH_BYTES {
+                                    transition bind.status != |macho_imports|::IMPORT_OK || bind.bytes_written == 0u64 || bind.bytes_written > container_scratch.length - MACHO_DATA_SCRATCH_BYTES {
                                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, bind.status as u64, selected_profile),
                                         false -> {
                                             let dylib_cmds_sz: u64 = sum_macho_dylib_cmd_sizes(@dylib_roster[..roster.dylib_count], 0u64, 0u64);
@@ -1020,7 +1022,7 @@ machine emit_container(
                                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, call_count, selected_profile),
                                                 false -> {
                                                     let sym_base: u64 = MACHO_DATA_SCRATCH_BYTES + bind.bytes_written;
-                                                    let sym_avail: u64 = workspace.pe_rdata_scratch.length - sym_base;
+                                                    let sym_avail: u64 = container_scratch.length - sym_base;
                                                     let sym_nlist_cap: u64 = (sym_avail / 32u64) * 16u64;
                                                     let sym_counts: LocalSymtabCounts = match sym_nlist_cap <= sym_avail {
                                                         true -> {
@@ -1030,7 +1032,7 @@ machine emit_container(
                                                                 function_offsets,
                                                                 pre_plan.text_address,
                                                                 text_length,
-                                                                @mutable workspace.pe_rdata_scratch[sym_base..],
+                                                                @mutable container_scratch[sym_base..],
                                                                 sym_nlist_cap,
                                                                 sym_strtab_cap
                                                             )
@@ -1038,8 +1040,8 @@ machine emit_container(
                                                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                                                     };
                                                     let sym_str_base: u64 = sym_base + sym_nlist_cap;
-                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= workspace.pe_rdata_scratch.length
-                                                        && sym_counts.nlist_len <= sym_nlist_cap && sym_counts.strtab_len <= workspace.pe_rdata_scratch.length - sym_str_base;
+                                                    let sym_ok: bool8 = sym_counts.nsyms > 0u64 && sym_str_base <= container_scratch.length
+                                                        && sym_counts.nlist_len <= sym_nlist_cap && sym_counts.strtab_len <= container_scratch.length - sym_str_base;
                                                     let sym_n_end: u64 = match sym_ok {
                                                         true -> sym_base + sym_counts.nlist_len,
                                                         false -> sym_base
@@ -1059,20 +1061,20 @@ machine emit_container(
                                                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
                                                         imports.darwin,
                                                         @mutable workspace.sha_state,
-                                                        @mutable workspace.signature_scratch[..],
+                                                        @mutable signature_scratch[..],
                                                         @text_store[0u64..text_length],
-                                                        @workspace.pe_rdata_scratch[0u64..data_len],
+                                                        @container_scratch[0u64..data_len],
                                                         0u64,
                                                         16u64,
                                                         entry_offset,
                                                         stack_reserve,
                                                         empty_slice,
-                                                        @workspace.pe_rdata_scratch[MACHO_DATA_SCRATCH_BYTES..MACHO_DATA_SCRATCH_BYTES + bind.bytes_written],
+                                                        @container_scratch[MACHO_DATA_SCRATCH_BYTES..MACHO_DATA_SCRATCH_BYTES + bind.bytes_written],
                                                         import_count,
                                                         @macho_pool[..pool_total],
                                                         @dylib_roster[..roster.dylib_count],
-                                                        @workspace.pe_rdata_scratch[sym_base..sym_n_end],
-                                                        @workspace.pe_rdata_scratch[sym_s_start..sym_s_end],
+                                                        @container_scratch[sym_base..sym_n_end],
+                                                        @container_scratch[sym_s_start..sym_s_end],
                                                         sym_count_out,
                                                         @signature_identifier[..],
                                                         macho_arch,
@@ -1128,8 +1130,8 @@ machine emit_container(
                         strtab_size: 0u64
                     };
                     let sym_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(sym_plan_inputs);
-                    let sym_nlist_cap: u64 = (workspace.pe_rdata_scratch.length / 32u64) * 16u64;
-                    let sym_strtab_cap: u64 = workspace.pe_rdata_scratch.length - sym_nlist_cap;
+                    let sym_nlist_cap: u64 = container_scratch.length / 2u64;
+                    let sym_strtab_cap: u64 = container_scratch.length - sym_nlist_cap;
                     let sym_counts: LocalSymtabCounts = match sym_plan.ok {
                         true ->
                             build_macho_local_symtab(
@@ -1137,16 +1139,18 @@ machine emit_container(
                                 function_offsets,
                                 sym_plan.text_address,
                                 text_length,
-                                @mutable workspace.pe_rdata_scratch[..],
+                                @mutable container_scratch[..],
                                 sym_nlist_cap,
                                 sym_strtab_cap
                             ),
                         false -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 }
                     };
+                    let sym_n_end: u64 = match sym_counts.nlist_len <= sym_nlist_cap && sym_counts.nlist_len <= container_scratch.length { true -> sym_counts.nlist_len, false -> 0u64 };
+                    let sym_s_end: u64 = match sym_counts.strtab_len <= sym_strtab_cap && sym_nlist_cap <= container_scratch.length - sym_counts.strtab_len { true -> sym_nlist_cap + sym_counts.strtab_len, false -> sym_nlist_cap };
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
                         imports.darwin,
                         @mutable workspace.sha_state,
-                        @mutable workspace.signature_scratch[..],
+                        @mutable signature_scratch[..],
                         text_slice,
                         empty_slice,
                         0u64,
@@ -1158,8 +1162,8 @@ machine emit_container(
                         0u64,
                         @libsystem_path[..],
                         @dylib_list[..],
-                        @workspace.pe_rdata_scratch[0u64..sym_counts.nlist_len],
-                        @workspace.pe_rdata_scratch[sym_nlist_cap..sym_nlist_cap + sym_counts.strtab_len],
+                        @container_scratch[0u64..sym_n_end],
+                        @container_scratch[sym_nlist_cap..sym_s_end],
                         sym_counts.nsyms,
                         @signature_identifier[..],
                         macho_arch,
