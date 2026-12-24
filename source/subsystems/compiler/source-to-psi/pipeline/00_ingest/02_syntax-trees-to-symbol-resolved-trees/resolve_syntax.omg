@@ -5456,14 +5456,19 @@ machine drain_worklist(
                                                                             false,
                                                                             resolved
                                                                         );
-                                                                        let owner: u32 = |declarations|::resolve_named_path(
+                                                                        let member_owner: u32 = |declarations|::resolve_named_path(
                                                                             resolved,
                                                                             scope_symbol,
                                                                             id,
                                                                             name.source_span.source_id as u64,
                                                                             |declarations|::PathRole::StaticType
                                                                         );
-                                                                        |declarations|::membership_variant(resolved, owner, leaf, |rside|::MAX_WALK_DEPTH)
+                                                                        |declarations|::membership_variant(
+                                                                            resolved,
+                                                                            member_owner,
+                                                                            leaf,
+                                                                            |rside|::MAX_WALK_DEPTH
+                                                                        )
                                                                     }
                                                                 }
                                                             },
