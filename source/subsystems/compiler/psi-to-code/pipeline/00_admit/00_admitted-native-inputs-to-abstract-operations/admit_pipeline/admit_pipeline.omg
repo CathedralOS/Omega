@@ -18,6 +18,8 @@ use {admit_program_entry}/program_entry.omg as entry_admit;
 use {admit_storage_lowering}/storage_lowering.omg as storage_lower;
 use {admit_target_supply}/target_supply_rules.omg as target_supply;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_abstract_operations}/operations/calls.omg as abstract_calls;
 use {native_abstract_operations}/operations/control_flow.omg as abstract_cf;
 use {native_execution_scope}/execution_scope.omg as exec_scope;
@@ -134,16 +136,23 @@ const PAGE: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
 const PROBE_SLOTS: u64 = 2u64 * PAGE;
 const MAX_U64: u64 = 0xffffffffffffffffu64;
 
-data BlockIndex {
-    header: |direct_probe|::DirectProbeHeader;
-    slots: [|direct_probe|::DirectProbeSlotU64U32; PROBE_SLOTS];
-}
-
 const BATCH_PROBE_SLOTS: u64 = 2u64 * |abstract_ir|::MAX_BATCH_BLOCKS;
 
-data BatchBlockIndex {
-    header: |direct_probe|::DirectProbeHeader;
-    slots: [|direct_probe|::DirectProbeSlotU64U32; BATCH_PROBE_SLOTS];
+machine alloc_probe_slots(
+    cap: u64
+) -> |dyn|::CreateOutcome<|direct_probe|::DirectProbeSlotU64U32>
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate::<|direct_probe|::DirectProbeSlotU64U32>(cap) {
+        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw } ->
+            match |dyn|::resize_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(move raw, cap) {
+                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
+                    |dyn|::release(move kept);
+                    |dyn|::CreateOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
+            }
+    }
 }
 
 data BlockLookup [copy] {
@@ -825,7 +834,8 @@ machine has_duplicate_machine_id(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_limit: u64
 ) -> bool8
-    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
+    requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    reaches |vm|::OsPageMemory {
     match strictly_increasing(input, 0u64, 0u64, function_limit) {
         true -> false,
         false -> has_duplicate_machine_id_indexed(input, function_limit)
@@ -857,15 +867,24 @@ machine has_duplicate_machine_id(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
         limit: u64
     ) -> bool8
-        requires limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
-        mutable index: BlockIndex;
-        index.header = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-        probe_loop(input, @mutable index, 0u64, limit)
+        requires limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        reaches |vm|::OsPageMemory {
+        match alloc_probe_slots(PROBE_SLOTS) {
+            |dyn|::CreateOutcome::Failed -> true,
+            |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
+                mutable slots: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+                mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
+                let dup: bool8 = probe_loop(input, @mutable header, |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots), 0u64, limit);
+                |dyn|::release(move slots);
+                dup
+            }
+        }
     }
 
     machine probe_loop(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
-        index: @mutable BlockIndex,
+        header: @mutable |direct_probe|::DirectProbeHeader,
+        slots: @mutable [|direct_probe|::DirectProbeSlotU64U32],
         cursor: u64,
         limit: u64
     ) -> bool8
@@ -875,14 +894,14 @@ machine has_duplicate_machine_id(
             false -> false,
             true -> {
                 let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
-                    @mutable index.header,
-                    @mutable index.slots[..],
+                    header,
+                    slots,
                     input.functions[cursor].machine_id,
                     (cursor + 1u64) as u32
                 );
                 transition inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
                     true -> true,
-                    false -> probe_loop(input, index, cursor + 1u64, limit)
+                    false -> probe_loop(input, header, slots, cursor + 1u64, limit)
                 }
             }
         }
@@ -1146,7 +1165,7 @@ machine lower_function_blocks_loop(
                     && dest_blk < out_blocks.length && dest_blk < out_terminators.length && block_input.structural_param_count <= 4294967295u64
                     && ops_len <= 4294967295u64 && dest_op_start <= out_operations.length && ops_len <= out_operations.length - dest_op_start
                     && dest_op_start <= 4294967295u64 && ops_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ops_len <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - ops_start {
-                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, block_cursor),
+                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
                     let ops_status: u32 = lower_block_operations_loop(
                         machine_id,
@@ -1433,7 +1452,7 @@ machine lower_functions_with_index(
                                 false -> state.block_count
                             };
                             transition blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
-                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
+                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                                 true -> {
                                     let blocks_end: u64 = blocks_start + blocks_len;
                                     match blocks_are_contiguous(input, blocks_start, blocks_end) {
@@ -1497,7 +1516,7 @@ machine lower_functions_with_index(
                                         false -> {
                                             |direct_probe|::direct_probe_u64_u32_clear(header, slots);
                                             transition !index_blocks(input, header, slots, blocks_start, blocks_start, blocks_end) {
-                                                true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
+                                                true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                                                 false -> {
                                                     let lookup: BlockLookup = BlockLookup {
                                                         contiguous: false,
@@ -1591,14 +1610,16 @@ machine lower_functions_indexed(
         && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    match require_exact_spans {
-        false -> {
-            mutable batch_index: BatchBlockIndex;
-            batch_index.header = |direct_probe|::DirectProbeHeader { slot_count: BATCH_PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-            lower_functions_with_index(
+    let slot_cap: u64 = match require_exact_spans { true -> PROBE_SLOTS, false -> BATCH_PROBE_SLOTS };
+    match alloc_probe_slots(slot_cap) {
+        |dyn|::CreateOutcome::Failed -> |abstract_ir|::ADMIT_REFUSAL_CAPACITY,
+        |dyn|::CreateOutcome::Ok { buffer as raw_slots } -> {
+            mutable slots: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move raw_slots;
+            mutable header: |direct_probe|::DirectProbeHeader = |direct_probe|::DirectProbeHeader { slot_count: slot_cap, len: 0u64, epoch: 1u32 };
+            let status: u32 = lower_functions_with_index(
                 input,
-                @mutable batch_index.header,
-                @mutable batch_index.slots[..],
+                @mutable header,
+                |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable slots),
                 scope_arch,
                 first_function,
                 function_cursor,
@@ -1615,32 +1636,9 @@ machine lower_functions_indexed(
                 out_scalar_types,
                 require_exact_spans,
                 state
-            )
-        },
-        true -> {
-            mutable index: BlockIndex;
-            index.header = |direct_probe|::DirectProbeHeader { slot_count: PROBE_SLOTS, len: 0u64, epoch: 1u32 };
-            lower_functions_with_index(
-                input,
-                @mutable index.header,
-                @mutable index.slots[..],
-                scope_arch,
-                first_function,
-                function_cursor,
-                function_limit,
-                block_limit,
-                operation_limit,
-                out_functions,
-                out_blocks,
-                out_terminators,
-                out_operations,
-                out_arguments,
-                out_bindings,
-                out_facts,
-                out_scalar_types,
-                require_exact_spans,
-                state
-            )
+            );
+            |dyn|::release(move slots);
+            status
         }
     }
 }
@@ -1689,7 +1687,7 @@ machine lower_functions_loop(
                                 false -> state.block_count
                             };
                             transition blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
-                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
+                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
                                 true -> {
                                     let blocks_end: u64 = blocks_start + blocks_len;
                                     match blocks_are_contiguous(input, blocks_start, blocks_end) {
@@ -1903,7 +1901,7 @@ machine admit_entry(
 public machine validate_input_for_batches(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     out_batch: @mutable |abstract_ir|::AbstractBatchProgram
-) -> u32 {
+) -> u32     reaches |vm|::OsPageMemory {
     mutable state: AdmitState;
     let function_limit: u64 = input.function_count;
     let block_limit: u64 = input.block_count;
@@ -1914,7 +1912,7 @@ public machine validate_input_for_batches(
         function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
             fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
         function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
-        has_duplicate_machine_id(input, function_limit) -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0),
+        has_duplicate_machine_id(input, function_limit) -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
         !find_input_entry_function(input, input.entry_machine_id, function_limit) ->
             fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
         scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
@@ -1942,7 +1940,7 @@ public machine admit_batch(
     first: u64,
     limit: u64,
     out_batch: @mutable |abstract_ir|::AbstractBatchProgram
-) -> u32 {
+) -> u32     reaches |vm|::OsPageMemory {
     mutable state: AdmitState;
     state.entry = out_batch.entry;
     let function_limit: u64 = input.function_count;
@@ -1954,7 +1952,7 @@ public machine admit_batch(
         function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
             fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
         first >= limit || limit > function_limit || limit - first > |abstract_ir|::MAX_BATCH_FUNCTIONS ->
-            fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, first),
+            fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, first),
         scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
         _ -> {
             let header_ready: bool8 = first > 0u64 && out_batch.entry_machine_id == input.entry_machine_id && out_batch.target_arch == input.target_arch
@@ -2027,7 +2025,8 @@ public machine admit_batch(
 public machine admit_native_inputs_to_abstract_operations(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
-) -> u32 {
+) -> u32
+    reaches |vm|::OsPageMemory {
     mutable state: AdmitState;
     let function_limit: u64 = input.function_count;
     let block_limit: u64 = input.block_count;
@@ -2038,7 +2037,7 @@ public machine admit_native_inputs_to_abstract_operations(
         function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
             fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
         function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
-        has_duplicate_machine_id(input, function_limit) -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0),
+        has_duplicate_machine_id(input, function_limit) -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
         !find_input_entry_function(input, input.entry_machine_id, function_limit) ->
             fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
         scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
@@ -2070,7 +2069,7 @@ public machine admit_native_inputs_to_abstract_operations(
                     match {
                         functions != |abstract_ir|::ADMIT_OK -> functions,
                         state.argument_count != input.arguments.count ->
-                            fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, input.arguments.count),
+                            fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, input.arguments.count),
                         state.binding_count != input.bindings.count -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, input.bindings.count),
                         count > out_program.facts.rows.length -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, count),
                         |proof|::order_accepted_facts(@mutable out_program.facts.rows[..count]) != |proof|::ATTACH_OK ->
