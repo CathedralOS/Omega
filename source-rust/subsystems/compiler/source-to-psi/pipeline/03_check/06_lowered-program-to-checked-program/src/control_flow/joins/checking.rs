@@ -399,8 +399,9 @@ pub(crate) fn check<'a>(
                             Some(index) => index,
                             None => match &shared_pool {
                                 Some(pool) => sequential_knowledge.insert(pool.checkout_owned()),
-                                None => sequential_knowledge
-                                    .insert(crate::KnowledgeIndex::new(machine.graph, tables)?),
+                                None => sequential_knowledge.insert(
+                                    crate::KnowledgeIndex::checkout_pooled(machine.graph, tables)?,
+                                ),
                             },
                         };
                         let search_activity = local_activity.as_mut().unwrap_or(activity);

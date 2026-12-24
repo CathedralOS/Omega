@@ -166,6 +166,13 @@ pub(crate) struct SharedKnowledgeIndex {
     has_incomplete_rows: bool,
 }
 
+// Thread-local single-slot recycled `KnowledgeIndex` pool eliminating
+// per-machine `SharedKnowledgeIndex` and stamp-vector allocations.
+std::thread_local! {
+    static KNOWLEDGE_INDEX_POOL: std::cell::RefCell<Option<KnowledgeIndex>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) struct KnowledgeIndex {
     shared: std::sync::Arc<SharedKnowledgeIndex>,
     visited_val: Vec<u32>, // Stamp-indexed by dense value id; avoids clearing between queries.
@@ -271,13 +278,14 @@ impl SharedKnowledgeIndex {
     }
 
     pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
-        Self::new_reusing(None, graph, tables)
+        Self::new_reusing(None, graph, tables, false)
     }
 
     pub(crate) fn new_reusing(
         mut previous: Option<Self>,
         graph: &Graph,
         tables: &MachineTables,
+        reuse_same_machine_propositions: bool,
     ) -> Checked<Self> {
         #[cfg(feature = "publication-profile")]
         let _sample = crate::reports::profile::KNOWLEDGE.start(tables.knowledge.len());
@@ -327,19 +335,23 @@ impl SharedKnowledgeIndex {
             if inputs.is_none() {
                 bad_rows.push((row, knowledge_row.available_from));
             }
-            let reused = previous.as_mut().and_then(|prev| {
-                if row_pos < prev.row_facts.len()
-                    && prev.row_facts[row_pos] == knowledge_row.proposition
-                {
-                    let prop = prev.propositions[row_pos].take();
-                    let sym = prev.row_has_symbolic_app[row_pos];
-                    let hash =
-                        prev.row_prop_hashes[row_pos].load(std::sync::atomic::Ordering::Relaxed);
-                    Some((prop, sym, hash))
-                } else {
-                    None
-                }
-            });
+            let reused = if reuse_same_machine_propositions {
+                previous.as_mut().and_then(|prev| {
+                    if row_pos < prev.row_facts.len()
+                        && prev.row_facts[row_pos] == knowledge_row.proposition
+                    {
+                        let prop = prev.propositions[row_pos].take();
+                        let sym = prev.row_has_symbolic_app[row_pos];
+                        let hash = prev.row_prop_hashes[row_pos]
+                            .load(std::sync::atomic::Ordering::Relaxed);
+                        Some((prop, sym, hash))
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
             let (proposition, has_symbolic_app, cached_hash) = match reused {
                 Some((prop, sym, hash)) => (prop, sym, hash),
                 None => {
@@ -1044,13 +1056,130 @@ impl KnowledgeIndex {
         graph: &Graph,
         tables: &MachineTables,
     ) -> Checked<Self> {
-        let reused_shared =
-            previous.and_then(|index| std::sync::Arc::try_unwrap(index.shared).ok());
-        Ok(Self::from_shared(std::sync::Arc::new(
-            SharedKnowledgeIndex::new_reusing(reused_shared, graph, tables)?,
-        )))
+        Self::rebuild_with_mode(previous, graph, tables, true)
     }
 
+    fn rebuild_with_mode(
+        previous: Option<Self>,
+        graph: &Graph,
+        tables: &MachineTables,
+        reuse_same_machine_propositions: bool,
+    ) -> Checked<Self> {
+        let (
+            reused_shared,
+            mut visited_val,
+            mut visited_row,
+            mut queue,
+            mut kept_rows,
+            mut goal_vals,
+        ) = match previous {
+            Some(index) => (
+                std::sync::Arc::try_unwrap(index.shared).ok(),
+                index.visited_val,
+                index.visited_row,
+                index.queue,
+                index.kept_rows,
+                index.goal_vals,
+            ),
+            None => (
+                None,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+        };
+        let shared = std::sync::Arc::new(SharedKnowledgeIndex::new_reusing(
+            reused_shared,
+            graph,
+            tables,
+            reuse_same_machine_propositions,
+        )?);
+        let distinct_count = shared.distinct_values.len();
+        let row_count = shared.row_ids.len();
+        visited_val.clear();
+        visited_val.resize(distinct_count, 0);
+        visited_row.clear();
+        visited_row.resize(row_count, 0);
+        queue.clear();
+        kept_rows.clear();
+        goal_vals.clear();
+        Ok(Self {
+            shared,
+            visited_val,
+            visited_row,
+            val_stamp: 0,
+            row_stamp: 0,
+            last_kept_stamp: 0,
+            queue,
+            kept_rows,
+            goal_vals,
+        })
+    }
+
+    /// Checks out the calling thread's recycled `KnowledgeIndex` and rebuilds it
+    /// in place over `(graph, tables)` without reusing cross-machine `FactId`s.
+    pub(crate) fn checkout_pooled(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
+        let previous = KNOWLEDGE_INDEX_POOL.with(|slot| slot.borrow_mut().take());
+        Self::rebuild_with_mode(previous, graph, tables, false)
+    }
+
+    /// Returns `self` to the calling thread's recycled `KnowledgeIndex` pool.
+    pub(crate) fn return_pooled(self) {
+        let _ = KNOWLEDGE_INDEX_POOL.try_with(|slot| {
+            if let Ok(mut cell) = slot.try_borrow_mut()
+                && cell.is_none()
+            {
+                *cell = Some(self);
+            }
+        });
+    }
+}
+
+/// RAII wrapper that returns a `KnowledgeIndex` to the calling thread's pool
+/// on drop so every machine exit path (including errors) recycles its buffers.
+pub(crate) struct PooledKnowledgeGuard {
+    index: Option<KnowledgeIndex>,
+}
+
+impl PooledKnowledgeGuard {
+    #[inline]
+    pub(crate) fn new(index: KnowledgeIndex) -> Self {
+        Self { index: Some(index) }
+    }
+}
+
+impl std::ops::Deref for PooledKnowledgeGuard {
+    type Target = KnowledgeIndex;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.index
+            .as_ref()
+            .expect("pooled knowledge index stays live until drop")
+    }
+}
+
+impl std::ops::DerefMut for PooledKnowledgeGuard {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.index
+            .as_mut()
+            .expect("pooled knowledge index stays live until drop")
+    }
+}
+
+impl Drop for PooledKnowledgeGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(index) = self.index.take() {
+            index.return_pooled();
+        }
+    }
+}
+
+impl KnowledgeIndex {
     pub(crate) fn shared_handle(&self) -> std::sync::Arc<SharedKnowledgeIndex> {
         std::sync::Arc::clone(&self.shared)
     }
