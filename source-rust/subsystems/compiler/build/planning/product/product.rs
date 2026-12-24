@@ -436,9 +436,23 @@ impl<'a> ProductStage<'a> {
         usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
+        self.compile_partition_inner(calling, realization, usage, timings, false)
+    }
+
+    fn compile_partition_inner(
+        &self,
+        calling: &[&'static str],
+        realization: &[&str],
+        usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        timings: &mut source_compiler::CompileTimings,
+        skip_optimizations: bool,
+    ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
         let mut source = self.source();
         source.product.calling_targets = calling;
         source.product.realization_targets = realization;
+        if skip_optimizations {
+            source.product.optimizations = Default::default();
+        }
         source.compile_deployments(usage, timings)
     }
 

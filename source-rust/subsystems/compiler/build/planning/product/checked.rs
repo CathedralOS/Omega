@@ -150,8 +150,30 @@ impl ProductStage<'_> {
     pub fn check_targets(
         &self,
         requested: &[TargetProfile],
+        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<CheckedProduct, Vec<Diagnostic>> {
+        self.check_targets_inner(requested, declaration_usage, timings, false)
+    }
+
+    /// Check source targets without cloning the root elaboration for Psi
+    /// optimization + Pass 2 rechecking (`omega --check` emits no optimized
+    /// artifact, so skipping optimization halves peak memory and check time).
+    pub fn check_targets_source_only(
+        &self,
+        requested: &[TargetProfile],
+        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<CheckedProduct, Vec<Diagnostic>> {
+        self.check_targets_inner(requested, declaration_usage, timings, true)
+    }
+
+    fn check_targets_inner(
+        &self,
+        requested: &[TargetProfile],
         mut declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
+        skip_optimizations: bool,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
         if requested.is_empty()
             || requested
@@ -237,11 +259,12 @@ impl ProductStage<'_> {
             } else {
                 realization_targets.clone()
             };
-            let published = self.compile_partition(
+            let published = self.compile_partition_inner(
                 &calling_targets,
                 &part_realization_targets,
                 declaration_usage.as_deref_mut(),
                 timings,
+                skip_optimizations,
             )?;
             if partition_index == 0 {
                 source_advisories = published.compiled().advisories.clone();
