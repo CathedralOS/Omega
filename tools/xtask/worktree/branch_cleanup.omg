@@ -3554,17 +3554,126 @@ public machine run_cli(
             transition count < 2u64 || outer >= count - 1u64 {
                 true -> {},
                 false -> {
-                    let best: u64 = find_min_row(rows, names, count, outer + 1u64, outer);
-                    match best != outer {
+                    match outer == 0u64 && count > 16u64 {
                         true -> {
-                            let scratch_value: BranchRow = row_table_get(rows, outer);
-                            let best_row: BranchRow = row_table_get(rows, best);
-                            row_table_set(rows, outer, best_row);
-                            row_table_set(rows, best, scratch_value);
+                            heapify_rows(rows, names, count, count / 2u64);
+                            heapsort_extract_rows(rows, names, count);
                         },
-                        false -> {}
-                    };
-                    sort_rows(rows, names, count, outer + 1u64)
+                        false -> {
+                            let best: u64 = find_min_row(rows, names, count, outer + 1u64, outer);
+                            match best != outer {
+                                true -> swap_rows(rows, outer, best),
+                                false -> {}
+                            };
+                            sort_rows(rows, names, count, outer + 1u64)
+                        }
+                    }
+                }
+            }
+
+            machine swap_rows(
+                rows: @mutable BranchTable,
+                left_index: u64,
+                right_index: u64
+            )
+                reaches none {
+                let left_row: BranchRow = row_table_get(rows, left_index);
+                let right_row: BranchRow = row_table_get(rows, right_index);
+                row_table_set(rows, left_index, right_row);
+                row_table_set(rows, right_index, left_row);
+            }
+
+            machine row_less_at(
+                rows: @mutable BranchTable,
+                names: @|slist|::DynamicStringList,
+                left_index: u64,
+                right_index: u64
+            ) -> bool8
+                reaches none {
+                let row_current: BranchRow = row_table_get(rows, left_index);
+                let row_best: BranchRow = row_table_get(rows, right_index);
+                transition row_current.category != row_best.category {
+                    true -> row_current.category < row_best.category,
+                    false -> {
+                        let list_raw_text: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
+                        let list_full_text: @[u8] = @list_raw_text[0..|bytes|::min_u64(names.text.length, list_raw_text.length)];
+                        let list_item_span_left: |slist|::StringSpanRange = |slist|::list_span(names, row_current.orig_index, list_full_text.length);
+                        let list_item_view_left: @[u8] = @list_full_text[list_item_span_left.start..list_item_span_left.end];
+                        let list_item_span_right: |slist|::StringSpanRange = |slist|::list_span(names, row_best.orig_index, list_full_text.length);
+                        let list_item_view_right: @[u8] = @list_full_text[list_item_span_right.start..list_item_span_right.end];
+                        let cmp: i8 = |bytes|::slice_compare_lex(list_item_view_left, list_item_view_right);
+                        cmp < 0i8 || (cmp == 0i8 && row_current.orig_index < row_best.orig_index)
+                    }
+                }
+            }
+
+            machine sift_down_rows(
+                rows: @mutable BranchTable,
+                names: @|slist|::DynamicStringList,
+                heap_len: u64,
+                root: u64,
+                steps_left: u64
+            )
+                reaches none
+                terminates by steps_left {
+                match steps_left == 0u64 {
+                    true -> {},
+                    false -> {
+                        let left: u64 = (root +| root) +| 1u64;
+                        match left >= heap_len {
+                            true -> {},
+                            false -> {
+                                let right: u64 = left +| 1u64;
+                                let best: u64 = match right < heap_len && row_less_at(rows, names, left, right) {
+                                    true -> right,
+                                    false -> left
+                                };
+                                match row_less_at(rows, names, root, best) {
+                                    false -> {},
+                                    true -> {
+                                        swap_rows(rows, root, best);
+                                        sift_down_rows(rows, names, heap_len, best, steps_left - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine heapify_rows(
+                rows: @mutable BranchTable,
+                names: @|slist|::DynamicStringList,
+                heap_len: u64,
+                rem: u64
+            )
+                reaches none
+                terminates by rem {
+                match rem == 0u64 {
+                    true -> {},
+                    false -> {
+                        let idx: u64 = rem - 1u64;
+                        sift_down_rows(rows, names, heap_len, idx, heap_len);
+                        heapify_rows(rows, names, heap_len, idx)
+                    }
+                }
+            }
+
+            machine heapsort_extract_rows(
+                rows: @mutable BranchTable,
+                names: @|slist|::DynamicStringList,
+                end: u64
+            )
+                reaches none
+                terminates by end {
+                match end <= 1u64 {
+                    true -> {},
+                    false -> {
+                        let last: u64 = end - 1u64;
+                        swap_rows(rows, 0u64, last);
+                        sift_down_rows(rows, names, last, 0u64, last);
+                        heapsort_extract_rows(rows, names, last)
+                    }
                 }
             }
 
@@ -3581,23 +3690,7 @@ public machine run_cli(
                 transition index >= count {
                     true -> best,
                     false -> {
-                        let row_current: BranchRow = row_table_get(rows, index);
-                        let row_best: BranchRow = row_table_get(rows, best);
-                        let is_smaller: bool8 = match row_current.category != row_best.category {
-                            true -> row_current.category < row_best.category,
-                            false -> {
-                                let list_raw_text_50: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
-                                let list_full_text_50: @[u8] = @list_raw_text_50[0..|bytes|::min_u64(names.text.length, list_raw_text_50.length)];
-                                let list_item_span_50: |slist|::StringSpanRange = |slist|::list_span(names, row_current.orig_index, list_full_text_50.length);
-                                let list_item_view_50: @[u8] = @list_full_text_50[list_item_span_50.start..list_item_span_50.end];
-                                let list_raw_text_51: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
-                                let list_full_text_51: @[u8] = @list_raw_text_51[0..|bytes|::min_u64(names.text.length, list_raw_text_51.length)];
-                                let list_item_span_51: |slist|::StringSpanRange = |slist|::list_span(names, row_best.orig_index, list_full_text_51.length);
-                                let list_item_view_51: @[u8] = @list_full_text_51[list_item_span_51.start..list_item_span_51.end];
-                                |bytes|::slice_compare_lex(list_item_view_50, list_item_view_51) < 0i8
-                            }
-                        };
-                        let next_best: u64 = match is_smaller {
+                        let next_best: u64 = match row_less_at(rows, names, index, best) {
                             true -> index,
                             false -> best
                         };
