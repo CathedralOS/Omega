@@ -78,12 +78,6 @@ public data RewriteHit [copy] {
     to_id: u32;
 }
 
-public data NormalizeResult [copy] {
-    term_id: u32;
-    rewrite_steps: u32;
-    last_rule: u8;
-}
-
 public data NormalizeSliceResult [copy] {
     ok: bool8;
     term_id: u32;
@@ -102,34 +96,6 @@ public data EvalArenaHeader [copy] {
     count: u32;
     two_zero: u32;
     two_one: u32;
-}
-
-public data EvalArena [copy] {
-    count: u32;
-    two_zero: u32;
-    two_one: u32;
-    terms: [EvalTerm; 128];
-}
-
-machine eval_arena_to_header(
-    arena: @EvalArena
-) -> EvalArenaHeader
-    reaches none {
-    EvalArenaHeader {
-        count: arena.count,
-        two_zero: arena.two_zero,
-        two_one: arena.two_one
-    }
-}
-
-machine eval_header_to_arena(
-    arena: @mutable EvalArena,
-    header: EvalArenaHeader
-)
-    reaches none {
-    arena.count = header.count;
-    arena.two_zero = header.two_zero;
-    arena.two_one = header.two_one;
 }
 
 public machine eval_arena_header_init(
@@ -153,15 +119,6 @@ public machine eval_arena_header_init(
             true
         }
     }
-}
-
-public machine eval_arena_init(
-    arena: @mutable EvalArena
-)
-    reaches none {
-    mutable header: EvalArenaHeader = eval_arena_to_header(arena);
-    let _initialized: bool8 = eval_arena_header_init(@mutable header, @mutable arena.terms[..]);
-    eval_header_to_arena(arena, header);
 }
 
 machine eval_terms_equal(
@@ -213,17 +170,6 @@ public machine eval_intern_slice(
     }
 }
 
-public machine eval_intern(
-    arena: @mutable EvalArena,
-    term: EvalTerm
-) -> u32
-    reaches none {
-    mutable header: EvalArenaHeader = eval_arena_to_header(arena);
-    let term_id: u32 = eval_intern_slice(@mutable header, @mutable arena.terms[..], term);
-    eval_header_to_arena(arena, header);
-    term_id
-}
-
 public machine eval_lit_slice(
     header: @mutable EvalArenaHeader,
     terms: @mutable [EvalTerm],
@@ -231,14 +177,6 @@ public machine eval_lit_slice(
 ) -> u32
     reaches none {
     eval_intern_slice(header, terms, EvalTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
-}
-
-public machine eval_lit(
-    arena: @mutable EvalArena,
-    value: i64
-) -> u32
-    reaches none {
-    eval_intern(arena, EvalTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
 }
 
 public machine bit_length_u64(
@@ -1501,36 +1439,6 @@ public machine normalize_transport_term_slice(
     normalize_transport_loop(header, terms, root, 0u32, RW_NONE, max_steps, visited, find_work, reach, reach_stack, mapped)
 }
 
-public machine normalize_transport_term(
-    arena: @mutable EvalArena,
-    root: u32
-) -> NormalizeResult
-    reaches none {
-    mutable header: EvalArenaHeader = eval_arena_to_header(arena);
-    mutable visited: [u64; 2];
-    mutable find_work: [FindFrame; 64];
-    mutable reach: [u64; 2];
-    mutable reach_stack: [u32; 64];
-    mutable mapped: [u32; 128];
-    let slice_result: NormalizeSliceResult = normalize_transport_term_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        root,
-        32u32,
-        @mutable visited[..],
-        @mutable find_work[..],
-        @mutable reach[..],
-        @mutable reach_stack[..],
-        @mutable mapped[..]
-    );
-    eval_header_to_arena(arena, header);
-    NormalizeResult {
-        term_id: slice_result.term_id,
-        rewrite_steps: slice_result.rewrite_steps,
-        last_rule: slice_result.last_rule
-    }
-}
-
 // Mirrors `bitwise_and_closed_bound_inhabitant`:
 // `int_and(x, c) <= r` (or `< r`) when `0 <= c <= r` (`c < r`), and
 // `l <= int_and(x, c)` (or `<`) when `l <= 0` (`l < 0`) and `0 <= c`,
@@ -1609,15 +1517,4 @@ public machine classify_bitwise_and_closed_bound_slice(
                 _ -> BW_BOUND_NONE
             }
     }
-}
-
-public machine classify_bitwise_and_closed_bound(
-    arena: @EvalArena,
-    strict: bool8,
-    lhs: u32,
-    rhs: u32
-) -> u8
-    reaches none {
-    let header: EvalArenaHeader = eval_arena_to_header(arena);
-    classify_bitwise_and_closed_bound_slice(@header, @arena.terms[..], strict, lhs, rhs)
 }
