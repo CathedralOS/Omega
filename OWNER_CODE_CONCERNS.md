@@ -75,3 +75,9 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### `checked_calls_after_nested_inlining` pins deleted Stage-02 call-inlining provenance and stale marker-328 `checked.psi`
+- Category: Tests that pin the bug
+- Where: `source-rust/subsystems/compiler/psi-to-code/tests/physical_publication/call_paths.rs:297` and `source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/checked.psi`
+- Saw: `checked.psi` still carries semantic format marker 328 (current is 329 after `#27191`), and even when re-emitted at marker 329, `call_paths/placement.rs` and `call_paths.rs` assert the deleted Stage-02 `call_inlining.rs` provenance shape (root-wrapper `CopyI64` ordering, `CallSiteOwner::Operation(root)`, and non-empty `inline_path`), whereas `#26505` moved `SelectedAcyclicCallInlining` to Stage-01 `abstract_inlining.rs` (`inlined_origins`, fresh synthetic `OperationId`s, and empty `inline_path`).
+- Cost: Fails `native-compiler` lib tests even after restoring `--all-targets` compilation, and either hides missing `inline_path` propagation from Stage-01 `abstract_inlining` or leaves a retired Stage-02 expectation in the suite.
+- Reported: 2026-12-24, Antigravity, while restoring `native-compiler` `physical_publication` test compilation after the `MachineRows` SoA refactor

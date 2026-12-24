@@ -169,7 +169,7 @@ fn collect_plan_rows(
         return Err("hosted Build did not produce an Application".into());
     };
     rows.push(format!("application\t{}", app.name.as_str()));
-    let selections = &evaluated.configuration.config.settings.optimizations;
+    let selections = &evaluated.configuration.settings.optimizations;
     let mask = selections
         .as_slice()
         .iter()
