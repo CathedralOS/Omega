@@ -909,7 +909,7 @@ pub fn direct_write_frame_dependencies(
 /// Omitting a summary keeps the ceiling and grants no precision. A
 /// bodyless header cannot invent an empty or narrowed write promise.
 pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<(), WriteFrameError> {
-    validate_write_frames_inner(module, None)
+    validate_write_frames_inner(module, None, None)
 }
 
 /// Like [`validate_write_frames`], reusing prebuilt module indices and shared
@@ -917,12 +917,23 @@ pub fn validate_write_frames(module: &terminal_psi::TerminalModule) -> Result<()
 pub fn validate_write_frames_with_analyses(
     analyses: &crate::module_analyses::ModuleAnalyses<'_>,
 ) -> Result<(), WriteFrameError> {
-    validate_write_frames_inner(analyses.module(), Some(analyses))
+    validate_write_frames_inner(analyses.module(), Some(analyses), None)
+}
+
+/// Like [`validate_write_frames_with_analyses`], restricting validation to
+/// machines marked `true` in `changed_non_scalar` when `Some` (Pass 2
+/// optimization rechecks where pure scalar rewrites cannot add structural writes).
+pub fn validate_write_frames_for_machines_with_analyses(
+    analyses: &crate::module_analyses::ModuleAnalyses<'_>,
+    changed_non_scalar: Option<&[bool]>,
+) -> Result<(), WriteFrameError> {
+    validate_write_frames_inner(analyses.module(), Some(analyses), changed_non_scalar)
 }
 
 fn validate_write_frames_inner(
     module: &terminal_psi::TerminalModule,
     analyses: Option<&crate::module_analyses::ModuleAnalyses<'_>>,
+    changed_non_scalar: Option<&[bool]>,
 ) -> Result<(), WriteFrameError> {
     if module
         .execution
@@ -935,17 +946,29 @@ fn validate_write_frames_inner(
             detail: "a bodyless contract claims an inferred write frame",
         });
     }
+    let matches_mask = |machine: &terminal_psi::TerminalMachine| {
+        let Some(mask) = changed_non_scalar else {
+            return true;
+        };
+        if mask.len() != module.machines.len() {
+            return true;
+        }
+        usize::try_from(machine.id.get() - 1)
+            .ok()
+            .and_then(|slot| mask.get(slot).copied())
+            .unwrap_or(true)
+    };
     if module
         .machines
         .iter()
-        .all(|machine| machine.contract.published_writes.is_none())
+        .all(|machine| machine.contract.published_writes.is_none() || !matches_mask(machine))
     {
         return Ok(());
     }
     let inferred = derive_write_frames(
         module,
         analyses,
-        &|machine| machine.contract.published_writes.is_some(),
+        &|machine| machine.contract.published_writes.is_some() && matches_mask(machine),
         &|error| {
             let machine = error.machine();
             if frame_owner(module, machine)?
@@ -964,6 +987,9 @@ fn validate_write_frames_inner(
         },
     )?;
     for machine in &module.machines {
+        if !matches_mask(machine) {
+            continue;
+        }
         let Some(published) = &machine.contract.published_writes else {
             continue;
         };

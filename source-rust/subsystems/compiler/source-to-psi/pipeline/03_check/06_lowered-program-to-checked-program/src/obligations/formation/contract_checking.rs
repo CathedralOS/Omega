@@ -140,12 +140,28 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
         &elaboration.tables.evidence_field_citations,
         activity,
     )?;
+    let filter_changed_bodies = pass_one_reuse
+        .is_some_and(|reuse| reuse.changed_machines.len() == elaboration.module.machines.len());
+    let skip_unchanged_non_scalar = pass_one_reuse.is_some_and(|reuse| {
+        reuse.changed_cfg_or_non_scalar.len() == elaboration.module.machines.len()
+            && reuse
+                .changed_cfg_or_non_scalar
+                .iter()
+                .all(|&changed| !changed)
+    });
     let bodies = if elaboration.requirements.is_empty() {
         elaboration
             .module
             .machines
             .iter()
-            .map(|machine| machine.id)
+            .enumerate()
+            .filter(|(slot, _)| {
+                !filter_changed_bodies
+                    || pass_one_reuse
+                        .and_then(|reuse| reuse.changed_machines.get(*slot).copied())
+                        .unwrap_or(true)
+            })
+            .map(|(_, machine)| machine.id)
             .collect::<Vec<_>>()
     } else {
         let mut requirements = elaboration.requirements.clone();
@@ -156,8 +172,15 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             .module
             .machines
             .iter()
-            .filter(|machine| requirements.binary_search(&machine.id).is_err())
-            .map(|machine| machine.id)
+            .enumerate()
+            .filter(|(slot, machine)| {
+                requirements.binary_search(&machine.id).is_err()
+                    && (!filter_changed_bodies
+                        || pass_one_reuse
+                            .and_then(|reuse| reuse.changed_machines.get(*slot).copied())
+                            .unwrap_or(true))
+            })
+            .map(|(_, machine)| machine.id)
             .collect::<Vec<_>>()
     };
     // Expose prepared provider candidates during qualification validation so
@@ -273,10 +296,12 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls));
         let run_shape_and_formation = || {
             use terminal_semantics::structural_qualifications::{
+                validate_generic_shape_for_machines_with_memberships_all_with_analyses,
                 validate_generic_shape_with_memberships_all,
-                validate_generic_shape_with_memberships_all_with_analyses,
             };
-            let generic_shape_result = {
+            let generic_shape_result = if skip_unchanged_non_scalar {
+                Ok(())
+            } else {
                 let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
                 #[cfg(feature = "publication-profile")]
                 let _sample =
@@ -299,13 +324,14 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                     }
                 }
                 if let Some(analyses) = &shared_analyses {
-                    validate_generic_shape_with_memberships_all_with_analyses(
+                    validate_generic_shape_for_machines_with_memberships_all_with_analyses(
                         analyses,
                         &memberships,
                         &elaboration.static_reach_parameters,
                         &elaboration.witness_boundary_conformances,
                         &elaboration.private_helpers,
                         &review_members,
+                        pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_slice()),
                     )
                 } else {
                     validate_generic_shape_with_memberships_all(
@@ -331,9 +357,15 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
             }
         };
         let run_write_frames = || {
+            if skip_unchanged_non_scalar {
+                return Ok(());
+            }
             let _sub = monitor.phase("prepare_contract_checking/write_frames");
             if let Some(analyses) = &shared_analyses {
-                terminal_semantics::borrowed_storage::validate_write_frames_with_analyses(analyses)
+                terminal_semantics::borrowed_storage::validate_write_frames_for_machines_with_analyses(
+                    analyses,
+                    pass_one_reuse.map(|reuse| reuse.changed_cfg_or_non_scalar.as_slice()),
+                )
             } else {
                 terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
             }

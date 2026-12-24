@@ -1697,7 +1697,109 @@ const SPECULATIVE_BOUND_CASE_COMBINATIONS: usize = 16;
 const COMPACT_ARRIVAL_STEP_BUDGET: usize = 512;
 const COMPACT_ARRIVAL_CASE_COMBINATIONS: usize = 2;
 
+struct ProverScratchPool {
+    scoped_bounds: CandidateMap<(ValueId, u8, u32), Slot>,
+    facts_bounding: [CandidateMap<IntegerMathTerm, Option<Arc<[usize]>>>; 2],
+    arithmetic_image_table: [CandidateMap<IntegerMathTerm, Result<ProofNode, Unproven>>; 2],
+    failed_goals: [CandidateMap<Proposition, (Unproven, u128)>; 8],
+    active_cuts: Vec<ActiveCut>,
+    active_goals: Vec<Proposition>,
+    unit_disjunction_state: Vec<u8>,
+    scoped_failed_head: Vec<u32>,
+    scoped_failed_nodes: Vec<(u8, Proposition, u32)>,
+}
+
+impl Default for ProverScratchPool {
+    fn default() -> Self {
+        Self {
+            scoped_bounds: CandidateMap::default(),
+            facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
+            arithmetic_image_table: std::array::from_fn(|_| CandidateMap::default()),
+            failed_goals: std::array::from_fn(|_| CandidateMap::default()),
+            active_cuts: Vec::new(),
+            active_goals: Vec::new(),
+            unit_disjunction_state: Vec::new(),
+            scoped_failed_head: Vec::new(),
+            scoped_failed_nodes: Vec::new(),
+        }
+    }
+}
+
+const MAX_PROVER_SCRATCH_POOL_SLOTS: usize = 4;
+const MAX_RETAINED_PROVER_MAP_SLOTS: usize = 2048;
+
+std::thread_local! {
+    static PROVER_SCRATCH_POOL: std::cell::RefCell<Vec<ProverScratchPool>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl ProverScratchPool {
+    fn acquire() -> Self {
+        PROVER_SCRATCH_POOL.with(|pool| {
+            pool.try_borrow_mut()
+                .ok()
+                .and_then(|mut stack| stack.pop())
+                .unwrap_or_default()
+        })
+    }
+
+    fn release(mut self) {
+        if self.scoped_bounds.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
+            self.scoped_bounds = CandidateMap::default();
+        } else {
+            self.scoped_bounds.clear();
+        }
+        for map in &mut self.facts_bounding {
+            if map.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
+                *map = CandidateMap::default();
+            } else {
+                map.clear();
+            }
+        }
+        for map in &mut self.arithmetic_image_table {
+            if map.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
+                *map = CandidateMap::default();
+            } else {
+                map.clear();
+            }
+        }
+        for map in &mut self.failed_goals {
+            if map.slots.len() > MAX_RETAINED_PROVER_MAP_SLOTS {
+                *map = CandidateMap::default();
+            } else {
+                map.clear();
+            }
+        }
+        self.active_cuts.clear();
+        self.active_goals.clear();
+        self.unit_disjunction_state.clear();
+        self.scoped_failed_head.clear();
+        self.scoped_failed_nodes.clear();
+        let _ = PROVER_SCRATCH_POOL.try_with(|pool| {
+            if let Ok(mut stack) = pool.try_borrow_mut()
+                && stack.len() < MAX_PROVER_SCRATCH_POOL_SLOTS
+            {
+                stack.push(self);
+            }
+        });
+    }
+}
+
 impl<'a> Prover<'a> {
+    pub(crate) fn recycle_scratch(&mut self) {
+        let scratch = ProverScratchPool {
+            scoped_bounds: std::mem::take(&mut self.scoped_bounds),
+            facts_bounding: std::mem::take(&mut self.facts_bounding),
+            arithmetic_image_table: std::mem::take(&mut self.arithmetic_image_table),
+            failed_goals: std::mem::take(&mut self.failed_goals),
+            active_cuts: std::mem::take(&mut self.active_cuts),
+            active_goals: std::mem::take(&mut self.active_goals),
+            unit_disjunction_state: std::mem::take(&mut self.unit_disjunction_state),
+            scoped_failed_head: std::mem::take(&mut self.scoped_failed_head),
+            scoped_failed_nodes: std::mem::take(&mut self.scoped_failed_nodes),
+        };
+        scratch.release();
+    }
     pub(crate) fn new(
         context: &'a PropositionContext,
         assumptions: &'a [Proposition],
@@ -1809,6 +1911,7 @@ impl<'a> Prover<'a> {
             .iter()
             .any(|fact| matches!(fact.proposition(), Proposition::Implication { .. }));
         let mode = activity.mode();
+        let scratch = ProverScratchPool::acquire();
         Self {
             mode,
             activity,
@@ -1830,7 +1933,7 @@ impl<'a> Prover<'a> {
             arrival_definitions: std::sync::Arc::new(arrival_definitions),
             transport,
             bounds: None,
-            scoped_bounds: CandidateMap::default(),
+            scoped_bounds: scratch.scoped_bounds,
             bound_facts: std::cell::OnceCell::new(),
             bound_search_depth: 0,
             bound_hit_in_progress: false,
@@ -1838,8 +1941,8 @@ impl<'a> Prover<'a> {
             order_contradiction: std::cell::OnceCell::new(),
             fact_relations: std::cell::OnceCell::new(),
             integer_relation_facts: std::cell::OnceCell::new(),
-            facts_bounding: std::array::from_fn(|_| CandidateMap::default()),
-            arithmetic_image_table: std::array::from_fn(|_| CandidateMap::default()),
+            facts_bounding: scratch.facts_bounding,
+            arithmetic_image_table: scratch.arithmetic_image_table,
             order_graph: std::cell::OnceCell::new(),
             contradiction_result: None,
             linear_system: std::cell::OnceCell::new(),
@@ -1856,15 +1959,15 @@ impl<'a> Prover<'a> {
             found_scalar_counterexample: false,
             child_counterexample_for_goal: false,
             subgoal_case_exhausted: false,
-            active_cuts: Vec::new(),
+            active_cuts: scratch.active_cuts,
             initial_active_cuts: 0,
-            active_goals: Vec::new(),
+            active_goals: scratch.active_goals,
             active_goal_hit_mask: 0,
             active_goal_hit_overflow: false,
-            failed_goals: std::array::from_fn(|_| CandidateMap::default()),
-            unit_disjunction_state: Vec::new(),
-            scoped_failed_head: Vec::new(),
-            scoped_failed_nodes: Vec::new(),
+            failed_goals: scratch.failed_goals,
+            unit_disjunction_state: scratch.unit_disjunction_state,
+            scoped_failed_head: scratch.scoped_failed_head,
+            scoped_failed_nodes: scratch.scoped_failed_nodes,
             scoped_failed_live: 0,
             refuting: false,
             slack_search: false,

@@ -2131,7 +2131,7 @@ fn search_proof_evidence_inner(
             SearchBudget::Speculative => prover = prover.with_speculative_join_budget(),
             SearchBudget::CompactFastPath => prover = prover.with_compact_arrival_budget(),
         }
-        prover.prove(goal).map_err(|reason| {
+        let result = prover.prove(goal).map_err(|reason| {
             if !diagnose {
                 return unproved(
                     id,
@@ -2237,7 +2237,9 @@ fn search_proof_evidence_inner(
                 UnprovedCause::NoRuleForGoalForm
             };
             unproved(id, obligation, cause, reason.to_owned())
-        })?
+        });
+        prover.recycle_scratch();
+        result?
     };
     let identity = EvidenceIdentity::new(obligation.get()).ok_or_else(|| {
         refusal(
@@ -2374,11 +2376,80 @@ fn try_direct_proof(
                 rule: ProofRule::ConjunctionIntroduction(subproofs),
             })
         }
+        Proposition::Disjunction(parts) if depth < 8 && !parts.is_empty() => {
+            for (index, part) in parts.iter().enumerate() {
+                if let Some(disjunct) =
+                    try_direct_proof(context, part, assumptions, axioms, depth + 1)
+                {
+                    return Some(ProofNode {
+                        conclusion: goal.clone(),
+                        rule: ProofRule::DisjunctionIntroduction {
+                            disjunct: std::sync::Arc::new(disjunct),
+                            index,
+                        },
+                    });
+                }
+            }
+            None
+        }
+        Proposition::LessOrEqual(left, right) => {
+            if matches!(
+                (left, right),
+                (ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. })
+            ) && decide_primitive(context, goal, PrimitiveJudgment::ClosedIntegerRelation)
+                .is_ok()
+            {
+                return Some(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                });
+            }
+            if matches!(
+                (left, right),
+                (ScalarTerm::Integer { .. }, ScalarTerm::Value { .. })
+                    | (ScalarTerm::Value { .. }, ScalarTerm::Integer { .. })
+            ) && decide_primitive(context, goal, PrimitiveJudgment::IntegerCarrierBound).is_ok()
+            {
+                return Some(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
+                });
+            }
+            if left == right
+                && left
+                    .scalar_type()
+                    .as_integer()
+                    .is_some_and(|integer| !integer.is_address())
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                if decide_primitive(context, &equality, PrimitiveJudgment::ReflexiveEquality)
+                    .is_ok()
+                {
+                    return Some(ProofNode {
+                        conclusion: goal.clone(),
+                        rule: ProofRule::IntegerOrderWeakening {
+                            relation: std::sync::Arc::new(ProofNode {
+                                conclusion: equality,
+                                rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                            }),
+                        },
+                    });
+                }
+            }
+            None
+        }
+        Proposition::LessThan(ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. }) => {
+            decide_primitive(context, goal, PrimitiveJudgment::ClosedIntegerRelation)
+                .ok()
+                .map(|()| ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                })
+        }
         Proposition::Falsehood
         | Proposition::Atom(_)
         | Proposition::CpuSupports(_)
         | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
         | Proposition::IntegerMathEqual(..)
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..)
@@ -2415,8 +2486,33 @@ fn count_conjunction_leaves_bounded(goal: &Proposition, depth: u8, limit: usize)
     if limit == 0 {
         return 0;
     }
-    let Proposition::Conjunction(parts) = goal else {
-        return 1;
+    let parts = match goal {
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => parts,
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => return 1,
     };
     if depth >= 8 || parts.is_empty() {
         return 1;
@@ -2768,11 +2864,82 @@ fn try_direct_proof_indexed(
         Proposition::Conjunction(_) => find_direct_premise(goal, assumptions, true)
             .or_else(|| find_direct_premise(goal, PropositionSlice::Contiguous(axioms), false))
             .map(std::sync::Arc::new),
+        Proposition::Disjunction(parts) if depth < 8 && !parts.is_empty() => {
+            for (arm_index, part) in parts.iter().enumerate() {
+                if let Some(disjunct) =
+                    try_direct_proof_indexed(context, part, assumptions, axioms, index, depth + 1)
+                {
+                    return Some(std::sync::Arc::new(ProofNode {
+                        conclusion: goal.clone(),
+                        rule: ProofRule::DisjunctionIntroduction {
+                            disjunct,
+                            index: arm_index,
+                        },
+                    }));
+                }
+            }
+            None
+        }
+        Proposition::LessOrEqual(left, right) => {
+            if matches!(
+                (left, right),
+                (ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. })
+            ) && decide_primitive(context, goal, PrimitiveJudgment::ClosedIntegerRelation)
+                .is_ok()
+            {
+                return Some(std::sync::Arc::new(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                }));
+            }
+            if matches!(
+                (left, right),
+                (ScalarTerm::Integer { .. }, ScalarTerm::Value { .. })
+                    | (ScalarTerm::Value { .. }, ScalarTerm::Integer { .. })
+            ) && decide_primitive(context, goal, PrimitiveJudgment::IntegerCarrierBound).is_ok()
+            {
+                return Some(std::sync::Arc::new(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::IntegerCarrierBound),
+                }));
+            }
+            if left == right
+                && left
+                    .scalar_type()
+                    .as_integer()
+                    .is_some_and(|integer| !integer.is_address())
+            {
+                let equality = Proposition::Equal(left.clone(), right.clone());
+                if decide_primitive(context, &equality, PrimitiveJudgment::ReflexiveEquality)
+                    .is_ok()
+                {
+                    return Some(std::sync::Arc::new(ProofNode {
+                        conclusion: goal.clone(),
+                        rule: ProofRule::IntegerOrderWeakening {
+                            relation: std::sync::Arc::new(ProofNode {
+                                conclusion: equality,
+                                rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                            }),
+                        },
+                    }));
+                }
+            }
+            None
+        }
+        Proposition::LessThan(ScalarTerm::Integer { .. }, ScalarTerm::Integer { .. }) => {
+            decide_primitive(context, goal, PrimitiveJudgment::ClosedIntegerRelation)
+                .ok()
+                .map(|()| {
+                    std::sync::Arc::new(ProofNode {
+                        conclusion: goal.clone(),
+                        rule: ProofRule::Primitive(PrimitiveJudgment::ClosedIntegerRelation),
+                    })
+                })
+        }
         Proposition::Falsehood
         | Proposition::Atom(_)
         | Proposition::CpuSupports(_)
         | Proposition::LessThan(..)
-        | Proposition::LessOrEqual(..)
         | Proposition::IntegerMathEqual(..)
         | Proposition::IntegerMathLessThan(..)
         | Proposition::IntegerMathLessOrEqual(..)

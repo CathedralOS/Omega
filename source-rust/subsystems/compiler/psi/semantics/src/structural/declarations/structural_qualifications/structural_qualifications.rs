@@ -874,6 +874,7 @@ pub fn validate_generic_shape_with_memberships_all(
         source_witnesses,
         private_helpers,
         review_members,
+        None,
     )
 }
 
@@ -887,7 +888,39 @@ pub fn validate_generic_shape_with_memberships_all_with_analyses(
     private_helpers: &[MachineId],
     review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
 ) -> Result<(), Vec<StructuralQualificationError>> {
+    validate_generic_shape_for_machines_with_memberships_all_with_analyses(
+        analyses,
+        memberships,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        review_members,
+        None,
+    )
+}
+
+/// Like [`validate_generic_shape_with_memberships_all_with_analyses`], but when
+/// `changed_non_scalar` is `Some(mask)` (matching `module.machines.len()`),
+/// skips re-validating per-machine structural declarations for machines whose
+/// CFG and non-scalar operations are identical to Pass 1. When every entry in
+/// `mask` is `false`, Pass 1 already verified the exact same structural shape,
+/// routed replacements, and operation permissions.
+pub fn validate_generic_shape_for_machines_with_memberships_all_with_analyses(
+    analyses: &crate::ModuleAnalyses<'_>,
+    memberships: &crate::membership_facts::BodyMemberships<'_>,
+    static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
+    source_witnesses: &[terminal_psi::ClosedConformanceApplication],
+    private_helpers: &[MachineId],
+    review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    changed_non_scalar: Option<&[bool]>,
+) -> Result<(), Vec<StructuralQualificationError>> {
     let module = memberships.module();
+    if let Some(mask) = changed_non_scalar
+        && mask.len() == module.machines.len()
+        && mask.iter().all(|&changed| !changed)
+    {
+        return Ok(());
+    }
     if let Err(error) = validate_access_policies(module) {
         return Err(vec![error]);
     }
@@ -899,6 +932,7 @@ pub fn validate_generic_shape_with_memberships_all_with_analyses(
         source_witnesses,
         private_helpers,
         review_members,
+        changed_non_scalar,
     )
 }
 
@@ -916,6 +950,7 @@ fn validate_shape_from_facts(
         source_witnesses,
         private_helpers,
         &[],
+        None,
     )
     .map_err(|mut errors| errors.remove(0))
 }
@@ -927,6 +962,7 @@ fn validate_shape_from_facts_all(
     source_witnesses: &[terminal_psi::ClosedConformanceApplication],
     private_helpers: &[MachineId],
     review_members: &[(semantic_vocabulary::BoundaryMachineId, MachineId)],
+    changed_non_scalar: Option<&[bool]>,
 ) -> Result<(), Vec<StructuralQualificationError>> {
     let module = rows.module();
     let mut errors = Vec::new();
@@ -944,7 +980,12 @@ fn validate_shape_from_facts_all(
     let mut permissions = operation_permissions::PermissionRoots::new(module);
     let routed_flags = routed_domain_flags(&module.types.structural_domains);
     let mut routed_declared: Vec<(usize, Declared<'_>)> = Vec::new();
+    let mut any_changed_routed = changed_non_scalar.is_none();
+    let mut any_changed_permission = changed_non_scalar.is_none();
     for (slot, machine) in module.machines.iter().enumerate() {
+        let should_validate_machine = changed_non_scalar
+            .and_then(|mask| mask.get(slot).copied())
+            .unwrap_or(true);
         let places = match Declared::new(machine) {
             Ok(places) => places,
             Err(error) => {
@@ -961,6 +1002,9 @@ fn validate_shape_from_facts_all(
             }
         };
         let root = permissions.select(&places);
+        if should_validate_machine && root.is_some() {
+            any_changed_permission = true;
+        }
         let changes = match (&shared_analyses, &owned_changes_index) {
             (Some(analyses), _) => analyses.qualification_changes(machine.id),
             (None, Some(index)) => {
@@ -968,9 +1012,15 @@ fn validate_shape_from_facts_all(
             }
             (None, None) => MachineChanges::empty(),
         };
-        errors.extend(validate_machine(rows, &places, changes, facts, &inhabitation, None).err());
+        if should_validate_machine {
+            errors
+                .extend(validate_machine(rows, &places, changes, facts, &inhabitation, None).err());
+        }
         permissions.record(Ok(root));
         if !routed_flags.is_empty() && machine_mentions_routed(machine, &routed_flags) {
+            if should_validate_machine {
+                any_changed_routed = true;
+            }
             routed_declared.push((slot, places));
         }
     }
@@ -983,19 +1033,25 @@ fn validate_shape_from_facts_all(
     );
     // Both checks consume the same frozen descriptor rows. Discover closed
     // callers while checking replacements, then report in declaration order.
-    let routed_result = {
+    let routed_result = if any_changed_routed {
         #[cfg(feature = "publication-profile")]
         let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
         validate_routed_replacements_with_declared(rows, &routed_flags, routed_declared)
+    } else {
+        Ok(())
     };
-    let permission_result = operation_permissions::validate_all(
-        permissions,
-        rows,
-        static_parameters,
-        source_witnesses,
-        private_helpers,
-        review_members,
-    );
+    let permission_result = if any_changed_permission {
+        operation_permissions::validate_all(
+            permissions,
+            rows,
+            static_parameters,
+            source_witnesses,
+            private_helpers,
+            review_members,
+        )
+    } else {
+        Ok(())
+    };
     if let Err(error) = routed_result {
         errors.push(error);
     }

@@ -357,35 +357,22 @@ pub(super) fn apply_closure(
             },
         );
     } else if dense_ids {
-        let before_machines: Vec<TerminalMachine> = closure.module.machines.clone();
-        let before_obligations: Vec<_> = closure
-            .tables
-            .machines
-            .iter()
-            .map(|(_, tables)| tables.obligations.clone())
-            .collect();
-        for &pass in passes {
-            let _phase = monitor.phase(pass.name());
-            for machine in &mut closure.module.machines {
-                let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
-                    vec![
-                        Diagnostic::error("compiler defect: checked machine lost its value table")
-                            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
-                    ]
-                })?;
+        let _phase = monitor.phase("apply_passes_per_machine");
+        for (slot, machine) in closure.module.machines.iter_mut().enumerate() {
+            let tables = closure.tables.machines.get_mut(machine.id).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("compiler defect: checked machine lost its value table")
+                        .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+                ]
+            })?;
+            let before_machine = machine.clone();
+            let before_obligations = tables.obligations.clone();
+            for &pass in passes {
                 apply_pass_to_machine(pass, machine, tables, scalar_qualifications);
             }
-        }
-        for (slot, machine) in closure.module.machines.iter_mut().enumerate() {
-            let tables = closure
-                .tables
-                .machines
-                .get(machine.id)
-                .expect("dense table id checked above");
-            let obligations_same =
-                obligations_equal(&tables.obligations, &before_obligations[slot]);
-            let is_changed = *machine != before_machines[slot] || !obligations_same;
-            let same_cfg = !is_changed || same_cfg_and_non_scalar(&before_machines[slot], machine);
+            let obligations_same = obligations_equal(&tables.obligations, &before_obligations);
+            let is_changed = *machine != before_machine || !obligations_same;
+            let same_cfg = !is_changed || same_cfg_and_non_scalar(&before_machine, machine);
             changed_machines[slot] = is_changed;
             changed_cfg_or_non_scalar[slot] = !same_cfg;
             changed_structure[slot] = !same_cfg || !obligations_same;
