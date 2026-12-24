@@ -269,6 +269,25 @@ machine pc_step_deliver(
     }
 }
 
+machine pc_finish_visited_frame(
+    visited_entries: @mutable [PatternVisitedEntry],
+    visited_count: u64,
+    entry_index: u64,
+    result_val: u8,
+    rem_unvisited: u64,
+    next_rem_slots: u64,
+    top_idx: u64
+) -> PcStepState
+    reaches none {
+    match entry_index < visited_entries.length {
+        false -> pc_step_done(PC_NONE),
+        true -> {
+            open_visited_finish(visited_entries, entry_index, result_val);
+            pc_step_deliver(visited_count, result_val, rem_unvisited, next_rem_slots, top_idx)
+        }
+    }
+}
+
 machine pc_deliver_step(
     arms: @[u32],
     arms_len: u64,
@@ -293,25 +312,21 @@ machine pc_deliver_step(
                     let frame: PatternFrame = frames[top_idx];
                     match frame.kind == FRAME_FINISH_SINGLE {
                         true ->
-                            match frame.visited_entry_index < visited_entries.length {
-                                false -> pc_step_done(PC_NONE),
-                                true -> {
-                                    open_visited_finish(visited_entries, frame.visited_entry_index, val);
-                                    pc_step_deliver(visited_count, val, rem_unvisited, rem_slots - 1u64, top_idx)
-                                }
-                            },
+                            pc_finish_visited_frame(visited_entries, visited_count, frame.visited_entry_index, val, rem_unvisited, rem_slots - 1u64, top_idx),
                         false -> {
                             // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
                             let conflict: bool8 = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
                             match conflict {
                                 true ->
-                                    match frame.visited_entry_index < visited_entries.length {
-                                        false -> pc_step_done(PC_NONE),
-                                        true -> {
-                                            open_visited_finish(visited_entries, frame.visited_entry_index, PC_NONE);
-                                            pc_step_deliver(visited_count, PC_NONE, rem_unvisited, rem_slots - 1u64, top_idx)
-                                        }
-                                    },
+                                    pc_finish_visited_frame(
+                                        visited_entries,
+                                        visited_count,
+                                        frame.visited_entry_index,
+                                        PC_NONE,
+                                        rem_unvisited,
+                                        rem_slots - 1u64,
+                                        top_idx
+                                    ),
                                 false ->
                                     match frame.next_arm < frame.arm_end && frame.arm_end <= arms_len {
                                         true -> {
@@ -330,13 +345,15 @@ machine pc_deliver_step(
                                             }
                                         },
                                         false ->
-                                            match frame.visited_entry_index < visited_entries.length {
-                                                false -> pc_step_done(PC_NONE),
-                                                true -> {
-                                                    open_visited_finish(visited_entries, frame.visited_entry_index, val);
-                                                    pc_step_deliver(visited_count, val, rem_unvisited, rem_slots - 1u64, top_idx)
-                                                }
-                                            }
+                                            pc_finish_visited_frame(
+                                                visited_entries,
+                                                visited_count,
+                                                frame.visited_entry_index,
+                                                val,
+                                                rem_unvisited,
+                                                rem_slots - 1u64,
+                                                top_idx
+                                            )
                                     }
                             }
                         }
