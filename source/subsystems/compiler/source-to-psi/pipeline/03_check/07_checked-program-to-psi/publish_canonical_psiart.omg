@@ -777,11 +777,21 @@ public machine append_checked_callable(
     let base: u64 = workspace.input.machine_count;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     transition {
-        status != CANONICAL_PUB_OK -> RetainedCallable::Refused { status: status },
-        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || custody.selections in SelectionOwner::Bound ->
-            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
-        base == 0 || !all_boundaries_discharged(workspace) || program.service_closure_count != 0 ->
-            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
+        status != CANONICAL_PUB_OK -> {
+            workspace.diagnostic_step = 11u8;
+            workspace.diagnostic_code = status;
+            RetainedCallable::Refused { status: status }
+        },
+        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || custody.selections in SelectionOwner::Bound -> {
+            workspace.diagnostic_step = 12u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
+        },
+        base == 0 || !all_boundaries_discharged(workspace) || program.service_closure_count != 0 -> {
+            workspace.diagnostic_step = 13u8;
+            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+            RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED }
+        },
         _ -> {
             let translated: u8 = |machines|::translate_program(
                 resolved,
@@ -798,6 +808,8 @@ public machine append_checked_callable(
                 false -> {
                     // The caller still owns the original sealed bytes. Never
                     // expose a partially translated program for publication.
+                    workspace.diagnostic_step = 14u8;
+                    workspace.diagnostic_code = refusal_status(translated, workspace.input.exhausted);
                     |canonical_publish|::reset_publish_input(@mutable workspace.input);
                     workspace.application_target = 0;
                     RetainedCallable::Refused { status: translated }
@@ -835,21 +847,41 @@ machine publish_selected(
     let numbering: |machine_order|::Numbering = |machine_order|::Numbering { first: first, .. };
     let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
     transition !|checked_verdict|::is_admitted(verdict) {
-        true -> failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0u64, 0u64),
+        true -> {
+            workspace.diagnostic_step = 18u8;
+            workspace.diagnostic_code = CANONICAL_PUB_NOT_ADMITTED;
+            failed_custody_result(CANONICAL_PUB_NOT_ADMITTED, 0u64, 0u64)
+        },
         false -> {
             transition !|lowered_ir|::is_ok(program) {
-                true -> failed_custody_result(CANONICAL_PUB_LOWERING_REFUSED, 0u64, 0u64),
+                true -> {
+                    workspace.diagnostic_step = 19u8;
+                    workspace.diagnostic_code = CANONICAL_PUB_LOWERING_REFUSED;
+                    failed_custody_result(CANONICAL_PUB_LOWERING_REFUSED, 0u64, 0u64)
+                },
                 false -> {
                     transition !validate_publication_custody(custody) {
-                        true -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0u64, 0u64),
+                        true -> {
+                            workspace.diagnostic_step = 20u8;
+                            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+                            failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0u64, 0u64)
+                        },
                         false -> {
                             let machine_count: u64 = program.machine_count as u64;
                             let size: u8 = program_size_status(machine_count);
                             transition size != CANONICAL_PUB_OK {
-                                true -> failed_custody_result(size, 0u64, 0u64),
+                                true -> {
+                                    workspace.diagnostic_step = 21u8;
+                                    workspace.diagnostic_code = size;
+                                    failed_custody_result(size, 0u64, 0u64)
+                                },
                                 false -> {
                                     transition output.length < MIN_PSIART_OUTPUT_BYTES {
-                                        true -> failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count),
+                                        true -> {
+                                            workspace.diagnostic_step = 22u8;
+                                            workspace.diagnostic_code = CANONICAL_PUB_BUFFER_TOO_SMALL;
+                                            failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count)
+                                        },
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.published_native_binding_count = 0u64;
@@ -979,7 +1011,11 @@ machine seal_publication(
                 },
                 |report|::ReopenedPublication::Checked { module } -> {
                     transition |publication_checks|::owns_publication(custody.selections, @module) {
-                        false -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, entry_id, machine_count),
+                        false -> {
+                            workspace.diagnostic_step = 15u8;
+                            workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
+                            failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, entry_id, machine_count)
+                        },
                         true -> {
                             // Appending a policy changes the module identity. Only
                             // an unbound application may be extended and resealed.
@@ -1106,14 +1142,30 @@ public machine encode_installed_source(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> NativePublicationResult {
-    |canonical_publish|::publish_source_psiart_v4(@mutable workspace.input, @mutable workspace.scratch, output)
+    let result: NativePublicationResult = |canonical_publish|::publish_source_psiart_v4(@mutable workspace.input, @mutable workspace.scratch, output);
+    match result.ok {
+        true -> {},
+        false -> {
+            workspace.diagnostic_step = 16u8;
+            workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
+        }
+    };
+    result
 }
 
 public machine encode_saved_targets(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> NativePublicationResult {
-    |canonical_publish|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, output)
+    let result: NativePublicationResult = |canonical_publish|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, output);
+    match result.ok {
+        true -> {},
+        false -> {
+            workspace.diagnostic_step = 17u8;
+            workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
+        }
+    };
+    result
 }
 
 // Section 6 `MachineSummary` v2 row digest emission and aligned `PSIALN\0\0`

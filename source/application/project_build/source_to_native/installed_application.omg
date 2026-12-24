@@ -24,14 +24,31 @@ public machine publish(
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     transition {
-        !address_bits.some || address_bits.value > 65535u32 -> failed,
-        !application.ok || application.written == 0 || application.written > output.length -> failed,
-        application.entry_machine_id == 0 || application.entry_machine_id > base -> failed,
-        |selection|::select_entry_slot(@mutable selected, slot, false) != |selection|::SEED_OK -> failed,
+        !address_bits.some || address_bits.value > 65535u32 -> {
+            |publication|::record_diagnostic_step(workspace, 27u8);
+            failed
+        },
+        !application.ok || application.written == 0 || application.written > output.length -> {
+            |publication|::record_diagnostic_step(workspace, 28u8);
+            failed
+        },
+        application.entry_machine_id == 0 || application.entry_machine_id > base -> {
+            |publication|::record_diagnostic_step(workspace, 29u8);
+            failed
+        },
+        |selection|::select_entry_slot(@mutable selected, slot, false) != |selection|::SEED_OK -> {
+            |publication|::record_diagnostic_step(workspace, 30u8);
+            failed
+        },
         // This projection has its own source and symbol tables, starting at one.
-        |seed|::seed_entry_contracts(@selected, @suppliers[..], 1, 1, @mutable sources.bytes[..], 0, @mutable sources.contracts) != |selection|::SEED_OK ->
-            failed,
-        !|installed|::append_installed_target(slot, sources, 1, projection, |publication|::target_input_mut(workspace)) -> failed,
+        |seed|::seed_entry_contracts(@selected, @suppliers[..], 1, 1, @mutable sources.bytes[..], 0, @mutable sources.contracts) != |selection|::SEED_OK -> {
+            |publication|::record_diagnostic_step(workspace, 31u8);
+            failed
+        },
+        !|installed|::append_installed_target(slot, sources, 1, projection, |publication|::target_input_mut(workspace)) -> {
+            |publication|::record_diagnostic_step(workspace, 32u8);
+            failed
+        },
         _ -> {
             let policy: u32 = projection.helpers.policy.entry_id;
             transition |publication|::append_policy(
@@ -42,7 +59,10 @@ public machine publish(
                     projection.names.realization.machine,
                     workspace
                 ) {
-                |publication|::AppendResult::Refused -> failed,
+                |publication|::AppendResult::Refused -> {
+                    |publication|::record_diagnostic_step(workspace, 33u8);
+                    failed
+                },
                 |publication|::AppendResult::Appended { machine_id } -> {
                     let sealed: |canon|::CanonicalPublishResult = |publication|::seal(address_bits.value as u16, base, policy, machine_id, workspace, output);
                     |frontend|::ApplicationPublication {

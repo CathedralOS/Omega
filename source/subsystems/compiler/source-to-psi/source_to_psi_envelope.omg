@@ -1400,7 +1400,8 @@ machine direct_array_length(
         false -> false,
         true -> {
             let receiver_type: u32 = typed.expr_types[receiver - 1];
-            |tside|::array_length(@typed.pool, receiver_type) in |tside|::FixedArrayLength::Literal || (|tside|::type_kind(@typed.pool, receiver_type) == |tside|::TY_KIND_REFERENCE
+            let carrier_type: u32 = |tside|::reference_carrier(@typed.pool, receiver_type);
+            |tside|::array_length(@typed.pool, carrier_type) in |tside|::FixedArrayLength::Literal || (|tside|::type_kind(@typed.pool, receiver_type) == |tside|::TY_KIND_REFERENCE
                 && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, receiver_type)) == |tside|::TY_KIND_SLICE)
         }
     }
