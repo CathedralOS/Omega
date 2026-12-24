@@ -978,7 +978,7 @@ machine main() crashes? Trap {{
 #[test]
 fn a_runtime_selected_writer_can_upgrade_its_callers_window() {
     for (element, first, second) in [("u8", 71, 83), ("u32", 65538, 131075)] {
-        let source = upgraded_window_source(element, first, second, "edit(@items[1..3]);").replace(
+        let source = upgraded_window_source(element, first, second, "invoke edit(@items[1..3]);").replace(
             "machine main() crashes? Trap {",
             "machine main() crashes? Trap { run(forward); }\nmachine run(edit: Edit) crashes? Trap {",
         );
@@ -989,8 +989,10 @@ fn a_runtime_selected_writer_can_upgrade_its_callers_window() {
         program.assert_native_returns();
         program.assert_psi_returns();
         let alias = source.replace(
-            "edit(@items[1..3]);",
-            &format!("let held: @[{element}] = @items[1..3]; edit(@items[1..3]); observe(held);"),
+            "invoke edit(@items[1..3]);",
+            &format!(
+                "let held: @[{element}] = @items[1..3]; invoke edit(@items[1..3]); observe(held);"
+            ),
         ) + &format!("\nmachine observe(input: @[{element}]) {{}}\n");
         let output = Program::new(&alias, &[UPGRADE]).check();
         let diagnostic = report(&output);

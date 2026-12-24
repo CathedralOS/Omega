@@ -69,7 +69,7 @@ belong to the callable; clauses on the machine using it belong to that machine.
 ```omega
 data ReadStep = machine() -> u64;
 
-machine invoke<const Step: ReadStep>() -> u64
+machine run_step<const Step: ReadStep>() -> u64
 crashes? Trap
 {
     Step()
@@ -77,7 +77,7 @@ crashes? Trap
 ```
 
 Here `ReadStep` gets the default termination guarantee, and `crashes? Trap`
-belongs to `invoke`. Put a crash ceiling on `Step` inside the alias instead.
+belongs to `run_step`. Put a crash ceiling on `Step` inside the alias instead.
 One alias can list multiple operational clauses:
 
 ```omega
@@ -108,8 +108,15 @@ A runtime parameter or local cannot shadow a visible value parameter, local, or
 `const` generic value binder. The compiler checks resolved identifiers at every
 `let` and [pattern binding](patterns.md#bare-names-in-dispatch-arms), including
 duplicates within one pattern. Last use keeps the name in scope, while disjoint
-arms or blocks may reuse names. Types and package or imported constants may
-share spellings.
+arms or blocks may reuse names. A runtime parameter, local, or pattern binding
+of [runtime callable type](machine_values.md#callable-types-and-construction)
+also cannot share a spelling with a visible same-file or nested machine
+declaration and rejects where introduced. Ordinary non-callable runtime
+bindings, types, and package or imported constants may share spellings with
+same-file or nested machines: static call position (`name(arguments)`) resolves
+only to static machines and `const` callable binders, while runtime
+machine-value calls require `invoke`
+([invocation](machine_values.md#invocation-storage-and-evidence)).
 
 An ordinary terminal value or permitted implicit Unit completion ends the
 invocation and must satisfy its declared result and return contract.

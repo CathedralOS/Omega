@@ -46,7 +46,7 @@ machine main()
     suspends?
     crashes? Trap {
     let selected: DeferredGet = InlineValue::get;
-    let observed: u64 = suspends? selected(99u64);
+    let observed: u64 = suspends? invoke selected(99u64);
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 {
         true -> done(),

@@ -271,7 +271,7 @@ machine finish_byte(owner: Owner<u8>) reaches none {
 }
 machine close_job(job: Job) {
     let { owner, finish } = move job;
-    (finish)(move owner);
+    invoke finish(move owner);
 }
 machine run_job() {
     let owner: Owner<u8> = Owner { storage: 17u64, provider: 173u64 };

@@ -19,7 +19,7 @@ machine apply(
 ) -> u64
     reaches none
 {
-    operation(value)
+    invoke operation(value)
 }
 public machine forward(
     first: Transform,

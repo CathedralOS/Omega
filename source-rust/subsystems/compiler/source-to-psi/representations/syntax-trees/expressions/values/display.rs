@@ -336,6 +336,9 @@ impl TableCallExpression {
     }
 
     pub fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
+        if self.is_runtime_invoke {
+            out.push_str("invoke ");
+        }
         if self.receiver.is_valid() {
             write_expression(table, self.receiver, out);
             out.push('.');

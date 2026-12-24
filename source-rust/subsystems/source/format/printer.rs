@@ -2174,7 +2174,7 @@ impl<'a> Printer<'a> {
             ),
             TokenKind::Identifier => matches!(
                 preceding_token.text,
-                "requires" | "ensures" | "in" | "by" | "move" | "old"
+                "requires" | "ensures" | "in" | "by" | "move" | "invoke" | "old"
             ),
             TokenKind::NumericLiteral(_) | TokenKind::StringLiteral => false,
             TokenKind::Whitespace | TokenKind::Comment(_) => true,
@@ -3073,6 +3073,7 @@ fn is_keyword_like_space_before_paren(text: &str) -> bool {
             | "in"
             | "by"
             | "move"
+            | "invoke"
             | "mutable"
             | "const"
             | "blocks"

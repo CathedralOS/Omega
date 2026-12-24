@@ -1758,7 +1758,7 @@ machine drain_worklist(
                             },
                             |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                                 let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                                let description: bool8 = resolved.has_file_selection && value.target_is_static && |calls|::resolve_description(
+                                let description: bool8 = !value.is_runtime_invoke && resolved.has_file_selection && value.target_is_static && |calls|::resolve_description(
                                     source,
                                     tables,
                                     value,
@@ -1782,6 +1782,9 @@ machine drain_worklist(
                                 };
                                 match {
                                     description -> {},
+                                    value.is_runtime_invoke -> {
+                                        |primitives|::push_work(stack, |primitives|::WORK_CALLEE, value.callee, scope_symbol, resolved);
+                                    },
                                     stack.in_contract && |calls|::resolve_callback_relation(source, tables, value, slot, handle.generation, scope_symbol, resolved) -> {},
                                     value.target_is_static && value.receiver.arena_index == 0u32 && |calls|::resolve_imported_proof_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolved.has_file_selection && value.target_is_static && value.receiver.arena_index != 0u32 && resolve_namespace_call(source, tables, value, slot, resolved) -> {

@@ -62,7 +62,7 @@ machine read_via_service(seed: u64) -> u64 reaches RawHost {
 
 machine entry_start() reaches RawHost {
     let reader: Reader = read_via_service;
-    let _value: u64 = reader(35u64);
+    let _value: u64 = invoke reader(35u64);
 }
 "#;
     program::observations::assert_silent_return(
@@ -96,13 +96,13 @@ machine add_one(value: u64) -> u64 reaches none {
 }
 
 machine run_cb(cb: Leaf, value: u64) -> u64 reaches none invokes cb {
-    cb(value)
+    invoke cb(value)
 }
 
 machine main() reaches none {
     let leaf: Leaf = add_one;
     let runner: Runner = run_cb;
-    let _out: u64 = runner(leaf, 41u64);
+    let _out: u64 = invoke runner(leaf, 41u64);
 }
 "#;
     program::assert_silent_return(positive);
@@ -161,7 +161,7 @@ machine run_trigger(seed: u64) -> u64 reaches none invokes Handler {
 
 machine entry_start() reaches none invokes Handler {
     let trigger: Trigger = run_trigger;
-    let _out: u64 = trigger(9u64);
+    let _out: u64 = invoke trigger(9u64);
 }
 "#;
     program::observations::assert_silent_return(

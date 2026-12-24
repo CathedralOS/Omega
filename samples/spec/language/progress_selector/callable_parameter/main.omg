@@ -39,7 +39,7 @@ machine walk(
     calls: @mutable u64
 ) -> u64
     requires value in Token::Fair {
-    step(value, calls)
+    invoke step(value, calls)
 }
 
 machine main()

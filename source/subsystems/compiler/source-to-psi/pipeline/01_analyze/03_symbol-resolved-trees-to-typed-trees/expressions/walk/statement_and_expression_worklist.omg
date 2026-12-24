@@ -810,6 +810,14 @@ machine drain_expr_worklist(
                                                                         false -> {
                                                                             let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                                             |type_declarations|::set_sym_type(typed, local_sym, ann_ty);
+                                                                            check_local_callable_collision(
+                                                                                resolved,
+                                                                                local_sym,
+                                                                                ann_ty,
+                                                                                value.relevance,
+                                                                                value.name.source_span.span,
+                                                                                typed
+                                                                            );
                                                                             record_local_binding(local_ctx, local_sym, ann_ty, typed);
                                                                         }
                                                                     };
@@ -942,6 +950,12 @@ machine drain_expr_worklist(
                                     };
                                     let local_sym: u32 = |rside|::local_symbol(resolved, work.index as u64);
                                     |type_declarations|::set_sym_type(typed, local_sym, final_ty);
+                                    let expr_slot: u64 = (work.handle.arena_index -| 1u32) as u64;
+                                    let local_span: |rel|::SyntaxSpan = match work.handle.arena_index > 0u32 && expr_slot < tables.expressions.spans.length {
+                                        true -> tables.expressions.spans[expr_slot].span,
+                                        false -> |rel|::SyntaxSpan { .. }
+                                    };
+                                    |type_declarations|::check_callable_binding_collision(resolved, local_sym, final_ty, local_span, typed);
                                     let binding: u64 = local_sym as u64;
                                     match binding > 0 && binding <= typed.index_values.length && |tside|::is_int_type(@typed.pool, final_ty) {
                                         true -> {
@@ -1310,5 +1324,19 @@ machine step_stmt_span(
                 }
             }
         }
+    }
+}
+
+machine check_local_callable_collision(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    local_sym: u32,
+    ann_ty: u32,
+    relevance: u8,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    match relevance == |semantics|::RELEVANCE_RELEVANT {
+        true -> |type_declarations|::check_callable_binding_collision(resolved, local_sym, ann_ty, span, typed),
+        false -> {}
     }
 }

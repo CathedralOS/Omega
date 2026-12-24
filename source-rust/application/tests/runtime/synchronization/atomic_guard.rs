@@ -301,7 +301,7 @@ machine take_and_release<'storage>(lock: @'storage |synchronization|::Lock<u64> 
         .lines()
         .find(|line| line.contains("let outer:"))
         .unwrap();
-    let call = "blocks? callback(first);";
+    let call = "blocks? invoke callback(first);";
     let body = format!(
         "    let callback: LockOperation = take_and_release;\n{acquire}\n    {RELEASE}\n    {call}"
     );

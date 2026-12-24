@@ -14,7 +14,7 @@ CallingRunner satisfies Runner {
         x: u32
     ) -> u32
         requires x < 100 {
-        f(x)
+        invoke f(x)
     }
 }
 

@@ -42,7 +42,7 @@ For `some` data, record a package construction witness and each stable opening's
 
 ## Call and forwarding roles
 
-Lowering builds explicit callable construction and call plans, package construction, opening, and projection identities, argument and reborrow maps, postconditions, and custody transfers directly from the typed program. It neither re-searches source ASTs nor teaches the backend a special `record.operation(record.state)` pattern. The [lowered-form checker](../../drafts/designs/check_on_lowered_form.md) judges these on the lowered program; no earlier checker supplies them pre-checked.
+Lowering builds explicit callable construction and call plans, package construction, opening, and projection identities, argument and reborrow maps, postconditions, and custody transfers directly from the typed program. It neither re-searches source ASTs nor teaches the backend a special `invoke record.operation(record.state)` pattern. The [lowered-form checker](../../drafts/designs/check_on_lowered_form.md) judges these on the lowered program; no earlier checker supplies them pre-checked.
 
 Every indirect call keeps its callable contract and actual descriptor. Never expand a receiver or drop an argument just because the callable came from a field. Argument and result evidence uses canonical places and exact relative paths, and inherited or overloaded requirement identity stays intact when the selected machine comes from a named conformance.
 

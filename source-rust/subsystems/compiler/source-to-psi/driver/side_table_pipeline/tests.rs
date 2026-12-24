@@ -2150,7 +2150,7 @@ data Callback = machine(value: u64) -> u64 suspends? reaches none;
 public machine selected(value: u64) -> u64 suspends? reaches none { value }
 machine main() -> bool8 suspends? {
     let callback: Callback = selected;
-    let observed: u64 = suspends? callback(42u64);
+    let observed: u64 = suspends? invoke callback(42u64);
     observed == 42u64
 }
 ";
@@ -2192,25 +2192,178 @@ machine main() -> bool8 suspends? {
 }
 
 #[test]
-fn runtime_callable_keeps_its_binding_beside_a_same_named_machine() {
+fn runtime_callable_rejects_same_named_machine_and_allows_non_callable_local() {
     let source = include_str!("../../tests/fixtures/runtime_callable/run/shared_name/main.omg");
     assert_main_returns_true(source);
-    assert_main_returns_true(
-        &source
-            .replace("encode: Transform", "operation: Transform")
-            .replace(
-                "    encode(value)",
-                "    let encode: Transform = operation;\n    encode(value)",
-            ),
+
+    // Parameter of callable type colliding with same-file `machine encode` must fail closed.
+    let colliding_param = source
+        .replace("operation: Transform", "encode: Transform")
+        .replace("invoke operation(value)", "invoke encode(value)");
+    let param_errors = publish_additive_portable_for_entry(&colliding_param, "main", false)
+        .expect_err("callable parameter colliding with same-file machine must be rejected");
+    assert!(
+        param_errors
+            .iter()
+            .any(|error| error.message.contains("collides with a visible machine")),
+        "{param_errors:?}"
     );
 
-    let recursive = source.replace("encode: Transform", "operation: Transform");
-    let errors = publish_additive_portable_for_entry(&recursive, "main", false)
-        .expect_err("the unshadowed call creates a real recursive cycle");
-    assert!(
-        errors.iter().any(|error| error.message.contains("recurs")),
-        "{errors:?}"
+    // Local of callable type colliding with same-file `machine encode` must fail closed.
+    let colliding_local = source.replace(
+        "    invoke operation(value)",
+        "    let encode: Transform = operation;\n    invoke encode(value)",
     );
+    let local_errors = publish_additive_portable_for_entry(&colliding_local, "main", false)
+        .expect_err("callable local colliding with same-file machine must be rejected");
+    assert!(
+        local_errors
+            .iter()
+            .any(|error| error.message.contains("collides with a visible machine")),
+        "{local_errors:?}"
+    );
+
+    // Non-callable local sharing a name with same-file `machine value` stays valid, even beside `value(n)`.
+    let non_callable_local = "
+data Span { base: u64; length: u64; }
+machine value(n: u64) -> u64 reaches none { n +% 1u64 }
+machine length(span: @Span) -> u64 reaches none { span.length }
+machine add_current(n: u64, value: u64) -> u64 reaches none { value +% value(n) }
+machine measure(whole: Span) -> u64 reaches none {
+    let expected: u64 = length(@whole);
+    let { base, length } = move whole;
+    base +% length +% expected
+}
+machine invoke(x: u64) -> u64 reaches none { x +% 1u64 }
+machine main() -> bool8 {
+    add_current(9u64, 32u64) == 42u64
+        && measure(Span { base: 2u64, length: 5u64 }) == 12u64
+        && invoke(41u64) == 42u64
+}
+";
+    assert_main_returns_true(non_callable_local);
+
+    // Runtime machine values in locals, fields, arrays, parenthesized call results,
+    // nested invoke, transition arms, and static `const` callables work cleanly.
+    let invoke_forms = "
+data Unary = machine(x: u64) -> u64 reaches none;
+data Factory = machine() -> Unary reaches none;
+data Ops { step: Unary; }
+machine inc(x: u64) -> u64 reaches none { x +% 1u64 }
+machine get_inc() -> Unary reaches none { inc }
+machine apply_static<const Step: Unary>(x: u64) -> u64 reaches none { Step(x) }
+machine run_forms(cb: Unary, ops: @Ops, table: @[Unary; 2], flag: bool8) -> u64 reaches none {
+    let a: u64 = invoke cb(1u64);
+    let b: u64 = invoke ops.step(a);
+    let c: u64 = invoke table[0](b);
+    let d: u64 = invoke (get_inc())(c);
+    let maker: Factory = get_inc;
+    let e: u64 = invoke (invoke maker())(d);
+    let f: u64 = apply_static::<inc>(e);
+    transition flag {
+        true -> invoke cb(f),
+        false -> done(f)
+    }
+    machine done(v: u64) -> u64 reaches none { v }
+}
+machine main() -> bool8 {
+    let ops: Ops = Ops { step: inc };
+    let table: [Unary; 2] = [inc, inc];
+    run_forms(inc, @ops, @table, true) == 8u64
+}
+";
+    assert_main_returns_true(invoke_forms);
+
+    // Calling a runtime callable without `invoke` must fail closed (local, field, array, call result).
+    for (label, invalid, expected_msg) in [
+        (
+            "bare local callable",
+            source.replace("invoke operation(value)", "operation(value)"),
+            "must be called with `invoke`",
+        ),
+        (
+            "bare field callable",
+            invoke_forms.replace("invoke ops.step(a)", "ops.step(a)"),
+            "must be called with `invoke`",
+        ),
+        (
+            "bare indexed callable",
+            invoke_forms.replace("invoke table[0](b)", "table[0](b)"),
+            "must be called with `invoke`",
+        ),
+        (
+            "bare returned callable",
+            invoke_forms.replace("invoke (get_inc())(c)", "(get_inc())(c)"),
+            "must be called with `invoke`",
+        ),
+        (
+            "invoke on static machine",
+            invoke_forms.replace(
+                "run_forms(inc, @ops, @table, true)",
+                "invoke run_forms(inc, @ops, @table, true)",
+            ),
+            "`invoke` requires a runtime machine value",
+        ),
+        (
+            "invoke on static const callable",
+            invoke_forms.replace("Step(x)", "invoke Step(x)"),
+            "`invoke` requires a runtime machine value",
+        ),
+        (
+            "colliding nested machine callable local",
+            "
+data Unary = machine(x: u64) -> u64 reaches none;
+machine inc(x: u64) -> u64 reaches none { x +% 1u64 }
+machine outer() -> u64 reaches none {
+    let helper: Unary = inc;
+    invoke helper(1u64)
+    machine helper(x: u64) -> u64 reaches none { x }
+}
+machine main() -> bool8 { outer() == 2u64 }
+"
+            .to_owned(),
+            "collides with a visible machine",
+        ),
+        (
+            "colliding destructured callable field",
+            "
+data Unary = machine(x: u64) -> u64 reaches none;
+data Holder { read: Unary; }
+machine read(x: u64) -> u64 reaches none { x +% 1u64 }
+machine run(h: Holder) -> u64 reaches none {
+    let { read } = move h;
+    invoke read(1u64)
+}
+machine main() -> bool8 { run(Holder { read: read }) == 2u64 }
+"
+            .to_owned(),
+            "collides with a visible machine",
+        ),
+        (
+            "colliding borrowed callable local",
+            "
+data Unary = machine(x: u64) -> u64 reaches none;
+machine inc(x: u64) -> u64 reaches none { x +% 1u64 }
+machine run(f: @Unary) -> u64 reaches none {
+    let inc: @Unary = f;
+    let _copy: Unary = $inc;
+    0u64
+}
+machine main() -> bool8 { let f: Unary = inc; run(@f) == 0u64 }
+"
+            .to_owned(),
+            "collides with a visible machine",
+        ),
+    ] {
+        let errors = publish_additive_portable_for_entry(&invalid, "main", false)
+            .expect_err(&format!("{label} must be rejected"));
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains(expected_msg)),
+            "{label}: expected `{expected_msg}`, got {errors:?}"
+        );
+    }
 }
 
 #[test]
@@ -7304,7 +7457,7 @@ public machine main() -> u64 {
     let first: @[u8] in NonEmpty = "a" as +NonEmpty;
     let second: @[u8] in NonEmpty = "bc" as +NonEmpty;
     let chosen: Window = First::pick;
-    inspect(chosen(first, second))
+    inspect(invoke chosen(first, second))
 }
 "#;
     check_additive_pipeline(positive).unwrap_or_else(|errors| {
@@ -7330,7 +7483,7 @@ public machine main() -> u64 {
     let first: @[u8] in NonEmpty = "a" as +NonEmpty;
     let second: @[u8] in NonEmpty = "bc" as +NonEmpty;
     let chosen: Window = First::pick;
-    inspect(chosen(first, second))
+    inspect(invoke chosen(first, second))
 }
 "#;
     let Err(errors) = check_additive_pipeline(negative) else {
@@ -7818,7 +7971,7 @@ ensures result >= 100u64
 reaches none
 {
     let selected: SourceGet = QuietSource::get;
-    selected(value)
+    invoke selected(value)
 }
 
 public machine main() -> bool8 {

@@ -237,6 +237,7 @@ fn parse_fact_list<'tokens, 'source>(
                         .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                             callee: ExpressionHandle::invalid(),
                             target_is_static: false,
+                            is_runtime_invoke: false,
                             receiver: value,
                             target: predicate,
                             lifetime_arguments: Box::default(),

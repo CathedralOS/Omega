@@ -1909,6 +1909,35 @@ machine type_callable(
 // Alias declarations may leave the ceiling open. Check it at the runtime
 // destination, even if that destination is never called. Results have no
 // binding symbol and must not replace the returning machine's own contract.
+public machine check_callable_binding_collision(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    binding_symbol: u32,
+    ty: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let carrier: u32 = peel_binding_references(@typed.pool, ty, 8u64);
+    transition |tside|::is_ok(typed) && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_MACHINE && |rside|::collides_with_visible_machine(
+            resolved,
+            binding_symbol
+        ) {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start as u64, span.end as u64, 0u32, ty),
+        false -> {}
+    }
+
+    machine peel_binding_references(
+        pool: @|tside|::TypePool,
+        current: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel {
+        transition fuel == 0u64 || |tside|::type_kind(pool, current) != |tside|::TY_KIND_REFERENCE {
+            true -> current,
+            false -> peel_binding_references(pool, |tside|::type_data_a(pool, current), fuel - 1u64)
+        }
+    }
+}
+
 public machine bind_callable(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     reference: |rel|::PageHandle,
@@ -3723,7 +3752,11 @@ machine lower_state_parameters(
                             destination in ParameterDestination::MachineArguments && !parameter.is_const && !parameter.is_erased,
                             parameter.name.source_span.span,
                             typed
-                        )
+                        );
+                        match destination in ParameterDestination::MachineArguments && !parameter.is_const && !parameter.is_erased {
+                            true -> check_callable_binding_collision(resolved, symbol, ty, parameter.name.source_span.span, typed),
+                            false -> {}
+                        }
                     }
                 };
                 store_argument(destination, offset, ty, typed);

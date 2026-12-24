@@ -289,13 +289,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let call_path = extract_call_path(self.context, call.receiver, &target_name);
         let call_span = self.context.syntax.expressions.source_span(handle);
 
-        // A runtime machine value is an indirect call even when a free
-        // machine shares its name. Keep it on the ordinary expression
-        // path below, including the callable's own invocation contract.
-        let local_callable = !call.receiver.is_valid() && self.is_local_callable(call.callee);
+        // Runtime machine-value calls (`invoke callee(...)`) always lower through
+        // the indirect callable field or expression path below, never static call lookup.
+        let runtime_invoke = call.is_runtime_invoke;
         let mut selected_constant = false;
         let mut receiver_consumed_by_callable_field = false;
-        let callee = if !local_callable
+        let callee = if !runtime_invoke
             && let Some(resolved_target) = self.context.resolve_call_target(
                 self.source,
                 self.boundary_call_site_scope(),
@@ -325,23 +324,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     installed_interrupt: None,
                 },
             }
-        } else if !local_callable
+        } else if !runtime_invoke
             && let Some(boundary_id) = self.try_lower_generic_boundary_call(handle, call)?
         {
             CallTarget::Boundary {
                 boundary: boundary_id,
                 installed_interrupt: None,
             }
-        } else if !local_callable
+        } else if !runtime_invoke
             && let Some(machine_id) =
                 self.resolve_enclosing_static_callback_param(handle, call.callee)
         {
             CallTarget::Machine(machine_id)
-        } else if !local_callable
+        } else if !runtime_invoke
             && let Some(machine_id) = self.resolve_static_conformance_selection_call(call.callee)
         {
             CallTarget::Machine(machine_id)
-        } else if !local_callable
+        } else if !runtime_invoke
             && let Some(boundary_id) = self.resolve_static_boundary_slot_call(call)
         {
             CallTarget::Boundary {

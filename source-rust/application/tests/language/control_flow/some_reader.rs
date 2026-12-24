@@ -44,8 +44,8 @@ fn a_reader_rejects_a_callback_for_a_different_state() {
 #[test]
 fn one_open_reader_cannot_supply_another_readers_state() {
     assert_refused_at_change(
-        "(read)(left.state)",
-        "(read)(right.state)",
+        "invoke read(left.state)",
+        "invoke read(right.state)",
         "typing argument types while reading the local binding of `read_pair::entry::first`",
     );
 }
@@ -67,7 +67,7 @@ machine read_socket(state: @mutable Socket) -> u8 reaches none {
 machine read_first(readers: @mutable [Reader; 2]) -> u8 {
     let reader: @mutable Reader<some S> = @mutable readers[0];
     let read: Read<S> = reader.read;
-    (read)(reader.state)
+    invoke read(reader.state)
 }
 
 machine main() crashes? Trap {
@@ -97,7 +97,7 @@ fn named_opening_refuses_different_element_expired_opening_escape_and_ordinary_b
     let cases = [
         (
             "different element",
-            LOCAL_ELEMENT_SOURCE.replace("(read)(reader.state)", "(read)(readers[1].state)"),
+            LOCAL_ELEMENT_SOURCE.replace("invoke read(reader.state)", "invoke read(readers[1].state)"),
             "typing argument types",
         ),
         (
@@ -108,8 +108,8 @@ fn named_opening_refuses_different_element_expired_opening_escape_and_ordinary_b
                     "machine read_first(readers: @mutable [Reader; 2], next: Reader) -> u8 {",
                 )
                 .replace(
-                    "(read)(reader.state)",
-                    "$reader = next;\n    (read)(reader.state)",
+                    "invoke read(reader.state)",
+                    "$reader = next;\n    invoke read(reader.state)",
                 )
                 .replace(
                     "read_first(@mutable readers)",
@@ -125,8 +125,8 @@ fn named_opening_refuses_different_element_expired_opening_escape_and_ordinary_b
                     "machine read_first(readers: @mutable [Reader; 2], next: Reader) -> u8 {",
                 )
                 .replace(
-                    "(read)(reader.state)",
-                    "readers[0] = next;\n    (read)(reader.state)",
+                    "invoke read(reader.state)",
+                    "readers[0] = next;\n    invoke read(reader.state)",
                 )
                 .replace(
                     "read_first(@mutable readers)",
@@ -217,7 +217,7 @@ ensures result <= output.length
 {
     let reader: @mutable Reader<some S> = @mutable readers[i];
     let read: ReadInto<S> = reader.read;
-    (read)(reader.state, output)
+    invoke read(reader.state, output)
 }
 
 machine check_index(i: u64, expected: u8) crashes? Trap
@@ -261,7 +261,7 @@ fn runtime_indexed_slice_opening_refuses_different_element_and_expired_opening()
                     "machine read_at(readers: @mutable [Reader], i: u64, output: @mutable [u8]) -> u64\nrequires i < readers.length",
                     "machine read_at(readers: @mutable [Reader], i: u64, j: u64, output: @mutable [u8]) -> u64\nrequires i < readers.length && j < readers.length",
                 )
-                .replace("(read)(reader.state, output)", "(read)(readers[j].state, output)")
+                .replace("invoke read(reader.state, output)", "invoke read(readers[j].state, output)")
                 .replace("read_at(@mutable readers[..], i, @mutable output[..])", "read_at(@mutable readers[..], i, 1u64, @mutable output[..])"),
             "typing argument types",
         ),
@@ -273,8 +273,8 @@ fn runtime_indexed_slice_opening_refuses_different_element_and_expired_opening()
                     "machine read_at(readers: @mutable [Reader], i: u64, next: Reader, output: @mutable [u8]) -> u64",
                 )
                 .replace(
-                    "(read)(reader.state, output)",
-                    "readers[i] = next;\n    (read)(reader.state, output)",
+                    "invoke read(reader.state, output)",
+                    "readers[i] = next;\n    invoke read(reader.state, output)",
                 )
                 .replace(
                     "read_at(@mutable readers[..], i, @mutable output[..])",
@@ -290,8 +290,8 @@ fn runtime_indexed_slice_opening_refuses_different_element_and_expired_opening()
                     "machine read_at(readers: @mutable [Reader], i: u64, next: Reader, output: @mutable [u8]) -> u64",
                 )
                 .replace(
-                    "(read)(reader.state, output)",
-                    "$reader = next;\n    (read)(reader.state, output)",
+                    "invoke read(reader.state, output)",
+                    "$reader = next;\n    invoke read(reader.state, output)",
                 )
                 .replace(
                     "read_at(@mutable readers[..], i, @mutable output[..])",

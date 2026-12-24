@@ -488,7 +488,7 @@ HostApply satisfies ScopedApply {
         invokes cb
 
     {
-        cb(value)
+        invoke cb(value)
     }
 }
 

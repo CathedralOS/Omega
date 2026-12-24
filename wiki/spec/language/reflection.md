@@ -234,8 +234,8 @@ interpreter:
 Player { health: u32; speed: f32; }
 
 visit_runtime_fields::<Player>(player, visitor):
-    invoke::<u32>(visitor, health_description, @player.health)
-    invoke::<f32>(visitor, speed_description, @player.speed)
+    visit_field::<u32>(visitor, health_description, @player.health)
+    visit_field::<f32>(visitor, speed_description, @player.speed)
 ```
 
 The compiler resolves each member, exact owning application, complete field

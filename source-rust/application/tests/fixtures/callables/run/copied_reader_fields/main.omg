@@ -14,7 +14,7 @@ machine repack<'a>(reader: Reader<'a>, other: Reader<'a>) -> Reader<'a> {
 }
 
 machine observe<'a>(reader: @Reader<'a>) -> u8 {
-    (reader.read)(reader.state)
+    invoke reader.read(reader.state)
 }
 
 machine main() crashes? Trap {

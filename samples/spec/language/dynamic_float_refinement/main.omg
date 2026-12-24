@@ -16,7 +16,7 @@ Quarter satisfies Fraction {
 machine main()
     crashes? Trap {
     let selected: FractionGet = Quarter::get;
-    let observed: f64 = selected();
+    let observed: f64 = invoke selected();
     transition observed == 0.25 {
         true -> done(),
         _ -> bad()

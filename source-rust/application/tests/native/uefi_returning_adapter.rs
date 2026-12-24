@@ -136,7 +136,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        body(move image, move initial_storage, @console);
+        invoke body(move image, move initial_storage, @console);
     }
 }
 
@@ -495,7 +495,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        body(move image, move initial_storage, @console);
+        invoke body(move image, move initial_storage, @console);
     }
 }
 
@@ -1164,7 +1164,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        body(move image, move initial_storage, @console);
+        invoke body(move image, move initial_storage, @console);
     }
 }
 

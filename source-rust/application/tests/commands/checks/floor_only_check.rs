@@ -336,7 +336,7 @@ machine build(builder: @mutable BuildPlan) {
     // 3. Callback reentry while holding a live guard must reject under both modes.
     let callback_reentry = base.replace(
         "BODY",
-        "let cb: LockOp = take_and_drop;\n    let held: |synchronization|::Guard<'_, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(@a);\n    blocks? cb(@a);\n    |synchronization|::release::<u64>(move held);",
+        "let cb: LockOp = take_and_drop;\n    let held: |synchronization|::Guard<'_, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(@a);\n    blocks? invoke cb(@a);\n    |synchronization|::release::<u64>(move held);",
     );
     let dir = write_sync("sync-floor-callback", &callback_reentry);
     let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);

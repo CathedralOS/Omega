@@ -499,7 +499,7 @@ machine socket_cb() reaches |trust|::ForeignCodeExecution invokes Transport {
     _ = Transport::open(2i32, 2i32, 0i32);
 }
 machine run_cb(cb: Callback) reaches |trust|::ForeignCodeExecution invokes cb invokes Transport {
-    cb();
+    invoke cb();
 }
 machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
     let f: Callback = SELECTED;

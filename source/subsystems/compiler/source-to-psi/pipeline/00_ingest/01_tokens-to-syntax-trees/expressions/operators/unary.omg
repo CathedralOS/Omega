@@ -16,6 +16,7 @@ public data Prefix [copy] {
     case Operator(operator: |values|::UnaryOperator);
     case Negate;
     case Move;
+    case Invoke(site: |input|::ParserCursor);
     case Acknowledge(site: |input|::ParserCursor, suspend: u8, block: u8);
 }
 
@@ -26,6 +27,8 @@ public data Issue [copy] {
     case Reversed;
     case ExpectedSuspendCall;
     case ExpectedBlockCall;
+    case DuplicateInvoke;
+    case ExpectedInvokeCall;
 }
 
 public machine message(
@@ -37,7 +40,9 @@ public machine message(
         Issue::DuplicateBlocks -> "duplicate `blocks` call acknowledgement; write it exactly once",
         Issue::Reversed -> "call modifiers must be written `suspends[?] blocks[?]`, not `blocks[?] suspends[?]`",
         Issue::ExpectedSuspendCall -> "`suspends`/`suspends?` is a call acknowledgement and must appear immediately before a call",
-        Issue::ExpectedBlockCall -> "`blocks`/`blocks?` is a call acknowledgement and must appear immediately before a call"
+        Issue::ExpectedBlockCall -> "`blocks`/`blocks?` is a call acknowledgement and must appear immediately before a call",
+        Issue::DuplicateInvoke -> "duplicate `invoke` prefix; write `invoke` once before a runtime machine-value call",
+        Issue::ExpectedInvokeCall -> "`invoke` must appear immediately before a runtime machine-value call"
     }
 }
 
@@ -87,8 +92,8 @@ public machine may_start_unary_prefix(
                 true -> {
                     let byte_length: u64 = end_offset - start_offset;
                     let first_byte: u8 = source[start_offset];
-                    (byte_length == 4u64 && first_byte == 109u8) || ((byte_length == 5u64 || byte_length == 6u64) && first_byte == 98u8) || ((byte_length == 7u64
-                        || byte_length == 8u64) && first_byte == 115u8)
+                    (byte_length == 4u64 && first_byte == 109u8) || (byte_length == 6u64 && first_byte == 105u8) || ((byte_length == 5u64 || byte_length == 6u64)
+                        && first_byte == 98u8) || ((byte_length == 7u64 || byte_length == 8u64) && first_byte == 115u8)
                 }
             }
         },
@@ -142,6 +147,7 @@ machine take(
             };
             let prefix: Prefix = match found.prefix_kind {
                 |classifier|::PREFIX_MOVE -> Prefix::Move,
+                |classifier|::PREFIX_INVOKE -> Prefix::Invoke { site: rest },
                 |classifier|::PREFIX_BORROW_MUTABLE -> Prefix::Borrow { access: |semantics|::REF_MUTABLE },
                 |classifier|::PREFIX_BORROW_WRITE_ONLY -> Prefix::Borrow { access: |semantics|::REF_WRITE_ONLY },
                 |classifier|::PREFIX_BORROW_SHARED -> Prefix::Borrow { access: |semantics|::REF_SHARED },
@@ -208,6 +214,33 @@ machine acknowledge(
     }
 }
 
+machine mark_runtime_invoke(
+    table: @mutable |values|::ExpressionTable,
+    operand: |spans|::PageHandle,
+    site: |input|::ParserCursor
+) -> Applied {
+    let index: u64 = operand.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> Applied::Incomplete,
+        true ->
+            match table.nodes[index - 1] {
+                |values|::ExpressionNode::Call { slot } ->
+                    match (slot as u64) < table.call_expressions.length {
+                        true ->
+                            match table.call_expressions[slot as u64].is_runtime_invoke {
+                                true -> Applied::Refused { issue: Issue::DuplicateInvoke, site: site },
+                                false -> {
+                                    table.call_expressions[slot as u64].is_runtime_invoke = true;
+                                    Applied::Value { handle: operand }
+                                }
+                            },
+                        false -> Applied::Refused { issue: Issue::ExpectedInvokeCall, site: site }
+                    },
+                _ -> Applied::Refused { issue: Issue::ExpectedInvokeCall, site: site }
+            }
+    }
+}
+
 public machine apply_unary_prefix(
     source: @[u8],
     table: @mutable |values|::ExpressionTable,
@@ -226,6 +259,7 @@ public machine apply_unary_prefix(
             value(|values|::insert(table, generation, location, |values|::ExpressionNode::Borrow { expression: expression }))
         },
         Prefix::Move -> value(operand),
+        Prefix::Invoke { site } -> mark_runtime_invoke(table, operand, site),
         Prefix::Acknowledge { site, suspend, block } -> acknowledge(table, operand, site, suspend, block),
         Prefix::Negate -> value(negate(source, table, location, operand))
     }

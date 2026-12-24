@@ -1398,7 +1398,7 @@ public machine resolve_source_call_fast(
     end: u64,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_VALUE_OR_TYPE, true, false, resolved)
+    resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_VALUE_OR_TYPE, false, false, resolved)
 }
 
 public machine resolve_source_type_fast(
@@ -2688,11 +2688,70 @@ public machine lookup_lexical(
 }
 
 // For a diagnostic the resolver needs to distinguish ambiguity from absence.
+public machine lexical_static_candidate(
+    resolved: @ResolvedSyntaxSideTable,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32
+) -> u32 {
+    lexical_candidate_with_runtime(resolved, scope_symbol, name_id, namespace_mask, false)
+}
+
 public machine lexical_candidate(
     resolved: @ResolvedSyntaxSideTable,
     scope_symbol: u32,
     name_id: u32,
     namespace_mask: u32
+) -> u32 {
+    lexical_candidate_with_runtime(resolved, scope_symbol, name_id, namespace_mask, true)
+}
+
+public machine collides_with_visible_machine(
+    resolved: @ResolvedSyntaxSideTable,
+    binding_symbol: u32
+) -> bool8 {
+    let limit: u64 = resolved.symbol_count as u64;
+    let slot: u64 = (binding_symbol as u64) -| 1u64;
+    transition binding_symbol == SYMBOL_NONE || limit == 0u64 || limit > MAX_SYMBOLS || slot >= limit || slot >= resolved.symbol_parent.length
+            || slot >= resolved.symbol_name.length {
+        true -> false,
+        false -> walk_parents(resolved, resolved.symbol_parent[slot], resolved.symbol_name[slot], MAX_WALK_DEPTH)
+    }
+
+    machine walk_parents(
+        resolved: @ResolvedSyntaxSideTable,
+        current_scope: u32,
+        name_id: u32,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u64 || current_scope == SYMBOL_NONE || name_id == 0u32 {
+            true -> false,
+            false ->
+                match find_child_by_name_and_kind(resolved, current_scope, name_id, KIND_MACHINE) != SYMBOL_NONE {
+                    true -> true,
+                    false ->
+                        match current_scope == resolved.active_module {
+                            true -> false,
+                            false -> {
+                                let scope_slot: u64 = (current_scope as u64) - 1u64;
+                                match scope_slot < resolved.symbol_parent.length {
+                                    true -> walk_parents(resolved, resolved.symbol_parent[scope_slot], name_id, fuel - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+machine lexical_candidate_with_runtime(
+    resolved: @ResolvedSyntaxSideTable,
+    scope_symbol: u32,
+    name_id: u32,
+    namespace_mask: u32,
+    initial_allow_runtime: bool8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
     transition name_id == 0u32 || limit == 0u64 || limit > MAX_SYMBOLS {
@@ -2704,7 +2763,7 @@ public machine lexical_candidate(
                 name_id,
                 name_bloom_mask(name_id),
                 namespace_mask,
-                true,
+                initial_allow_runtime,
                 false,
                 limit,
                 symbol_index_fresh(resolved),

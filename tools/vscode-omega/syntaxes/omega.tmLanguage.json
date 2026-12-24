@@ -225,7 +225,7 @@
         },
         {
           "name": "keyword.control.omega",
-          "match": "\\b(?:if|else|loop|match|return|transition|when|while|suspend|block|crash)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
+          "match": "\\b(?:if|else|loop|match|return|transition|when|while|suspend|block|crash|invoke)\\b(?![(]|\\s*:(?!:)|\\s*=(?![=>])|\\.(?!\\.))"
         },
         {
           "comment": "Contract and effect clauses on machines and machine types.",

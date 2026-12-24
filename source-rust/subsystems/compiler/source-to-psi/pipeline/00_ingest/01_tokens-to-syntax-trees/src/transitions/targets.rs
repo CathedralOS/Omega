@@ -63,6 +63,7 @@ fn classify_transition_target_handle(
     let target = match syntax_trees.expressions.expression(expression) {
         ExpressionNode::Call(call)
             if target_shaped
+                && !call.is_runtime_invoke
                 && call.target_is_static
                 && call.machine_arguments.is_empty()
                 && syntax_trees.has_empty_receiver_path(call.receiver) =>

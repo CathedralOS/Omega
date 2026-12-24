@@ -9,6 +9,44 @@ enum DomainOperand<'a> {
 }
 
 impl<'input> SideTableTyper<'input> {
+    pub(super) fn check_callable_binding_machine_collision(
+        &mut self,
+        name: &str,
+        binding_type: TypeId,
+        span: SourceSpan,
+    ) {
+        if name.is_empty() || name == "_" {
+            return;
+        }
+        let carrier = self.typed.type_pool.peel_references(binding_type);
+        if self.typed.type_pool.kind(carrier) != Some(TypeKind::Machine) {
+            return;
+        }
+        let collides_nested = self
+            .active_machine_states
+            .iter()
+            .any(|(machine_name, _)| *machine_name == name);
+        let collides_same_file = self.ast.roots.items.iter().any(|&item_handle| {
+            matches!(
+                self.ast.items.item(item_handle),
+                Item::Machine(machine)
+                    if machine.name.source_span().source_id == span.source_id
+                        && machine.name.as_str(self.ast) == name
+            )
+        });
+        if collides_nested || collides_same_file {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                None,
+                Some(binding_type),
+                format!(
+                    "callable binding `{name}` collides with a visible machine of the same name; rename the binding"
+                ),
+            );
+        }
+    }
+
     pub(super) fn lookup_local(
         &self,
         symbol: Option<SymbolId>,
@@ -1569,6 +1607,13 @@ impl<'input> SideTableTyper<'input> {
                                     || self.known_supplied_domain(local.initial_value).is_none()
                             }
                         };
+                    if local.pattern_fields.is_empty() {
+                        self.check_callable_binding_machine_collision(
+                            local_name,
+                            local_type,
+                            local.name.source_span(),
+                        );
+                    }
                     self.local_bindings.push(LocalBindingEntry {
                         type_reference: binding_reference,
                         symbol_id: local_symbol,
@@ -2243,10 +2288,16 @@ impl<'input> SideTableTyper<'input> {
             if let Some(s) = sym {
                 self.bind_symbol_type(s, bound_ty);
             }
+            let bound_name = ident.as_str(self.ast);
+            self.check_callable_binding_machine_collision(
+                bound_name,
+                bound_ty,
+                ident.source_span(),
+            );
             self.local_bindings.push(LocalBindingEntry {
                 type_reference: destructure.application_type,
                 symbol_id: sym,
-                name_text: ident.as_str(self.ast),
+                name_text: bound_name,
                 type_id: bound_ty,
                 domain: None,
                 domain_unknown: true,
@@ -2718,6 +2769,12 @@ impl<'input> SideTableTyper<'input> {
             match &field.action {
                 MatchFieldAction::Bind(bound_ident) => {
                     let bound_name = bound_ident.as_str(self.ast);
+                    let bound_ty = field_type.unwrap_or(TypeId::UNIT);
+                    self.check_callable_binding_machine_collision(
+                        bound_name,
+                        bound_ty,
+                        bound_ident.source_span(),
+                    );
                     if variant_name.is_none() && field_reference.is_valid() {
                         self.state_binding_type_refs
                             .push((bound_name, field_reference));
@@ -2726,7 +2783,7 @@ impl<'input> SideTableTyper<'input> {
                         type_reference: field_reference,
                         symbol_id: None,
                         name_text: bound_name,
-                        type_id: field_type.unwrap_or(TypeId::UNIT),
+                        type_id: bound_ty,
                         domain: field_domain,
                         domain_unknown: field_domain_unknown,
                         is_parameter: false,

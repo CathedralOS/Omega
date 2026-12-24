@@ -11,8 +11,8 @@ machine update_counter(state: @mutable Counter, seed: @u64, first: u64, second: 
 
 machine invoke(task: @mutable Task<some State>, seed: @u64, initial: u64, middle: u64, final_value: u64) -> bool8 {
     let operation: Update<State> = task.update;
-    let before: bool8 = (operation)(task.state, seed, initial, 2, 3, 4, 5, 6, 7, 8, 9, middle);
-    let after: bool8 = (operation)(task.state, seed, middle, 2, 3, 4, 5, 6, 7, 8, 9, final_value);
+    let before: bool8 = invoke operation(task.state, seed, initial, 2, 3, 4, 5, 6, 7, 8, 9, middle);
+    let after: bool8 = invoke operation(task.state, seed, middle, 2, 3, 4, 5, 6, 7, 8, 9, final_value);
     before && after && $seed == 101
 }
 

@@ -58,7 +58,7 @@ public machine observe(
     ensures result >= 100u64
     reaches none {
     let selected: SourceGet = QuietSource::get;
-    selected(value)
+    invoke selected(value)
 }
 
 machine main()

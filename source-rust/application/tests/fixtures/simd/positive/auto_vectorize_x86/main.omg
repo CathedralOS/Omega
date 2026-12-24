@@ -350,7 +350,7 @@ machine check_shift(
     output[0] = -7i16;
     output[172] = 321i16;
     let convert: Narrow = narrow;
-    convert(source, output, amount);
+    invoke convert(source, output, amount);
     check(output[0] == -7i16 && output[172] == 321i16);
     verify_shift(output, multiplier, 1u64);
 }
@@ -372,7 +372,7 @@ machine maps_and_tails()
     halves(@buffers.input_halves, @mutable buffers.output_halves, -23459i16);
     bytes(@buffers.input_bytes, @mutable buffers.output_bytes, 249u8);
     let extend: Extend = sign_extend;
-    extend(@mutable buffers.fields);
+    invoke extend(@mutable buffers.fields);
     check(buffers.output_words[0] == 0i32 && buffers.output_words[172] == 0i32);
     check(buffers.output_halves[0] == 0i16 && buffers.output_halves[172] == 0i16);
     check(buffers.output_bytes[0] == 0u8 && buffers.output_bytes[172] == 0u8);

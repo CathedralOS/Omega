@@ -140,7 +140,8 @@ machine is_keyword_like_space_before_paren(
                 let head: u32 = |byte_obs|::load_u32_le(word, 0u64);
                 let tail0: u8 = word[4u64];
                 let tail1: u8 = word[5u64];
-                (head == 1668246626u32 && tail0 == 107u8 && tail1 == 115u8) || (head == 1970562418u32 && tail0 == 114u8 && tail1 == 110u8)
+                (head == 1668246626u32 && tail0 == 107u8 && tail1 == 115u8) || (head == 1970562418u32 && tail0 == 114u8 && tail1 == 110u8) || (head == 1870032489u32
+                    && tail0 == 107u8 && tail1 == 101u8)
             },
             7 -> {
                 let head: u32 = |byte_obs|::load_u32_le(word, 0u64);

@@ -67,13 +67,13 @@ Projecting or decomposing a package opens its witness to a fresh abstract type
 bound to that exact subject and storage version. Every dependent projection
 within the same stable opening shares that abstract type. The rule depends on
 subject identity, not expression spelling — there is no special-cased
-`reader.read(reader.state)` idiom.
+`invoke reader.read(reader.state)` idiom.
 
 ```omega
 machine read_one(reader: @mutable Reader, output: @mutable [u8]) -> u64
 ensures result <= output.length
 {
-    (reader.read)(reader.state, output)
+    invoke reader.read(reader.state, output)
 }
 ```
 
@@ -120,7 +120,7 @@ ensures result <= output.length
 {
     let reader: @mutable Reader<some State> = @mutable readers[index];
     let read: ReadInto<State> = reader.read;
-    (read)(reader.state, output)
+    invoke read(reader.state, output)
 }
 ```
 

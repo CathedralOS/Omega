@@ -65,11 +65,11 @@ public machine drive(
     terminates?
     blocks?
     reaches |process_authority|::StandardOutput + |process_authority|::StandardInput + |process_exit|::ProcessExit {
-    step(light);
-    step(light);
-    step(light);
+    invoke step(light);
+    invoke step(light);
+    invoke step(light);
     blocks? check_rollover(light);
-    step(light);
+    invoke step(light);
     blocks? finish(light);
 }
 

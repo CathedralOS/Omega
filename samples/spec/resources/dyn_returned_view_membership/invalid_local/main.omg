@@ -60,8 +60,8 @@ machine main()
     let word: @[u8] in Utf8 = "abc" as + Utf8;
     let chosen_first: PayloadWindow = First::window;
     let chosen_second: PayloadWindow = Second::window;
-    let first: u64 = classify(chosen_first(accent, word));
-    let second: u64 = classify(chosen_second(accent, word));
+    let first: u64 = classify(invoke chosen_first(accent, word));
+    let second: u64 = classify(invoke chosen_second(accent, word));
     transition first == 2 && second == 3 {
         true -> done(),
         false -> bad()

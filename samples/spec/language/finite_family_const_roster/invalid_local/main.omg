@@ -76,7 +76,7 @@ BridgeToConst satisfies RuntimeFamily {
         requires Width == 16 || Width == 32
         invokes WideRowTarget
         invokes selected {
-        selected::<Width>()
+        invoke selected::<Width>()
     }
 }
 
@@ -85,7 +85,7 @@ machine selected_width(
     width: u32
 ) -> u32
     requires width == 16 || width == 32 {
-    selection::<width>()
+    invoke selection::<width>()
 }
 
 machine main()

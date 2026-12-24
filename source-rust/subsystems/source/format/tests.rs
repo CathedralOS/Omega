@@ -634,3 +634,32 @@ fn keeps_non_scalar_or_commented_arrays_vertical_and_short_arrays_inline() {
         assert_formats_to(input, expected);
     }
 }
+
+#[test]
+fn formats_invoke_runtime_machine_calls_and_grouped_callees() {
+    let input = "\
+machine run(cb: Fn, ops: @Ops, r: u32) -> u32 {
+    let a: u32 = invoke cb(r);
+    let b: u32 = invoke ops.value(r);
+    let c: u32 = invoke (open_reader(r))(0u32);
+    let d: u32 = suspends? invoke cb(a);
+    let e: u32 = invoke (invoke get_reader())(0u32);
+    b
+}
+";
+    let expected = "\
+machine run(
+    cb: Fn,
+    ops: @Ops,
+    r: u32
+) -> u32 {
+    let a: u32 = invoke cb(r);
+    let b: u32 = invoke ops.value(r);
+    let c: u32 = invoke (open_reader(r))(0u32);
+    let d: u32 = suspends? invoke cb(a);
+    let e: u32 = invoke (invoke get_reader())(0u32);
+    b
+}
+";
+    assert_formats_to(input, expected);
+}

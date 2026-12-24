@@ -1242,6 +1242,7 @@ impl SyntaxCopy<'_> {
             ExpressionNode::Call(call) => ExpressionNode::Call(Box::new(TableCallExpression {
                 callee: self.copy_expression_handle(other, call.callee),
                 target_is_static: call.target_is_static,
+                is_runtime_invoke: call.is_runtime_invoke,
                 receiver: self.copy_expression_handle(other, call.receiver),
                 target: call.target.clone(),
                 lifetime_arguments: call.lifetime_arguments.clone(),

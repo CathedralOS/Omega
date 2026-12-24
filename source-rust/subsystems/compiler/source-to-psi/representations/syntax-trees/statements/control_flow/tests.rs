@@ -57,6 +57,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         receiver: Default::default(),
         target: Identifier::generated("next"),
         target_is_static: true,
+        is_runtime_invoke: false,
         arguments,
         lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),

@@ -62,14 +62,14 @@ machine row16(
     selected: FamilyRow,
     value: Prepared<16>
 ) -> Prepared<16> {
-    selected::<16>(value)
+    invoke selected::<16>(value)
 }
 
 machine row32(
     selected: FamilyRow,
     value: Prepared<32>
 ) -> Prepared<32> {
-    selected::<32>(value)
+    invoke selected::<32>(value)
 }
 
 machine input16(
@@ -95,8 +95,8 @@ machine escape(
     let selected: FamilyRow = Selected::row;
     let other: FamilyRow = Other::row;
     transition input {
-        InlineInput::Narrow { value } -> Escaped::Narrow { value: selected::<32>(input16(value, calls)) },
-        InlineInput::Wide { value } -> Escaped::Wide { value: other::<32>(input32(value, calls)) }
+        InlineInput::Narrow { value } -> Escaped::Narrow { value: invoke selected::<32>(input16(value, calls)) },
+        InlineInput::Wide { value } -> Escaped::Wide { value: invoke other::<32>(input32(value, calls)) }
     }
 }
 

@@ -25,7 +25,7 @@ machine roundtrip_static<const Format: Codec>(value: u32) -> u32 reaches none {
 }
 
 machine roundtrip_dynamic(format: @Codec, value: u32) -> u32 reaches none {
-    format.decode(format.encode(value))
+    invoke format.decode(invoke format.encode(value))
 }
 
 machine main() crashes? Trap {
@@ -120,8 +120,8 @@ machine main() crashes? Trap {
     let op: Op = Op { apply: add_one };
     let w: Wrapper = Wrapper { f: op.apply };
     let c: Consumer = Consumer { run: double, helper: op.apply };
-    let a: u32 = w.f(5u32);
-    let b: u32 = c.run(c.helper(5u32));
+    let a: u32 = invoke w.f(5u32);
+    let b: u32 = invoke c.run(invoke c.helper(5u32));
     transition a == 6u32 && b == 12u32 {
         true -> done(),
         false -> wrong(),
@@ -164,9 +164,9 @@ machine main() crashes? Trap {
         bias: 3u32,
         tag: 9u32,
     };
-    let first: u32 = op.apply(op.bias);
+    let first: u32 = invoke op.apply(op.bias);
     op.bias = 5u32;
-    let second: u32 = op.apply(op.bias);
+    let second: u32 = invoke op.apply(op.bias);
     transition first == 4u32 && second == 6u32 {
         true -> done(),
         false -> wrong(),
@@ -226,7 +226,7 @@ Impl satisfies OpenOp {
 
 machine main() crashes? Trap {
     let op: ClosedOp = ClosedOp { apply: Impl::apply };
-    let r: u32 = op.apply(41u32);
+    let r: u32 = invoke op.apply(41u32);
     transition r == 42u32 {
         true -> done(),
         false -> wrong(),

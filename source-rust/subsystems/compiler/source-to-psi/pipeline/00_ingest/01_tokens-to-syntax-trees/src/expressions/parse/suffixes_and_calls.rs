@@ -383,6 +383,7 @@ impl Machine {
                         receiver,
                         target,
                         target_is_static: true,
+                        is_runtime_invoke: false,
                         lifetime_arguments: machine_arguments.lifetimes,
                         machine_arguments: machine_arguments.arguments,
                         arguments,

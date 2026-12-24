@@ -636,6 +636,10 @@ machine finish_expression_type(
                                 false -> |tside|::TYPE_NONE
                             };
                             match {
+                                value.is_runtime_invoke && (|rside|::is_selection(resolved.call_routes[slot]) || (typed.projection.machine_symbol != 0u32 && |projections|::selected(typed, call_sym)) || (contract_embed != 0 && call_sym == contract_embed) || |rside|::layout_builtin(resolved, call_sym) || call_sym_kind == |rside|::KIND_BUILTIN_FUNCTION || atomic_ret != |tside|::TYPE_NONE) -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, 0u32);
+                                    |tside|::TYPE_NONE
+                                },
                                 |rside|::is_selection(resolved.call_routes[slot]) ->
                                     |products|::type_build_selection(source, tables, resolved, value, slot, span_start, span_end, typed),
                                 (typed.projection.machine_symbol != 0u32 && |projections|::selected(typed, call_sym)) || (contract_embed != 0 && call_sym == contract_embed) ->
@@ -782,6 +786,17 @@ machine finish_expression_type(
                                                     )
                                             };
                                             let effective_callee_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, effective_callee_sym);
+                                            check_runtime_invoke_use(
+                                                tables,
+                                                value.callee,
+                                                callee_slot,
+                                                effective_callee_kind,
+                                                value.is_runtime_invoke,
+                                                callee_ty,
+                                                span_start,
+                                                span_end,
+                                                typed
+                                            );
                                             match !|tside|::is_sealed_primitive(typed, effective_callee_sym) && ((value.target_is_static && effective_callee_kind == |rside|::KIND_STATE)
                                                     || ((effective_callee_kind == |rside|::KIND_MACHINE || effective_callee_kind == |rside|::KIND_STATE)
                                                     && |tside|::boundary_signature(typed, effective_callee_sym) != |tside|::TYPE_NONE)) {
@@ -985,5 +1000,29 @@ machine finish_expression_type(
                 }
             }
         }
+    }
+}
+
+machine check_runtime_invoke_use(
+    tables: @|trees|::SyntaxTreeTables,
+    callee: |rel|::PageHandle,
+    callee_slot: u64,
+    effective_callee_kind: u8,
+    is_runtime_invoke: bool8,
+    callee_ty: u32,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let callee_is_name: bool8 = callee.arena_index > 0u32 && callee_slot < tables.expressions.nodes.length && match tables.expressions.nodes[callee_slot] {
+        |exprs|::ExpressionNode::Name { .. } -> true,
+        _ -> false
+    };
+    let is_static_callee: bool8 = (callee.arena_index == 0u32 || callee_is_name) && (effective_callee_kind == |rside|::KIND_MACHINE || effective_callee_kind == |rside|::KIND_STATE
+        || effective_callee_kind == |rside|::KIND_BUILTIN_FUNCTION || effective_callee_kind == |rside|::KIND_GENERIC_PARAM || effective_callee_kind == |rside|::KIND_MATHEMATICAL_DEFINITION
+        || effective_callee_kind == |rside|::KIND_REQUIREMENT_SELECTION);
+    match (is_runtime_invoke && is_static_callee) || (!is_runtime_invoke && !is_static_callee) {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, callee_ty),
+        false -> {}
     }
 }

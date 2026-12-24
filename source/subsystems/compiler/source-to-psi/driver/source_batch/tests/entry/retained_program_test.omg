@@ -430,19 +430,19 @@ public machine runtime_callback_checks_both_abort_ceilings(
     publish_application(
         work,
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none crashes? Abort; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none crashes? Abort; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { invoke callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
         false
     );
     refuse_application(
         work,
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { invoke callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
         Refusal::Check
     );
     refuse_application(
         work,
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { invoke callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
         Refusal::Publication
     );
 }

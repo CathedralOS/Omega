@@ -199,7 +199,7 @@ reaches none {
 }
 
 machine invoke_six(ops: @Ops<6>) -> u32 reaches none {
-    ops.read()
+    invoke ops.read()
 }
 
 machine main() crashes? Trap {

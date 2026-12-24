@@ -104,7 +104,7 @@ reaches none
         true -> { selected = SteadySource::get; },
         false -> {}
     };
-    selected(value)
+    invoke selected(value)
 }
 
 machine main() crashes? Trap {
@@ -127,8 +127,8 @@ machine main() crashes? Trap {
 
     let unknown_param = reach_source
         .replace(
-            "public machine observe(pick_steady: bool8, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    mutable selected: SourceGet = QuietSource::get;\n    match pick_steady {\n        true -> { selected = SteadySource::get; },\n        false -> {}\n    };\n    selected(value)\n}",
-            "public machine observe(selected: SourceGet, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    selected(value)\n}",
+            "public machine observe(pick_steady: bool8, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    mutable selected: SourceGet = QuietSource::get;\n    match pick_steady {\n        true -> { selected = SteadySource::get; },\n        false -> {}\n    };\n    invoke selected(value)\n}",
+            "public machine observe(selected: SourceGet, value: u64) -> u64\nrequires value == 100u64\nensures result >= 100u64\nreaches none\n{\n    invoke selected(value)\n}",
         )
         .replace("observe(false, 100u64)", "observe(QuietSource::get, 100u64)")
         .replace("observe(true, 100u64)", "observe(SteadySource::get, 100u64)");
@@ -149,7 +149,7 @@ ensures result == 100u64
 
 machine main() crashes? Trap {
     let pure_sel: DeferredGet = pure_get;
-    let observed: u64 = pure_sel(100u64);
+    let observed: u64 = invoke pure_sel(100u64);
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 {
         true -> done(),
@@ -162,8 +162,8 @@ machine main() crashes? Trap {
     program::assert_silent_return(suspend_source);
 
     let unknown_suspend = suspend_source.replace(
-        "machine main() crashes? Trap {\n    let pure_sel: DeferredGet = pure_get;\n    let observed: u64 = pure_sel(100u64);",
-        "machine invoke_unknown(sel: DeferredGet) -> u64 {\n    sel(100u64)\n}\nmachine main() crashes? Trap {\n    let observed: u64 = invoke_unknown(pure_get);",
+        "machine main() crashes? Trap {\n    let pure_sel: DeferredGet = pure_get;\n    let observed: u64 = invoke pure_sel(100u64);",
+        "machine invoke_unknown(sel: DeferredGet) -> u64 {\n    invoke sel(100u64)\n}\nmachine main() crashes? Trap {\n    let observed: u64 = invoke_unknown(pure_get);",
     );
     let (output, report) = invoke(&unknown_suspend, &["--check"]);
     assert!(!output.status.success(), "{report}");

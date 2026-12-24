@@ -479,6 +479,7 @@ pub(crate) fn build_call_expression_handle(
         receiver,
         target,
         target_is_static,
+        is_runtime_invoke: false,
         lifetime_arguments: static_arguments.lifetimes,
         machine_arguments: static_arguments.arguments,
         arguments,

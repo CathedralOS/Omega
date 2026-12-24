@@ -277,8 +277,8 @@ fn operation_field_origins_disambiguate_inherited_signatures() {
         trait Left { machine read() -> bool8 reaches none; }
         trait Right { machine read() -> u32 reaches none; }
         trait Both: Left + Right {}
-        machine read_left(ops: @Both) -> bool8 { ops.Left::read() }
-        machine read_right(ops: @Both) -> u32 { ops.Right::read() }
+        machine read_left(ops: @Both) -> bool8 { invoke ops.Left::read() }
+        machine read_right(ops: @Both) -> u32 { invoke ops.Right::read() }
     ";
     let valid = parse_resolve_and_type(source);
     assert!(
@@ -403,7 +403,7 @@ fn boolean_width(program: &TypedSyntaxProgram, carrier: Option<TypeId>) -> Optio
 fn operation_record_calls_check_the_applied_member_signature() {
     let source = "
         trait Codec<Element> { machine encode(value: Element) -> u32 reaches none; }
-        machine read(codec: @Codec<bool8>) -> u32 { codec.encode(true) }
+        machine read(codec: @Codec<bool8>) -> u32 { invoke codec.encode(true) }
     ";
     let valid = parse_resolve_and_type(source);
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
@@ -715,6 +715,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
             receiver: Default::default(),
             target: Identifier::generated("read_shared"),
             target_is_static: false,
+            is_runtime_invoke: false,
             lifetime_arguments: Box::new([]),
             machine_arguments: Box::new([]),
             arguments: call_arg_span,
@@ -1906,7 +1907,7 @@ fn resolves_and_types_data_requires_self_and_callable_data_alias_invokes() {
         machine probe(selected: CombineOperation, a: u64, b: u64) -> u64
         invokes selected
         {
-            selected(a, b)
+            invoke selected(a, b)
         }
     ";
     let typed = parse_resolve_and_type(source);
@@ -2207,7 +2208,7 @@ fn types_named_conformance_coherence_and_member_selectors() {
         machine main() -> u64 {
             let first: CombineOperation = UnitCombine::combine;
             let second: CombineOperation = OtherCombine::combine;
-            first(60u64, 40u64) + second(60u64, 40u64)
+            invoke first(60u64, 40u64) + invoke second(60u64, 40u64)
         }
     ";
     let typed = parse_resolve_and_type(source);
@@ -3137,7 +3138,7 @@ fn types_generic_atomic_callable_alias_and_inherited_default_and_refuses_mismatc
             state: @'a mutable S;
             step: StepFn<S>;
         }
-        machine invoke(s: @mutable Stepper) -> u32 { (s.step)(s.state) }
+        machine run_step(s: @mutable Stepper) -> u32 { invoke s.step(s.state) }
 
         trait Carrier<T> {
             machine floor() -> u64 { 7 }
@@ -3217,7 +3218,7 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
         machine main() -> address {
             let source: Increment = Increment { apply: next };
             let step: Step = Step { run: source.apply };
-            let _sum: u32 = step.run(41u32);
+            let _sum: u32 = invoke step.run(41u32);
             let _w: u<13> = keep::<13>(17u13);
             let observed: f32 = -0.0f32;
             let _bits: @u32 = @observed as @u32;
@@ -3681,7 +3682,7 @@ fn types_float_type_equations_contract_separate_struct_inference_and_machine_sig
         }
 
         machine accept_row(callback: RowFn, limit: u32) -> Indexed<limit> {
-            callback(limit)
+            invoke callback(limit)
         }
 
         machine main() -> u64 {
@@ -5538,7 +5539,7 @@ fn mathematical_partial_application_and_quotient_define_type_strongly() {
         data Pair { left: u64; right: u64; }
         data UnaryFn = machine(index: u64) -> u64 reaches none;
         let added(pair: Pair, index: u64): u64 = pair.left + index;
-        machine accept_fn(f: UnaryFn) -> u64 { f(1u64) }
+        machine accept_fn(f: UnaryFn) -> u64 { invoke f(1u64) }
         machine use_partial(p: Pair) -> u64 { accept_fn(added(p)) }
 
         data Regular { value: u64; }

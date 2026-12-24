@@ -11,7 +11,7 @@ data Reader<'a, some S> {
 machine read_one(reader: @mutable Reader, output: @mutable [u8]) -> u64
 ensures result <= output.length
 {
-    (reader.read)(reader.state, output)
+    invoke reader.read(reader.state, output)
 }
 data File { byte: u8; }
 data Socket { status: u8; }
