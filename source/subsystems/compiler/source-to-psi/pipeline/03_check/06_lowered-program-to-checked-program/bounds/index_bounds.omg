@@ -444,7 +444,10 @@ machine midpoint_below(
                                         let br_lt_len: bool8 = match block_local < workspace.dominators.length && end_is_len {
                                             false -> false,
                                             true -> {
-                                                let ord: |branch_bounds|::Order = |branch_bounds|::relative(
+                                                let ord: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                                                    program,
+                                                    facts,
+                                                    verdict,
                                                     @workspace.branches[..],
                                                     @workspace.dominators[block_local].positive,
                                                     @workspace.dominators[block_local].negative,
@@ -464,7 +467,10 @@ machine midpoint_below(
                                         let br_lt_end: bool8 = match block_local < workspace.dominators.length && end_local != |lpir|::LOCAL_NONE {
                                             false -> false,
                                             true -> {
-                                                let ord: |branch_bounds|::Order = |branch_bounds|::relative(
+                                                let ord: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                                                    program,
+                                                    facts,
+                                                    verdict,
                                                     @workspace.branches[..],
                                                     @workspace.dominators[block_local].positive,
                                                     @workspace.dominators[block_local].negative,
@@ -1320,7 +1326,10 @@ machine branch_proves_ssa_slice_below(
         false -> false,
         true -> {
             let side_op: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, idx_side);
-            let rel: |branch_bounds|::Order = |branch_bounds|::relative(
+            let rel: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                program,
+                facts,
+                verdict,
                 @workspace.branches[..],
                 @workspace.dominators[block].positive,
                 @workspace.dominators[block].negative,
@@ -1436,7 +1445,7 @@ machine guarded_index_below_length(
                 false -> |lpir|::VALUE_NONE
             };
             transition {
-                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(@workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) || (width == 1u64 && guarded_via_field(program, facts, workspace, verdict, machine_idx, block, index_op, true, capacity.minimum as u64, 0u32)) || (width == 1u64 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block])) || (width == 1u64 && branch_conjunct_index_below_fixed(program, facts, workspace, verdict, machine_idx, block, index, capacity.minimum as u64)) || (width == 1u64 && fixed_sum_via_guarded_upper(program, facts, workspace, verdict, machine_idx, block, sum, capacity.minimum as u64))) ->
+                width > 0 && capacity.known && capacity.minimum > 0 && capacity.minimum <= 18446744073709551615i128 && (directly_below(program, facts, verdict, @workspace.branches[..], @workspace.dominators[block], index_op, capacity) || |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Constant { maximum: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) || (width == 1u64 && guarded_via_field(program, facts, workspace, verdict, machine_idx, block, index_op, true, capacity.minimum as u64, 0u32)) || (width == 1u64 && |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::FixedIndex { length: capacity.minimum as u64 }, @workspace.branches[..], @workspace.dominators[block])) || (width == 1u64 && branch_conjunct_index_below_fixed(program, facts, workspace, verdict, machine_idx, block, index, capacity.minimum as u64)) || (width == 1u64 && fixed_sum_via_guarded_upper(program, facts, workspace, verdict, machine_idx, block, sum, capacity.minimum as u64))) ->
                     true,
                 width == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
@@ -1653,12 +1662,18 @@ machine guarded_index_below_length(
     }
 
     machine directly_below(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
         value: |branch_bounds|::Operand,
         capacity: |cverdict|::Interval
     ) -> bool8 {
-        let order: |branch_bounds|::Order = |branch_bounds|::relative(
+        let order: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+            program,
+            facts,
+            verdict,
             branches,
             @dominators.positive,
             @dominators.negative,
@@ -1706,7 +1721,10 @@ machine guarded_index_below_length(
         let by_local: bool8 = match index_op.local != 0u32 {
             false -> false,
             true -> {
-                let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                let order: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                    program,
+                    facts,
+                    verdict,
                     @workspace.branches[..],
                     @workspace.dominators[block].positive,
                     @workspace.dominators[block].negative,
@@ -2768,7 +2786,10 @@ machine access_fits_equal_len_local(
             // Subcase 3: affine `index_op` (which already encodes `start + (width - 1)`) is strictly `< len_local`.
             let rel_ok: bool8 = match !const_ok && !sub_ok && index_op.local != 0u32 {
                 true -> {
-                    let rel: |branch_bounds|::Order = |branch_bounds|::relative(
+                    let rel: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                        program,
+                        facts,
+                        verdict,
                         @workspace.branches[..],
                         @workspace.dominators[block].positive,
                         @workspace.dominators[block].negative,
@@ -3776,7 +3797,10 @@ machine window_stop_index_below_length(
                     };
                     let by_interval: bool8 = idx_raw_iv.known && narrowed_stop.known && idx_raw_iv.minimum >= 0i128 && idx_end_max >= idx_raw_iv.minimum
                         && idx_end_max < narrowed_stop.minimum;
-                    let rel: |branch_bounds|::Order = |branch_bounds|::relative(
+                    let rel: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                        program,
+                        facts,
+                        verdict,
                         @workspace.branches[..],
                         @workspace.dominators[block].positive,
                         @workspace.dominators[block].negative,
@@ -3929,7 +3953,10 @@ machine call_upper_below_slice_length(
                         let actual_arg: u32 = program.args[arg_pos];
                         let arg_op: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, actual_arg);
                         let lim_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: receiver, .. };
-                        let rel: |branch_bounds|::Order = |branch_bounds|::relative(
+                        let rel: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                            program,
+                            facts,
+                            verdict,
                             @workspace.branches[..],
                             @workspace.dominators[block].positive,
                             @workspace.dominators[block].negative,
@@ -4360,7 +4387,10 @@ public machine strict_midpoint_below_carrier(
                             false -> {
                                 let base_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: base_local, delta: 0i128, .. };
                                 let end_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: end_local, delta: 0i128, .. };
-                                let ord: |branch_bounds|::Order = |branch_bounds|::relative(
+                                let ord: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                                    program,
+                                    facts,
+                                    verdict,
                                     @workspace.branches[..],
                                     @workspace.dominators[block_local].positive,
                                     @workspace.dominators[block_local].negative,

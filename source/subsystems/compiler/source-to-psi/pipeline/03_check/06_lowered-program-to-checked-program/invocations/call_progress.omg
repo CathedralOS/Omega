@@ -1371,14 +1371,20 @@ machine compare_with_dominators(
                     false -> |branch_bounds|::affine_operand(program, facts, verdict, arg_val)
                 };
                 let up_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.upper_local, .. };
-                let grows: |branch_bounds|::Order = |branch_bounds|::relative(
+                let grows: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                    program,
+                    facts,
+                    verdict,
                     @workspace.branches[..],
                     @workspace.dominators[block_slot].positive,
                     @workspace.dominators[block_slot].negative,
                     cur_op,
                     next_op
                 );
-                let fits_upper: |branch_bounds|::Order = |branch_bounds|::relative(
+                let fits_upper: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                    program,
+                    facts,
+                    verdict,
                     @workspace.branches[..],
                     @workspace.dominators[block_slot].positive,
                     @workspace.dominators[block_slot].negative,
@@ -1520,7 +1526,10 @@ machine compare_with_dominators(
                 let src_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: rank_local, .. };
                 let range: |checked|::Interval = |checked|::value_range_at(verdict, vid - 1u64);
                 let is_zero: bool8 = unsigned_rank && range.known && range.minimum == 0i128 && range.maximum == 0i128;
-                let zero_below: bool8 = is_zero && !|branch_bounds|::relative(
+                let zero_below: bool8 = is_zero && !|branch_bounds|::relative_in_program(
+                    program,
+                    facts,
+                    verdict,
                     @workspace.branches[..],
                     @workspace.dominators[block_slot].positive,
                     @workspace.dominators[block_slot].negative,
@@ -1528,7 +1537,10 @@ machine compare_with_dominators(
                     src_op
                 ).equal;
                 let op_v: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, val);
-                let ord: |branch_bounds|::Order = |branch_bounds|::relative(
+                let ord: |branch_bounds|::Order = |branch_bounds|::relative_in_program(
+                    program,
+                    facts,
+                    verdict,
                     @workspace.branches[..],
                     @workspace.dominators[block_slot].positive,
                     @workspace.dominators[block_slot].negative,

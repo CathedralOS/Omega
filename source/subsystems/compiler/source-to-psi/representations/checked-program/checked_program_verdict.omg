@@ -122,7 +122,7 @@ public data BoundedSum [copy] {
 // for termination and service propagation once per machine pair. Slots
 // index LoweredProgram.machines directly. Only an admitted verdict owns
 // a complete graph, including selected providers and resolved callbacks.
-public const MAX_CALL_EDGES: u64 = 131072u64;
+public const MAX_CALL_EDGES: u64 = 262144u64;
 public data CheckedCall [copy] {
     caller_slot: u32;
     callee_slot: u32;
@@ -145,22 +145,22 @@ public data ValueExtent [copy] {
 // (`value_slot + 1u64`) so zero keys remain empty. Each table tracks the
 // exact bucket slot for every inserted entry so clearing touches only
 // populated rows (`O(count)`), never faulting unused pages.
-public const MAX_SPARSE_PROGRESS_CALLS: u64 = 16384u64;
-public const PROGRESS_CALL_BUCKETS: u64 = 32768u64;
-public const MAX_SPARSE_WINDOWS: u64 = 16384u64;
-public const WINDOW_BUCKETS: u64 = 32768u64;
-public const MAX_SPARSE_INDEX_PROOFS: u64 = 32768u64;
-public const INDEX_PROOF_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_VALUE_ORDERS: u64 = 32768u64;
-public const VALUE_ORDER_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_BOUNDED_SUMS: u64 = 32768u64;
-public const BOUNDED_SUM_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_MOVES: u64 = 32768u64;
-public const MOVE_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_PAYLOAD_CASES: u64 = 16384u64;
-public const PAYLOAD_CASE_BUCKETS: u64 = 32768u64;
-public const MAX_SPARSE_LITERAL_DOMAINS: u64 = 16384u64;
-public const LITERAL_DOMAIN_BUCKETS: u64 = 32768u64;
+public const MAX_SPARSE_PROGRESS_CALLS: u64 = 131072u64;
+public const PROGRESS_CALL_BUCKETS: u64 = 262144u64;
+public const MAX_SPARSE_WINDOWS: u64 = 131072u64;
+public const WINDOW_BUCKETS: u64 = 262144u64;
+public const MAX_SPARSE_INDEX_PROOFS: u64 = 262144u64;
+public const INDEX_PROOF_BUCKETS: u64 = 524288u64;
+public const MAX_SPARSE_VALUE_ORDERS: u64 = 262144u64;
+public const VALUE_ORDER_BUCKETS: u64 = 524288u64;
+public const MAX_SPARSE_BOUNDED_SUMS: u64 = 262144u64;
+public const BOUNDED_SUM_BUCKETS: u64 = 524288u64;
+public const MAX_SPARSE_MOVES: u64 = 262144u64;
+public const MOVE_BUCKETS: u64 = 524288u64;
+public const MAX_SPARSE_PAYLOAD_CASES: u64 = 131072u64;
+public const PAYLOAD_CASE_BUCKETS: u64 = 262144u64;
+public const MAX_SPARSE_LITERAL_DOMAINS: u64 = 131072u64;
+public const LITERAL_DOMAIN_BUCKETS: u64 = 262144u64;
 
 // Dense value intervals packed in zero-initialized SoA columns with zero
 // alignment padding (25.74 MiB vs 72.00 MiB AoS [Interval; MAX_CHECKED_VALUES]):
@@ -185,105 +185,105 @@ const RANGE_I32_BIAS: i128 = 2147483648i128;
 const RANGE_I32_MIN: i128 = -2147483648i128;
 const RANGE_I32_MAX: i128 = 2147483647i128;
 const RANGE_U32_MAX: i128 = 4294967295i128;
-public const MAX_WIDE_RANGES: u64 = 16384u64;
-public const WIDE_RANGE_BUCKETS: u64 = 32768u64;
+public const MAX_WIDE_RANGES: u64 = 262144u64;
+public const WIDE_RANGE_BUCKETS: u64 = 524288u64;
 
 public data SparseWideRangeTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; WIDE_RANGE_BUCKETS];
+    buckets: [u32; WIDE_RANGE_BUCKETS];
     keys: [u32; MAX_WIDE_RANGES];
-    entry_buckets: [u16; MAX_WIDE_RANGES];
+    entry_buckets: [u32; MAX_WIDE_RANGES];
     values: [Interval; MAX_WIDE_RANGES];
 }
 
 public data SparseU32WindowTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; WINDOW_BUCKETS];
+    buckets: [u32; WINDOW_BUCKETS];
     keys: [u32; MAX_SPARSE_WINDOWS];
-    entry_buckets: [u16; MAX_SPARSE_WINDOWS];
+    entry_buckets: [u32; MAX_SPARSE_WINDOWS];
     values: [u32; MAX_SPARSE_WINDOWS];
 }
 
 public data SparseU32MoveTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; MOVE_BUCKETS];
+    buckets: [u32; MOVE_BUCKETS];
     keys: [u32; MAX_SPARSE_MOVES];
-    entry_buckets: [u16; MAX_SPARSE_MOVES];
+    entry_buckets: [u32; MAX_SPARSE_MOVES];
     values: [u32; MAX_SPARSE_MOVES];
 }
 
 public data SparseU32PayloadCaseTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; PAYLOAD_CASE_BUCKETS];
+    buckets: [u32; PAYLOAD_CASE_BUCKETS];
     keys: [u32; MAX_SPARSE_PAYLOAD_CASES];
-    entry_buckets: [u16; MAX_SPARSE_PAYLOAD_CASES];
+    entry_buckets: [u32; MAX_SPARSE_PAYLOAD_CASES];
     values: [u32; MAX_SPARSE_PAYLOAD_CASES];
 }
 
 public data SparseU32LiteralDomainTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; LITERAL_DOMAIN_BUCKETS];
+    buckets: [u32; LITERAL_DOMAIN_BUCKETS];
     keys: [u32; MAX_SPARSE_LITERAL_DOMAINS];
-    entry_buckets: [u16; MAX_SPARSE_LITERAL_DOMAINS];
+    entry_buckets: [u32; MAX_SPARSE_LITERAL_DOMAINS];
     values: [u32; MAX_SPARSE_LITERAL_DOMAINS];
 }
 
 public data SparseU64IndexTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; INDEX_PROOF_BUCKETS];
+    buckets: [u32; INDEX_PROOF_BUCKETS];
     keys: [u32; MAX_SPARSE_INDEX_PROOFS];
-    entry_buckets: [u16; MAX_SPARSE_INDEX_PROOFS];
+    entry_buckets: [u32; MAX_SPARSE_INDEX_PROOFS];
     values: [u64; MAX_SPARSE_INDEX_PROOFS];
 }
 
 public data SparseWindowOriginTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; WINDOW_BUCKETS];
+    buckets: [u32; WINDOW_BUCKETS];
     keys: [u32; MAX_SPARSE_WINDOWS];
-    entry_buckets: [u16; MAX_SPARSE_WINDOWS];
+    entry_buckets: [u32; MAX_SPARSE_WINDOWS];
     values: [WindowOrigin; MAX_SPARSE_WINDOWS];
 }
 
 public data SparseGuardedIndexTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; INDEX_PROOF_BUCKETS];
+    buckets: [u32; INDEX_PROOF_BUCKETS];
     keys: [u32; MAX_SPARSE_INDEX_PROOFS];
-    entry_buckets: [u16; MAX_SPARSE_INDEX_PROOFS];
+    entry_buckets: [u32; MAX_SPARSE_INDEX_PROOFS];
     values: [GuardedIndex; MAX_SPARSE_INDEX_PROOFS];
 }
 
 public data SparseValueOrderTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; VALUE_ORDER_BUCKETS];
+    buckets: [u32; VALUE_ORDER_BUCKETS];
     keys: [u32; MAX_SPARSE_VALUE_ORDERS];
-    entry_buckets: [u16; MAX_SPARSE_VALUE_ORDERS];
+    entry_buckets: [u32; MAX_SPARSE_VALUE_ORDERS];
     values: [ValueOrder; MAX_SPARSE_VALUE_ORDERS];
 }
 
 public data SparseBoundedSumTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; BOUNDED_SUM_BUCKETS];
+    buckets: [u32; BOUNDED_SUM_BUCKETS];
     keys: [u32; MAX_SPARSE_BOUNDED_SUMS];
-    entry_buckets: [u16; MAX_SPARSE_BOUNDED_SUMS];
+    entry_buckets: [u32; MAX_SPARSE_BOUNDED_SUMS];
     values: [BoundedSum; MAX_SPARSE_BOUNDED_SUMS];
 }
 
 public data SparseProgressCallTable {
     count: u64;
     overflowed: bool8;
-    buckets: [u16; PROGRESS_CALL_BUCKETS];
+    buckets: [u32; PROGRESS_CALL_BUCKETS];
     keys: [u32; MAX_SPARSE_PROGRESS_CALLS];
-    entry_buckets: [u16; MAX_SPARSE_PROGRESS_CALLS];
+    entry_buckets: [u32; MAX_SPARSE_PROGRESS_CALLS];
     values: [ProgressCall; MAX_SPARSE_PROGRESS_CALLS];
 }
 
@@ -572,7 +572,7 @@ machine sparse_next_bucket(
 }
 
 machine sparse_probe_find(
-    buckets: @[u16],
+    buckets: @[u32],
     keys: @[u32],
     count: u64,
     key: u32,
@@ -594,7 +594,7 @@ machine sparse_probe_find(
 }
 
 machine sparse_find_entry(
-    buckets: @[u16],
+    buckets: @[u32],
     keys: @[u32],
     count: u64,
     slot: u64
@@ -610,9 +610,9 @@ machine sparse_find_entry(
 }
 
 machine sparse_probe_insert(
-    buckets: @mutable [u16],
+    buckets: @mutable [u32],
     keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
+    entry_buckets: @mutable [u32],
     count: u64,
     key: u32,
     pos: u64,
@@ -625,11 +625,11 @@ machine sparse_probe_insert(
             let raw: u64 = buckets[pos] as u64;
             transition {
                 raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && pos <= 65535u64 {
+                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && pos <= 4294967295u64 {
                         true -> {
                             keys[count] = key;
-                            entry_buckets[count] = pos as u16;
-                            buckets[pos] = (count + 1u64) as u16;
+                            entry_buckets[count] = pos as u32;
+                            buckets[pos] = (count + 1u64) as u32;
                             SparseInsert { entry_index: count, inserted: true, ok: true }
                         },
                         false -> SparseInsert { .. }
@@ -644,9 +644,9 @@ machine sparse_probe_insert(
 }
 
 machine sparse_insert_entry(
-    buckets: @mutable [u16],
+    buckets: @mutable [u32],
     keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
+    entry_buckets: @mutable [u32],
     count: u64,
     slot: u64
 ) -> SparseInsert {
@@ -661,9 +661,9 @@ machine sparse_insert_entry(
 }
 
 machine clear_sparse_index_arrays(
-    buckets: @mutable [u16],
+    buckets: @mutable [u32],
     keys: @mutable [u32],
-    entry_buckets: @mutable [u16],
+    entry_buckets: @mutable [u32],
     entry: u64,
     limit: u64
 )
@@ -674,11 +674,11 @@ machine clear_sparse_index_arrays(
             let bucket: u64 = entry_buckets[entry] as u64;
             match bucket < buckets.length {
                 true -> {
-                    buckets[bucket] = 0u16;
+                    buckets[bucket] = 0u32;
                 },
                 false -> {}
             };
-            entry_buckets[entry] = 0u16;
+            entry_buckets[entry] = 0u32;
             keys[entry] = 0u32;
             clear_sparse_index_arrays(buckets, keys, entry_buckets, entry + 1u64, limit)
         },
