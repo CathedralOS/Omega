@@ -34,6 +34,7 @@ public machine request(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs,
+    restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
     |authored|::reset(output);
@@ -47,7 +48,7 @@ public machine request(
                 @execution.dependencies.calls[..n],
                 @execution.vm.waiting
             );
-            locate(call, publication, roots, inputs, slabs, output)
+            locate(call, publication, roots, inputs, slabs, restored, output)
         }
     }
 }
@@ -58,11 +59,12 @@ machine locate(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     slabs: @|page_slabs|::PageSlabs,
+    restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
-    locate_in_slabs(call, publication, roots, inputs, additional, typed_pages, output)
+    locate_in_slabs(call, publication, roots, inputs, additional, typed_pages, restored, output)
 }
 
 machine locate_in_slabs(
@@ -72,13 +74,13 @@ machine locate_in_slabs(
     inputs: @|sources|::Workspace,
     additional: @[|batch|::ParsedSource],
     typed_pages: @[|typing|::TypedPage],
+    restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
     transition |lookup|::author(call) {
         |lookup|::Author::Refused -> Request::Refused,
         |lookup|::Author::Page { serial, source_id as id } -> {
             let count: u64 = inputs.prepared.file_count;
-            mutable restored: |syntax|::ParsedText;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {
                 id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
@@ -88,7 +90,7 @@ machine locate_in_slabs(
                 owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
                 id == 0 ->
                     from_page(call, serial, id, publication, roots, @inputs.files[id], @inputs.pool[..], inputs.prepared.byte_count, owner.generation, output),
-                !|packed|::read(additional, id - 1, @mutable restored) -> Request::Refused,
+                !|packed|::read(additional, id - 1, restored) -> Request::Refused,
                 _ ->
                     from_page(
                         call,

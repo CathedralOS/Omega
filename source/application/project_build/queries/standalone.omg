@@ -520,7 +520,7 @@ machine retain_supplier(
     invocation: |receiver|::Invocation,
     execution: @|activation|::InterpreterWorkspace,
     inputs: @|build_sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs,
+    slabs: @mutable |page_slabs|::PageSlabs,
     checked: @|frontend|::Stage06Workspace,
     candidates: @mutable |children|::Workspace,
     graph: @mutable |packages|::Closure,
@@ -548,7 +548,7 @@ machine retain_supplier(
                     |packages|::retain_child_requests(graph, @execution.dependencies.host, bundled);
                     transition {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
-                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, slabs, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections) ->
+                        (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && (slabs.scratch.length == 0 || !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @checked.parsed.roots, @execution.dependencies.providers, @execution.dependencies.native, selections)) ->
                             false,
                         execution.dependencies.host.registrations.count == 0 -> |staged|::record(invocation, ordinal, member, returns),
                         !(|children|::check(@execution.dependencies.host, candidates) in |children|::Result::Checked) -> false,

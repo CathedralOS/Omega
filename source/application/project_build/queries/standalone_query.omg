@@ -118,7 +118,7 @@ public machine drive<'bytes, 'members>(
     crashes? Trap {
     transition paused {
         |receiver|::Invocation::Query { activation as owner, serial, variant, length } -> {
-            transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, work) {
+            transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs) {
                 Selection::Failed { reason } -> Progress::Finished { result: stop(execution, reason) },
                 Selection::Selected { query } -> {
                     let name: |custody|::TextSpan = query.name;
@@ -184,7 +184,8 @@ machine select_query<'bytes, 'members>(
     input_slabs: @|slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @|activation|::InterpreterWorkspace,
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    work_slabs: @mutable |slabs|::PageSlabs
 ) -> Selection {
     let invalid: Selection = Selection::Failed {
         reason: |receiver|::Invocation::InvalidPublication { reason: 46u8 }
@@ -193,8 +194,9 @@ machine select_query<'bytes, 'members>(
         serial == 0 || serial != execution.dependencies.query_serial || owner == 0 || owner != execution.dependencies.last_activation -> invalid,
         length == 0 || length > execution.dependencies.query_name.length || length != execution.dependencies.query_length || variant != execution.dependencies.query_variant ->
             invalid,
+        work_slabs.scratch.length == 0 -> invalid,
         _ ->
-            match |lookup|::request(entry, publication, execution, roots, inputs, input_slabs, @mutable work.selected) {
+            match |lookup|::request(entry, publication, execution, roots, inputs, input_slabs, @mutable work_slabs.scratch[0].parsed, @mutable work.selected) {
                 |lookup|::Request::Local { serial as issued, source_id as id, owner_name,.. } ->
                     match serial == issued && id < inputs.files.length {
                         false -> invalid,
@@ -240,7 +242,7 @@ machine reply_checked(
     input_additional: @[|batch|::ParsedSource],
     execution: @mutable |activation|::InterpreterWorkspace,
     work: @mutable Workspace,
-    work_slabs: @|slabs|::PageSlabs,
+    work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
@@ -281,15 +283,27 @@ machine reply_from_additional(
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     work: @mutable Workspace,
-    work_slabs: @|slabs|::PageSlabs,
+    work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    mutable restored: |syntax|::ParsedText;
-    transition id == 0 || !|packed|::read(input_additional, id - 1, @mutable restored) {
+    transition work_slabs.scratch.length == 0 || id == 0 || !|packed|::read(input_additional, id - 1, @mutable work_slabs.scratch[0].parsed) {
         true -> stop(execution, invalid),
-        false -> reply(entry, artifact, publication, @restored.roots, build, member, used, execution, work, work_slabs, product)
+        false ->
+            reply_with_typed_pages(
+                entry,
+                artifact,
+                publication,
+                @work_slabs.scratch[0].parsed.roots,
+                build,
+                member,
+                used,
+                execution,
+                work,
+                @work_slabs.typed_pages[..],
+                product
+            )
     }
 }
 
@@ -297,7 +311,7 @@ machine reply_from_additional(
 // import ordinal differs. Only the checked prefix belongs to this batch.
 machine retain_pages(
     work: @mutable Workspace,
-    work_slabs: @|slabs|::PageSlabs,
+    work_slabs: @mutable |slabs|::PageSlabs,
     product: @|frontend|::Stage03Workspace
 ) {
     let count: u64 = work.inputs.prepared.file_count;
@@ -671,16 +685,15 @@ machine discover(
                 match use_deps {
                     false -> |sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1),
                     true -> {
-                        mutable restored: |syntax|::ParsedText;
                         let body: |custody|::TextSpan = inputs.files[index].source;
                         let start: u64 = body.start;
                         transition {
-                            !|packed|::read(@slabs.additional[..], index - 1, @mutable restored) -> false,
+                            slabs.scratch.length == 0 || !|packed|::read(@slabs.additional[..], index - 1, @mutable slabs.scratch[0].parsed) -> false,
                             start > inputs.pool.length || body.len > inputs.pool.length - start -> false,
                             _ ->
                                 scan_query_imports(
                                     @inputs.pool[start..start + body.len],
-                                    @restored,
+                                    @slabs.scratch[0].parsed,
                                     index,
                                     (index + 1) as u32,
                                     owner_key,

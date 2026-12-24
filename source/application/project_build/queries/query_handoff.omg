@@ -79,7 +79,7 @@ public machine observe(
 }
 
 machine additional(
-    slabs: @|page_slabs|::PageSlabs,
+    slabs: @mutable |page_slabs|::PageSlabs,
     index: u64,
     count: u64
 ) -> bool8
@@ -87,8 +87,10 @@ machine additional(
     let additional_pages: @[|batch|::ParsedSource] = @slabs.additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
-    mutable restored: |syntax|::ParsedText;
-    additional_loop(@mutable restored, additional_pages, additional_bindings, typed_pages, index, count)
+    transition slabs.scratch.length == 0 {
+        true -> false,
+        false -> additional_loop(@mutable slabs.scratch[0].parsed, additional_pages, additional_bindings, typed_pages, index, count)
+    }
 }
 
 machine additional_loop(
@@ -114,7 +116,7 @@ machine additional_loop(
 public machine checked_pages(
     product: @|pages|::Page,
     inputs: @|sources|::Workspace,
-    slabs: @|page_slabs|::PageSlabs
+    slabs: @mutable |page_slabs|::PageSlabs
 ) -> bool8 {
     let count: u64 = inputs.requests.local_count;
     let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
