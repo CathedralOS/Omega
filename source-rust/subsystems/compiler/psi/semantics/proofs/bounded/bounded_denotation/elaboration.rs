@@ -926,8 +926,11 @@ impl<'a> Elaboration<'a> {
                 }
             };
             loop {
-                match pending.pop() {
-                    Some(P::Children(mut node)) => {
+                let Some(pending_frame) = pending.pop() else {
+                    return Ok(val);
+                };
+                match pending_frame {
+                    P::Children(mut node) => {
                         let child_proof = node.awaiting.take().expect("scheduled child");
                         node.uses_local |= val_uses_local;
                         node.push_evidence((child_proof, val));
@@ -967,7 +970,7 @@ impl<'a> Elaboration<'a> {
                             );
                         }
                     }
-                    Some(P::Imp(p, body, dom, sc)) => {
+                    P::Imp(p, body, dom, sc) => {
                         sc.close_hypothesis(self);
                         let term = self.denotation.lam(dom, val);
                         let Proposition::Implication { conclusion, .. } = &p.conclusion else {
@@ -989,7 +992,7 @@ impl<'a> Elaboration<'a> {
                             true,
                         );
                     }
-                    Some(P::Disj(p, disj, branches)) => {
+                    P::Disj(p, disj, branches) => {
                         let Proposition::Disjunction(ds) = &disj.conclusion else {
                             return Err(proof_evidence_error!(ProofError::RulePremiseMismatch(
                                 "disjunction elimination"
@@ -1016,7 +1019,7 @@ impl<'a> Elaboration<'a> {
                         });
                         continue 'drive;
                     }
-                    Some(P::DisjDone(p, bs)) => {
+                    P::DisjDone(p, bs) => {
                         if bs.iter().any(|b| b.conclusion != p.conclusion) {
                             return Err(proof_evidence_error!(
                                 ProofError::DisjunctionBranchConclusionMismatch
@@ -1031,7 +1034,7 @@ impl<'a> Elaboration<'a> {
                             true,
                         );
                     }
-                    Some(P::CaseZero(case, first, sc)) => {
+                    P::CaseZero(case, first, sc) => {
                         sc.close_hypothesis(self);
                         let zero = self.denotation.lam(first, val);
                         let rest = if case.disjuncts.len() == 2 {
@@ -1065,7 +1068,7 @@ impl<'a> Elaboration<'a> {
                         }
                         continue 'drive;
                     }
-                    Some(P::CaseOne(parts, sc, nested)) => {
+                    P::CaseOne(parts, sc, nested) => {
                         if nested {
                             sc.close_intermediate(self);
                         } else {
@@ -1091,7 +1094,6 @@ impl<'a> Elaboration<'a> {
                         );
                         val_uses_local = true;
                     }
-                    None => return Ok(val),
                 }
             }
         }

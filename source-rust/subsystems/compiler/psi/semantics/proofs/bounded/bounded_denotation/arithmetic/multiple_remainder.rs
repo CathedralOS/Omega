@@ -1905,24 +1905,21 @@ impl Denotation {
         let head_t = self.var_term(m[0])?;
         let tail_t = self.eval_monomial(&m[1..])?;
         let (sub_rest, sub_eq) = self.pull_var_right(&m[1..], idx - 1, ctx)?;
-        match sub_rest {
-            None => Ok((Some(head_t), self.refl(ctx.int, mt))),
-            Some(rt) => {
-                let rt_vt = self.binary_terms(BinaryOp::Mul, rt, vt)?;
-                let mid = self.binary_terms(BinaryOp::Mul, head_t, rt_vt)?;
-                let new_rest = self.binary_terms(BinaryOp::Mul, head_t, rt)?;
-                let rhs = self.binary_terms(BinaryOp::Mul, new_rest, vt)?;
-                let refl_h = self.refl(ctx.int, head_t);
-                let e1 =
-                    self.int_mul_cong(ctx.int, head_t, head_t, tail_t, rt_vt, refl_h, sub_eq)?;
-                let assoc = self.mr_apps(mul.int_mul_assoc, &[head_t, rt, vt]);
-                let e2 = self.symmetry(ctx.int, rhs, mid, assoc);
-                Ok((
-                    Some(new_rest),
-                    self.transitivity(ctx.int, mt, mid, rhs, e1, e2),
-                ))
-            }
-        }
+        let Some(rt) = sub_rest else {
+            return Ok((Some(head_t), self.refl(ctx.int, mt)));
+        };
+        let rt_vt = self.binary_terms(BinaryOp::Mul, rt, vt)?;
+        let mid = self.binary_terms(BinaryOp::Mul, head_t, rt_vt)?;
+        let new_rest = self.binary_terms(BinaryOp::Mul, head_t, rt)?;
+        let rhs = self.binary_terms(BinaryOp::Mul, new_rest, vt)?;
+        let refl_h = self.refl(ctx.int, head_t);
+        let e1 = self.int_mul_cong(ctx.int, head_t, head_t, tail_t, rt_vt, refl_h, sub_eq)?;
+        let assoc = self.mr_apps(mul.int_mul_assoc, &[head_t, rt, vt]);
+        let e2 = self.symmetry(ctx.int, rhs, mid, assoc);
+        Ok((
+            Some(new_rest),
+            self.transitivity(ctx.int, mt, mid, rhs, e1, e2),
+        ))
     }
 
     fn factor_term_multiple(

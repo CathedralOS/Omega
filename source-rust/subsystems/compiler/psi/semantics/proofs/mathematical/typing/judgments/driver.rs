@@ -306,13 +306,16 @@ fn drive_loop(
             }
         };
         loop {
-            match pending.pop() {
-                Some(Pending::RememberInference { scope, term }) => {
+            let Some(pending_frame) = pending.pop() else {
+                return Ok(value);
+            };
+            match pending_frame {
+                Pending::RememberInference { scope, term } => {
                     let ty = value.require_inferred();
                     inferred_types.insert(scope, term, ty);
                     value = JudgmentValue::Inferred(ty);
                 }
-                Some(Pending::ConversionType(query)) => {
+                Pending::ConversionType(query) => {
                     let query = *query;
                     let shared_sort = inferred_sort_handle(
                         arena,
@@ -332,7 +335,7 @@ fn drive_loop(
                     };
                     break;
                 }
-                Some(Pending::ConversionLeft(frame)) => {
+                Pending::ConversionLeft(frame) => {
                     let ConversionLeftFrame { query, shared_sort } = *frame;
                     value.require_checked();
                     pending.push(Pending::ConversionRight(Box::new(ConversionRightFrame {
@@ -346,7 +349,7 @@ fn drive_loop(
                     };
                     break;
                 }
-                Some(Pending::ConversionRight(frame)) => {
+                Pending::ConversionRight(frame) => {
                     let ConversionRightFrame { query, shared_sort } = *frame;
                     value.require_checked();
                     pending.push(Pending::ConversionScope {
@@ -358,12 +361,12 @@ fn drive_loop(
                     // rather than spending its reductions a second time.
                     value = JudgmentValue::Inferred(shared_sort);
                 }
-                Some(Pending::ConversionScope { prefix }) => {
+                Pending::ConversionScope { prefix } => {
                     let equal = value.require_converted();
                     context.bindings.truncate(prefix);
                     value = JudgmentValue::Converted(equal);
                 }
-                Some(Pending::Conversion(work)) => {
+                Pending::Conversion(work) => {
                     match work.resume(arena, context, value, budget, caller_retained)? {
                         comparison::Step::Infer { term, next } => {
                             pending.push(Pending::Conversion(next));
@@ -382,17 +385,17 @@ fn drive_loop(
                         }
                     }
                 }
-                Some(Pending::CheckScope { prefix }) => {
+                Pending::CheckScope { prefix } => {
                     value.require_checked();
                     context.bindings.truncate(prefix);
                     value = JudgmentValue::Checked;
                 }
-                Some(Pending::CheckPairSecond {
+                Pending::CheckPairSecond {
                     first,
                     second,
                     codomain,
                     prefix,
-                }) => {
+                } => {
                     value.require_checked();
                     context.bindings.truncate(prefix);
                     current = Operation::CheckFormed {
@@ -402,7 +405,7 @@ fn drive_loop(
                     };
                     break;
                 }
-                Some(Pending::CheckLambdaAnnotation(frame)) => {
+                Pending::CheckLambdaAnnotation(frame) => {
                     let CheckLambdaAnnotationFrame {
                         domain,
                         body,
@@ -421,14 +424,14 @@ fn drive_loop(
                     current = Operation::Convert(query);
                     break;
                 }
-                Some(Pending::ApplyPair { argument, codomain }) => {
+                Pending::ApplyPair { argument, codomain } => {
                     value.require_checked();
                     value = JudgmentValue::Inferred(substitute(arena, codomain, argument));
                 }
-                Some(Pending::ApplySpinePair {
+                Pending::ApplySpinePair {
                     mut state,
                     codomain,
-                }) => {
+                } => {
                     value.require_checked();
                     state.next_arg += 1;
                     match advance_apply_spine(
@@ -448,7 +451,7 @@ fn drive_loop(
                         }
                     }
                 }
-                Some(Pending::IdentityLeft { ty, right, sort }) => {
+                Pending::IdentityLeft { ty, right, sort } => {
                     value.require_checked();
                     pending.push(Pending::IdentityRight { sort });
                     current = Operation::CheckFormed {
@@ -458,14 +461,14 @@ fn drive_loop(
                     };
                     break;
                 }
-                Some(Pending::IdentityRight { sort }) => {
+                Pending::IdentityRight { sort } => {
                     value.require_checked();
                     value = JudgmentValue::Inferred(sort);
                 }
-                Some(Pending::ReflexivityValue {
+                Pending::ReflexivityValue {
                     ty,
                     value: endpoint,
-                }) => {
+                } => {
                     value.require_checked();
                     value = JudgmentValue::Inferred(arena.insert(Term::Id {
                         ty,
@@ -473,24 +476,24 @@ fn drive_loop(
                         right: endpoint,
                     }));
                 }
-                Some(Pending::LayerIntroduction { layer, ty }) => {
+                Pending::LayerIntroduction { layer, ty } => {
                     value.require_checked();
                     value = JudgmentValue::Inferred(arena.insert(match layer {
                         Layer::Squash => Term::Squash { ty },
                         Layer::Box => Term::Box { ty },
                     }));
                 }
-                Some(Pending::ReturnType { ty }) => {
+                Pending::ReturnType { ty } => {
                     value.require_checked();
                     value = JudgmentValue::Inferred(ty);
                 }
-                Some(Pending::CaseScrutinee {
+                Pending::CaseScrutinee {
                     motive,
                     zero_branch,
                     one_branch,
                     scrutinee,
                     motive_sort,
-                }) => {
+                } => {
                     value.require_checked();
                     let zero = arena.insert_two_zero();
                     let zero_type = arena.insert_apply(motive, zero);
@@ -507,12 +510,12 @@ fn drive_loop(
                     };
                     break;
                 }
-                Some(Pending::CaseZero {
+                Pending::CaseZero {
                     motive,
                     one_branch,
                     scrutinee,
                     motive_sort,
-                }) => {
+                } => {
                     value.require_checked();
                     let one = arena.insert_two_one();
                     let one_type = arena.insert_apply(motive, one);
@@ -527,11 +530,11 @@ fn drive_loop(
                     };
                     break;
                 }
-                Some(Pending::ReturnApplication { function, argument }) => {
+                Pending::ReturnApplication { function, argument } => {
                     value.require_checked();
                     value = JudgmentValue::Inferred(arena.insert_apply(function, argument));
                 }
-                Some(Pending::IdentityEndpoint { elim, recorded }) => {
+                Pending::IdentityEndpoint { elim, recorded } => {
                     value.require_checked();
                     let elimination = spines.eliminations[elim as usize];
                     if recorded == elimination.endpoint {
@@ -580,7 +583,7 @@ fn drive_loop(
                     }
                     break;
                 }
-                Some(Pending::Compared(conclusion)) => {
+                Pending::Compared(conclusion) => {
                     let equal = value.require_converted();
                     match resume_compared(
                         arena,
@@ -599,7 +602,34 @@ fn drive_loop(
                         }
                     }
                 }
-                Some(frame) => {
+                frame @ (Pending::IdentityProof { .. }
+                | Pending::IdentityMotiveDomain(_)
+                | Pending::MotiveType { .. }
+                | Pending::MotiveDomain { .. }
+                | Pending::BoxScrutinee { .. }
+                | Pending::SquashScrutinee { .. }
+                | Pending::SquashTarget { .. }
+                | Pending::IdentityDomain { .. }
+                | Pending::LayerDomain { .. }
+                | Pending::EmptyTarget { .. }
+                | Pending::CheckExpected { .. }
+                | Pending::CheckActual { .. }
+                | Pending::CheckActualSort { .. }
+                | Pending::CheckLambdaDomain { .. }
+                | Pending::FormationDomain { .. }
+                | Pending::FormationCodomain { .. }
+                | Pending::Layer { .. }
+                | Pending::LambdaDomain { .. }
+                | Pending::LambdaBody { .. }
+                | Pending::PairFirst { .. }
+                | Pending::PairSecond { .. }
+                | Pending::ApplyFunction { .. }
+                | Pending::ApplyArgument { .. }
+                | Pending::ApplyDomain { .. }
+                | Pending::ApplySpineHead { .. }
+                | Pending::ApplySpineArg { .. }
+                | Pending::ApplySpineDomain { .. }
+                | Pending::Projection { .. }) => {
                     let inferred = value.require_inferred();
                     match resume_inferred_frame(
                         arena,
@@ -618,7 +648,6 @@ fn drive_loop(
                         }
                     }
                 }
-                None => return Ok(value),
             }
         }
     }

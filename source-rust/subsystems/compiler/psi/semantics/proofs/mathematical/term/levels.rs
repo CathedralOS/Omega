@@ -194,10 +194,10 @@ impl Level {
                 }
                 _ => return false,
             }
-            match pending.pop() {
-                Some(next) => current = next,
-                None => return true,
-            }
+            let Some(next) = pending.pop() else {
+                return true;
+            };
+            current = next;
         }
     }
 

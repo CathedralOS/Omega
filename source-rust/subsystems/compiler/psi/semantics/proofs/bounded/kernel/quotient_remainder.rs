@@ -205,32 +205,34 @@ pub(crate) fn quotient_or_remainder_implication(
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => return Ok(false),
     };
-    let (is_quotient, dividend, divisor, bound, term_on_left) = match (left, right) {
+    let Some((is_quotient, dividend, divisor, bound, term_on_left)) = (match (left, right) {
         (IntegerMathTerm::Quotient(x, d), other) => {
             let Some(b) = eval_closed(other)? else {
                 return Ok(false);
             };
-            (true, x.as_ref(), d.as_ref(), b, true)
+            Some((true, x.as_ref(), d.as_ref(), b, true))
         }
         (other, IntegerMathTerm::Quotient(x, d)) => {
             let Some(b) = eval_closed(other)? else {
                 return Ok(false);
             };
-            (true, x.as_ref(), d.as_ref(), b, false)
+            Some((true, x.as_ref(), d.as_ref(), b, false))
         }
         (IntegerMathTerm::Remainder(x, d), other) => {
             let Some(b) = eval_closed(other)? else {
                 return Ok(false);
             };
-            (false, x.as_ref(), d.as_ref(), b, true)
+            Some((false, x.as_ref(), d.as_ref(), b, true))
         }
         (other, IntegerMathTerm::Remainder(x, d)) => {
             let Some(b) = eval_closed(other)? else {
                 return Ok(false);
             };
-            (false, x.as_ref(), d.as_ref(), b, false)
+            Some((false, x.as_ref(), d.as_ref(), b, false))
         }
-        _ => return Ok(false),
+        _ => None,
+    }) else {
+        return Ok(false);
     };
     let Some(d) = eval_closed(divisor)? else {
         return Ok(false);

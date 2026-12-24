@@ -461,25 +461,28 @@ fn try_delta_congruent(
             _ => {
                 let lu = unfold_value_definition(arena, signature, l, retained, caller_retained);
                 let ru = unfold_value_definition(arena, signature, r, retained, caller_retained);
-                match (lu, ru) {
+                let Some(next_pair) = (match (lu, ru) {
                     (Some((ld, lb)), Some((rd, rb))) => {
                         budget.consume()?;
                         if ld >= rd {
-                            pair = Some((lb, r));
+                            Some((lb, r))
                         } else {
-                            pair = Some((l, rb));
+                            Some((l, rb))
                         }
                     }
                     (Some((_, lb)), None) if can_align_with(arena, lb, r) => {
                         budget.consume()?;
-                        pair = Some((lb, r));
+                        Some((lb, r))
                     }
                     (None, Some((_, rb))) if can_align_with(arena, rb, l) => {
                         budget.consume()?;
-                        pair = Some((l, rb));
+                        Some((l, rb))
                     }
-                    _ => return Ok(false),
-                }
+                    _ => None,
+                }) else {
+                    return Ok(false);
+                };
+                pair = Some(next_pair);
             }
         }
     }

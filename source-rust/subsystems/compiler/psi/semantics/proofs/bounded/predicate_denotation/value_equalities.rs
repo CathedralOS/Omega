@@ -747,15 +747,16 @@ fn proposition_cow_inner<'a>(
                     }
                 }
             }
-            match owned {
-                None => Ok(Cow::Borrowed(original)),
-                Some(vec) => Ok(Cow::Owned(
+            if let Some(vec) = owned {
+                Ok(Cow::Owned(
                     if matches!(original, Proposition::Conjunction(_)) {
                         Proposition::Conjunction(vec)
                     } else {
                         Proposition::Disjunction(vec)
                     },
-                )),
+                ))
+            } else {
+                Ok(Cow::Borrowed(original))
             }
         }
         Proposition::Implication {
@@ -920,9 +921,10 @@ fn proposition_cow_inner<'a>(
                     }
                 }
             }
-            match updated {
-                None => Ok(Cow::Borrowed(original)),
-                Some(clause) => Ok(Cow::Owned(Proposition::DeclarationIdentity(clause))),
+            if let Some(clause) = updated {
+                Ok(Cow::Owned(Proposition::DeclarationIdentity(clause)))
+            } else {
+                Ok(Cow::Borrowed(original))
             }
         }
         Proposition::IsMere(inner)
@@ -1213,13 +1215,14 @@ fn scalar_cow<'a>(
                     vec.push(segment.clone());
                 }
             }
-            match owned_path {
-                None => Ok(Cow::Borrowed(original)),
-                Some(path) => Ok(Cow::Owned(ScalarTerm::StructuralRead {
+            if let Some(path) = owned_path {
+                Ok(Cow::Owned(ScalarTerm::StructuralRead {
                     root: *root,
                     path,
                     scalar_type: *scalar_type,
-                })),
+                }))
+            } else {
+                Ok(Cow::Borrowed(original))
             }
         }
         super::scalar_term_unary_operand!(operand) => {

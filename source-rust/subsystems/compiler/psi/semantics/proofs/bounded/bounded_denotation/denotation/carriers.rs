@@ -1448,93 +1448,96 @@ impl Denotation {
                 }
             };
             loop {
-                match pending.pop() {
-                    Some(Pending::Unary(op)) => {
+                let Some(pending_frame) = pending.pop() else {
+                    return Ok(constructed_term);
+                };
+                match pending_frame {
+                    Pending::Unary(op) => {
                         constructed_term =
                             self.apply_integer_operation(op, constructed_term, None)?
                     }
-                    Some(Pending::Left(b, p, r)) => {
+                    Pending::Left(b, p, r) => {
                         pending.push(Pending::Right(b, p, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftClampSub(r)) => {
+                    Pending::LeftClampSub(r) => {
                         pending.push(Pending::RightClampSub(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftClampRange(op, ty, r)) => {
+                    Pending::LeftClampRange(op, ty, r) => {
                         pending.push(Pending::RightClampRange(op, ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftWrapRange(op, ty, r)) => {
+                    Pending::LeftWrapRange(op, ty, r) => {
                         pending.push(Pending::RightWrapRange(op, ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftQuot(r)) => {
+                    Pending::LeftQuot(r) => {
                         pending.push(Pending::RightQuot(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftWrapQuot(ty, r)) => {
+                    Pending::LeftWrapQuot(ty, r) => {
                         pending.push(Pending::RightWrapQuot(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftClampQuot(ty, r)) => {
+                    Pending::LeftClampQuot(ty, r) => {
                         pending.push(Pending::RightClampQuot(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftRem(r)) => {
+                    Pending::LeftRem(r) => {
                         pending.push(Pending::RightRem(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftBitAnd(r)) => {
+                    Pending::LeftBitAnd(r) => {
                         pending.push(Pending::RightBitAnd(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftBitOr(r)) => {
+                    Pending::LeftBitOr(r) => {
                         pending.push(Pending::RightBitOr(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftExactShl(r)) => {
+                    Pending::LeftExactShl(r) => {
                         pending.push(Pending::RightExactShl(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftExactShr(r)) => {
+                    Pending::LeftExactShr(r) => {
                         pending.push(Pending::RightExactShr(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftWrapShl(ty, r)) => {
+                    Pending::LeftWrapShl(ty, r) => {
                         pending.push(Pending::RightWrapShl(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::LeftWrapShr(ty, r)) => {
+                    Pending::LeftWrapShr(ty, r) => {
                         pending.push(Pending::RightWrapShr(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::Right(Some(b), None, l)) => {
+                    Pending::Right(Some(b), None, l) => {
                         constructed_term = self.binary_terms(b, l, constructed_term)?
                     }
-                    Some(Pending::Right(None, Some(p), l)) => {
+                    Pending::Right(None, Some(p), l) => {
                         constructed_term =
                             self.apply_integer_operation(p, l, Some(constructed_term))?
                     }
-                    Some(Pending::RightClampSub(l)) => {
+                    Pending::RightClampSub(l) => {
                         let diff = self.binary_terms(BinaryOp::Sub, l, constructed_term)?;
                         constructed_term = self.clamp_nonneg_term(diff)?;
                     }
-                    Some(Pending::RightClampRange(op, ty, l)) => {
+                    Pending::RightClampRange(op, ty, l) => {
                         let raw = self.binary_terms(op, l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
@@ -1542,7 +1545,7 @@ impl Denotation {
                         let hi_t = self.math_literal(hi)?;
                         constructed_term = self.clamp_range_term(lo_t, hi_t, raw)?;
                     }
-                    Some(Pending::RightWrapRange(op, ty, l)) => {
+                    Pending::RightWrapRange(op, ty, l) => {
                         let raw = self.binary_terms(op, l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
@@ -1551,7 +1554,7 @@ impl Denotation {
                         let mod_t = self.math_literal(modulus)?;
                         constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
-                    Some(Pending::RightWrapQuot(ty, l)) => {
+                    Pending::RightWrapQuot(ty, l) => {
                         let raw = self.int_quot_terms(l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
@@ -1560,7 +1563,7 @@ impl Denotation {
                         let mod_t = self.math_literal(modulus)?;
                         constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
-                    Some(Pending::RightClampQuot(ty, l)) => {
+                    Pending::RightClampQuot(ty, l) => {
                         let raw = self.int_quot_terms(l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
@@ -1568,27 +1571,27 @@ impl Denotation {
                         let hi_t = self.math_literal(hi)?;
                         constructed_term = self.clamp_range_term(lo_t, hi_t, raw)?;
                     }
-                    Some(Pending::RightQuot(l)) => {
+                    Pending::RightQuot(l) => {
                         constructed_term = self.int_quot_terms(l, constructed_term)?
                     }
-                    Some(Pending::RightRem(l)) => {
+                    Pending::RightRem(l) => {
                         constructed_term = self.int_rem_terms(l, constructed_term)?
                     }
-                    Some(Pending::RightBitAnd(l)) => {
+                    Pending::RightBitAnd(l) => {
                         constructed_term = self.int_and_terms(l, constructed_term)?
                     }
-                    Some(Pending::RightBitOr(l)) => {
+                    Pending::RightBitOr(l) => {
                         constructed_term = self.int_or_terms(l, constructed_term)?
                     }
-                    Some(Pending::RightExactShl(l)) => {
+                    Pending::RightExactShl(l) => {
                         let pow = self.pow2_term(constructed_term)?;
                         constructed_term = self.binary_terms(BinaryOp::Mul, l, pow)?;
                     }
-                    Some(Pending::RightExactShr(l)) => {
+                    Pending::RightExactShr(l) => {
                         let pow = self.pow2_term(constructed_term)?;
                         constructed_term = self.floor_div_term(l, pow)?;
                     }
-                    Some(Pending::RightWrapShl(ty, l)) => {
+                    Pending::RightWrapShl(ty, l) => {
                         let bits = ty.bits().expect("fixed-width bits");
                         let zero_t = self.math_literal(BigInt::zero())?;
                         let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
@@ -1602,7 +1605,7 @@ impl Denotation {
                         let mod_t = self.math_literal(modulus)?;
                         constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
-                    Some(Pending::RightWrapShr(ty, l)) => {
+                    Pending::RightWrapShr(ty, l) => {
                         let bits = ty.bits().expect("fixed-width bits");
                         let zero_t = self.math_literal(BigInt::zero())?;
                         let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
@@ -1610,8 +1613,7 @@ impl Denotation {
                         let pow = self.pow2_term(masked)?;
                         constructed_term = self.floor_div_term(l, pow)?;
                     }
-                    Some(Pending::Right(..)) => unreachable!(),
-                    None => return Ok(constructed_term),
+                    Pending::Right(..) => unreachable!(),
                 }
             }
         }

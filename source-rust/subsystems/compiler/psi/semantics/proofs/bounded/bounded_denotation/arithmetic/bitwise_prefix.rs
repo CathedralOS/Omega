@@ -526,8 +526,8 @@ impl Denotation {
         };
 
         // 1. Extract operation (`&` or `|`), sibling literal/value, commutation, and definition equalities.
-        let (integer_type, is_and, commuted, sibling, def_eq_info, lit_defs) =
-            match (&witness.target, defs) {
+        let Some((integer_type, is_and, commuted, sibling, def_eq_info, lit_defs)) =
+            (match (&witness.target, defs) {
                 (
                     ScalarTerm::IntegerBitwiseAnd {
                         scalar_type,
@@ -543,7 +543,7 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    (*scalar_type, true, comm, sib, None, &[][..])
+                    Some((*scalar_type, true, comm, sib, None, &[][..]))
                 }
                 (
                     ScalarTerm::IntegerBitwiseOr {
@@ -560,7 +560,7 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    (*scalar_type, false, comm, sib, None, &[][..])
+                    Some((*scalar_type, false, comm, sib, None, &[][..]))
                 }
                 (_, [rest @ .., (def_prop, def_ev)]) => {
                     let Proposition::Equal(res, expr) = def_prop else {
@@ -630,17 +630,20 @@ impl Denotation {
                     } else {
                         return Ok(None);
                     };
-                    (
+                    Some((
                         scalar_type,
                         is_and,
                         comm,
                         sib,
                         Some((def_prop, *def_ev, expr)),
                         rest,
-                    )
+                    ))
                 }
-                _ => return Ok(None),
-            };
+                _ => None,
+            })
+        else {
+            return Ok(None);
+        };
 
         let (m_val, lit_info) = if let Some(m) = scalar_i128(sibling, integer_type) {
             (m, None)

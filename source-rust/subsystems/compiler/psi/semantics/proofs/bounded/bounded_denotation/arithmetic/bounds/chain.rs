@@ -857,12 +857,15 @@ impl Denotation {
                             else {
                                 return Ok(None);
                             };
-                            let ((q_lo_val, q_lo_ev), (q_hi_val, q_hi_ev)) =
-                                match (b1_lower, b2_lower) {
-                                    (true, false) => ((b1_val, b1_ev), (b2_val, b2_ev)),
-                                    (false, true) => ((b2_val, b2_ev), (b1_val, b1_ev)),
-                                    _ => return Ok(None),
-                                };
+                            let Some(((q_lo_val, q_lo_ev), (q_hi_val, q_hi_ev))) =
+                                (match (b1_lower, b2_lower) {
+                                    (true, false) => Some(((b1_val, b1_ev), (b2_val, b2_ev))),
+                                    (false, true) => Some(((b2_val, b2_ev), (b1_val, b1_ev))),
+                                    (true, true) | (false, false) => None,
+                                })
+                            else {
+                                return Ok(None);
+                            };
                             let q_lo_t = self.math_literal(q_lo_val.clone())?;
                             let q_hi_t = self.math_literal(q_hi_val.clone())?;
                             let Some(lo_le_qlo) = self.big_le_numeral(&lo, &q_lo_val)? else {

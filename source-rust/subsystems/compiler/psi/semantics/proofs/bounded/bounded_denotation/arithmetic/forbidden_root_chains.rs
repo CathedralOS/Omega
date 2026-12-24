@@ -616,14 +616,16 @@ impl Denotation {
             self.var(0),
         );
 
-        let zbody = match self.solve_divisor(ity, &r_steps, divr_t, hyp, 0, root_t)? {
-            None => return Ok(None),
-            Some(SolveOutcome::Refuted(e)) => self.empty_elim(goal, e),
-            Some(SolveOutcome::Root {
+        let Some(outcome) = self.solve_divisor(ity, &r_steps, divr_t, hyp, 0, root_t)? else {
+            return Ok(None);
+        };
+        let zbody = match outcome {
+            SolveOutcome::Refuted(e) => self.empty_elim(goal, e),
+            SolveOutcome::Root {
                 equality,
                 quotient: q,
                 quotient_term: qt,
-            }) => {
+            } => {
                 if q >= lo && q <= hi {
                     return Ok(None);
                 }
