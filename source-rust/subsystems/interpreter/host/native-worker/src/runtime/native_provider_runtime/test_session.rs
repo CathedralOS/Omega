@@ -12,7 +12,7 @@ use std::{
 
 struct FixtureSession {
     worker: Rc<RefCell<FixtureWorker>>,
-    directory: std::path::PathBuf,
+    directory: std::sync::Arc<Path>,
 }
 impl NativeProviderSession for FixtureSession {
     fn home_directory(&self) -> &Path {
@@ -60,7 +60,7 @@ impl TestProviderProcess {
     }
     pub(crate) fn launch(command: Command, timeout: Duration) -> Result<Self, NativeProviderError> {
         let (child, worker) = native_provider_sponsor::test_support::spawn(command, timeout)?;
-        let directory = worker.home_directory().to_owned();
+        let directory = std::sync::Arc::<Path>::from(worker.home_directory());
         let worker = Rc::new(RefCell::new(worker));
         let process = NativeProviderProcess::from_sponsor(
             child,

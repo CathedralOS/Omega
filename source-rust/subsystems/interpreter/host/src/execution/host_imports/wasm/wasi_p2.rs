@@ -179,7 +179,7 @@ impl WasiP2Op {
                     })?;
                     let mut pairs = Vec::with_capacity(pairs_bytes);
                     for argument in std::iter::once("omega-program")
-                        .chain(guest_arguments.iter().map(String::as_str))
+                        .chain(guest_arguments.iter().map(AsRef::<str>::as_ref))
                     {
                         let arg_len = u32::try_from(argument.len()).map_err(|_| {
                             TerminalEffectRejection::new(

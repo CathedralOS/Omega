@@ -1009,8 +1009,8 @@ pub(super) fn list_directory(
 
     if let Some(root) = state.host_directory.as_ref() {
         let path = match state.fd_entry(dir_fd) {
-            Some(OpenEntry::PreopenRoot) => root.clone(),
-            Some(OpenEntry::HostDir { rel_path }) => root.join(rel_path),
+            Some(OpenEntry::PreopenRoot) => std::sync::Arc::clone(root),
+            Some(OpenEntry::HostDir { rel_path }) => std::sync::Arc::from(root.join(rel_path)),
             _ => return Err(WASI_EBADF),
         };
         let mut out = Vec::new();
@@ -1038,7 +1038,7 @@ pub(super) fn list_directory(
     if let Some(mappings) = state.mapped_directories.as_ref() {
         let rel = match state.fd_entry(dir_fd) {
             Some(OpenEntry::PreopenRoot) => PathBuf::new(),
-            Some(OpenEntry::HostDir { rel_path }) => rel_path.clone(),
+            Some(OpenEntry::HostDir { rel_path }) => rel_path.to_path_buf(),
             _ => return Err(WASI_EBADF),
         };
         let mut guest_path = String::with_capacity(rel.as_os_str().len() + 1);
@@ -1079,7 +1079,10 @@ pub(super) fn list_directory(
 }
 
 pub(super) fn open_dir_stream(state: &mut WasmHostState<'_>, dir_fd: u32) -> Result<u32, i32> {
-    let entries = list_directory(state, dir_fd)?;
+    let entries = list_directory(state, dir_fd)?
+        .into_iter()
+        .map(|(name, kind)| (std::sync::Arc::from(name), kind))
+        .collect();
     state.alloc_dir_stream(entries)
 }
 
@@ -1091,7 +1094,8 @@ pub(super) fn read_dir_stream(
     if st.cursor >= st.entries.len() {
         return Ok(None);
     }
-    let item = std::mem::take(&mut st.entries[st.cursor]);
+    let (name, kind) = &st.entries[st.cursor];
+    let item = (name.as_ref().to_owned(), *kind);
     st.cursor += 1;
     Ok(Some(item))
 }

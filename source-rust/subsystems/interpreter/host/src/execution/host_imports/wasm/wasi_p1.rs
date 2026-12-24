@@ -359,7 +359,7 @@ impl WasiP1Op {
                 let guest_arguments = std::mem::take(&mut state.guest_arguments);
                 let write_result: Result<(), TerminalEffectRejection> = (|| {
                     for (argument_index, argument) in std::iter::once(WASI_PROGRAM_NAME)
-                        .chain(guest_arguments.iter().map(String::as_str))
+                        .chain(guest_arguments.iter().map(AsRef::<str>::as_ref))
                         .enumerate()
                     {
                         let slot = u64::from(argv_ptr) + (argument_index as u64) * 4;

@@ -484,10 +484,10 @@ pub struct HostContext<'host> {
     addresses: std::sync::Arc<std::sync::Mutex<network_address::AddressValues>>, // Append-only opaque `in_addr` store.
     native: native_provider::NativeContext,
     filesystem: filesystem::FilesystemContext,
-    host_directory: Option<std::path::PathBuf>, // Set only for `HostDirectory`; also sets the native sponsor's cwd.
+    host_directory: Option<std::sync::Arc<std::path::Path>>, // Set only for `HostDirectory`; also sets the native sponsor's cwd.
     mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>, // Set only for `Mapped`; mutually exclusive with native sponsor.
     program_launch: program_launch::TerminalProgramLaunchDelegation,
-    guest_arguments: Option<Vec<String>>,
+    guest_arguments: Option<Vec<std::sync::Arc<str>>>,
     allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>, // Shared emulated heap/VM allocation table; charged to containment account when present.
 }
 impl<'host> HostContext<'host> {
@@ -508,7 +508,12 @@ impl<'host> HostContext<'host> {
     }
 
     pub(crate) fn with_guest_arguments(mut self, guest_arguments: Vec<String>) -> Self {
-        self.guest_arguments = Some(guest_arguments);
+        self.guest_arguments = Some(
+            guest_arguments
+                .into_iter()
+                .map(std::sync::Arc::from)
+                .collect(),
+        );
         self
     }
 
@@ -558,7 +563,9 @@ impl<'host> HostContext<'host> {
             command
         });
         let host_directory = match &filesystem {
-            super::TerminalFilesystemDelegation::HostDirectory(root) => Some(root.clone()),
+            super::TerminalFilesystemDelegation::HostDirectory(root) => {
+                Some(std::sync::Arc::from(root.as_path()))
+            }
             super::TerminalFilesystemDelegation::Unprovided
             | super::TerminalFilesystemDelegation::StandardStreamsOnly
             | super::TerminalFilesystemDelegation::HostNamespace

@@ -60,8 +60,8 @@ fn invalid(reason: &'static str) -> io::Error {
 }
 
 struct PublishedAdapterSession {
-    directory: std::path::PathBuf, // Private worker home directory; removed on release or launch failure.
-    channel: SponsorChannel,       // Authenticated duplex IPC stream to the spawned worker.
+    directory: Arc<std::path::Path>, // Private worker home directory; removed on release or launch failure.
+    channel: SponsorChannel,         // Authenticated duplex IPC stream to the spawned worker.
     roster: Vec<Arc<NativeForeignAdapterImage>>, // Pre-compiled adapters this sponsor is allowed to install.
 }
 
@@ -126,7 +126,7 @@ fn launch(
 ) -> Result<NativeProviderProcess, NativeProviderError> {
     let (child, socket, directory) = spawn_worker(command, timeout)?;
     let session = PublishedAdapterSession {
-        directory,
+        directory: Arc::from(directory),
         channel: socket,
         roster,
     };
@@ -193,7 +193,7 @@ fn spawn_worker(
             private.parent
         };
         #[cfg(windows)]
-        prepared.env(transport::CHANNEL_ENV, &private.name);
+        prepared.env(transport::CHANNEL_ENV, &*private.name);
         let mut child = BoundedProcessChild::spawn(prepared)?;
         #[cfg(windows)]
         let stream = private.accept(child.id())?;
@@ -264,7 +264,7 @@ pub mod test_support {
 
     pub struct FixtureWorker {
         channel: SponsorChannel,
-        directory: std::path::PathBuf,
+        directory: Arc<std::path::Path>,
     }
 
     /// Launch a fresh worker for the physical protocol tests. The fixture
@@ -275,7 +275,13 @@ pub mod test_support {
         timeout: Duration,
     ) -> io::Result<(BoundedProcessChild, FixtureWorker)> {
         let (child, channel, directory) = spawn_worker(command, timeout)?;
-        Ok((child, FixtureWorker { channel, directory }))
+        Ok((
+            child,
+            FixtureWorker {
+                channel,
+                directory: Arc::from(directory),
+            },
+        ))
     }
 
     impl FixtureWorker {

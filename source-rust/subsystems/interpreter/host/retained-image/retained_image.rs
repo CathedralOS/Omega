@@ -40,7 +40,7 @@ use native_artifact::RetainedNativeArtifact;
 /// ```
 pub struct PreparedNativeImageLayouts {
     manifest_identity: [u8; 32], // Must match the executing artifact's manifest identity byte-for-byte.
-    target: String,              // Exact canonical target name the image was linked for.
+    target: std::sync::Arc<str>, // Exact canonical target name the image was linked for.
     layouts: TerminalNativeCodeLayoutEnvironment,
 }
 
@@ -60,7 +60,7 @@ pub fn prepare(
     let layouts = build_layout_environment(image, target)?;
     Ok(PreparedNativeImageLayouts {
         manifest_identity: *image.psi_artifact().manifest().identity().as_bytes(),
-        target: target.to_owned(),
+        target: std::sync::Arc::from(target),
         layouts,
     })
 }
@@ -126,7 +126,7 @@ fn admit_prepared_installation(
         return host.admit_runtime_supplies(None);
     };
     let target = resolve_execution_target(host.request())?;
-    if target != prepared.target {
+    if target != prepared.target.as_ref() {
         let _ =
             require_valid_inspection(target::NativeTarget::from_omega_target_name(Some(target)))?;
         return Err(TerminalRuntimeError::InvalidProvision(

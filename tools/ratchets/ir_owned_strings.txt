@@ -355,17 +355,6 @@
 2 source-rust/subsystems/interpreter/embedding/boundary_inputs/boundary_inputs.rs
 8 source-rust/subsystems/interpreter/embedding/boundary_values/errors.rs
 2 source-rust/subsystems/interpreter/embedding/instance/discard.rs
-2 source-rust/subsystems/interpreter/host/native-sponsor/native_sponsor.rs
-1 source-rust/subsystems/interpreter/host/native-worker/native_worker.rs
-1 source-rust/subsystems/interpreter/host/native-worker/src/ipc/channel.rs
-2 source-rust/subsystems/interpreter/host/native-worker/src/physical_tests/provider_references.rs
 1 source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/native_provider_runtime.rs
-1 source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/test_session.rs
-1 source-rust/subsystems/interpreter/host/retained-image/retained_image.rs
 6 source-rust/subsystems/interpreter/host/src/execution/execution.rs
-2 source-rust/subsystems/interpreter/host/src/execution/host_imports/host_imports.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/original_homes.rs
-4 source-rust/subsystems/interpreter/host/src/execution/host_imports/program_launch.rs
-8 source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/mod.rs
-1 source-rust/subsystems/interpreter/host/src/execution/serial.rs
 1 source-rust/subsystems/interpreter/memory/providers/entry/entry.rs

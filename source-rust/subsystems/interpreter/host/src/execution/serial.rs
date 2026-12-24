@@ -631,7 +631,7 @@ pub(super) fn verify_component(
 
 pub(super) struct Invocation<'host, 'artifact> {
     instance: TerminalInstance<'host, 'artifact>,
-    report: String, // Pre-formatted `psisync-v6.4` audit line captured at admission time.
+    report: std::sync::Arc<str>, // Pre-formatted `psisync-v6.4` audit line captured at admission time.
 }
 
 impl<'host, 'artifact> Invocation<'host, 'artifact> {
@@ -665,7 +665,7 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
         }
         Ok(Self {
             instance,
-            report: projection.report(),
+            report: std::sync::Arc::from(projection.report()),
         })
     }
 
@@ -681,7 +681,7 @@ impl<'host, 'artifact> Invocation<'host, 'artifact> {
     }
 
     pub(super) fn finish(self) -> String {
-        self.report
+        self.report.as_ref().to_owned()
     }
 }
 

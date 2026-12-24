@@ -19,8 +19,8 @@ const CELL: NativeResultStorage = NativeResultStorage::SharedProviderReference {
 };
 
 struct Fixture {
-    directory: PathBuf,
-    library: PathBuf,
+    directory: std::sync::Arc<Path>,
+    library: std::sync::Arc<Path>,
 }
 
 impl Fixture {
@@ -35,10 +35,10 @@ impl Fixture {
         ));
         std::fs::create_dir(&directory).unwrap();
         let mut fixture = Self {
-            library: PathBuf::new(),
-            directory,
+            library: std::sync::Arc::from(Path::new("")),
+            directory: std::sync::Arc::from(directory),
         };
-        fixture.library = fixture.compile_library("cell");
+        fixture.library = std::sync::Arc::from(fixture.compile_library("cell"));
         fixture
     }
 
@@ -74,7 +74,7 @@ impl Fixture {
         ]);
         #[cfg(windows)]
         {
-            let mut paths = vec![self.directory.clone()];
+            let mut paths = vec![self.directory.to_path_buf()];
             paths.extend(std::env::split_paths(
                 &std::env::var_os("PATH").unwrap_or_default(),
             ));
