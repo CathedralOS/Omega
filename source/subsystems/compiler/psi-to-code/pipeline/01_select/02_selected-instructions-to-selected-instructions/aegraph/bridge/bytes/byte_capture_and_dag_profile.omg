@@ -3,13 +3,6 @@
 
 public const PROFILE_NONE_U32: u32 = 0xFFFFFFFFu32;
 
-public const CAPTURE_MAX_CLASSES: u64 = 32u64;
-public const CAPTURE_MAX_NODES: u64 = 48u64;
-public const CAPTURE_MAX_LEAVES: u64 = 32u64;
-public const CAPTURE_MAX_VREGS: u64 = 64u64;
-public const PROFILE_MAX_INSTS: u64 = 32u64;
-public const PROFILE_MAX_REGIONS: u64 = 8u64;
-
 // Capture recording statuses (`byte_capture.rs:100-204`).
 public const CAPTURE_STATUS_OK: u8 = 0u8;
 public const CAPTURE_STATUS_MISSING_CLASS_COST: u8 = 1u8;
@@ -110,27 +103,6 @@ public data BlockProfileSummary [copy] {
     excluded_constrained_count: u64;
     excluded_other_count: u64;
     replayable: bool8;
-}
-
-public data CaptureAndProfileWorkspace {
-    // `byte_capture.rs` scratch buffers.
-    alpha_ids: [u32; 32];
-    pending_classes: [u32; 32];
-    selected_node_by_class: [u32; 32];
-    output_alpha_ids: [u32; 32];
-    decisions: [u32; 32];
-    leaf_cutoffs: [u64; 32];
-    leaf_vregs: [u32; 32];
-    sorted_alt_indices: [u64; 48];
-    // `dag_profile.rs` scratch buffers.
-    class_depths: [u64; 32];
-    class_materialized: [u8; 32];
-    class_uses: [u64; 32];
-    region_ids: [u32; 32];
-    producer_pos_by_vreg: [u32; 64];
-    consumer_local: [u64; 32];
-    consumer_separated: [u64; 32];
-    consumer_excluded: [u64; 32];
 }
 
 // =========================================================================
@@ -916,38 +888,6 @@ public machine record_capture_graph_slice(
     }
 }
 
-// 1:1 port of `Capture::record(...)` (`byte_capture.rs:100-204`).
-public machine record_capture_graph(
-    roots: @[u32],
-    schedule: @[u32],
-    nodes: @[CaptureNode],
-    canon_map: @[u32],
-    plan_best_node: @[u32],
-    orig_last_ext_use: @[u64],
-    orig_last_ext_valid: @[u8],
-    live_out_positions: @[u64],
-    workspace: @mutable CaptureAndProfileWorkspace
-) -> CaptureRecordSummary {
-    record_capture_graph_slice(
-        roots,
-        schedule,
-        nodes,
-        canon_map,
-        plan_best_node,
-        orig_last_ext_use,
-        orig_last_ext_valid,
-        live_out_positions,
-        @mutable workspace.alpha_ids[..],
-        @mutable workspace.pending_classes[..],
-        @mutable workspace.selected_node_by_class[..],
-        @mutable workspace.output_alpha_ids[..],
-        @mutable workspace.decisions[..],
-        @mutable workspace.leaf_cutoffs[..],
-        @mutable workspace.leaf_vregs[..],
-        @mutable workspace.sorted_alt_indices[..]
-    )
-}
-
 // =========================================================================
 // `dag_profile.rs`: Schedule work/latency/reuse/copies & block edge report.
 // =========================================================================
@@ -1324,33 +1264,6 @@ public machine profile_dag_schedule_slice(
         tree_work: tree_work,
         tree_chosen_count: tree_chosen_count
     }
-}
-
-// 1:1 port of `Block::record(...)` (`dag_profile.rs:28-124`).
-public machine profile_dag_schedule(
-    class_count: u64,
-    roots: @[u32],
-    schedule: @[u32],
-    tree_schedule: @[u32],
-    nodes: @[CaptureNode],
-    canon_map: @[u32],
-    plan_best_node: @[u32],
-    tree_best_node: @[u32],
-    workspace: @mutable CaptureAndProfileWorkspace
-) -> DagScheduleProfile {
-    profile_dag_schedule_slice(
-        class_count,
-        roots,
-        schedule,
-        tree_schedule,
-        nodes,
-        canon_map,
-        plan_best_node,
-        tree_best_node,
-        @mutable workspace.class_depths[..],
-        @mutable workspace.class_materialized[..],
-        @mutable workspace.class_uses[..]
-    )
 }
 
 // 1:1 port of exclusion reason priority (`dag_profile.rs:156-178`).
@@ -1796,29 +1709,4 @@ public machine profile_block_regions_slice(
         excluded_other_count: excl_other,
         replayable: replayable && insts.length <= inst_cap && producer_count <= 128u64
     }
-}
-
-// 1:1 port of `Block::report(...)` (`dag_profile.rs:126-249`).
-public machine profile_block_regions(
-    insts: @[ProfileBlockInst],
-    regions: @[ProfileRegionSpan],
-    recorded_region_count: u64,
-    protected_ids: @[u32],
-    edge_arguments: @[u8],
-    definitions: @[u32],
-    workspace: @mutable CaptureAndProfileWorkspace
-) -> BlockProfileSummary {
-    profile_block_regions_slice(
-        insts,
-        regions,
-        recorded_region_count,
-        protected_ids,
-        edge_arguments,
-        definitions,
-        @mutable workspace.region_ids[..],
-        @mutable workspace.producer_pos_by_vreg[..],
-        @mutable workspace.consumer_local[..],
-        @mutable workspace.consumer_separated[..],
-        @mutable workspace.consumer_excluded[..]
-    )
 }
