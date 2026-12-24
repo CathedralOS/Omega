@@ -75,7 +75,7 @@ public machine signature(
         kind == |types|::TY_KIND_MACHINE -> ty,
         kind != |types|::TY_KIND_DATA || symbol == 0 || symbol > typed.sym_types.length -> 0,
         _ -> {
-            let target: u32 = typed.sym_types[symbol - 1];
+            let target: u32 = typed.sym_types[symbol - 1] as u32;
             match |types|::type_kind(@typed.pool, target) == |types|::TY_KIND_MACHINE {
                 true -> target,
                 false -> 0
@@ -324,7 +324,7 @@ machine bound_matches_target(
     let target: u64 = |ir|::find_machine_by_spec(program, stored) as u64;
     transition {
         target == 0 || target > program.machines.length || target > program.guarantees.length || target > program.result_ranges.length -> false,
-        binding >= |types|::MAX_SYMBOLS || binding >= typed.sym_types.length || typed.sym_types[binding] != local.type_id -> false,
+        binding >= |types|::MAX_SYMBOLS || binding >= typed.sym_types.length || typed.sym_types[binding] as u32 != local.type_id -> false,
         _ -> {
             let contract: |types|::CallableContract = |types|::callable_contract_at(typed, binding);
             let scope: u64 = contract.signature as u64;
@@ -332,7 +332,7 @@ machine bound_matches_target(
             let position: u64 = row.param_start as u64;
             transition {
                 !contract.service_reach_is_explicit || scope == 0 || scope > |ir|::MAX_RECORD_SYMBOLS || scope > typed.sym_types.length -> false,
-                typed.sym_types[scope - 1] != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
+                typed.sym_types[scope - 1] as u32 != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
                     false,
                 !program.locals[position].is_param || |ir|::local_entry_multiple_at(program, position) != 0 -> false,
                 _ -> {

@@ -167,6 +167,12 @@ machine loop_machines(
                                 true -> span.start,
                                 false -> 0u64
                             };
+                            match span_ok {
+                                true -> {
+                                    |call_progress|::record_machine_stores(@mutable workspace.calls, program, block_start, block_count);
+                                },
+                                false -> {}
+                            };
                             let edge_count: u64 = match span_ok && |check_workspace|::reset_machine_workspace(workspace, block_count, inst_base, local_start) {
                                 true -> |machine_graph|::collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict),
                                 false -> {

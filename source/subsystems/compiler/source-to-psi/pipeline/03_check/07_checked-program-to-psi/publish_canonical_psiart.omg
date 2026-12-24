@@ -596,7 +596,7 @@ machine test_inputs(
         row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
         |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || |typed_table|::boundary_owner_at(typed, slot) != 0 -> false,
         _ -> {
-            let signature: u32 = typed.sym_types[slot];
+            let signature: u32 = typed.sym_types[slot] as u32;
             let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
             let local: u64 = row.param_start as u64;
             transition {

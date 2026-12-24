@@ -33,7 +33,7 @@ public machine freeze(
                 false -> {}
             };
             output.symbol_count = symbols;
-            symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
+            let sym_types_ok: bool8 = symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
             types_into(input, output, 0, input.pool.count as u64);
             arguments_into(input, output, 0, input.pool.args_count as u64);
             lengths_into(input, output, 0, input.pool.length_count as u64);
@@ -42,8 +42,8 @@ public machine freeze(
             selections_into(input, output, 0, input.selection_count);
             output.erased_data_count = input.erased_data_count;
             erased_data_into(input, output, 0, input.erased_data_count);
-            !|publication|::publication_sparse_overflowed(@output.publication) && !|frozen|::lowered_types_sparse_overflowed(output) && !output.boundary_types.methods.overflowed
-                && freeze_publication(resolved, input, output)
+            sym_types_ok && !|publication|::publication_sparse_overflowed(@output.publication) && !|frozen|::lowered_types_sparse_overflowed(output)
+                && !output.boundary_types.methods.overflowed && freeze_publication(resolved, input, output)
         }
     }
 }
@@ -72,12 +72,12 @@ machine symbols_into(
     output: @mutable |frozen|::LoweredTypes,
     index: u64,
     count: u64
-)
+) -> bool8
     requires index <= count
     requires count <= |frozen|::MAX_SYMBOLS && count <= |tside|::MAX_TYPED_SYMBOLS
     terminates by count - index {
     transition index < count {
-        false -> {},
+        false -> true,
         true -> {
             match input.data_parameters[index].arguments != 0u32 || input.data_parameters[index].lifetimes != 0u32 {
                 true -> {
@@ -252,50 +252,56 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.sym_types[index] = input.sym_types[index];
-            match input.binding_domains[index] != 0u32 {
+            let sym_ty: u32 = input.sym_types[index];
+            transition sym_ty <= 65535u32 {
+                false -> false,
                 true -> {
-                    _ = |frozen|::set_binding_domain(output, index, input.binding_domains[index]);
-                },
-                false -> {}
-            };
-            match input.byte_field_domains[index] != 0u32 {
-                true -> {
-                    _ = |frozen|::set_byte_field_domain(output, index, input.byte_field_domains[index]);
-                },
-                false -> {}
-            };
-            match input.boundary_owner[index] != 0u32 {
-                true -> {
-                    _ = |frozen|::set_boundary_owner(output, index, input.boundary_owner[index]);
-                },
-                false -> {}
-            };
-            match input.boundary_crashes[index] != 0u8 {
-                true -> {
-                    _ = |frozen|::set_boundary_crash(output, index, input.boundary_crashes[index]);
-                },
-                false -> {}
-            };
-            match input.variant_owner[index] != 0u32 {
-                true -> {
-                    _ = |frozen|::set_variant_owner(output, index, input.variant_owner[index]);
-                },
-                false -> {}
-            };
-            match input.variant_arity[index] != 0u32 {
-                true -> {
-                    _ = |frozen|::set_variant_arity(output, index, input.variant_arity[index]);
-                },
-                false -> {}
-            };
-            match input.domain_predicates[index].byte_mask != 0u8 {
-                true -> {
-                    _ = |frozen|::set_domain_predicate_mask(output, index, input.domain_predicates[index].byte_mask);
-                },
-                false -> {}
-            };
-            symbols_into(resolved, default_name, input, output, index + 1, count)
+                    output.sym_types[index] = sym_ty as u16;
+                    match input.binding_domains[index] != 0u32 {
+                        true -> {
+                            _ = |frozen|::set_binding_domain(output, index, input.binding_domains[index]);
+                        },
+                        false -> {}
+                    };
+                    match input.byte_field_domains[index] != 0u32 {
+                        true -> {
+                            _ = |frozen|::set_byte_field_domain(output, index, input.byte_field_domains[index]);
+                        },
+                        false -> {}
+                    };
+                    match input.boundary_owner[index] != 0u32 {
+                        true -> {
+                            _ = |frozen|::set_boundary_owner(output, index, input.boundary_owner[index]);
+                        },
+                        false -> {}
+                    };
+                    match input.boundary_crashes[index] != 0u8 {
+                        true -> {
+                            _ = |frozen|::set_boundary_crash(output, index, input.boundary_crashes[index]);
+                        },
+                        false -> {}
+                    };
+                    match input.variant_owner[index] != 0u32 {
+                        true -> {
+                            _ = |frozen|::set_variant_owner(output, index, input.variant_owner[index]);
+                        },
+                        false -> {}
+                    };
+                    match input.variant_arity[index] != 0u32 {
+                        true -> {
+                            _ = |frozen|::set_variant_arity(output, index, input.variant_arity[index]);
+                        },
+                        false -> {}
+                    };
+                    match input.domain_predicates[index].byte_mask != 0u8 {
+                        true -> {
+                            _ = |frozen|::set_domain_predicate_mask(output, index, input.domain_predicates[index].byte_mask);
+                        },
+                        false -> {}
+                    };
+                    symbols_into(resolved, default_name, input, output, index + 1, count)
+                }
+            }
         }
     }
 }

@@ -246,7 +246,8 @@ public data LoweredTypes {
     boundary_applications: [BoundaryApplication; MAX_TYPES];
     boundary_count: u64;
     pool: TypePool;
-    sym_types: [u32; MAX_SYMBOLS];
+    // `MAX_TYPES` is 65,535 so every valid type ID fits in `u16`.
+    sym_types: [u16; MAX_SYMBOLS];
     binding_domains: SparseTypeU32Table;
     byte_field_domains: SparseTypeU32Table;
     boundary_owner: SparseTypeU32Table;
@@ -327,9 +328,9 @@ public machine applied_field_type(
     let field: u64 = symbol as u64;
     transition {
         field == 0 || field > facts.sym_types.length -> TYPE_NONE,
-        type_kind(@facts.pool, receiver) == TY_KIND_DATA -> facts.sym_types[field - 1],
+        type_kind(@facts.pool, receiver) == TY_KIND_DATA -> facts.sym_types[field - 1] as u32,
         !valid_data_application(facts, receiver) -> TYPE_NONE,
-        type_data_c(@facts.pool, receiver) == 0 -> facts.sym_types[field - 1],
+        type_data_c(@facts.pool, receiver) == 0 -> facts.sym_types[field - 1] as u32,
 
         _ -> find(facts, receiver, symbol, 0)
     }
@@ -369,7 +370,7 @@ public machine case_matches_subject(
         true -> {
             let slot: u64 = (variant - 1) as u64;
             let owner: u32 = variant_owner_at(facts, slot);
-            let declared: u32 = facts.sym_types[slot];
+            let declared: u32 = facts.sym_types[slot] as u32;
             owner != 0 && type_kind(@facts.pool, declared) == TY_KIND_DATA && type_data_a(@facts.pool, declared) == owner && subject_owner(
                 @facts.pool,
                 subject_type,
@@ -590,7 +591,7 @@ public machine boundary_signature(
         id == 0 || id > MAX_SYMBOLS -> TYPE_NONE,
         !is_sealed && (boundary_owner_at(facts, id - 1) == 0 || (boundary_owner_at(facts, id - 1) as u64) > MAX_SYMBOLS) -> TYPE_NONE,
         _ -> {
-            let signature: u32 = facts.sym_types[id - 1];
+            let signature: u32 = facts.sym_types[id - 1] as u32;
             let output: u32 = type_data_c(@facts.pool, signature);
             transition type_kind(@facts.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE {
                 true -> signature,
