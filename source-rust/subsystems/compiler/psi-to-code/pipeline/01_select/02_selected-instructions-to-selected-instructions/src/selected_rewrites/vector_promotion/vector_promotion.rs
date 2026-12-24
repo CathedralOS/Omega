@@ -1418,19 +1418,59 @@ fn promote_function(
         }
         crate::selected_rewrites::cfg_cleanup::thread_trivial_jump_blocks(function);
         crate::selected_rewrites::cfg_cleanup::merge_single_predecessor_blocks(function);
-        if cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
-            post_contract_multi_def.contains(&v)
-        }) {
+        let post_merge_multi = collect_multi_def_vregs(function);
+        let mut post_merge_mem_del = false;
+        let post_merge_forwarded = cleanup::forward_split_store32_to_load64(
+            function,
+            environment,
+            keys,
+            packed_keys,
+            vec128_class,
+            gpr64_class,
+            |v| post_merge_multi.contains(&v),
+            &mut next_inst_id,
+            &mut next_vreg_id,
+            |id| {
+                mem_delete.insert(id);
+                post_merge_mem_del = true;
+            },
+        );
+        let post_merge_split = !post_merge_forwarded.is_empty() || post_merge_mem_del;
+        all_non_escaping.extend(post_merge_forwarded);
+        let post_merge_ror =
+            cleanup::fuse_rotate_right_in_place(function, environment, keys, |v| {
+                post_merge_multi.contains(&v)
+            });
+        if post_merge_split || post_merge_ror {
             cleanup::dce_and_copy_prop_with_scratch(
                 function,
                 &slot_sizes,
                 &all_non_escaping,
                 &all_edge_reads,
-                |v| post_contract_multi_def.contains(&v),
+                |v| post_merge_multi.contains(&v),
                 |id| folded_ext_load_ids.contains(&id),
                 true,
                 dce_scratch,
             );
+            cleanup::fold_scalar_immediates_with_scratch(
+                function,
+                environment,
+                keys,
+                |v| post_merge_multi.contains(&v),
+                scalar_imm_scratch,
+            );
+            if post_merge_split {
+                cleanup::dce_and_copy_prop_with_scratch(
+                    function,
+                    &slot_sizes,
+                    &all_non_escaping,
+                    &all_edge_reads,
+                    |v| post_merge_multi.contains(&v),
+                    |id| folded_ext_load_ids.contains(&id),
+                    true,
+                    dce_scratch,
+                );
+            }
         }
         reconcile_memory_accesses_with(function, |_| None, |_| false);
         prune_dead_metadata(function);
