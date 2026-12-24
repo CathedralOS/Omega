@@ -221,7 +221,7 @@ machine param_index_below_length(
     let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     let local: u64 = idx_local as u64;
     let carrier: u32 = match local > 0 && local <= program.locals.length && local <= (program.local_count as u64) {
-        true -> program.locals[local - 1].type_id,
+        true -> program.locals[local - 1].type_id as u32,
         false -> |lowered_types|::TYPE_NONE
     };
     let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);

@@ -1319,8 +1319,8 @@ machine check_callable_binding(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     let binding: u64 = local.sym_id as u64;
-    let alias: u64 = match |lowered_types|::type_kind(@facts.pool, local.type_id) == |lowered_types|::TY_KIND_DATA {
-        true -> |lowered_types|::type_data_a(@facts.pool, local.type_id) as u64,
+    let alias: u64 = match |lowered_types|::type_kind(@facts.pool, local.type_id as u32) == |lowered_types|::TY_KIND_DATA {
+        true -> |lowered_types|::type_data_a(@facts.pool, local.type_id as u32) as u64,
         false -> 0
     };
     match closed_symbol(facts, binding) || closed_symbol(facts, alias) {
@@ -1441,7 +1441,7 @@ machine valid_stored_contract(
                 let position: u64 = target.param_start as u64;
                 transition {
                     target.param_count != 1 || position >= program.locals.length || position >= (program.local_count as u64) -> false,
-                    !program.locals[position].is_param || !scalar(facts, program.locals[position].type_id) || |lpir|::local_entry_multiple_at(program, position) != 0 ->
+                    !program.locals[position].is_param || !scalar(facts, program.locals[position].type_id as u32) || |lpir|::local_entry_multiple_at(program, position) != 0 ->
                         false,
                     _ ->
                         match bound_for_local(program, facts, program.locals[local - 1]) {
@@ -1555,7 +1555,7 @@ machine valid_stored_contract(
         transition {
             remaining == 0 -> true,
             first >= program.locals.length || first >= (program.local_count as u64) -> false,
-            |lpir|::local_entry_multiple_at(program, first) != 0 || !(|lpir|::local_entry_range_at(program, first) in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id) ->
+            |lpir|::local_entry_multiple_at(program, first) != 0 || !(|lpir|::local_entry_range_at(program, first) in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id as u32) ->
                 false,
             _ -> unrestricted(program, facts, first + 1, remaining - 1)
         }

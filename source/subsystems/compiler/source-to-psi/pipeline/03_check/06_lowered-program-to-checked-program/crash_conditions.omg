@@ -112,7 +112,7 @@ machine shared(
     transition position > 0 && position <= program.locals.length {
         false -> false,
         true -> {
-            let carrier: u32 = program.locals[position - 1].type_id;
+            let carrier: u32 = program.locals[position - 1].type_id as u32;
             |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, carrier) == |types|::REF_ACCESS_SHARED
         }
     }

@@ -149,10 +149,10 @@ public machine call_preserves_field(
             false -> true,
             true -> {
                 let parameter: |ir|::LoweredLocal = program.locals[start + offset];
-                let kind: u8 = |types|::type_kind(@facts.pool, parameter.type_id);
+                let kind: u8 = |types|::type_kind(@facts.pool, parameter.type_id as u32);
                 // An unresolved type is not evidence that a call preserves the observed field.
                 let shared_or_value: bool8 = match {
-                    kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, parameter.type_id) == |types|::REF_ACCESS_SHARED,
+                    kind == |types|::TY_KIND_REFERENCE -> |types|::type_data_b(@facts.pool, parameter.type_id as u32) == |types|::REF_ACCESS_SHARED,
                     kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_NEVER || kind == |types|::TY_KIND_STR -> true,
                     kind == |types|::TY_KIND_INT || kind == |types|::TY_KIND_FLOAT || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER ->
                         true,
@@ -162,8 +162,8 @@ public machine call_preserves_field(
                 };
                 let separate: bool8 = !shared_or_value && protected_local != 0 && kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(
                     @facts.pool,
-                    parameter.type_id
-                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id, protected_local, protected_field);
+                    parameter.type_id as u32
+                ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, parameter.type_id as u32, protected_local, protected_field);
                 transition !parameter.is_param || !(shared_or_value || separate) {
                     true -> false,
                     false -> check_params(program, facts, call, protected_local, protected_field, start, offset + 1u64, count)
@@ -214,8 +214,8 @@ public machine is_disjoint_write_root(
             let s_row: |ir|::LoweredLocal = program.locals[s_id - 1u64];
             // A non-reference stack local cannot alias another local or parameter.
             // Two distinct parameters cannot alias under Omega's exclusive @mutable borrow rules.
-            let t_non_ref: bool8 = !t_row.is_param && |types|::type_kind(@facts.pool, t_row.type_id) != |types|::TY_KIND_REFERENCE;
-            let s_non_ref: bool8 = !s_row.is_param && |types|::type_kind(@facts.pool, s_row.type_id) != |types|::TY_KIND_REFERENCE;
+            let t_non_ref: bool8 = !t_row.is_param && |types|::type_kind(@facts.pool, t_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
+            let s_non_ref: bool8 = !s_row.is_param && |types|::type_kind(@facts.pool, s_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
             t_non_ref || (t_row.is_param && (s_row.is_param || s_non_ref))
         }
     }

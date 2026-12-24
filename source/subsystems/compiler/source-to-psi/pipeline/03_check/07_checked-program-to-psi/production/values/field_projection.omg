@@ -393,8 +393,8 @@ public machine lend(
         local: |ir|::LoweredLocal,
         requested: u32
     ) -> bool8 {
-        match |types|::type_kind(@typed.pool, local.type_id) == |types|::TY_KIND_REFERENCE {
-            true -> |types|::reference_access_forms(|types|::type_data_b(@typed.pool, local.type_id), requested),
+        match |types|::type_kind(@typed.pool, local.type_id as u32) == |types|::TY_KIND_REFERENCE {
+            true -> |types|::reference_access_forms(|types|::type_data_b(@typed.pool, local.type_id as u32), requested),
             false -> requested == |types|::REF_ACCESS_SHARED || local.is_mutable
         }
     }

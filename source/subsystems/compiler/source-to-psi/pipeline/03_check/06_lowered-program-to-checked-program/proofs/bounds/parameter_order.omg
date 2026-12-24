@@ -35,12 +35,12 @@ machine bit(
             let valid: bool8 = match length {
                 false -> !row.is_mutable && row.type_id == query.carrier,
                 true -> {
-                    let ty: u32 = |types|::reference_carrier(@program.types.pool, row.type_id);
+                    let ty: u32 = |types|::reference_carrier(@program.types.pool, row.type_id as u32);
                     let kind: u8 = |types|::type_kind(@program.types.pool, ty);
                     // As in stable_collection_local, mutating a borrowed
                     // element leaves the parameter's extent unchanged.
-                    query.lengths && (!row.is_mutable || |types|::type_kind(@program.types.pool, row.type_id) == |types|::TY_KIND_REFERENCE) && (kind == |types|::TY_KIND_SLICE
-                        || kind == |types|::TY_KIND_ARRAY)
+                    query.lengths && (!row.is_mutable || |types|::type_kind(@program.types.pool, row.type_id as u32) == |types|::TY_KIND_REFERENCE)
+                        && (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY)
                 }
             };
             match valid && row.is_param {

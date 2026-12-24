@@ -475,7 +475,7 @@ machine check_preconditions(
             id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
             id == 0 || !program.locals[id - 1].is_param -> |lpir|::VALUE_NONE,
             !is_length && program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
-            is_length && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id)) != |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id)) != |lowered_types|::TY_KIND_ARRAY ->
+            is_length && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id as u32)) != |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id as u32)) != |lowered_types|::TY_KIND_ARRAY ->
                 |lpir|::VALUE_NONE,
             _ -> {
                 let argument: u64 = (base as u64) + (id - 1 - start);
@@ -557,7 +557,7 @@ machine check_preconditions(
                 };
                 // A shared reference cannot supply write authority, even when
                 // the parameter has no scalar entry predicate to discharge.
-                let formal: u32 = program.locals[parameter].type_id;
+                let formal: u32 = program.locals[parameter].type_id as u32;
                 match |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, formal) == |lowered_types|::REF_ACCESS_MUTABLE {
                     true -> {
                         match slot < program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[slot].type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
@@ -589,7 +589,7 @@ machine check_preconditions(
                     |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                         let param_kind: u8 = |lowered_types|::type_kind(
                             @facts.pool,
-                            |lowered_types|::reference_carrier(@facts.pool, program.locals[parameter].type_id)
+                            |lowered_types|::reference_carrier(@facts.pool, program.locals[parameter].type_id as u32)
                         );
                         let param_is_collection: bool8 = param_kind == |lowered_types|::TY_KIND_SLICE || param_kind == |lowered_types|::TY_KIND_ARRAY;
                         let proved: bool8 = match param_is_collection {
@@ -2032,7 +2032,7 @@ machine inherited_then_guarded(
                     right_length,
                     want_strict
                 );
-                let ref_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, local_row.type_id);
+                let ref_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, local_row.type_id as u32);
                 let ref_kind: u8 = |lowered_types|::type_kind(@facts.pool, ref_carrier);
                 let is_col: bool8 = carrier == |lowered_types|::TYPE_U64 && (ref_kind == |lowered_types|::TY_KIND_SLICE || ref_kind == |lowered_types|::TY_KIND_ARRAY);
                 let len_ok: bool8 = !scalar_ok && is_col && try_pivot(

@@ -109,7 +109,7 @@ machine measured_slice(
     transition matches && upper.is_length && upper.field == 0 && parameter(program, owner, upper.local) && id > 0 && id <= program.locals.length {
         false -> false,
         true -> {
-            let ty: u32 = program.locals[id - 1].type_id;
+            let ty: u32 = program.locals[id - 1].type_id as u32;
             let access: u32 = |types|::type_data_b(@facts.pool, ty);
             |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
                 && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE

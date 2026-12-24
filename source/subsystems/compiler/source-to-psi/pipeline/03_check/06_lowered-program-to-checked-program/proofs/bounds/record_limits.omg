@@ -12,7 +12,7 @@ public machine stable_record(
 ) -> u32 {
     let local: u32 = |bounds|::stable_local(program, value);
     let id: u64 = local as u64;
-    match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |types|::type_kind(@facts.pool, program.locals[id - 1].type_id) == |types|::TY_KIND_DATA {
+    match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |types|::type_kind(@facts.pool, program.locals[id - 1].type_id as u32) == |types|::TY_KIND_DATA {
         true -> local,
         false -> 0
     }
@@ -57,7 +57,7 @@ public machine valid_field(
         facts: @|types|::LoweredTypes,
         row: |ir|::LoweredLocal
     ) -> u32 {
-        let ty: u32 = row.type_id;
+        let ty: u32 = row.type_id as u32;
         match row.is_param && |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_SHARED {
             true -> |types|::reference_carrier(@facts.pool, ty),
             false -> ty
@@ -251,7 +251,7 @@ public machine bounded_cursor(
 ) -> bool8 {
     let id: u64 = cursor as u64;
     transition {
-        id == 0 || id > program.locals.length || cursor > program.local_count || program.locals[id - 1].is_mutable || !unsigned_cursor(program.locals[id - 1].type_id) ->
+        id == 0 || id > program.locals.length || cursor > program.local_count || program.locals[id - 1].is_mutable || !unsigned_cursor(program.locals[id - 1].type_id as u32) ->
             false,
         _ -> {
             let direct: bool8 = match goal {
@@ -260,7 +260,7 @@ public machine bounded_cursor(
                         true -> CursorTest::Below,
                         false -> CursorTest::AtMost
                     };
-                    valid_field(program, @program.types, record, path, program.locals[id - 1].type_id) && on_path(
+                    valid_field(program, @program.types, record, path, program.locals[id - 1].type_id as u32) && on_path(
                         program,
                         cursor,
                         record,

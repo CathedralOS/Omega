@@ -572,11 +572,15 @@ machine same_test_file(
             let slot: u64 = (scope as u64) -| 1;
             transition {
                 scope != resolved.symbol_parent[runner] || scope == 0 || scope > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS -> false,
-                resolved.module_in_build_scope[slot] -> false,
+                |resolved_table|::symbol_flag_at(resolved, slot, |resolved_table|::PUB_FLAG_MODULE_IN_BUILD_SCOPE) -> false,
                 scope == |resolved_table|::ROOT_SYMBOL -> true,
                 _ ->
                     resolved.symbol_kind[slot] == |resolved_table|::KIND_MODULE && resolved.symbol_parent[slot] == 0 && resolved.symbol_name[slot] == 0
-                        && resolved.module_filename[slot] != 0 && !resolved.module_is_toolchain[slot]
+                        && resolved.module_filename[slot] != 0 && !|resolved_table|::symbol_flag_at(
+                        resolved,
+                        slot,
+                        |resolved_table|::PUB_FLAG_MODULE_IS_TOOLCHAIN
+                    )
             }
         }
     }

@@ -460,7 +460,7 @@ machine check_instruction(
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                         false -> {
                             let local_slot: u64 = (inst.arg_a - 1u32) as u64;
-                            let local_ty: u32 = program.locals[local_slot].type_id;
+                            let local_ty: u32 = program.locals[local_slot].type_id as u32;
                             let is_deref_ref_write: bool8 = |check_workspace|::state_init_at(states, local_slot) && |lowered_types|::type_kind(
                                 @facts.pool,
                                 local_ty
@@ -527,8 +527,8 @@ machine check_instruction(
                                     // its source. Explicit OP_BORROW already registered its loan.
                                     match |cverdict|::is_ok(verdict) && !is_deref_ref_write && !local.is_mutable && |lowered_types|::type_kind(
                                             @facts.pool,
-                                            local.type_id
-                                        ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, local.type_id)
+                                            local.type_id as u32
+                                        ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, local.type_id as u32)
                                             && inst.arg_b > 0 && ((inst.arg_b - 1) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                         true -> {
                                             let source_slot: u64 = (inst.arg_b - 1) as u64;
@@ -538,7 +538,7 @@ machine check_instruction(
                                                     |borrow_checks|::register_and_check_borrow(
                                                         program,
                                                         inst.arg_b,
-                                                        |lowered_types|::type_data_b(@facts.pool, local.type_id),
+                                                        |lowered_types|::type_data_b(@facts.pool, local.type_id as u32),
                                                         machine_idx,
                                                         block_idx,
                                                         inst_id,

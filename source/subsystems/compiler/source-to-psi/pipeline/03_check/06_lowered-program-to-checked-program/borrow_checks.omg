@@ -1474,7 +1474,7 @@ machine finish_call_temporaries(
             let formal: u32 = match {
                 call.op == |lpir|::OP_BOUNDARY_CALL && param < facts.pool.args.length -> facts.pool.args[param],
                 call.op == |lpir|::OP_CALL && param < program.locals.length && param < program.local_count as u64 && program.locals[param].is_param ->
-                    program.locals[param].type_id,
+                    program.locals[param].type_id as u32,
                 _ -> |lowered_types|::TYPE_NONE
             };
             transition {
@@ -1821,8 +1821,8 @@ machine record_local_origin(
     |check_workspace|::set_val_projection_writable(
         workspace,
         slot,
-        instruction.type_id == local.type_id && match |lowered_types|::type_kind(@facts.pool, local.type_id) == |lowered_types|::TY_KIND_REFERENCE {
-            true -> |instruction_shapes|::reference_allows_write(facts, local.type_id),
+        instruction.type_id == local.type_id && match |lowered_types|::type_kind(@facts.pool, local.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE {
+            true -> |instruction_shapes|::reference_allows_write(facts, local.type_id as u32),
             false -> local.is_mutable
         }
     );
@@ -2054,7 +2054,7 @@ machine store_local_preserves_stored_refs(
     transition row.arg_a == 0u32 || lslot >= program.locals.length {
         true -> false,
         false -> {
-            let local_ty: u32 = program.locals[lslot].type_id;
+            let local_ty: u32 = program.locals[lslot].type_id as u32;
             let is_deref_write: bool8 = |lowered_types|::type_kind(@facts.pool, local_ty) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(
                 facts,
                 local_ty
@@ -2081,7 +2081,7 @@ machine write_target_is_callee_local_value(
                     let lslot: u64 = (row.arg_a as u64) -| 1u64;
                     row.arg_a > 0u32 && lslot < program.locals.length && !program.locals[lslot].is_param && |lowered_types|::type_kind(
                         @facts.pool,
-                        program.locals[lslot].type_id
+                        program.locals[lslot].type_id as u32
                     ) != |lowered_types|::TY_KIND_REFERENCE
                 },
                 (row.op == |lpir|::OP_FIELD_READ || row.op == |lpir|::OP_INDEX_READ) && |lowered_types|::type_kind(@facts.pool, row.type_id as u32) != |lowered_types|::TY_KIND_REFERENCE ->

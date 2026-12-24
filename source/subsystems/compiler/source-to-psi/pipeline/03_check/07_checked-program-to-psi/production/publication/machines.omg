@@ -470,10 +470,10 @@ machine emit_params(
         offset == count -> emit_order(typed, program, base, 0, count, workspace),
         _ -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[slot];
-            let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id);
+            let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id as u32);
             let error: u8 = match {
-                |typed_table|::is_erased_data_type(typed, local.type_id) -> |publisher|::CANONICAL_PUB_OK,
-                |callbacks|::signature(typed, local.type_id) != 0 ->
+                |typed_table|::is_erased_data_type(typed, local.type_id as u32) -> |publisher|::CANONICAL_PUB_OK,
+                |callbacks|::signature(typed, local.type_id as u32) != 0 ->
                     match workspace.callbacks.target [slot] != 0 && |callbacks|::private_owner(resolved, program, @workspace.callbacks, machine_slot) {
                         true -> |publisher|::CANONICAL_PUB_OK,
                         false -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE
@@ -514,7 +514,7 @@ machine emit_order(
         offset == count -> |publisher|::CANONICAL_PUB_OK,
         _ -> {
             let slot: u64 = base + offset;
-            let erased_data: bool8 = |typed_table|::is_erased_data_type(typed, program.locals[slot].type_id);
+            let erased_data: bool8 = |typed_table|::is_erased_data_type(typed, program.locals[slot].type_id as u32);
             let storage: bool8 = workspace.local_places[slot].id != 0;
             transition erased_data || workspace.callbacks.target [slot] != 0 || |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
                 true -> emit_order(typed, program, base, offset + 1, count, workspace),
@@ -534,28 +534,33 @@ machine storage_parameter(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> u8
     requires slot < |lowered_ir|::MAX_LOWERED_LOCALS {
-    let reference: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_REFERENCE;
+    let reference: bool8 = |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE;
     let ty: u32 = match reference {
-        true -> |typed_table|::type_data_a(@typed.pool, local.type_id),
-        false -> local.type_id
+        true -> |typed_table|::type_data_a(@typed.pool, local.type_id as u32),
+        false -> local.type_id as u32
     };
     let access: u8 = match reference {
-        true -> |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id)),
+        true -> |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32)),
         false -> |declaration|::ACCESS_OWNED
     };
     transition !local.is_param || access == 0 {
         true -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,
         false -> {
             let selected: |storage|::Declaration = match {
-                |views|::shared_bytes(@typed.pool, local.type_id) || |views|::shared_byte_list(@typed.pool, local.type_id) -> {
-                    let id: u64 = |views|::declare(@typed.pool, local.type_id, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
+                |views|::shared_bytes(@typed.pool, local.type_id as u32) || |views|::shared_byte_list(@typed.pool, local.type_id as u32) -> {
+                    let id: u64 = |views|::declare(@typed.pool, local.type_id as u32, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
                     match id == 0 {
                         true -> |storage|::Declaration::Full,
                         false -> |storage|::Declaration::Ready { id: id }
                     }
                 },
-                |collection_views|::scalar_slice(@typed.pool, local.type_id) -> {
-                    let id: u64 = |collection_views|::declare_scalar_slice(typed, local.type_id, @mutable workspace.storage_types, @mutable workspace.input);
+                |collection_views|::scalar_slice(@typed.pool, local.type_id as u32) -> {
+                    let id: u64 = |collection_views|::declare_scalar_slice(
+                        typed,
+                        local.type_id as u32,
+                        @mutable workspace.storage_types,
+                        @mutable workspace.input
+                    );
                     match id == 0 {
                         true -> |storage|::Declaration::Full,
                         false -> |storage|::Declaration::Ready { id: id }
