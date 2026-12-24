@@ -132,14 +132,14 @@ machine stage_block(
 
 // Compress the staged `block`.
 
-const SHA256_K: [u32; 64] = [
-    1116352408u32, 1899447441u32, 3049323471u32, 3921009573u32, 961987163u32, 1508970993u32, 2453635748u32, 2870763221u32, 3624381080u32, 310598401u32,
-    607225278u32, 1426881987u32, 1925078388u32, 2162078206u32, 2614888103u32, 3248222580u32, 3835390401u32, 4022224774u32, 264347078u32, 604807628u32,
-    770255983u32, 1249150122u32, 1555081692u32, 1996064986u32, 2554220882u32, 2821834349u32, 2952996808u32, 3210313671u32, 3336571891u32, 3584528711u32,
-    113926993u32, 338241895u32, 666307205u32, 773529912u32, 1294757372u32, 1396182291u32, 1695183700u32, 1986661051u32, 2177026350u32, 2456956037u32,
-    2730485921u32, 2820302411u32, 3259730800u32, 3345764771u32, 3516065817u32, 3600352804u32, 4094571909u32, 275423344u32, 430227734u32, 506948616u32,
-    659060556u32, 883997877u32, 958139571u32, 1322822218u32, 1537002063u32, 1747873779u32, 1955562222u32, 2024104815u32, 2227730452u32, 2361852424u32,
-    2428436474u32, 2756734187u32, 3204031479u32, 3329325298u32
+const SHA256_K: [u64; 64] = [
+    1116352408u64, 1899447441u64, 3049323471u64, 3921009573u64, 961987163u64, 1508970993u64, 2453635748u64, 2870763221u64, 3624381080u64, 310598401u64,
+    607225278u64, 1426881987u64, 1925078388u64, 2162078206u64, 2614888103u64, 3248222580u64, 3835390401u64, 4022224774u64, 264347078u64, 604807628u64,
+    770255983u64, 1249150122u64, 1555081692u64, 1996064986u64, 2554220882u64, 2821834349u64, 2952996808u64, 3210313671u64, 3336571891u64, 3584528711u64,
+    113926993u64, 338241895u64, 666307205u64, 773529912u64, 1294757372u64, 1396182291u64, 1695183700u64, 1986661051u64, 2177026350u64, 2456956037u64,
+    2730485921u64, 2820302411u64, 3259730800u64, 3345764771u64, 3516065817u64, 3600352804u64, 4094571909u64, 275423344u64, 430227734u64, 506948616u64,
+    659060556u64, 883997877u64, 958139571u64, 1322822218u64, 1537002063u64, 1747873779u64, 1955562222u64, 2024104815u64, 2227730452u64, 2361852424u64,
+    2428436474u64, 2756734187u64, 3204031479u64, 3329325298u64
 ];
 
 machine bswap32(
@@ -149,7 +149,7 @@ machine bswap32(
 }
 
 machine load_schedule_be(
-    w: @mutable [u32; 64],
+    w: @mutable [u64; 64],
     block: @[u8],
     slot: u64
 )
@@ -158,7 +158,7 @@ machine load_schedule_be(
     transition slot < 16u64 {
         true -> {
             let offset: u64 = slot * 4u64;
-            w[slot] = bswap32(|byte_obs|::load_u32_le(block, offset));
+            w[slot] = bswap32(|byte_obs|::load_u32_le(block, offset)) as u64;
             load_schedule_be(w, block, slot + 1u64)
         },
         _ -> {}
@@ -166,75 +166,92 @@ machine load_schedule_be(
 }
 
 machine extend_schedule(
-    w: @mutable [u32; 64],
+    w: @mutable [u64; 64],
     slot: u64
 )
     requires slot >= 16u64 && slot <= 64u64
     terminates by 64u64 - slot {
     transition slot < 64u64 {
         true -> {
-            let x: u32 = w[slot - 15u64];
-            let y: u32 = w[slot - 2u64];
-            let s0: u32 = ((x >> 7u32) | (x <<% 25u32)) ^ ((x >> 18u32) | (x <<% 14u32)) ^ (x >> 3u32);
-            let s1: u32 = ((y >> 17u32) | (y <<% 15u32)) ^ ((y >> 19u32) | (y <<% 13u32)) ^ (y >> 10u32);
-            w[slot] = w[slot - 16u64] +% s0 +% w[slot - 7u64] +% s1;
+            let x: u64 = w[slot - 15u64] & 0xffffffffu64;
+            let y: u64 = w[slot - 2u64] & 0xffffffffu64;
+            let s0: u64 = (x >> 7u64) ^ (x >> 18u64) ^ (x >> 3u64) ^ (x <<% 25u64) ^ (x <<% 14u64);
+            let s1: u64 = (y >> 17u64) ^ (y >> 19u64) ^ (y >> 10u64) ^ (y <<% 15u64) ^ (y <<% 13u64);
+            w[slot] = (w[slot - 16u64] +% s0 +% w[slot - 7u64] +% s1) & 0xffffffffu64;
             extend_schedule(w, slot + 1u64)
         },
         _ -> {}
     }
 }
 
-// 8-way register-unrolled SHA-256 rounds (mirrors sha512.omg; keeps a..h in GPRs).
+// 8-way register-unrolled u64 SHA-256 rounds (masks only e and a once per round
+// before right-shifts to eliminate u32 Wrapping zero-extensions on 64-bit targets).
 machine sha256_rounds_fast(
-    v: @mutable [u32; 8],
-    w: @[u32; 64],
-    k: @[u32; 64],
+    v: @mutable [u64; 8],
+    w: @[u64; 64],
+    k: @[u64; 64],
     i: u64
 )
     requires i <= 64u64
     terminates by 64u64 - i {
     transition i + 8u64 <= 64u64 {
         true -> {
-            mutable a: u32 = v[0];
-            mutable b: u32 = v[1];
-            mutable c: u32 = v[2];
-            mutable d: u32 = v[3];
-            mutable e: u32 = v[4];
-            mutable f: u32 = v[5];
-            mutable g: u32 = v[6];
-            mutable hh: u32 = v[7];
+            mutable a: u64 = v[0];
+            mutable b: u64 = v[1];
+            mutable c: u64 = v[2];
+            mutable d: u64 = v[3];
+            mutable e: u64 = v[4];
+            mutable f: u64 = v[5];
+            mutable g: u64 = v[6];
+            mutable hh: u64 = v[7];
 
-            let t1_0: u32 = hh +% (((e >> 6u32) | (e <<% 26u32)) ^ ((e >> 11u32) | (e <<% 21u32)) ^ ((e >> 25u32) | (e <<% 7u32))) +% (g ^ (e & (f ^ g))) +% k[i] +% w[i];
+            let em0: u64 = e & 0xffffffffu64;
+            let am0: u64 = a & 0xffffffffu64;
+            let t1_0: u64 = hh +% ((em0 >> 6u64) ^ (em0 >> 11u64) ^ (em0 >> 25u64) ^ (em0 <<% 26u64) ^ (em0 <<% 21u64) ^ (em0 <<% 7u64)) +% (g ^ (e & (f ^ g))) +% k[i] +% w[i];
             d = d +% t1_0;
-            hh = t1_0 +% (((a >> 2u32) | (a <<% 30u32)) ^ ((a >> 13u32) | (a <<% 19u32)) ^ ((a >> 22u32) | (a <<% 10u32))) +% ((a & b) ^ (c & (a ^ b)));
+            hh = t1_0 +% ((am0 >> 2u64) ^ (am0 >> 13u64) ^ (am0 >> 22u64) ^ (am0 <<% 30u64) ^ (am0 <<% 19u64) ^ (am0 <<% 10u64)) +% ((a & b) ^ (c & (a ^ b)));
 
-            let t1_1: u32 = g +% (((d >> 6u32) | (d <<% 26u32)) ^ ((d >> 11u32) | (d <<% 21u32)) ^ ((d >> 25u32) | (d <<% 7u32))) +% (f ^ (d & (e ^ f))) +% k[i + 1u64] +% w[i + 1u64];
+            let em1: u64 = d & 0xffffffffu64;
+            let am1: u64 = hh & 0xffffffffu64;
+            let t1_1: u64 = g +% ((em1 >> 6u64) ^ (em1 >> 11u64) ^ (em1 >> 25u64) ^ (em1 <<% 26u64) ^ (em1 <<% 21u64) ^ (em1 <<% 7u64)) +% (f ^ (d & (e ^ f))) +% k[i + 1u64] +% w[i + 1u64];
             c = c +% t1_1;
-            g = t1_1 +% (((hh >> 2u32) | (hh <<% 30u32)) ^ ((hh >> 13u32) | (hh <<% 19u32)) ^ ((hh >> 22u32) | (hh <<% 10u32))) +% ((hh & a) ^ (b & (hh ^ a)));
+            g = t1_1 +% ((am1 >> 2u64) ^ (am1 >> 13u64) ^ (am1 >> 22u64) ^ (am1 <<% 30u64) ^ (am1 <<% 19u64) ^ (am1 <<% 10u64)) +% ((hh & a) ^ (b & (hh ^ a)));
 
-            let t1_2: u32 = f +% (((c >> 6u32) | (c <<% 26u32)) ^ ((c >> 11u32) | (c <<% 21u32)) ^ ((c >> 25u32) | (c <<% 7u32))) +% (e ^ (c & (d ^ e))) +% k[i + 2u64] +% w[i + 2u64];
+            let em2: u64 = c & 0xffffffffu64;
+            let am2: u64 = g & 0xffffffffu64;
+            let t1_2: u64 = f +% ((em2 >> 6u64) ^ (em2 >> 11u64) ^ (em2 >> 25u64) ^ (em2 <<% 26u64) ^ (em2 <<% 21u64) ^ (em2 <<% 7u64)) +% (e ^ (c & (d ^ e))) +% k[i + 2u64] +% w[i + 2u64];
             b = b +% t1_2;
-            f = t1_2 +% (((g >> 2u32) | (g <<% 30u32)) ^ ((g >> 13u32) | (g <<% 19u32)) ^ ((g >> 22u32) | (g <<% 10u32))) +% ((g & hh) ^ (a & (g ^ hh)));
+            f = t1_2 +% ((am2 >> 2u64) ^ (am2 >> 13u64) ^ (am2 >> 22u64) ^ (am2 <<% 30u64) ^ (am2 <<% 19u64) ^ (am2 <<% 10u64)) +% ((g & hh) ^ (a & (g ^ hh)));
 
-            let t1_3: u32 = e +% (((b >> 6u32) | (b <<% 26u32)) ^ ((b >> 11u32) | (b <<% 21u32)) ^ ((b >> 25u32) | (b <<% 7u32))) +% (d ^ (b & (c ^ d))) +% k[i + 3u64] +% w[i + 3u64];
+            let em3: u64 = b & 0xffffffffu64;
+            let am3: u64 = f & 0xffffffffu64;
+            let t1_3: u64 = e +% ((em3 >> 6u64) ^ (em3 >> 11u64) ^ (em3 >> 25u64) ^ (em3 <<% 26u64) ^ (em3 <<% 21u64) ^ (em3 <<% 7u64)) +% (d ^ (b & (c ^ d))) +% k[i + 3u64] +% w[i + 3u64];
             a = a +% t1_3;
-            e = t1_3 +% (((f >> 2u32) | (f <<% 30u32)) ^ ((f >> 13u32) | (f <<% 19u32)) ^ ((f >> 22u32) | (f <<% 10u32))) +% ((f & g) ^ (hh & (f ^ g)));
+            e = t1_3 +% ((am3 >> 2u64) ^ (am3 >> 13u64) ^ (am3 >> 22u64) ^ (am3 <<% 30u64) ^ (am3 <<% 19u64) ^ (am3 <<% 10u64)) +% ((f & g) ^ (hh & (f ^ g)));
 
-            let t1_4: u32 = d +% (((a >> 6u32) | (a <<% 26u32)) ^ ((a >> 11u32) | (a <<% 21u32)) ^ ((a >> 25u32) | (a <<% 7u32))) +% (c ^ (a & (b ^ c))) +% k[i + 4u64] +% w[i + 4u64];
+            let em4: u64 = a & 0xffffffffu64;
+            let am4: u64 = e & 0xffffffffu64;
+            let t1_4: u64 = d +% ((em4 >> 6u64) ^ (em4 >> 11u64) ^ (em4 >> 25u64) ^ (em4 <<% 26u64) ^ (em4 <<% 21u64) ^ (em4 <<% 7u64)) +% (c ^ (a & (b ^ c))) +% k[i + 4u64] +% w[i + 4u64];
             hh = hh +% t1_4;
-            d = t1_4 +% (((e >> 2u32) | (e <<% 30u32)) ^ ((e >> 13u32) | (e <<% 19u32)) ^ ((e >> 22u32) | (e <<% 10u32))) +% ((e & f) ^ (g & (e ^ f)));
+            d = t1_4 +% ((am4 >> 2u64) ^ (am4 >> 13u64) ^ (am4 >> 22u64) ^ (am4 <<% 30u64) ^ (am4 <<% 19u64) ^ (am4 <<% 10u64)) +% ((e & f) ^ (g & (e ^ f)));
 
-            let t1_5: u32 = c +% (((hh >> 6u32) | (hh <<% 26u32)) ^ ((hh >> 11u32) | (hh <<% 21u32)) ^ ((hh >> 25u32) | (hh <<% 7u32))) +% (b ^ (hh & (a ^ b))) +% k[i + 5u64] +% w[i + 5u64];
+            let em5: u64 = hh & 0xffffffffu64;
+            let am5: u64 = d & 0xffffffffu64;
+            let t1_5: u64 = c +% ((em5 >> 6u64) ^ (em5 >> 11u64) ^ (em5 >> 25u64) ^ (em5 <<% 26u64) ^ (em5 <<% 21u64) ^ (em5 <<% 7u64)) +% (b ^ (hh & (a ^ b))) +% k[i + 5u64] +% w[i + 5u64];
             g = g +% t1_5;
-            c = t1_5 +% (((d >> 2u32) | (d <<% 30u32)) ^ ((d >> 13u32) | (d <<% 19u32)) ^ ((d >> 22u32) | (d <<% 10u32))) +% ((d & e) ^ (f & (d ^ e)));
+            c = t1_5 +% ((am5 >> 2u64) ^ (am5 >> 13u64) ^ (am5 >> 22u64) ^ (am5 <<% 30u64) ^ (am5 <<% 19u64) ^ (am5 <<% 10u64)) +% ((d & e) ^ (f & (d ^ e)));
 
-            let t1_6: u32 = b +% (((g >> 6u32) | (g <<% 26u32)) ^ ((g >> 11u32) | (g <<% 21u32)) ^ ((g >> 25u32) | (g <<% 7u32))) +% (a ^ (g & (hh ^ a))) +% k[i + 6u64] +% w[i + 6u64];
+            let em6: u64 = g & 0xffffffffu64;
+            let am6: u64 = c & 0xffffffffu64;
+            let t1_6: u64 = b +% ((em6 >> 6u64) ^ (em6 >> 11u64) ^ (em6 >> 25u64) ^ (em6 <<% 26u64) ^ (em6 <<% 21u64) ^ (em6 <<% 7u64)) +% (a ^ (g & (hh ^ a))) +% k[i + 6u64] +% w[i + 6u64];
             f = f +% t1_6;
-            b = t1_6 +% (((c >> 2u32) | (c <<% 30u32)) ^ ((c >> 13u32) | (c <<% 19u32)) ^ ((c >> 22u32) | (c <<% 10u32))) +% ((c & d) ^ (e & (c ^ d)));
+            b = t1_6 +% ((am6 >> 2u64) ^ (am6 >> 13u64) ^ (am6 >> 22u64) ^ (am6 <<% 30u64) ^ (am6 <<% 19u64) ^ (am6 <<% 10u64)) +% ((c & d) ^ (e & (c ^ d)));
 
-            let t1_7: u32 = a +% (((f >> 6u32) | (f <<% 26u32)) ^ ((f >> 11u32) | (f <<% 21u32)) ^ ((f >> 25u32) | (f <<% 7u32))) +% (hh ^ (f & (g ^ hh))) +% k[i + 7u64] +% w[i + 7u64];
+            let em7: u64 = f & 0xffffffffu64;
+            let am7: u64 = b & 0xffffffffu64;
+            let t1_7: u64 = a +% ((em7 >> 6u64) ^ (em7 >> 11u64) ^ (em7 >> 25u64) ^ (em7 <<% 26u64) ^ (em7 <<% 21u64) ^ (em7 <<% 7u64)) +% (hh ^ (f & (g ^ hh))) +% k[i + 7u64] +% w[i + 7u64];
             e = e +% t1_7;
-            a = t1_7 +% (((b >> 2u32) | (b <<% 30u32)) ^ ((b >> 13u32) | (b <<% 19u32)) ^ ((b >> 22u32) | (b <<% 10u32))) +% ((b & c) ^ (d & (b ^ c)));
+            a = t1_7 +% ((am7 >> 2u64) ^ (am7 >> 13u64) ^ (am7 >> 22u64) ^ (am7 <<% 30u64) ^ (am7 <<% 19u64) ^ (am7 <<% 10u64)) +% ((b & c) ^ (d & (b ^ c)));
 
             v[0] = a;
             v[1] = b;
@@ -256,28 +273,28 @@ machine compress_block_slice(
     base: u64
 )
     requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 {
-    mutable w: [u32; 64];
+    mutable w: [u64; 64];
     load_schedule_be(@mutable w, @data [base..base + 64u64], 0u64);
     extend_schedule(@mutable w, 16u64);
-    mutable v: [u32; 8] = [
-        h[0] as - |numeric_policy|::Wrapping,
-        h[1] as - |numeric_policy|::Wrapping,
-        h[2] as - |numeric_policy|::Wrapping,
-        h[3] as - |numeric_policy|::Wrapping,
-        h[4] as - |numeric_policy|::Wrapping,
-        h[5] as - |numeric_policy|::Wrapping,
-        h[6] as - |numeric_policy|::Wrapping,
-        h[7] as - |numeric_policy|::Wrapping
+    mutable v: [u64; 8] = [
+        (h[0] as - |numeric_policy|::Wrapping) as u64,
+        (h[1] as - |numeric_policy|::Wrapping) as u64,
+        (h[2] as - |numeric_policy|::Wrapping) as u64,
+        (h[3] as - |numeric_policy|::Wrapping) as u64,
+        (h[4] as - |numeric_policy|::Wrapping) as u64,
+        (h[5] as - |numeric_policy|::Wrapping) as u64,
+        (h[6] as - |numeric_policy|::Wrapping) as u64,
+        (h[7] as - |numeric_policy|::Wrapping) as u64
     ];
     sha256_rounds_fast(@mutable v, @w, @SHA256_K, 0u64);
-    h[0] = h[0] + (v[0] as + |numeric_policy|::Wrapping);
-    h[1] = h[1] + (v[1] as + |numeric_policy|::Wrapping);
-    h[2] = h[2] + (v[2] as + |numeric_policy|::Wrapping);
-    h[3] = h[3] + (v[3] as + |numeric_policy|::Wrapping);
-    h[4] = h[4] + (v[4] as + |numeric_policy|::Wrapping);
-    h[5] = h[5] + (v[5] as + |numeric_policy|::Wrapping);
-    h[6] = h[6] + (v[6] as + |numeric_policy|::Wrapping);
-    h[7] = h[7] + (v[7] as + |numeric_policy|::Wrapping);
+    h[0] = h[0] + (((v[0] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[1] = h[1] + (((v[1] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[2] = h[2] + (((v[2] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[3] = h[3] + (((v[3] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[4] = h[4] + (((v[4] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[5] = h[5] + (((v[5] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[6] = h[6] + (((v[6] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    h[7] = h[7] + (((v[7] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
 }
 
 // Compress the staged `block`.
