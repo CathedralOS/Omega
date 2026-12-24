@@ -2834,8 +2834,24 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
         }
     ];
     let zero_args: [u32; 1] = [0u32];
+    mutable val_known_words: [u64; 4];
+    mutable val_requiring_words: [u64; 4];
+    mutable val_visited_words: [u64; 4];
+    mutable pending_types: [u64; 16];
+    mutable val_stack: [|sfbc|::ValVisitFrame; 16];
+    mutable val_active: [u64; 16];
+    mutable val_path_stack: [|sfbc|::ScalarFieldPathSegment; 8];
 
-    let ok_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+    let ok_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields_with_scratch(
+        @mutable val_known_words[..],
+        @mutable val_requiring_words[..],
+        @mutable val_visited_words[..],
+        @mutable pending_types[..],
+        512u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable val_path_stack[..],
+        2048u64,
         @val_decls[..],
         4u64,
         @val_fields[..],
@@ -2852,7 +2868,16 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
 
     // Unsatisfying evidence on element 1 fails with argument_index=0, field_id=7.
     evidence[1u64].satisfies_field = false;
-    let bad_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+    let bad_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields_with_scratch(
+        @mutable val_known_words[..],
+        @mutable val_requiring_words[..],
+        @mutable val_visited_words[..],
+        @mutable pending_types[..],
+        512u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable val_path_stack[..],
+        2048u64,
         @val_decls[..],
         4u64,
         @val_fields[..],
@@ -2868,7 +2893,16 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
     require_true(bad_res.status == |sfbc|::SCALAR_FIELD_ERR_ARGUMENT_INVALID && bad_res.failed_argument_index == 0u32 && bad_res.failed_field_id == 7u64);
 
     // Zero-initialized argument skips entry evidence requirement.
-    let zero_skip: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+    let zero_skip: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields_with_scratch(
+        @mutable val_known_words[..],
+        @mutable val_requiring_words[..],
+        @mutable val_visited_words[..],
+        @mutable pending_types[..],
+        512u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable val_path_stack[..],
+        2048u64,
         @val_decls[..],
         4u64,
         @val_fields[..],
@@ -2885,7 +2919,16 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
 
     // Sum/mixed shape requiring contents rejects as malformed.
     let sum_param: [|sfbc|::ScalarEntryParameterRoot; 1] = [|sfbc|::ScalarEntryParameterRoot { argument_index: 1u32, root_exists: true, opaque_identity: 99u64, structural_type_id: 4u64, root_path_start: 0u64, root_path_len: 0u64 }];
-    let sum_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+    let sum_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields_with_scratch(
+        @mutable val_known_words[..],
+        @mutable val_requiring_words[..],
+        @mutable val_visited_words[..],
+        @mutable pending_types[..],
+        512u64,
+        @mutable val_stack[..],
+        @mutable val_active[..],
+        @mutable val_path_stack[..],
+        2048u64,
         @val_decls[..],
         4u64,
         @val_fields[..],
@@ -3730,7 +3773,19 @@ public machine test_boundary_inputs_hardening_unknown_tags_atomicity_and_scratch
     let empty_segs: [|sfbc|::ScalarFieldPathSegment; 0] = [];
     let empty_zeros: [u32; 0] = [];
     let empty_ev: [|sfbc|::ScalarEvidenceEntry; 0] = [];
-    let bad_field_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields(
+    mutable unk_stack: [|sfbc|::ValVisitFrame; 16];
+    mutable unk_active: [u64; 16];
+    mutable unk_path_stack: [|sfbc|::ScalarFieldPathSegment; 8];
+    let bad_field_res: |sfbc|::ScalarFieldValidateResult = |sfbc|::validate_entry_scalar_fields_with_scratch(
+        @mutable unk_known[..],
+        @mutable unk_requiring[..],
+        @mutable unk_visited[..],
+        @mutable unk_pending[..],
+        512u64,
+        @mutable unk_stack[..],
+        @mutable unk_active[..],
+        @mutable unk_path_stack[..],
+        2048u64,
         @unknown_decls[..],
         2u64,
         @unknown_fields[..],

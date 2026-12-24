@@ -682,6 +682,175 @@ machine make_structural_field(
     }
 }
 
+machine test_build_aggregate_plan(
+    declarations: @[|ap|::AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[|ap|::AggregateFieldDecl],
+    cases: @[|ap|::AggregateCaseDecl],
+    root_decl_index: u64,
+    allow_cases: bool8,
+    out_nodes: @mutable [|ap|::AggregatePlanNode],
+    out_identity_table: @mutable |ap|::IdentityNodeTable
+) -> |ap|::AggregatePlanResult
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires out_nodes.length >= |ap|::IDENTITY_NODE_MAX_ENTRIES {
+    mutable pending_decl: [u64; 32];
+    mutable pending_finish: [bool8; 32];
+    mutable active_ids: [u64; 32];
+    |ap|::build_aggregate_plan_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        allow_cases,
+        out_nodes,
+        out_identity_table,
+        @mutable pending_decl[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        1024u64
+    )
+}
+
+machine test_aggregate_supports_host_result(
+    declarations: @[|ap|::AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[|ap|::AggregateFieldDecl],
+    cases: @[|ap|::AggregateCaseDecl],
+    root_decl_index: u64
+) -> bool8
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count {
+    mutable scratch_nodes: [|ap|::AggregatePlanNode; 64];
+    mutable scratch_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
+    test_build_aggregate_plan(declarations, decl_count, fields, cases, root_decl_index, true, @mutable scratch_nodes[..], @mutable scratch_table).is_valid
+}
+
+machine test_expand_aggregate_scalar_fields(
+    declarations: @[|ap|::AggregateTypeDecl],
+    fields: @[|ap|::AggregateFieldDecl],
+    nodes: @[|ap|::AggregatePlanNode],
+    node_count: u64,
+    root_index: u64,
+    identity_table: @|ap|::IdentityNodeTable,
+    out_leaves: @mutable [|ap|::ExpectedScalarLeaf],
+    out_segments: @mutable [|ap|::CanonicalPathSegment]
+) -> |ap|::ExpandScalarFieldsResult
+    requires node_count <= nodes.length
+    requires root_index < node_count {
+    mutable visit_stack: [|ap|::ScalarVisitFrame; 32];
+    mutable path_stack: [|ap|::CanonicalPathSegment; 16];
+    |ap|::expand_aggregate_scalar_fields_with_scratch(
+        declarations,
+        fields,
+        nodes,
+        node_count,
+        root_index,
+        identity_table,
+        out_leaves,
+        out_segments,
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        4096u64
+    )
+}
+
+machine test_validate_aggregate_scalar_fields(
+    declarations: @[|ap|::AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[|ap|::AggregateFieldDecl],
+    cases: @[|ap|::AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|ap|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|ap|::CanonicalPathSegment]
+) -> bool8
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length {
+    mutable pending_decl: [u64; 32];
+    mutable pending_finish: [bool8; 32];
+    mutable active_ids: [u64; 32];
+    mutable expected_leaves: [|ap|::ExpectedScalarLeaf; 32];
+    mutable expected_segments: [|ap|::CanonicalPathSegment; 128];
+    mutable visit_stack: [|ap|::ScalarVisitFrame; 32];
+    mutable path_stack: [|ap|::CanonicalPathSegment; 16];
+    |ap|::validate_aggregate_scalar_fields_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        @mutable pending_decl[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        @mutable expected_leaves[..],
+        @mutable expected_segments[..],
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        1024u64,
+        4096u64
+    )
+}
+
+machine test_set_aggregate_declared_scalar_storage(
+    declarations: @[|ap|::AggregateTypeDecl],
+    decl_count: u64,
+    fields: @[|ap|::AggregateFieldDecl],
+    cases: @[|ap|::AggregateCaseDecl],
+    root_decl_index: u64,
+    value_structural_type_id: u64,
+    has_result_case: bool8,
+    selected_case_id: u64,
+    supplied_fields: @mutable [|ap|::SuppliedScalarField],
+    supplied_count: u64,
+    supplied_segments: @[|ap|::CanonicalPathSegment]
+) -> bool8
+    requires decl_count <= declarations.length
+    requires root_decl_index < decl_count
+    requires supplied_count <= supplied_fields.length {
+    mutable pending_decl: [u64; 32];
+    mutable pending_finish: [bool8; 32];
+    mutable active_ids: [u64; 32];
+    mutable expected_leaves: [|ap|::ExpectedScalarLeaf; 32];
+    mutable expected_segments: [|ap|::CanonicalPathSegment; 128];
+    mutable visit_stack: [|ap|::ScalarVisitFrame; 32];
+    mutable path_stack: [|ap|::CanonicalPathSegment; 16];
+    |ap|::set_aggregate_declared_scalar_storage_with_scratch(
+        declarations,
+        decl_count,
+        fields,
+        cases,
+        root_decl_index,
+        value_structural_type_id,
+        has_result_case,
+        selected_case_id,
+        supplied_fields,
+        supplied_count,
+        supplied_segments,
+        @mutable pending_decl[..],
+        @mutable pending_finish[..],
+        @mutable active_ids[..],
+        @mutable expected_leaves[..],
+        @mutable expected_segments[..],
+        @mutable visit_stack[..],
+        @mutable path_stack[..],
+        1024u64,
+        4096u64
+    )
+}
+
 public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     crashes? Trap {
@@ -710,15 +879,15 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
         |ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 1u64 },
         |ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 0u64 }
     ];
-    require_true(|ap|::aggregate_supports_host_result(@sum_decls[..], 2u64, @sum_fields[..], @sum_cases[..], 0u64));
+    require_true(test_aggregate_supports_host_result(@sum_decls[..], 2u64, @sum_fields[..], @sum_cases[..], 0u64));
 
     // Cyclic nested sum: case 1 references type 2 itself -> rejected.
     sum_cases[1u64].field_count = 1u64;
-    require_true(!|ap|::aggregate_supports_host_result(@sum_decls[..], 2u64, @sum_fields[..], @sum_cases[..], 0u64));
+    require_true(!test_aggregate_supports_host_result(@sum_decls[..], 2u64, @sum_fields[..], @sum_cases[..], 0u64));
 
     // Opaque nested target -> rejected.
     sum_decls[1u64] = make_decl(2u64, |ap|::AGGREGATE_SHAPE_OTHER);
-    require_true(!|ap|::aggregate_supports_host_result(@sum_decls[..], 2u64, @sum_fields[..], @sum_cases[..], 0u64));
+    require_true(!test_aggregate_supports_host_result(@sum_decls[..], 2u64, @sum_fields[..], @sum_cases[..], 0u64));
 
     // TargetSum with empty common fields accepted; with common fields rejected.
     mutable target_sum_decls: [|ap|::AggregateTypeDecl; 1] = [make_decl(1u64, |ap|::AGGREGATE_SHAPE_TARGET_SUM)];
@@ -726,9 +895,9 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     target_sum_decls[0u64].case_count = 1u64;
     let byte_fields: [|ap|::AggregateFieldDecl; 1] = [make_scalar_field(1u64, |ap|::SCALAR_TAG_U8)];
     let target_cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 1u64 }];
-    require_true(|ap|::aggregate_supports_host_result(@target_sum_decls[..], 1u64, @byte_fields[..], @target_cases[..], 0u64));
+    require_true(test_aggregate_supports_host_result(@target_sum_decls[..], 1u64, @byte_fields[..], @target_cases[..], 0u64));
     target_sum_decls[0u64].field_count = 1u64;
-    require_true(!|ap|::aggregate_supports_host_result(@target_sum_decls[..], 1u64, @byte_fields[..], @target_cases[..], 0u64));
+    require_true(!test_aggregate_supports_host_result(@target_sum_decls[..], 1u64, @byte_fields[..], @target_cases[..], 0u64));
 
     // Zero array dimensions do not hide missing, cyclic, or unsupported elements.
     mutable scratch_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
@@ -740,7 +909,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     zero_missing[0u64].element_type_id = 99u64;
     zero_missing[0u64].array_extent_is_literal = true;
     zero_missing[0u64].array_length = 0u64;
-    let missing_plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(
+    let missing_plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(
         @zero_missing[..],
         1u64,
         @empty_fields[..],
@@ -753,7 +922,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     require_true(!missing_plan.is_valid);
 
     zero_missing[0u64].element_type_id = 1u64;
-    let cyclic_plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(
+    let cyclic_plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(
         @zero_missing[..],
         1u64,
         @empty_fields[..],
@@ -773,7 +942,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     empty_rec_decls[0u64].element_type_id = 2u64;
     empty_rec_decls[0u64].array_extent_is_literal = true;
     empty_rec_decls[0u64].array_length = 18446744073709551615u64;
-    let empty_rec_plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(
+    let empty_rec_plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(
         @empty_rec_decls[..],
         2u64,
         @empty_fields[..],
@@ -787,7 +956,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     require_true(empty_rec_plan.node_count <= 64u64 && empty_rec_plan.root_index < empty_rec_plan.node_count);
     mutable out_leaves: [|ap|::ExpectedScalarLeaf; 8] = zero_value::<[|ap|::ExpectedScalarLeaf; 8]>();
     mutable out_segments: [|ap|::CanonicalPathSegment; 16] = zero_value::<[|ap|::CanonicalPathSegment; 16]>();
-    let empty_expanded: |ap|::ExpandScalarFieldsResult = |ap|::expand_aggregate_scalar_fields(
+    let empty_expanded: |ap|::ExpandScalarFieldsResult = test_expand_aggregate_scalar_fields(
         @empty_rec_decls[..],
         @empty_fields[..],
         @scratch_nodes[..],
@@ -817,7 +986,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     overflow_decls[2u64].array_length = 18446744073709551615u64;
     overflow_decls[3u64].scalar_type_tag = |ap|::SCALAR_TAG_U8;
 
-    let outer_zero_plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(
+    let outer_zero_plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(
         @overflow_decls[..],
         4u64,
         @empty_fields[..],
@@ -829,7 +998,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     );
     require_true(outer_zero_plan.is_valid && outer_zero_plan.leaf_count == 0u64);
 
-    let inner_overflow_plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(
+    let inner_overflow_plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(
         @overflow_decls[..],
         4u64,
         @empty_fields[..],
@@ -842,7 +1011,7 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     require_true(!inner_overflow_plan.is_valid);
 
     overflow_decls[3u64].shape_kind = |ap|::AGGREGATE_SHAPE_OTHER;
-    let bad_inner_plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(
+    let bad_inner_plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(
         @overflow_decls[..],
         4u64,
         @empty_fields[..],
@@ -888,13 +1057,13 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
 
     mutable nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
     mutable table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
-    let plan: |ap|::AggregatePlanResult = |ap|::build_aggregate_plan(@decls[..], 5u64, @fields[..], @cases[..], 0u64, false, @mutable nodes[..], @mutable table);
+    let plan: |ap|::AggregatePlanResult = test_build_aggregate_plan(@decls[..], 5u64, @fields[..], @cases[..], 0u64, false, @mutable nodes[..], @mutable table);
     require_true(plan.is_valid && plan.leaf_count == 10u64 && plan.is_scalar_only);
     require_true(plan.node_count <= 64u64 && plan.root_index < plan.node_count);
 
     mutable expected_leaves: [|ap|::ExpectedScalarLeaf; 16] = zero_value::<[|ap|::ExpectedScalarLeaf; 16]>();
     mutable expected_segments: [|ap|::CanonicalPathSegment; 64] = zero_value::<[|ap|::CanonicalPathSegment; 64]>();
-    let expanded: |ap|::ExpandScalarFieldsResult = |ap|::expand_aggregate_scalar_fields(
+    let expanded: |ap|::ExpandScalarFieldsResult = test_expand_aggregate_scalar_fields(
         @decls[..],
         @fields[..],
         @nodes[..],
@@ -1021,7 +1190,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         signed_value: 0i64
     };
 
-    require_true(|ap|::validate_aggregate_scalar_fields(
+    require_true(test_validate_aggregate_scalar_fields(
         @decls[..],
         5u64,
         @fields[..],
@@ -1035,7 +1204,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         @expected_segments[..]
     ));
     // Missing leaf count and wrong structural type id reject.
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @decls[..],
         5u64,
         @fields[..],
@@ -1048,7 +1217,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         9u64,
         @expected_segments[..]
     ));
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @decls[..],
         5u64,
         @fields[..],
@@ -1068,7 +1237,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
     decls[4u64].restriction_kind = |ap|::SCALAR_RESTRICTION_BOUNDED_UNSIGNED;
     decls[4u64].restriction_min_unsigned = 0u64;
     decls[4u64].restriction_max_unsigned = 127u64;
-    require_true(|ap|::validate_aggregate_scalar_fields(
+    require_true(test_validate_aggregate_scalar_fields(
         @decls[..],
         5u64,
         @fields[..],
@@ -1082,7 +1251,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         @expected_segments[..]
     ));
     supplied[9u64].unsigned_value = 128u64;
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @decls[..],
         5u64,
         @fields[..],
@@ -1141,7 +1310,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
     ];
 
     // Stored carrier mismatch initially rejects validation, then binds to i8 and passes.
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1154,7 +1323,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
-    require_true(|ap|::set_aggregate_declared_scalar_storage(
+    require_true(test_set_aggregate_declared_scalar_storage(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1168,7 +1337,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         @two_segs[..]
     ));
     require_true(two_supplied[0u64].stored_scalar_type_tag == |ap|::SCALAR_TAG_I8);
-    require_true(|ap|::validate_aggregate_scalar_fields(
+    require_true(test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1183,7 +1352,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
     ));
 
     // Record vs Sum discriminator cannot be interchanged; matching Sum case validates.
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1196,7 +1365,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1209,7 +1378,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
-    require_true(|ap|::validate_aggregate_scalar_fields(
+    require_true(test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1222,7 +1391,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1238,7 +1407,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
 
     // Out-of-range value `-129` for i8 stored carrier rejects both validate and bind.
     two_supplied[0u64].signed_value = -129i64;
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1251,7 +1420,7 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
         2u64,
         @two_segs[..]
     ));
-    require_true(!|ap|::set_aggregate_declared_scalar_storage(
+    require_true(!test_set_aggregate_declared_scalar_storage(
         @storage_decls[..],
         2u64,
         @storage_fields[..],
@@ -1414,7 +1583,7 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
             require_true(deep_expanded.is_valid && deep_expanded.leaf_count == 1u64 && deep_expanded.segment_count == 40u64);
             require_true(deep_leaves[0u64].path_len == 40u64 && deep_segments[0u64].value == 1000u64 && deep_segments[39u64].value == 1039u64);
 
-            // Negative twin: undersized path_stack (39 for depth 40) fails closed, as does legacy 32-path wrapper.
+            // Negative twin: undersized path_stack (39 for depth 40) fails closed.
             let short_path_expanded: |ap|::ExpandScalarFieldsResult = |bvep|::bv_expand_aggregate_scalar_fields_with_scratch(
                 @deep_decls[..],
                 @deep_fields[..],
@@ -1429,17 +1598,6 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
                 4096u64
             );
             require_true(!short_path_expanded.is_valid);
-            let legacy_deep_expanded: |ap|::ExpandScalarFieldsResult = |ap|::expand_aggregate_scalar_fields(
-                @deep_decls[..],
-                @deep_fields[..],
-                @nodes[..],
-                deep_node_count,
-                deep_root_index,
-                @table,
-                @mutable deep_leaves[..],
-                @mutable deep_segments[..]
-            );
-            require_true(!legacy_deep_expanded.is_valid);
         }
     };
 
@@ -1619,7 +1777,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     let empty_decl_cases: [|ap|::AggregateCaseDecl; 0] = [];
     mutable plan_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
     mutable plan_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
-    require_true(!|ap|::build_aggregate_plan(
+    require_true(!test_build_aggregate_plan(
         @bad_restr_decls[..],
         1u64,
         @empty_decl_fields[..],
@@ -1630,7 +1788,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
         @mutable plan_table
     ).is_valid);
 
-    //    (e) set_aggregate_declared_scalar_storage is atomic on supplied_fields when a later field fails!
+    //    (e) set_aggregate_declared_scalar_storage_with_scratch is atomic on supplied_fields when a later field fails!
     mutable atomic_decls: [|ap|::AggregateTypeDecl; 2] = [
         make_decl(1u64, |ap|::AGGREGATE_SHAPE_RECORD),
         make_decl(2u64, |ap|::AGGREGATE_SHAPE_SUM)
@@ -1675,7 +1833,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
         }
     ];
     // Record path: field 1 overflows i8 -> field 0 must keep its original SCALAR_TAG_I64.
-    require_true(!|ap|::set_aggregate_declared_scalar_storage(
+    require_true(!test_set_aggregate_declared_scalar_storage(
         @atomic_decls[..],
         2u64,
         @atomic_fields[..],
@@ -1690,7 +1848,7 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     ));
     require_true(supplied_fail_second[0u64].stored_scalar_type_tag == |ap|::SCALAR_TAG_I64);
     // Sum case path: field 1 overflows i8 -> field 0 must also keep its original SCALAR_TAG_I64.
-    require_true(!|ap|::set_aggregate_declared_scalar_storage(
+    require_true(!test_set_aggregate_declared_scalar_storage(
         @atomic_decls[..],
         2u64,
         @atomic_fields[..],
@@ -1723,7 +1881,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
     bad_root_prim[0u64].scalar_type_tag = 0u32;
     mutable plan_nodes: [|ap|::AggregatePlanNode; 64] = zero_value::<[|ap|::AggregatePlanNode; 64]>();
     mutable plan_table: |ap|::IdentityNodeTable = |ap|::identity_node_table_empty();
-    require_true(!|ap|::build_aggregate_plan(
+    require_true(!test_build_aggregate_plan(
         @bad_root_prim[..],
         1u64,
         @empty_fields[..],
@@ -1742,7 +1900,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
     nested_bad_prim[0u64].array_extent_is_literal = true;
     nested_bad_prim[0u64].array_length = 2u64;
     nested_bad_prim[1u64].scalar_type_tag = 99u32;
-    require_true(!|ap|::build_aggregate_plan(
+    require_true(!test_build_aggregate_plan(
         @nested_bad_prim[..],
         2u64,
         @empty_fields[..],
@@ -1771,7 +1929,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
     let one_seg: [|ap|::CanonicalPathSegment; 1] = [|ap|::CanonicalPathSegment { kind: |ap|::AGGREGATE_PATH_FIELD, value: 1u64 }];
 
     mutable good_supplied: [|ap|::SuppliedScalarField; 1] = [|ap|::SuppliedScalarField { path_start: 0u64, path_len: 1u64, is_scalar_contents: true, logical_scalar_type_tag: |ap|::SCALAR_TAG_U8, stored_scalar_type_tag: |ap|::SCALAR_TAG_U16, is_signed: false, unsigned_value: 200u64, signed_value: 0i64 }];
-    require_true(|ap|::validate_aggregate_scalar_fields(
+    require_true(test_validate_aggregate_scalar_fields(
         @decls[..],
         2u64,
         @wide_stored_fields[..],
@@ -1784,7 +1942,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
         1u64,
         @one_seg[..]
     ));
-    require_true(|ap|::validate_aggregate_scalar_fields(
+    require_true(test_validate_aggregate_scalar_fields(
         @decls[..],
         2u64,
         @wide_stored_fields[..],
@@ -1800,7 +1958,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
 
     // Value 300 fits u16 stored carrier, but exceeds logical u8 -> must reject in both record and sum case.
     good_supplied[0u64].unsigned_value = 300u64;
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @decls[..],
         2u64,
         @wide_stored_fields[..],
@@ -1813,7 +1971,7 @@ public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardeni
         1u64,
         @one_seg[..]
     ));
-    require_true(!|ap|::validate_aggregate_scalar_fields(
+    require_true(!test_validate_aggregate_scalar_fields(
         @decls[..],
         2u64,
         @wide_stored_fields[..],
