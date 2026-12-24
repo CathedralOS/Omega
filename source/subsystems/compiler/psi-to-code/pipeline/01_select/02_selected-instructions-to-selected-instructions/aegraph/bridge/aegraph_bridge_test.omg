@@ -45,19 +45,282 @@ data RegionFixture {
     gen_forms: [|prr|::PackedGraphForm; 64];
 }
 
+data GroupFixture {
+    nodes: [|slg|::GroupTermNode; 64];
+    input_regs: [u32; 64];
+    input_words: [|slg|::GroupWord; 64];
+    orig_regs: [u32; 64];
+    orig_words: [|slg|::GroupWord; 64];
+    placed_regs: [u32; 64];
+    placed_words: [|slg|::GroupWord; 64];
+    demand_regs: [u32; 64];
+    demand_words: [|slg|::GroupWord; 64];
+    members: [u32; 64];
+    group_outputs: [u32; 64];
+}
+
+data TransferFixture {
+    state_regs: [u32; 64];
+    state_exprs: [|ctr|::TransferExpr; 64];
+    source_regs: [u32; 64];
+    source_exprs: [|ctr|::TransferExpr; 64];
+    output_regs: [u32; 64];
+    output_positions: [u64; 64];
+    output_roots: [u64; 64];
+    classes: [|ctr|::TransferExpr; 64];
+    expected_actions: [|ctr|::TransferExpectedAction; 64];
+    written_mask: [bool8; 64];
+    seen_ids: [u32; 64];
+}
+
+data MixedFixture {
+    sources: [u32; 64];
+    destinations: [u32; 64];
+    vector_classes: [u32; 64];
+    orig_zeros: [u32; 64];
+    ret_zeros: [u32; 64];
+}
+
+data CaptureFixture {
+    alpha_ids: [u32; 32];
+    pending_classes: [u32; 32];
+    selected_node_by_class: [u32; 32];
+    output_alpha_ids: [u32; 32];
+    decisions: [u32; 32];
+    leaf_cutoffs: [u64; 32];
+    leaf_vregs: [u32; 32];
+    sorted_alt_indices: [u64; 48];
+    class_depths: [u64; 32];
+    class_materialized: [u8; 32];
+    class_uses: [u64; 32];
+    region_ids: [u32; 32];
+    producer_pos_by_vreg: [u32; 64];
+    consumer_local: [u64; 32];
+    consumer_separated: [u64; 32];
+    consumer_excluded: [u64; 32];
+}
+
+machine run_prove_shared_literal_group(
+    target_is_x86: bool8,
+    original: @[|slg|::GroupInstRow],
+    premises: @[|slg|::GroupPremiseLiteral],
+    is_rewrite: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    retained: @[|slg|::GroupInstRow],
+    ws: @mutable GroupFixture
+) -> |slg|::GroupProveResult {
+    |slg|::prove_shared_literal_group_slice(
+        target_is_x86,
+        original,
+        premises,
+        is_rewrite,
+        before_bytes,
+        after_bytes,
+        retained,
+        @mutable ws.nodes[..],
+        @mutable ws.input_regs[..],
+        @mutable ws.input_words[..],
+        @mutable ws.orig_regs[..],
+        @mutable ws.orig_words[..],
+        @mutable ws.placed_regs[..],
+        @mutable ws.placed_words[..],
+        @mutable ws.demand_regs[..],
+        @mutable ws.demand_words[..],
+        @mutable ws.members[..],
+        @mutable ws.group_outputs[..]
+    )
+}
+
+machine run_verify_transfer_identities(
+    original: @[|ctr|::TransferInstRow],
+    retained: @[|ctr|::TransferInstRow],
+    ws: @mutable TransferFixture
+) -> u8 {
+    |ctr|::verify_transfer_identities_slice(original, retained, @mutable ws.seen_ids[..])
+}
+
+machine run_verify_copy_propagation_transfer(
+    original: @[|ctr|::TransferInstRow],
+    retained: @[|ctr|::TransferInstRow],
+    premises: @[|ctr|::TransferPremiseLiteral],
+    target_is_x86: bool8,
+    before_bytes: u32,
+    after_bytes: u32,
+    ws: @mutable TransferFixture
+) -> |ctr|::TransferVerifyResult {
+    |ctr|::verify_copy_propagation_transfer_slice(
+        original,
+        retained,
+        premises,
+        target_is_x86,
+        before_bytes,
+        after_bytes,
+        @mutable ws.state_regs[..],
+        @mutable ws.state_exprs[..],
+        @mutable ws.source_regs[..],
+        @mutable ws.source_exprs[..],
+        @mutable ws.output_regs[..],
+        @mutable ws.output_positions[..],
+        @mutable ws.output_roots[..],
+        @mutable ws.classes[..],
+        @mutable ws.expected_actions[..],
+        @mutable ws.written_mask[..]
+    )
+}
+
+machine run_verify_packed_isolated(
+    original: @[|pir|::MixedInstRow],
+    retained: @[|pir|::MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[|pir|::MixedGraphClass],
+    forms: @[|pir|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    ws: @mutable MixedFixture
+) -> u8 {
+    |pir|::verify_packed_isolated_slice(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        @mutable ws.sources[..],
+        @mutable ws.destinations[..],
+        @mutable ws.vector_classes[..],
+        @mutable ws.orig_zeros[..],
+        @mutable ws.ret_zeros[..]
+    )
+}
+
+machine run_verify_packed_minimum(
+    original: @[|pir|::MixedInstRow],
+    retained: @[|pir|::MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[|pir|::MixedGraphClass],
+    forms: @[|pir|::MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    claimed_bytes: u64,
+    ws: @mutable MixedFixture
+) -> u8 {
+    |pir|::verify_packed_minimum_slice(
+        original,
+        retained,
+        demand_regs,
+        classes,
+        forms,
+        picks,
+        roots,
+        vector_bank,
+        claimed_bytes,
+        @mutable ws.sources[..],
+        @mutable ws.destinations[..],
+        @mutable ws.vector_classes[..],
+        @mutable ws.orig_zeros[..],
+        @mutable ws.ret_zeros[..]
+    )
+}
+
+machine run_record_capture_graph(
+    roots: @[u32],
+    schedule: @[u32],
+    nodes: @[|bcp|::CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    orig_last_ext_use: @[u64],
+    orig_last_ext_valid: @[u8],
+    live_out_positions: @[u64],
+    ws: @mutable CaptureFixture
+) -> |bcp|::CaptureRecordSummary {
+    |bcp|::record_capture_graph_slice(
+        roots,
+        schedule,
+        nodes,
+        canon_map,
+        plan_best_node,
+        orig_last_ext_use,
+        orig_last_ext_valid,
+        live_out_positions,
+        @mutable ws.alpha_ids[..],
+        @mutable ws.pending_classes[..],
+        @mutable ws.selected_node_by_class[..],
+        @mutable ws.output_alpha_ids[..],
+        @mutable ws.decisions[..],
+        @mutable ws.leaf_cutoffs[..],
+        @mutable ws.leaf_vregs[..],
+        @mutable ws.sorted_alt_indices[..]
+    )
+}
+
+machine run_profile_dag_schedule(
+    class_count: u64,
+    roots: @[u32],
+    schedule: @[u32],
+    tree_schedule: @[u32],
+    nodes: @[|bcp|::CaptureNode],
+    canon_map: @[u32],
+    plan_best_node: @[u32],
+    tree_best_node: @[u32],
+    ws: @mutable CaptureFixture
+) -> |bcp|::DagScheduleProfile {
+    |bcp|::profile_dag_schedule_slice(
+        class_count,
+        roots,
+        schedule,
+        tree_schedule,
+        nodes,
+        canon_map,
+        plan_best_node,
+        tree_best_node,
+        @mutable ws.class_depths[..],
+        @mutable ws.class_materialized[..],
+        @mutable ws.class_uses[..]
+    )
+}
+
+machine run_profile_block_regions(
+    insts: @[|bcp|::ProfileBlockInst],
+    regions: @[|bcp|::ProfileRegionSpan],
+    recorded_region_count: u64,
+    protected_ids: @[u32],
+    edge_arguments: @[u8],
+    definitions: @[u32],
+    ws: @mutable CaptureFixture
+) -> |bcp|::BlockProfileSummary {
+    |bcp|::profile_block_regions_slice(
+        insts,
+        regions,
+        recorded_region_count,
+        protected_ids,
+        edge_arguments,
+        definitions,
+        @mutable ws.region_ids[..],
+        @mutable ws.producer_pos_by_vreg[..],
+        @mutable ws.consumer_local[..],
+        @mutable ws.consumer_separated[..],
+        @mutable ws.consumer_excluded[..]
+    )
+}
+
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
     replay_ws: |ra|::ReplayAuditWorkspace;
-    group_ws: |slg|::GroupWorkspace;
-    xfer_ws: |ctr|::TransferWorkspace;
+    group_ws: GroupFixture;
+    xfer_ws: TransferFixture;
     alg_ws: |av|::AlgebraWorkspace;
-    mix_ws: |pir|::MixedWorkspace;
+    mix_ws: MixedFixture;
     preg_ws: RegionFixture;
     bind_ws: |ba|::BindingsWorkspace;
     visit_ws: |va|::VisitsWorkspace;
     sealed_ws: |sa|::SealedAuditWorkspace;
     matrix_ws: |bmr|::ByteMatrixAndReportWorkspace;
-    capture_ws: |bcp|::CaptureAndProfileWorkspace;
+    capture_ws: CaptureFixture;
     sites_ws: |bsi|::ByteSitesWorkspace;
     sealed_payload: [u8; 4098];
     sealed_hex_buf: [u8; 8192];
@@ -2219,7 +2482,7 @@ public machine test_shared_literal_group_witness_and_placement(
         mk_group_inst(|slg|::GINST_SELECT_I64, 2u8, 3u32, 2u32, 7u32, 0u32, 0u64, |slg|::COND_EQUAL, 4u32, false),
         mk_group_inst(|slg|::GINST_MATERIALIZE_U64, 0u8, 0u32, 0u32, 6u32, 0u32, 1u64, 0u8, 4u32, false)
     ];
-    let r_sel: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+    let r_sel: |slg|::GroupProveResult = run_prove_shared_literal_group(
         false,
         @sel_orig[..],
         @sel_prems[..],
@@ -2234,7 +2497,7 @@ public machine test_shared_literal_group_witness_and_placement(
     // Substituting r1 instead of ZeroExtendU8 source r3 must be rejected (`UNJUSTIFIED_SUBSTITUTION`).
     mutable sel_bad_arm: [|slg|::GroupInstRow; 2] = sel_ret;
     sel_bad_arm[0u64].read0 = 1u32;
-    let r_bad_arm: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+    let r_bad_arm: |slg|::GroupProveResult = run_prove_shared_literal_group(
         false,
         @sel_orig[..],
         @sel_prems[..],
@@ -2249,7 +2512,7 @@ public machine test_shared_literal_group_witness_and_placement(
     // Changing Select condition Equal -> NotEqual changes output term (`CHANGED_OUTPUT`).
     mutable sel_bad_cond: [|slg|::GroupInstRow; 2] = sel_ret;
     sel_bad_cond[0u64].op_param = |slg|::COND_NOT_EQUAL;
-    let r_bad_cond: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+    let r_bad_cond: |slg|::GroupProveResult = run_prove_shared_literal_group(
         false,
         @sel_orig[..],
         @sel_prems[..],
@@ -2278,7 +2541,7 @@ public machine test_shared_literal_group_witness_and_placement(
         mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 3u32, 0u32, 4u32, 0u32, 0u64, 0u8, 3u32, false),
         mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 3u32, 0u32, 5u32, 0u32, 0u64, 0u8, 3u32, false)
     ];
-    let r_copy: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+    let r_copy: |slg|::GroupProveResult = run_prove_shared_literal_group(
         true,
         @copy_orig[..],
         @copy_prems[..],
@@ -2293,12 +2556,12 @@ public machine test_shared_literal_group_witness_and_placement(
     // Wrong primary winner (r1 instead of last-live r2) rejects (`WRONG_PRIMARY_REALIZATION`).
     mutable copy_bad_win: [|slg|::GroupInstRow; 3] = copy_ret;
     copy_bad_win[0u64].read0 = 1u32;
-    require_true(|slg|::prove_shared_literal_group(true, @copy_orig[..], @copy_prems[..], true, 11u32, 9u32, @copy_bad_win[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_WRONG_PRIMARY_REALIZATION);
+    require_true(run_prove_shared_literal_group(true, @copy_orig[..], @copy_prems[..], true, 11u32, 9u32, @copy_bad_win[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_WRONG_PRIMARY_REALIZATION);
 
     // Secondary copy reading r4 instead of primary r3 rejects (`WRONG_SHARED_OUTPUT_COPY`).
     mutable copy_bad_sec: [|slg|::GroupInstRow; 3] = copy_ret;
     copy_bad_sec[2u64].read0 = 4u32;
-    require_true(|slg|::prove_shared_literal_group(true, @copy_orig[..], @copy_prems[..], true, 11u32, 9u32, @copy_bad_sec[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_WRONG_SHARED_OUTPUT_COPY);
+    require_true(run_prove_shared_literal_group(true, @copy_orig[..], @copy_prems[..], true, 11u32, 9u32, @copy_bad_sec[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_WRONG_SHARED_OUTPUT_COPY);
 
     // 3. `groups/tests.rs::masked_select_checks_every_zero_leaf_and_output` (ARM64):
     //    Two derived zeros (r1, r2) and one directly-known zero (r3): members sort to [1, 3, 2]!
@@ -2317,7 +2580,7 @@ public machine test_shared_literal_group_witness_and_placement(
         mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 3u32, 0u32, 4u32, 0u32, 0u64, 0u8, 4u32, false),
         mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 4u32, 0u32, 7u32, 0u32, 0u64, 0u8, 4u32, false)
     ];
-    let r_mask: |slg|::GroupProveResult = |slg|::prove_shared_literal_group(
+    let r_mask: |slg|::GroupProveResult = run_prove_shared_literal_group(
         false,
         @mask_orig[..],
         @mask_prems[..],
@@ -2344,11 +2607,11 @@ public machine test_shared_literal_group_witness_and_placement(
         mk_group_inst(|slg|::GINST_COPY_I64, 1u8, 2u32, 0u32, 6u32, 1u32, 0u64, 0u8, 3u32, false)
     ];
     let empty_ret: [|slg|::GroupInstRow; 0] = [];
-    require_true(|slg|::prove_shared_literal_group(true, @sub_forged[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_BAD_COST_EFFECT_OR_DEF);
+    require_true(run_prove_shared_literal_group(true, @sub_forged[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_BAD_COST_EFFECT_OR_DEF);
     // With genuine x86 flags clobber (`clobbers_flags == true`), keep mode succeeds!
     mutable sub_valid: [|slg|::GroupInstRow; 3] = sub_forged;
     sub_valid[0u64].clobbers_flags = true;
-    require_true(|slg|::prove_shared_literal_group(true, @sub_valid[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_OK);
+    require_true(run_prove_shared_literal_group(true, @sub_valid[..], @copy_prems[..], false, 12u32, 12u32, @empty_ret[..], @mutable bufs.group_ws).status == |slg|::GROUP_STATUS_OK);
 }
 
 machine mk_xfer_inst(
@@ -2395,14 +2658,14 @@ public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
     reduced[0u64].uses = 0u32;
     reduced[1u64].uses = 0u32;
     reduced[0u64].read0 = 0u32;
-    require_true(|ctr|::verify_copy_program(@chain[..], @reduced[..1u64], true));
-    require_true(|ctr|::verify_copy_program(@chain[..], @reduced[..], false));
-    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..], true));
+    require_true(|ctr|::verify_copy_program_unbounded(@chain[..], @reduced[..1u64], true));
+    require_true(|ctr|::verify_copy_program_unbounded(@chain[..], @reduced[..], false));
+    require_true(!|ctr|::verify_copy_program_unbounded(@chain[..], @reduced[..], true));
     reduced[1u64].destination = 3u32;
-    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..], false));
+    require_true(!|ctr|::verify_copy_program_unbounded(@chain[..], @reduced[..], false));
     reduced[0u64].read0 = 3u32;
-    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..1u64], true));
-    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..0u64], false));
+    require_true(!|ctr|::verify_copy_program_unbounded(@chain[..], @reduced[..1u64], true));
+    require_true(!|ctr|::verify_copy_program_unbounded(@chain[..], @reduced[..0u64], false));
 
     // 1. Mixed transfer pricing on x86_64 (masks 1..=7 -> 5B, 8..=31 -> 8B, u32 -> 5B)
     //    and AArch64 (2-halfword 0x0000_1234_0000_5678 -> 8B, rejecting repeated halfwords).
@@ -2462,7 +2725,7 @@ public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
         mk_xfer_inst(2u32, |ctr|::XINST_COPY_I64, 1u8, 3u32, 0u32, 4u32, 0u32, 0u64, 0u8, 3u32, false),
         mk_xfer_inst(3u32, |ctr|::XINST_COPY_I64, 1u8, 3u32, 0u32, 5u32, 0u32, 0u64, 0u8, 3u32, false)
     ];
-    let r_cp: |ctr|::TransferVerifyResult = |ctr|::verify_copy_propagation_transfer(
+    let r_cp: |ctr|::TransferVerifyResult = run_verify_copy_propagation_transfer(
         @cp_orig[..],
         @cp_ret[..],
         @cp_prems[..],
@@ -2475,12 +2738,12 @@ public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
 
     // Use-before-def (placing r4 = Copy(r3) before r3 = Copy(r2)) rejects (`PRECEDES_DEFINITION`).
     let cp_pre_def: [|ctr|::TransferInstRow; 3] = [cp_ret[1u64], cp_ret[0u64], cp_ret[2u64]];
-    require_true(|ctr|::verify_copy_propagation_transfer(@cp_orig[..], @cp_pre_def[..], @cp_prems[..], true, 14u32, 9u32, @mutable bufs.xfer_ws).status == |ctr|::XFER_STATUS_PRECEDES_DEFINITION);
+    require_true(run_verify_copy_propagation_transfer(@cp_orig[..], @cp_pre_def[..], @cp_prems[..], true, 14u32, 9u32, @mutable bufs.xfer_ws).status == |ctr|::XFER_STATUS_PRECEDES_DEFINITION);
 
     // Wrong output instruction ID rejects (`WRONG_OUTPUT_IDENTITY`).
     mutable cp_bad_id: [|ctr|::TransferInstRow; 3] = cp_ret;
     cp_bad_id[0u64].instruction_id = 99u32;
-    require_true(|ctr|::verify_copy_propagation_transfer(@cp_orig[..], @cp_bad_id[..], @cp_prems[..], true, 14u32, 9u32, @mutable bufs.xfer_ws).status == |ctr|::XFER_STATUS_WRONG_OUTPUT_IDENTITY);
+    require_true(run_verify_copy_propagation_transfer(@cp_orig[..], @cp_bad_id[..], @cp_prems[..], true, 14u32, 9u32, @mutable bufs.xfer_ws).status == |ctr|::XFER_STATUS_WRONG_OUTPUT_IDENTITY);
 
     // 4. `verify_transfer_identities`: fresh scratch ID read by later instruction succeeds;
     //    reusing an original instruction ID for scratch rejects (`REUSED_SCRATCH_IDENTITY`).
@@ -2488,10 +2751,10 @@ public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
         mk_xfer_inst(50u32, |ctr|::XINST_COPY_I64, 1u8, 2u32, 0u32, 99u32, 0u32, 0u64, 0u8, 3u32, false),
         mk_xfer_inst(1u32, |ctr|::XINST_COPY_I64, 1u8, 99u32, 0u32, 3u32, 0u32, 0u64, 0u8, 3u32, false)
     ];
-    require_true(|ctr|::verify_transfer_identities(@cp_orig[..], @id_ret_ok[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_OK);
+    require_true(run_verify_transfer_identities(@cp_orig[..], @id_ret_ok[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_OK);
     mutable id_ret_bad_scratch: [|ctr|::TransferInstRow; 2] = id_ret_ok;
     id_ret_bad_scratch[0u64].instruction_id = 4u32;
-    require_true(|ctr|::verify_transfer_identities(@cp_orig[..], @id_ret_bad_scratch[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_REUSED_SCRATCH_IDENTITY);
+    require_true(run_verify_transfer_identities(@cp_orig[..], @id_ret_bad_scratch[..], @mutable bufs.xfer_ws) == |ctr|::XFER_STATUS_REUSED_SCRATCH_IDENTITY);
 }
 
 machine check_logical_shift_threshold_loop(
@@ -2824,7 +3087,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     require_true(|pir|::verify_mixed_alternatives(@x86_classes[..], @circular[..], @unpicked[..], false) == |pir|::MIX_STATUS_UNPROVEN_EQUIVALENCE);
     mutable ranked: [|pir|::MixedGraphClass; 6] = x86_classes;
     ranked[3u64].rank = ranked[0u64].rank;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2839,7 +3102,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ranked[0u64].rank = 4294967295u32;
     require_true(|pir|::verify_mixed_alternatives(@ranked[..], @x86_forms[..], @x86_picks[..], false) == |pir|::MIX_STATUS_OK);
 
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2851,7 +3114,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
 
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @bad_price[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2863,7 +3126,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_WRONG_INST_PRICE);
 
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @bad_flags[..],
         @x86_demands[..],
@@ -2877,7 +3140,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     mutable wrong_bank: [|pir|::MixedInstRow; 4] = x86_ret;
     wrong_bank[3u64].destination_bank = 0u16;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @wrong_bank[..],
         @x86_demands[..],
@@ -2889,7 +3152,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_INVALID_BANKS);
 
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2903,7 +3166,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     mutable missing_operand: [|pir|::MixedInstRow; 4] = x86_ret;
     missing_operand[0u64].read_count = 1u8;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @missing_operand[..],
         @x86_demands[..],
@@ -2917,7 +3180,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     mutable altered_forms: [|pir|::MixedGraphForm; 7] = x86_forms;
     altered_forms[1u64].child_count = 0u8;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2930,7 +3193,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_ARITY);
     altered_forms = x86_forms;
     altered_forms[1u64].child0 = 6u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2943,7 +3206,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_CHILD);
     altered_forms = x86_forms;
     altered_forms[4u64].child1 = 4294967295u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2956,7 +3219,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_CHILD);
     altered_forms = x86_forms;
     altered_forms[6u64].child_count = 1u8;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2969,7 +3232,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_ARITY);
     mutable altered_classes: [|pir|::MixedGraphClass; 6] = x86_classes;
     altered_classes[0u64].forms_len = 1u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2982,7 +3245,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_CLASS_SPAN);
     altered_classes = x86_classes;
     altered_classes[5u64].forms_start = 5u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -2995,7 +3258,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_CLASS_SPAN);
     altered_classes = x86_classes;
     altered_classes[5u64].forms_len = 4294967295u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3008,7 +3271,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_INVALID_CLASS_SPAN);
     mutable altered_picks: [u32; 6] = x86_picks;
     altered_picks[0u64] = 2u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3019,7 +3282,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         5u16,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_INVALID_PICK);
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3040,7 +3303,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     mutable scaled: [|pir|::MixedGraphForm; 7] = x86_forms;
     scaled[0u64].imm_bits = 8u64;
     scaled[1u64].imm_bits = 3u64;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3054,7 +3317,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     mutable redirected: [|pir|::MixedGraphForm; 7] = x86_forms;
     redirected[0u64].child0 = 4u32;
     redirected[1u64].child0 = 4u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3066,7 +3329,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
     let swapped_roots: [u32; 3] = [1u32, 0u32, 2u32];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3079,7 +3342,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
     mutable other_factor: [|pir|::MixedInstRow; 4] = x86_ret;
     other_factor[1u64].imm_bits = 5u64;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @other_factor[..],
         @x86_demands[..],
@@ -3092,7 +3355,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
     mutable other_literal: [|pir|::MixedInstRow; 4] = x86_orig;
     other_literal[2u64].imm_bits = 65u64;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @other_literal[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3106,7 +3369,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     mutable unbound: [|pir|::MixedInstRow; 4] = x86_ret;
     unbound[0u64].read0 = 2u32;
     unbound[0u64].read1 = 3u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @unbound[..],
         @x86_demands[..],
@@ -3121,7 +3384,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     // Evidence labels and definition order are independently checked.
     mutable wrong_input: [|pir|::MixedGraphForm; 7] = x86_forms;
     wrong_input[6u64].input_register = 4u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3134,7 +3397,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
     mutable wrong_result: [|pir|::MixedInstRow; 4] = x86_ret;
     wrong_result[0u64].result_class = 4u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @wrong_result[..],
         @x86_demands[..],
@@ -3146,7 +3409,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
     let forward_read: [|pir|::MixedInstRow; 4] = [x86_ret[1u64], x86_ret[0u64], x86_ret[2u64], x86_ret[3u64]];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @forward_read[..],
         @x86_demands[..],
@@ -3159,7 +3422,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_UNBOUND_EXPRESSION);
 
     // Missing zero destination.
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..2u64],
@@ -3173,7 +3436,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // Extra demand without a root.
     let extra: [u32; 4] = [7u32, 8u32, 10u32, 6u32];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @extra[..],
@@ -3187,7 +3450,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // Swapped scalar destinations.
     let swapped: [u32; 3] = [8u32, 7u32, 10u32];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @swapped[..],
@@ -3202,7 +3465,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     // Count each operand read separately, and require each live definition in the retained rows.
     mutable missing_ret: [|pir|::MixedInstRow; 4] = x86_ret;
     missing_ret[1u64].destination = 12u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @missing_ret[..],
         @x86_demands[..],
@@ -3215,7 +3478,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
     mutable understated: [|pir|::MixedInstRow; 4] = x86_orig;
     understated[0u64].uses = 0u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @understated[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3228,7 +3491,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
     mutable twice: [|pir|::MixedInstRow; 4] = x86_orig;
     twice[1u64] = mk_mix_row(0u32, 4u32, |pir|::MIX_OP_MUL, 2u8, 6u32, 6u32, 0u16, 7u32, 1u32, 0u64, 7u32, true, 96u32);
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @twice[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3240,7 +3503,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
     twice[0u64].uses = 2u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @twice[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3255,7 +3518,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     mutable squared: [|pir|::MixedGraphForm; 7] = x86_forms;
     squared[0u64] = mk_mix_form(|pir|::MIX_OP_MUL, 0u64, 7u32, 3u32, 2u8, 3u32, 3u32);
     squared[1u64] = squared[0u64];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @twice[..],
         @twice[..],
         @x86_demands[..],
@@ -3270,7 +3533,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     // Unused alternative ShlImm(_, 2) priced at 4B instead of 7B rejects (`WRONG_ACTION_PRICE`).
     mutable x86_bad_alt: [|pir|::MixedGraphForm; 7] = x86_forms;
     x86_bad_alt[1u64].encoded_bytes = 4u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3285,7 +3548,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     // Scalar form referencing VecZero class c2 as child rejects (`SCALAR_VECTOR_ALIAS`).
     mutable x86_alias: [|pir|::MixedGraphForm; 7] = x86_forms;
     x86_alias[4u64].child1 = 2u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3365,7 +3628,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         |pir|::MIX_PICK_NONE
     ];
     mutable erased_forms: [|pir|::MixedGraphForm; 6] = arm_forms;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @erased[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3379,7 +3642,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     erased[0u64].imm_bits = 0u64;
     erased_forms[1u64].imm_bits = 0u64;
     erased_forms[5u64].imm_bits = 0u64;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @erased[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3391,7 +3654,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
     erased[0u64].uses = 1u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @erased[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3405,7 +3668,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     erased[0u64].uses = 0u32;
     mutable duplicate_erasure: [|pir|::MixedInstRow; 4] = [erased[0u64], erased[0u64], erased[1u64], erased[2u64]];
     duplicate_erasure[1u64].destination = 37u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @duplicate_erasure[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3417,7 +3680,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     erased[0u64].proof.present = false;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @erased[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3430,7 +3693,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     erased[0u64].proof.present = true;
     erased[0u64].instruction_id = 74u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @erased[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3451,7 +3714,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     subtract_classes[2u64].forms_start = 2u32;
     subtract_classes[3u64].forms_start = 3u32;
     subtract_classes[4u64].forms_start = 4u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @erased[..],
         @arm_ret[1u64..],
         @arm_demands[1u64..],
@@ -3465,7 +3728,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     mutable changed_exact: [|pir|::MixedInstRow; 3] = arm_ret;
     changed_exact[0u64].op_kind = |pir|::MIX_OP_ADD_IMM;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3478,7 +3741,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_UNSUPPORTED);
     changed_exact = arm_ret;
     changed_exact[0u64].instruction_id = 84u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3491,7 +3754,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     changed_exact = arm_ret;
     changed_exact[0u64].proof.present = false;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3504,7 +3767,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     changed_exact = arm_ret;
     changed_exact[0u64].proof.obligation_id = 15u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3517,7 +3780,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     changed_exact = arm_ret;
     changed_exact[0u64].proof.digest3 = 90u64;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3530,7 +3793,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     changed_exact = arm_ret;
     changed_exact[0u64].instruction_id = 74u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3543,7 +3806,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
     changed_exact = arm_ret;
     changed_exact[1u64].proof = arm_ret[0u64].proof;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3558,7 +3821,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     changed_exact[1u64].instruction_id = 73u32;
     mutable collision_original: [|pir|::MixedInstRow; 3] = arm_orig;
     collision_original[1u64].instruction_id = 73u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @collision_original[..],
         @changed_exact[..],
         @arm_demands[..],
@@ -3570,7 +3833,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
 
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -3610,7 +3873,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     mutable shift_pick: [u32; 6] = x86_picks;
     shift_pick[0u64] = 1u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3623,7 +3886,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
     mutable missing_root: [u32; 6] = x86_picks;
     missing_root[0u64] = |pir|::MIX_PICK_NONE;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3636,7 +3899,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
     mutable missing_product: [u32; 6] = x86_picks;
     missing_product[3u64] = |pir|::MIX_PICK_NONE;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3649,7 +3912,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
     mutable missing_input: [u32; 6] = x86_picks;
     missing_input[5u64] = |pir|::MIX_PICK_NONE;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3662,7 +3925,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
     mutable missing_zero: [u32; 6] = x86_picks;
     missing_zero[2u64] = |pir|::MIX_PICK_NONE;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3675,7 +3938,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
     mutable extra_literal: [u32; 5] = arm_picks;
     extra_literal[4u64] = 0u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -3688,7 +3951,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
     mutable other_add: [u32; 5] = arm_picks;
     other_add[0u64] = 0u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -3701,7 +3964,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
 
     // Keeping the original shift is consistent when the selection says so.
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @x86_orig[..],
         @x86_demands[..],
@@ -3712,7 +3975,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         5u16,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3724,7 +3987,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         20u64,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3736,7 +3999,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         19u64,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3748,7 +4011,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         21u64,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @x86_orig[..],
         @x86_orig[..],
         @x86_demands[..],
@@ -3760,7 +4023,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         23u64,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @x86_orig[..],
         @x86_ret[..],
         @x86_demands[..],
@@ -3772,7 +4035,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         20u64,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -3784,7 +4047,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         12u64,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -3805,7 +4068,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     shared_retained[1u64].read0 = 6u32;
     let shared_demands: [u32; 4] = [6u32, 7u32, 8u32, 10u32];
     let shared_roots: [u32; 4] = [3u32, 0u32, 1u32, 2u32];
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @shared_original[..],
         @shared_retained[..],
         @shared_demands[..],
@@ -3824,7 +4087,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         x86_ret[2u64],
         x86_ret[3u64]
     ];
-    require_true(|pir|::verify_packed_minimum(
+    require_true(run_verify_packed_minimum(
         @shared_original[..],
         @recomputed[..],
         @shared_demands[..],
@@ -3846,7 +4109,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ];
     dead_product[4u64].destination = 13u32;
     dead_product[4u64].instruction_id = 13u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @dead_product[..],
         @x86_demands[..],
@@ -3859,7 +4122,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
 
     // Truncated copy evidence on both sides.
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..2u64],
@@ -3873,7 +4136,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // Duplicate copy destination.
     let duplicated: [u32; 3] = [34u32, 35u32, 35u32];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @duplicated[..],
@@ -3886,7 +4149,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
 
     // Missing destination for a copy.
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..2u64],
@@ -3901,7 +4164,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     // Packed copies must retain their order and operands. Scalar rows may move independently.
     mutable injected: [|pir|::MixedInstRow; 4] = x86_ret;
     injected[2u64] = mk_mix_row(1u32, 5u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 5u16, 8u32, 0u32, 0u64, 4u32, false, 0u32);
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @x86_orig[..],
         @injected[..],
         @x86_demands[..],
@@ -3916,7 +4179,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     mutable swapped_sources: [|pir|::MixedInstRow; 3] = arm_ret;
     swapped_sources[1u64].read0 = 93u32;
     swapped_sources[2u64].read0 = 92u32;
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @swapped_sources[..],
         @arm_demands[..],
@@ -3928,7 +4191,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
 
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_bad_id[..],
         @arm_demands[..],
@@ -3941,7 +4204,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
 
     let reordered: [|pir|::MixedInstRow; 3] = [arm_ret[0u64], arm_ret[2u64], arm_ret[1u64]];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @reordered[..],
         @arm_demands[..],
@@ -3954,7 +4217,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
 
     let moved_scalar: [|pir|::MixedInstRow; 3] = [arm_ret[1u64], arm_ret[0u64], arm_ret[2u64]];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @moved_scalar[..],
         @arm_demands[..],
@@ -3968,7 +4231,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // Duplicate vector root `[0, 1, 1]` rejects (`PACKED_ROOT_MISMATCH`).
     let arm_dup_roots: [u32; 3] = [0u32, 1u32, 1u32];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -3982,7 +4245,7 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
 
     // Unpicked vector input class (`picks[1] = NONE`) rejects (`BAD_PACKED_INPUT_ACTION`).
     let arm_bad_picks: [u32; 5] = [1u32, |pir|::MIX_PICK_NONE, 0u32, 0u32, |pir|::MIX_PICK_NONE];
-    require_true(|pir|::verify_packed_isolated(
+    require_true(run_verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
         @arm_demands[..],
@@ -7210,7 +7473,7 @@ public machine test_byte_capture_and_dag_profile(
     ext_valid[5u64] = 1u8;
     let live_out_positions: [u64; 4] = [2u64, 7u64, 10u64, 15u64];
 
-    let cap: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph(
+    let cap: |bcp|::CaptureRecordSummary = run_record_capture_graph(
         @roots[..],
         @schedule[..],
         @nodes[..],
@@ -7232,7 +7495,7 @@ public machine test_byte_capture_and_dag_profile(
 
     // Duplicate canonical class in schedule (2 and 3 both map to 2) rejected.
     let dup_sched: [u32; 2] = [2u32, 3u32];
-    require_true(|bcp|::record_capture_graph(
+    require_true(run_record_capture_graph(
         @roots[..],
         @dup_sched[..],
         @nodes[..],
@@ -7245,7 +7508,7 @@ public machine test_byte_capture_and_dag_profile(
     ).status == |bcp|::CAPTURE_STATUS_DUPLICATE_SCHEDULE_CLASS);
     // Missing external last-use rejected.
     ext_valid[5u64] = 0u8;
-    require_true(|bcp|::record_capture_graph(
+    require_true(run_record_capture_graph(
         @roots[..],
         @schedule[..],
         @nodes[..],
@@ -7260,7 +7523,7 @@ public machine test_byte_capture_and_dag_profile(
     // Unemittable chosen node clears `all_eligible` (`!` mode).
     mutable unemit_nodes: [|bcp|::CaptureNode; 4] = nodes;
     unemit_nodes[2u64].emittable = false;
-    let cap_inelig: |bcp|::CaptureRecordSummary = |bcp|::record_capture_graph(
+    let cap_inelig: |bcp|::CaptureRecordSummary = run_record_capture_graph(
         @roots[..],
         @schedule[..],
         @unemit_nodes[..],
@@ -7283,7 +7546,7 @@ public machine test_byte_capture_and_dag_profile(
     //    node 12 has duplicate child [1, 1] -> class 1 uses = 1 (deduplicated) -> reused_count = 0.
     //    roots = [3 (canon 2, int -> 0 copies), 0 (ext -> 1 copy)] -> copy_count = 1.
     //    alternatives_count = 1 (class 2 has 2 nodes), differs_from_tree = true, tree_work = 2 + 4 = 6.
-    let prof: |bcp|::DagScheduleProfile = |bcp|::profile_dag_schedule(
+    let prof: |bcp|::DagScheduleProfile = run_profile_dag_schedule(
         3u64,
         @roots[..],
         @schedule[..],
@@ -7298,7 +7561,7 @@ public machine test_byte_capture_and_dag_profile(
     require_true(prof.alternatives_count == 1u64 && prof.differs_from_tree && prof.tree_work == 6u64 && prof.tree_chosen_count == 2u64);
     // Duplicate root [2, 2] forces 1 copy for the second occurrence of the internal class.
     let dup_roots: [u32; 2] = [2u32, 2u32];
-    require_true(|bcp|::profile_dag_schedule(
+    require_true(run_profile_dag_schedule(
         3u64,
         @dup_roots[..],
         @schedule[..],
@@ -7462,7 +7725,7 @@ public machine test_byte_capture_and_dag_profile(
     mutable defs: [u32; 32];
     _ = fill_u32_buf(@mutable defs[..], 1u32, 0u64);
 
-    let bprof: |bcp|::BlockProfileSummary = |bcp|::profile_block_regions(
+    let bprof: |bcp|::BlockProfileSummary = run_profile_block_regions(
         @b_insts[..],
         @b_regions[..],
         3u64,
@@ -7478,7 +7741,7 @@ public machine test_byte_capture_and_dag_profile(
         && bprof.excluded_constrained_count == 1u64 && bprof.excluded_other_count == 1u64);
     // Multi-def read (defs[10] = 2) or SelectI64 disables replayable.
     defs[10u64] = 2u32;
-    require_true(!|bcp|::profile_block_regions(@b_insts[..], @b_regions[..], 3u64, @protected_ids[..], @edge_args[..], @defs[..], @mutable bufs.capture_ws).replayable);
+    require_true(!run_profile_block_regions(@b_insts[..], @b_regions[..], 3u64, @protected_ids[..], @edge_args[..], @defs[..], @mutable bufs.capture_ws).replayable);
 }
 
 // Test 24: Diagnostic site roster, excluded-site opcode retention, flow2 shape,
@@ -9583,7 +9846,7 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
 )
     satisfies AegraphBridgeTests::run
     crashes? Trap {
-    bufs.mix_ws.orig_zero_count = 0u64;
+    bufs.mix_ws.orig_zeros[0u64] = 0u32;
 
     // 1. 48 reverse-interleaved CaptureNodes with ties on shape_sort_key (groups of 4)
     //    and latency (pairs) broken by node_id: sort_capture_alt_indices heapsort.
@@ -10129,7 +10392,6 @@ public machine test_copy_transfer_replay_unbounded_slices(
     fill_copy_chain70(@mutable chain70[..], 0u64);
     let reduced70: [|ctr|::TransferInstRow; 1] = [mk_xfer_inst(70u32, |ctr|::XINST_COPY_I64, 1u8, 0u32, 0u32, 70u32, 0u32, 0u64, 0u8, 3u32, false)];
     require_true(|ctr|::verify_copy_program_unbounded(@chain70[..], @reduced70[..], true));
-    require_true(!|ctr|::verify_copy_program(@chain70[..], @reduced70[..], true));
 
     machine fill_orig_copies(
         out_orig: @mutable [|ctr|::TransferInstRow],

@@ -11,8 +11,6 @@
 //     exact-transfer operand preservation, primary/secondary output realization,
 //     and justified shared-operand substitution.
 
-public const GROUP_MAX_ITEMS: u64 = 64u64;
-
 public const WORD_KIND_INPUT: u8 = 0u8;
 public const WORD_KIND_BITS: u8 = 1u8;
 public const WORD_KIND_OPERATION: u8 = 2u8;
@@ -104,27 +102,6 @@ public data GroupProveResult [copy] {
     shared_bits: u64;
     member_count: u64;
     demand_count: u64;
-}
-
-public data GroupWorkspace {
-    nodes: [GroupTermNode; 64];
-    node_count: u64;
-    input_regs: [u32; 64];
-    input_words: [GroupWord; 64];
-    input_count: u64;
-    orig_regs: [u32; 64];
-    orig_words: [GroupWord; 64];
-    orig_count: u64;
-    placed_regs: [u32; 64];
-    placed_words: [GroupWord; 64];
-    placed_count: u64;
-    demand_regs: [u32; 64];
-    demand_words: [GroupWord; 64];
-    demand_count: u64;
-    members: [u32; 64];
-    member_count: u64;
-    group_outputs: [u32; 64];
-    group_output_count: u64;
 }
 
 data GroupSliceCounts [copy] {
@@ -2160,74 +2137,4 @@ public machine prove_shared_literal_group_slice(
         group_outputs,
         @mutable counts
     )
-}
-
-// 1:1 port of `groups.rs::prove` (structured core: original evaluation,
-// shared-literal group discovery, `applies` filter, and optional rewrite
-// verification via `evaluate` + `check_group_placement`).
-public machine prove_shared_literal_group(
-    target_is_x86: bool8,
-    original: @[GroupInstRow],
-    premises: @[GroupPremiseLiteral],
-    is_rewrite: bool8,
-    before_bytes: u32,
-    after_bytes: u32,
-    retained: @[GroupInstRow],
-    ws: @mutable GroupWorkspace
-) -> GroupProveResult {
-    ws.node_count = 0u64;
-    ws.input_count = 0u64;
-    ws.orig_count = 0u64;
-    ws.placed_count = 0u64;
-    ws.demand_count = 0u64;
-    ws.member_count = 0u64;
-    ws.group_output_count = 0u64;
-    match original.length > GROUP_MAX_ITEMS {
-        true -> GroupProveResult {
-                status: GROUP_STATUS_NOT_APPLICABLE,
-                shared_bits: 0u64,
-                member_count: 0u64,
-                demand_count: 0u64
-            },
-        false -> {
-            mutable counts: GroupSliceCounts = GroupSliceCounts {
-                node_count: 0u64,
-                input_count: 0u64,
-                orig_count: 0u64,
-                placed_count: 0u64,
-                demand_count: 0u64,
-                member_count: 0u64,
-                group_output_count: 0u64
-            };
-            let result: GroupProveResult = prove_shared_literal_group_core(
-                target_is_x86,
-                original,
-                premises,
-                is_rewrite,
-                before_bytes,
-                after_bytes,
-                retained,
-                @mutable ws.nodes[..],
-                @mutable ws.input_regs[..],
-                @mutable ws.input_words[..],
-                @mutable ws.orig_regs[..],
-                @mutable ws.orig_words[..],
-                @mutable ws.placed_regs[..],
-                @mutable ws.placed_words[..],
-                @mutable ws.demand_regs[..],
-                @mutable ws.demand_words[..],
-                @mutable ws.members[..],
-                @mutable ws.group_outputs[..],
-                @mutable counts
-            );
-            ws.node_count = counts.node_count;
-            ws.input_count = counts.input_count;
-            ws.orig_count = counts.orig_count;
-            ws.placed_count = counts.placed_count;
-            ws.demand_count = counts.demand_count;
-            ws.member_count = counts.member_count;
-            ws.group_output_count = counts.group_output_count;
-            result
-        }
-    }
 }

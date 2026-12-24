@@ -13,8 +13,6 @@
 //     source pruning, unique latest surviving input per class, placed dataflow
 //     order (no use-before-def, no overwritten raw input), and strict byte saving.
 
-public const XFER_MAX_ITEMS: u64 = 64u64;
-
 public const XINST_COPY_I64: u8 = 0u8;
 public const XINST_WRAPPING_SUB: u8 = 1u8;
 public const XINST_MATERIALIZE_U64: u8 = 2u8;
@@ -95,24 +93,6 @@ public data TransferVerifyResult [copy] {
     initial_bytes: u32;
     retained_bytes: u32;
     output_count: u64;
-}
-
-public data TransferWorkspace {
-    state_regs: [u32; 64];
-    state_exprs: [TransferExpr; 64];
-    state_count: u64;
-    source_regs: [u32; 64];
-    source_exprs: [TransferExpr; 64];
-    source_count: u64;
-    output_regs: [u32; 64];
-    output_positions: [u64; 64];
-    output_roots: [u64; 64];
-    output_count: u64;
-    classes: [TransferExpr; 64];
-    class_count: u64;
-    expected_actions: [TransferExpectedAction; 64];
-    written_mask: [bool8; 64];
-    seen_ids: [u32; 64];
 }
 
 data TransferSliceCounts [copy] {
@@ -456,15 +436,6 @@ public machine verify_transfer_identities_slice(
         true -> XFER_STATUS_CAPACITY_EXCEEDED,
         false -> verify_identities_loop(original, retained, 0u64, seen_ids)
     }
-}
-
-// 1:1 port of `transfers.rs::identities`.
-public machine verify_transfer_identities(
-    original: @[TransferInstRow],
-    retained: @[TransferInstRow],
-    ws: @mutable TransferWorkspace
-) -> u8 {
-    verify_transfer_identities_slice(original, retained, @mutable ws.seen_ids[..])
 }
 
 // ---------- `transfers.rs::verify` (select fast path + copy-propagation core) ----------
@@ -1594,62 +1565,6 @@ public machine verify_copy_propagation_transfer_slice(
     )
 }
 
-// 1:1 port of `transfers.rs::verify` non-mixed copy-propagation verifier.
-public machine verify_copy_propagation_transfer(
-    original: @[TransferInstRow],
-    retained: @[TransferInstRow],
-    premises: @[TransferPremiseLiteral],
-    target_is_x86: bool8,
-    before_bytes: u32,
-    after_bytes: u32,
-    ws: @mutable TransferWorkspace
-) -> TransferVerifyResult {
-    ws.state_count = 0u64;
-    ws.source_count = 0u64;
-    ws.output_count = 0u64;
-    ws.class_count = 0u64;
-    match original.length > XFER_MAX_ITEMS {
-        true -> TransferVerifyResult {
-                status: XFER_STATUS_INVALID_SPAN,
-                initial_bytes: 0u32,
-                retained_bytes: 0u32,
-                output_count: 0u64
-            },
-        false -> {
-            mutable counts: TransferSliceCounts = TransferSliceCounts {
-                state_count: 0u64,
-                source_count: 0u64,
-                output_count: 0u64,
-                class_count: 0u64
-            };
-            let result: TransferVerifyResult = verify_copy_propagation_transfer_core(
-                original,
-                retained,
-                premises,
-                target_is_x86,
-                before_bytes,
-                after_bytes,
-                @mutable ws.state_regs[..],
-                @mutable ws.state_exprs[..],
-                @mutable ws.source_regs[..],
-                @mutable ws.source_exprs[..],
-                @mutable ws.output_regs[..],
-                @mutable ws.output_positions[..],
-                @mutable ws.output_roots[..],
-                @mutable ws.classes[..],
-                @mutable ws.expected_actions[..],
-                @mutable ws.written_mask[..],
-                @mutable counts
-            );
-            ws.state_count = counts.state_count;
-            ws.source_count = counts.source_count;
-            ws.output_count = counts.output_count;
-            ws.class_count = counts.class_count;
-            result
-        }
-    }
-}
-
 // Typed counterpart of CopyKernel.lean. The caller supplies a complete
 // use census. No constant premises or register identities are assumed.
 machine copy_source(
@@ -1722,12 +1637,4 @@ public machine verify_copy_program_unbounded(
         minimum,
         0u64
     )
-}
-
-public machine verify_copy_program(
-    original: @[TransferInstRow],
-    retained: @[TransferInstRow],
-    minimum: bool8
-) -> bool8 {
-    original.length <= XFER_MAX_ITEMS && retained.length <= XFER_MAX_ITEMS && verify_copy_program_unbounded(original, retained, minimum)
 }
