@@ -128,26 +128,23 @@ public machine test_external_canonical_path_precheck_and_workspace_recursion()
     satisfies SourceAcquisitionLocalTests::run
     crashes? Trap {
     // Relative path "rel/pkg" fails pre-check with 0 norm_allocs!
-    let rel: |loc|::Path64 = path_from8(114u8, 101u8, 108u8, 47u8, 112u8, 107u8, 103u8, 0u8, 7u64);
-    let r_rel: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(rel);
+    let r_rel: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path_slice("rel/pkg");
     assert_true(r_rel.err == |loc|::ERR_INVALID_CANONICAL_PATH);
     assert_true(r_rel.norm_allocs == 0u64);
 
     // NUL byte in "/ok\0bad" fails pre-check with 0 norm_allocs!
-    let nul: |loc|::Path64 = path_from8(47u8, 111u8, 107u8, 0u8, 98u8, 97u8, 100u8, 0u8, 7u64);
-    let r_nul: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(nul);
+    let nul: [u8; 7] = [47u8, 111u8, 107u8, 0u8, 98u8, 97u8, 100u8];
+    let r_nul: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path_slice(@nul[..]);
     assert_true(r_nul.err == |loc|::ERR_INVALID_CANONICAL_PATH);
     assert_true(r_nul.norm_allocs == 0u64);
 
     // "/a/../b" fails in 1 component pass.
-    let trav: |loc|::Path64 = path_from8(47u8, 97u8, 47u8, 46u8, 46u8, 47u8, 98u8, 0u8, 7u64);
-    let r_trav: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(trav);
+    let r_trav: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path_slice("/a/../b");
     assert_true(r_trav.err == |loc|::ERR_INVALID_CANONICAL_PATH);
     assert_true(r_trav.component_passes == 1u64);
 
     // "/opt/pkg" succeeds in 1 component pass.
-    let valid: |loc|::Path64 = path_from8(47u8, 111u8, 112u8, 116u8, 47u8, 112u8, 107u8, 103u8, 8u64);
-    let r_ok: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(valid);
+    let r_ok: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path_slice("/opt/pkg");
     assert_true(r_ok.err == |loc|::LOCAL_OK);
     assert_true(r_ok.component_passes == 1u64);
 
@@ -164,73 +161,8 @@ public machine test_external_canonical_path_precheck_and_workspace_recursion()
 public machine test_domain_digest_stack_hex_roundtrip()
     satisfies SourceAcquisitionLocalTests::run
     crashes? Trap {
-    let mixed_hex: [u8; 64] = [
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        65u8,
-        66u8,
-        67u8,
-        68u8,
-        69u8,
-        70u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8,
-        65u8,
-        66u8,
-        67u8,
-        68u8,
-        69u8,
-        70u8,
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8
-    ];
-    let parsed: |loc|::Digest32Result = |loc|::parse_domain_digest_hex(@mixed_hex, 64u64);
+    let mixed_hex: @[u8] = "0123456789ABCDEFabcdef01234567890123456789abcdefABCDEF0123456789";
+    let parsed: |loc|::Digest32Result = |loc|::parse_domain_digest_hex_slice(mixed_hex);
     assert_true(parsed.err == |loc|::LOCAL_OK);
     assert_true(parsed.heap_allocs == 0u64);
     assert_true(parsed.bytes[0u64] == 1u8);
@@ -245,7 +177,7 @@ public machine test_domain_digest_stack_hex_roundtrip()
     assert_true(encoded[11u64] == 98u8);
 
     // Wrong length rejected with 0 heap allocs.
-    let short_res: |loc|::Digest32Result = |loc|::parse_domain_digest_hex(@mixed_hex, 62u64);
+    let short_res: |loc|::Digest32Result = |loc|::parse_domain_digest_hex_slice("0123456789ABCDEFabcdef01234567890123456789abcdefABCDEF01234567");
     assert_true(short_res.err == |loc|::ERR_INVALID_DIGEST);
     assert_true(short_res.heap_allocs == 0u64);
 }

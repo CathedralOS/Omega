@@ -178,8 +178,8 @@ machine check_phase2_resolution_and_review(
     let comp_kinds21: [u64; 1] = [|pm_sub_21|::COMP_NORMAL];
     let sample_name: [u8; 4] = [109u8, 97u8, 105u8, 110u8];
     let topo26: |pm_sub_26|::TopologyOutcome = |pm_sub_26|::validate_snapshot_topology(false, false, false);
-    mutable entries27: [|pm_sub_27|::CapturedEntry; 8];
-    let sum27: |pm_sub_27|::CaptureSummary = |pm_sub_27|::summarize_captured_entries(@entries27, 0u64);
+    let entries27: [|pm_sub_27|::CapturedEntry; 0] = [];
+    let sum27: |pm_sub_27|::CaptureSummary = |pm_sub_27|::summarize_captured_entries_slice(@entries27[..]);
     let pkg_ids28: [u64; 1] = [1u64];
     let empty_reqs28: [|pm_sub_28|::DependencyRequestEdge; 0] = [];
     mutable edge_starts28: [u32; 1];

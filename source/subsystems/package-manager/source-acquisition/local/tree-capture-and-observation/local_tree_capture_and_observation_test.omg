@@ -73,13 +73,7 @@ public machine test_policy_entry_stability_and_root_bookends()
 public machine test_captured_entries_accounting_and_sort_detection()
     satisfies LocalTreeCaptureAndObservationTests::run
     crashes? Trap {
-    let pad: |ltco|::CapturedEntry = |ltco|::CapturedEntry {
-        sort_key: 0u64,
-        kind: |ltco|::ENTRY_DIR,
-        byte_len: 0u64,
-        executable: false
-    };
-    let sorted_entries: [|ltco|::CapturedEntry; 8] = [
+    let sorted_entries: [|ltco|::CapturedEntry; 4] = [
         |ltco|::CapturedEntry {
             sort_key: 10u64,
             kind: |ltco|::ENTRY_DIR,
@@ -103,20 +97,16 @@ public machine test_captured_entries_accounting_and_sort_detection()
             kind: |ltco|::ENTRY_FILE,
             byte_len: 80u64,
             executable: true
-        },
-        pad,
-        pad,
-        pad,
-        pad
+        }
     ];
-    let s1: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@sorted_entries, 4u64);
+    let s1: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@sorted_entries[..]);
     assert_eq_bool(s1.valid, true);
     assert_eq_bool(s1.already_sorted, true);
     assert_eq_u64(s1.entry_count, 4u64);
     assert_eq_u64(s1.file_count, 3u64);
     assert_eq_u64(s1.byte_count, 200u64);
 
-    let unsorted_entries: [|ltco|::CapturedEntry; 8] = [
+    let unsorted_entries: [|ltco|::CapturedEntry; 2] = [
         |ltco|::CapturedEntry {
             sort_key: 30u64,
             kind: |ltco|::ENTRY_FILE,
@@ -128,15 +118,9 @@ public machine test_captured_entries_accounting_and_sort_detection()
             kind: |ltco|::ENTRY_FILE,
             byte_len: 25u64,
             executable: false
-        },
-        pad,
-        pad,
-        pad,
-        pad,
-        pad,
-        pad
+        }
     ];
-    let s2: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@unsorted_entries, 2u64);
+    let s2: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@unsorted_entries[..]);
     assert_eq_bool(s2.valid, true);
     assert_eq_bool(s2.already_sorted, false);
     assert_eq_u64(s2.file_count, 2u64);
@@ -180,13 +164,7 @@ public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
     assert_eq_u64(|ltco|::verify_policy_entry_stability(99u64, dir, dir), |ltco|::ERR_INVALID_POLICY);
     assert_eq_u64(|ltco|::verify_capture_root_bookends(99u64, dir, dir, dir), |ltco|::ERR_INVALID_POLICY);
 
-    let pad: |ltco|::CapturedEntry = |ltco|::CapturedEntry {
-        sort_key: 0u64,
-        kind: |ltco|::ENTRY_DIR,
-        byte_len: 0u64,
-        executable: false
-    };
-    let large_files: [|ltco|::CapturedEntry; 8] = [
+    let large_files: [|ltco|::CapturedEntry; 2] = [
         |ltco|::CapturedEntry {
             sort_key: 1u64,
             kind: |ltco|::ENTRY_FILE,
@@ -198,37 +176,16 @@ public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
             kind: |ltco|::ENTRY_FILE,
             byte_len: 3145728u64,
             executable: false
-        },
-        pad,
-        pad,
-        pad,
-        pad,
-        pad,
-        pad
+        }
     ];
-    let ok_large: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@large_files, 2u64);
+    let ok_large: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries_slice(@large_files[..]);
     assert_eq_bool(ok_large.valid, true);
     assert_eq_u64(ok_large.byte_count, 5242880u64);
-    assert_eq_bool(|ltco|::summarize_captured_entries(@large_files, 9u64).valid, false);
 
-    let bad_kind: [|ltco|::CapturedEntry; 8] = [
-        |ltco|::CapturedEntry {
-            sort_key: 1u64,
-            kind: 99u64,
-            byte_len: 10u64,
-            executable: false
-        },
-        pad,
-        pad,
-        pad,
-        pad,
-        pad,
-        pad,
-        pad
-    ];
-    assert_eq_bool(|ltco|::summarize_captured_entries(@bad_kind, 1u64).valid, false);
+    let bad_kind: [|ltco|::CapturedEntry; 1] = [|ltco|::CapturedEntry { sort_key: 1u64, kind: 99u64, byte_len: 10u64, executable: false }];
+    assert_eq_bool(|ltco|::summarize_captured_entries_slice(@bad_kind[..]).valid, false);
 
-    let overflow_files: [|ltco|::CapturedEntry; 8] = [
+    let overflow_files: [|ltco|::CapturedEntry; 2] = [
         |ltco|::CapturedEntry {
             sort_key: 1u64,
             kind: |ltco|::ENTRY_FILE,
@@ -240,15 +197,9 @@ public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
             kind: |ltco|::ENTRY_FILE,
             byte_len: 10u64,
             executable: false
-        },
-        pad,
-        pad,
-        pad,
-        pad,
-        pad,
-        pad
+        }
     ];
-    assert_eq_bool(|ltco|::summarize_captured_entries(@overflow_files, 2u64).valid, false);
+    assert_eq_bool(|ltco|::summarize_captured_entries_slice(@overflow_files[..]).valid, false);
 }
 
 machine fill_captured_entries_loop(

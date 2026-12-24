@@ -44,70 +44,9 @@ public data FrozenPackageSummary [copy] {
 public machine zero64(
 ) -> [u8; 64] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8
     ]
 }
 
@@ -400,24 +339,4 @@ public machine summarize_frozen_entries_slice(
     let sorted: bool8 = entries_is_sorted_slice_loop(entries, 0u64);
     let seed: u64 = mix_commitment(4u64, entries.length);
     fold_frozen_entries_slice_loop(entries, 0u64, max_bytes, 0u64, 0u64, false, seed, sorted)
-}
-
-public machine summarize_frozen_entries(
-    entries: @[FrozenEntry; 4],
-    count: u64,
-    max_bytes: u64
-) -> FrozenPackageSummary {
-    transition (count > 4u64) {
-        true ->
-            FrozenPackageSummary {
-                err: ID_UNSORTED,
-                file_count: 0u64,
-                byte_count: 0u64,
-                was_already_sorted: false,
-                skipped_symlink_pass: true,
-                cached_selection_identity: false,
-                commitment: 0u64
-            },
-        false -> summarize_frozen_entries_slice(@entries[0u64..count], max_bytes)
-    }
 }
