@@ -766,8 +766,9 @@ public machine test_wired_review_evidence_subpackages()
     assert_true(!|ee|::ev_is_valid_row_kind_tag(255u8));
 
     // 5. encoding/baseline_and_domain_encoding
-    assert_true(|ee|::ev_enc_baseline_push_u8_ok(4u64, 7u8));
-    assert_true(!|ee|::ev_enc_baseline_push_u8_ok(0u64, 7u8));
+    mutable base_out: [u8; 4];
+    assert_true(|ee|::ev_enc_baseline_slice_push_u8_ok(4u64, @mutable base_out[..], 7u8));
+    assert_true(!|ee|::ev_enc_baseline_slice_push_u8_ok(0u64, @mutable base_out[..], 7u8));
 
     // 6. encoding/encoder_and_declarations
     mutable decl_out: [u8; 4];

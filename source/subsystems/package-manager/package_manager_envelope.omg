@@ -346,7 +346,7 @@ machine check_phase5_evidence_and_boundaries(
     cur78.len = 0u64;
     cur78.pos = 0u64;
     let pool79: [u64; 2] = [10u64, 20u64];
-    let wb80: |pm_sub_80|::WireBuf = |pm_sub_80|::wire_buf_new(128u64);
+    let wb80: |pm_sub_80|::WireSliceState = |pm_sub_80|::wire_slice_new(128u64);
     let empty_carried81: [|pm_sub_81|::CarriedTypeRow; 0] = [];
     let keys82: [u64; 2] = [1u64, 2u64];
     let scan82: |pm_sub_82|::UniqueKeyScanResult = |pm_sub_82|::keys_are_unique_u64(@keys82[..]);
