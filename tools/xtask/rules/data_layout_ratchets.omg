@@ -413,7 +413,8 @@ machine apply_word(
         true -> 1,
         false -> 0
     };
-    let dyn_inc: u64 = match in_hot_dyn_scope && |byte_helpers|::slice_equal(word, "dyn") && is_dyn_trait_object(text, word_end) {
+    let dyn_inc: u64 = match in_hot_dyn_scope && |byte_helpers|::slice_equal(word, "dyn") && !preceded_by_type_def_ignore_word(text, word_start)
+            && is_dyn_trait_object(text, word_end) {
         true -> 1,
         false -> 0
     };
