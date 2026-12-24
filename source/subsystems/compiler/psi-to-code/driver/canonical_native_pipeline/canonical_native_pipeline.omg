@@ -49,12 +49,16 @@ public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |stage04_emit|::EMIT_REFUSAL_B
 
 public data CanonicalNativeWorkspace {
     completed: AllocationSummary;
-    abstract_program: |abstract_ir|::AbstractOperationProgram;
+    abstract_batch: |abstract_ir|::AbstractBatchProgram;
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;
     emit_workspace: |stage04_emit|::EmitPipelineWorkspace;
     front_half: |front_half|::FrontHalfWorkspace;
     allocation: |stage03_allocate|::VregAllocationState;
+}
+
+public data WasmCompileWorkspace {
+    abstract_program: |abstract_ir|::AbstractOperationProgram;
 }
 
 // After a successful emission the caller can inspect the completed
@@ -137,52 +141,103 @@ machine run_canonical_native_pipeline(
                 program_fingerprint: published.terminal.program_fingerprint,
                 ..
             },
-        stack_target -> |stack|::compile_stack(selected_profile, input, @mutable workspace.abstract_program, image_output),
+        stack_target ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.terminal.program_fingerprint,
+                ..
+            },
         _ -> {
-            let limit: u64 = batch_end(input, 0, input.function_count, selected_profile);
-            let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch_with_workspace(
-                input,
-                selections,
-                @mutable workspace.abstract_program,
-                @mutable workspace.selected_program,
-                limit,
-                @mutable workspace.front_half
-            );
-
-            mutable result: CanonicalNativeResult = compile_batches(
-                input,
-                selected_profile,
-                selections,
-                workspace,
-                image_output,
-                0,
-                limit,
-                front,
-                0,
-                0,
-                0,
-                input.function_count
-            );
-            // Alpha emits a tape. The other register targets must produce
-            // a checked executable containing the final, relocated text.
-            match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
-                    || !verify_native_executable(result, @workspace.emit_workspace.text_bytes[..], @image_output[..])) {
-                true -> {
-                    workspace.completed = AllocationSummary { .. };
-                    result = CanonicalNativeResult {
-                        failed_stage: STAGE_EMIT,
-                        status_code: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION,
+            let valid_status: u32 = |front_half|::validate_input_for_batches(input, @mutable workspace.abstract_batch);
+            transition valid_status != |abstract_ir|::ADMIT_OK {
+                true ->
+                    CanonicalNativeResult {
+                        admitted: false,
+                        failed_stage: STAGE_ADMIT,
+                        status_code: valid_status,
+                        refusal_site: workspace.abstract_batch.refusal_site,
                         entry_machine_id: input.entry_machine_id,
                         machine_count: input.function_count,
                         target_profile: selected_profile,
+                        program_fingerprint: published.terminal.program_fingerprint,
                         ..
+                    },
+                false -> {
+                    let limit: u64 = batch_end(input, 0, input.function_count, selected_profile);
+                    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
+                        input,
+                        0,
+                        limit,
+                        selections,
+                        @mutable workspace.abstract_batch,
+                        @mutable workspace.selected_program,
+                        @mutable workspace.front_half
+                    );
+
+                    mutable result: CanonicalNativeResult = compile_batches(
+                        input,
+                        selected_profile,
+                        selections,
+                        workspace,
+                        image_output,
+                        0,
+                        limit,
+                        front,
+                        0,
+                        0,
+                        0,
+                        input.function_count
+                    );
+                    // Alpha emits a tape. The other register targets must produce
+                    // a checked executable containing the final, relocated text.
+                    match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
+                            || !verify_native_executable(result, @workspace.emit_workspace.text_bytes[..], @image_output[..])) {
+                        true -> {
+                            workspace.completed = AllocationSummary { .. };
+                            result = CanonicalNativeResult {
+                                failed_stage: STAGE_EMIT,
+                                status_code: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION,
+                                entry_machine_id: input.entry_machine_id,
+                                machine_count: input.function_count,
+                                target_profile: selected_profile,
+                                ..
+                            };
+                        },
+                        false -> {}
                     };
-                },
-                false -> {}
-            };
-            result.program_fingerprint = published.terminal.program_fingerprint;
-            result
+                    result.program_fingerprint = published.terminal.program_fingerprint;
+                    result
+                }
+            }
         }
+    }
+}
+
+machine run_wasm_pipeline(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    selected_profile: u8,
+    wasm_workspace: @mutable WasmCompileWorkspace,
+    image_output: @mutable [u8]
+) -> CanonicalNativeResult {
+    let published: |publication|::PublishedEntry = match input.entry {
+        |abstract_ir|::EntryInput::Published { entry } -> entry,
+        _ -> |publication|::PublishedEntry { .. }
+    };
+    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
+    transition {
+        !stack_target || (published.target_profile != 0 && published.target_profile != selected_profile) || input.target_arch != |abstract_ir|::TARGET_ARCH_WASM ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.terminal.program_fingerprint,
+                ..
+            },
+        _ -> |stack|::compile_stack(selected_profile, input, @mutable wasm_workspace.abstract_program, image_output)
     }
 }
 
@@ -214,9 +269,17 @@ public machine verify_native_executable(
     }
 }
 
-// Pack register-target functions up to the batch representation ceilings
-// (`MAX_SELECTED_FUNCTIONS = 128`, reserving block headroom for edge bridges
-// and instruction headroom for op expansion) while always advancing by >= 1.
+data BatchUsage [copy] {
+    ops: u64;
+    bindings: u64;
+    args: u64;
+    overflow: bool8;
+}
+
+// Pack register-target functions up to every batch representation ceiling
+// (`MAX_BATCH_FUNCTIONS = 128`, `MAX_BATCH_BLOCKS = 1024`, `MAX_BATCH_OPERATIONS = 2560`,
+// `MAX_BATCH_FACTS = 2560`, `MAX_BATCH_BINDINGS = 4096`, `MAX_BATCH_ARGUMENTS = 4096`)
+// while always advancing by >= 1 so an oversized single function fails closed in admission.
 machine batch_end(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     first: u64,
@@ -226,58 +289,135 @@ machine batch_end(
     requires first <= total
     ensures result <= total {
     let _profile: u8 = profile;
-    let max_fns: u64 = |selected_ir|::MAX_SELECTED_FUNCTIONS;
-    let max_blocks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS / 2u64;
-    let max_ops: u64 = 2560u64;
-    pack_next(input, first, first, total, max_fns, max_blocks, max_ops, 0u64, 0u64, 0u64)
+    pack_next(input, first, first, total, 0u64, 0u64, 0u64, 0u64, 0u64)
+
+    machine add_bounded(
+        current: u64,
+        delta: u64,
+        ceiling: u64
+    ) -> u64
+        requires ceiling <= 1048576u64 {
+        match delta <= ceiling && current <= ceiling - delta {
+            true -> current + delta,
+            false -> ceiling + 1u64
+        }
+    }
 
     machine pack_next(
         src: @|abstract_ir|::AdmittedNativeInputProgram,
         start: u64,
         cursor: u64,
         limit: u64,
-        max_fns: u64,
-        max_blocks: u64,
-        max_ops: u64,
         used_blocks: u64,
         used_ops: u64,
+        used_bindings: u64,
+        used_args: u64,
         fn_count: u64
     ) -> u64
         requires start <= cursor && cursor <= limit
         ensures result <= limit
         terminates by limit - cursor {
+        let max_fns: u64 = |abstract_ir|::MAX_BATCH_FUNCTIONS;
+        let max_blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
+        let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
+        let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
+        let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
         transition cursor < limit && fn_count < max_fns && cursor < src.functions.length {
             false -> cursor,
             true -> {
                 let fn_blocks: u64 = src.functions[cursor].blocks_len;
                 let fn_start: u64 = src.functions[cursor].blocks_start;
-                let fn_ops: u64 = count_fn_ops(src, fn_start, fn_blocks, 0u64, 0u64);
+                let usage: BatchUsage = count_fn_usage(src, fn_start, fn_blocks, 0u64, BatchUsage { .. });
                 let fits_blocks: bool8 = fn_blocks <= max_blocks && used_blocks <= max_blocks - fn_blocks;
-                let fits_ops: bool8 = fn_ops <= max_ops && used_ops <= max_ops - fn_ops;
-                transition fn_count > 0u64 && (!fits_blocks || !fits_ops) {
-                    true -> cursor,
-                    false -> {
-                        let next_blocks: u64 = used_blocks +% fn_blocks;
-                        let next_ops: u64 = used_ops +% fn_ops;
-                        pack_next(src, start, cursor + 1u64, limit, max_fns, max_blocks, max_ops, next_blocks, next_ops, fn_count +% 1u64)
-                    }
+                let fits_ops: bool8 = !usage.overflow && usage.ops <= max_ops && used_ops <= max_ops - usage.ops;
+                let fits_bindings: bool8 = !usage.overflow && usage.bindings <= max_bindings && used_bindings <= max_bindings - usage.bindings;
+                let fits_args: bool8 = !usage.overflow && usage.args <= max_args && used_args <= max_args - usage.args;
+                transition fits_blocks && fits_ops && fits_bindings && fits_args {
+                    true ->
+                        pack_next(
+                            src,
+                            start,
+                            cursor + 1u64,
+                            limit,
+                            used_blocks + fn_blocks,
+                            used_ops + usage.ops,
+                            used_bindings + usage.bindings,
+                            used_args + usage.args,
+                            fn_count + 1u64
+                        ),
+                    false ->
+                        match fn_count > 0u64 {
+                            true -> cursor,
+                            false -> cursor + 1u64
+                        }
                 }
             }
         }
     }
 
-    machine count_fn_ops(
+    machine count_block_args(
+        src: @|abstract_ir|::AdmittedNativeInputProgram,
+        op_base: u64,
+        op_len: u64,
+        offset: u64,
+        acc: u64
+    ) -> u64
+        requires offset <= op_len
+        terminates by op_len - offset {
+        let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
+        transition offset < op_len && op_base < src.operations.length && offset < src.operations.length - op_base {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = add_bounded(acc, src.operations[op_base + offset].arguments.count as u64, max_args);
+                transition next_acc > max_args {
+                    true -> next_acc,
+                    false -> count_block_args(src, op_base, op_len, offset + 1u64, next_acc)
+                }
+            }
+        }
+    }
+
+    machine count_fn_usage(
         src: @|abstract_ir|::AdmittedNativeInputProgram,
         block_base: u64,
         block_len: u64,
         offset: u64,
-        acc: u64
-    ) -> u64
+        acc: BatchUsage
+    ) -> BatchUsage
         requires offset <= block_len
         terminates by block_len - offset {
-        transition offset < block_len && block_base < src.blocks.length && offset < src.blocks.length - block_base {
-            false -> acc,
-            true -> count_fn_ops(src, block_base, block_len, offset + 1u64, acc +% (src.blocks[block_base + offset].operations_len as u64))
+        let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
+        let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
+        let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
+        transition acc.overflow || offset >= block_len || block_base >= src.blocks.length || offset >= src.blocks.length - block_base {
+            true -> acc,
+            false -> {
+                let blk: @|abstract_ir|::AdmittedBlockInput = @src.blocks[block_base + offset];
+                let op_base: u64 = blk.operations_start as u64;
+                let op_len: u64 = blk.operations_len as u64;
+                let next_ops: u64 = add_bounded(acc.ops, op_len, max_ops);
+                let taken: u64 = blk.scalar_edges.taken.count as u64;
+                let other: u64 = blk.scalar_edges.other.count as u64;
+                let next_bindings: u64 = add_bounded(add_bounded(acc.bindings, taken, max_bindings), other, max_bindings);
+                let returned_args: u64 = add_bounded(acc.args, blk.returned_fields.count as u64, max_args);
+                let next_args: u64 = match returned_args > max_args {
+                    true -> returned_args,
+                    false -> count_block_args(src, op_base, op_len, 0u64, returned_args)
+                };
+                let overflow: bool8 = next_ops > max_ops || next_bindings > max_bindings || next_args > max_args;
+                count_fn_usage(
+                    src,
+                    block_base,
+                    block_len,
+                    offset + 1u64,
+                    BatchUsage {
+                        ops: next_ops,
+                        bindings: next_bindings,
+                        args: next_args,
+                        overflow: overflow
+                    }
+                )
+            }
         }
     }
 }
@@ -357,12 +497,13 @@ machine compile_batches(
                     transition {
                         emitted.status == |stage04_emit|::EMIT_BATCH_PENDING && limit < input.function_count -> {
                             let next: u64 = batch_end(input, limit, input.function_count, selected_profile);
-                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::select_batch_with_workspace(
-                                @workspace.abstract_program,
-                                selections,
-                                @mutable workspace.selected_program,
+                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
+                                input,
                                 limit,
                                 next,
+                                selections,
+                                @mutable workspace.abstract_batch,
+                                @mutable workspace.selected_program,
                                 @mutable workspace.front_half
                             );
                             let selected: u64 = instructions +% front.selected_instruction_count;

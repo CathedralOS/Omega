@@ -40,29 +40,35 @@ public machine emit(
     defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
 ) -> bool8 {
+    emit_slice(@bindings.rows[..], bindings.count, original, targets, temp, defined, program)
+}
+
+public machine emit_slice(
+    binding_rows: @[|ir|::ScalarBinding],
+    binding_count: u64,
+    original: |ir|::AbstractTerminatorEntry,
+    targets: |ir|::AbstractTerminatorEntry,
+    temp: u64,
+    defined: @[bool8],
+    program: @mutable |selected|::SelectedInstructionProgram
+) -> bool8 {
     let edges: |ir|::ScalarSuccessors = original.scalar_edges;
     let end: u64 = program.block_count;
     transition {
         edges.taken.count == 0 && edges.other.count == 0 -> true,
         end == 0 || end > program.blocks.length -> false,
         original.terminator_kind == |ir|::ADMIT_TERM_BRANCH ->
-            transfer(bindings, edges.taken, targets.true_target_block, original.true_target_block, temp, defined, program) && transfer(
-                bindings,
-                edges.other,
-                targets.false_target_block,
-                original.false_target_block,
-                temp,
-                defined,
-                program
-            ),
+            transfer(binding_rows, binding_count, edges.taken, targets.true_target_block, original.true_target_block, temp, defined, program)
+                && transfer(binding_rows, binding_count, edges.other, targets.false_target_block, original.false_target_block, temp, defined, program),
         original.terminator_kind == |ir|::ADMIT_TERM_JUMP && edges.other.count == 0 ->
-            transfer(bindings, edges.taken, 0, original.true_target_block, temp, defined, program),
+            transfer(binding_rows, binding_count, edges.taken, 0, original.true_target_block, temp, defined, program),
         _ -> false
     }
 }
 
 machine transfer(
-    bindings: @|ir|::ScalarBindings,
+    binding_rows: @[|ir|::ScalarBinding],
+    binding_count: u64,
     edge: |ir|::ScalarEdge,
     bridge: u64,
     target: u64,
@@ -72,15 +78,15 @@ machine transfer(
 ) -> bool8 {
     let before: u64 = program.instruction_count;
     let slot: u64 = program.block_count;
-    let end: u64 = bindings.count;
+    let end: u64 = binding_count;
     let edge_start: u64 = edge.start as u64;
     let edge_count: u64 = edge.count as u64;
     transition {
         edge_count == 0 -> true,
-        end > bindings.rows.length || edge_start > end || edge_count > end - edge_start || edge_start > bindings.rows.length || edge_count > bindings.rows.length - edge_start ->
+        end > binding_rows.length || edge_start > end || edge_count > end - edge_start || edge_start > binding_rows.length || edge_count > binding_rows.length - edge_start ->
             false,
         slot == 0 || slot > program.blocks.length || (bridge != 0 && slot == program.blocks.length) -> false,
-        !parallel_copy(@bindings.rows[edge_start..edge_start + edge_count], temp, defined, program) -> false,
+        !parallel_copy(@binding_rows[edge_start..edge_start + edge_count], temp, defined, program) -> false,
         program.instruction_count < before -> false,
         bridge == 0 -> {
             let start: u64 = program.blocks[slot - 1].instructions_start;

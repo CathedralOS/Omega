@@ -17,6 +17,7 @@ public data TrappingIntegerTestBufs {
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     psiart_bytes: [u8; 16384];
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    wasm_workspace: |driver|::WasmCompileWorkspace;
     image_output: [u8; 65536];
     ids: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
@@ -229,8 +230,8 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift_trap.form.operation == |arithmetic|::TRAP_OP_SHIFT_RIGHT);
     require_ok(shift_trap.psi_operation == 3 && shift_trap.form.carrier == |arithmetic|::SAT_I16);
     require_ok(shift_trap.operand_carrier == |arithmetic|::SAT_U64);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.admitted);
-    let op: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.admitted);
+    let op: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_batch.operations[2];
     require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.psi_operation == 3);
     require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_RIGHT && op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I16);
     require_ok(op.trapping.operand_type == |abstract_ir|::SCALAR_TYPE_U64);
@@ -359,10 +360,11 @@ public machine test_unrouted_trapping_shift_is_not_admitted(
         @mutable bufs.inspection
     );
     require_ok(!arm_res.admitted && arm_res.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && arm_res.image_byte_length == 0);
-    let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+    let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_wasm(
         @bufs.psiart_bytes[..length],
         |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
         @mutable bufs.bridge_workspace,
+        @mutable bufs.wasm_workspace,
         @mutable bufs.image_output[..],
         @mutable bufs.ids[..],
         @mutable bufs.inspection
@@ -405,10 +407,11 @@ public machine test_wasm_guards_trapping_operands_before_narrowing(
         crashes? Trap {
         let length: u64 = publish_trapping(bufs, primitive, result, operand, value, other, |scalar_body|::CRASH_MASK_TRAP);
         require_ok(length > 0 && length <= 16384);
-        let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        let wasm: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi_wasm(
             @bufs.psiart_bytes[..length],
             |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_WASM32_FREESTANDING),
             @mutable bufs.bridge_workspace,
+            @mutable bufs.wasm_workspace,
             @mutable bufs.image_output[..],
             @mutable bufs.ids[..],
             @mutable bufs.inspection

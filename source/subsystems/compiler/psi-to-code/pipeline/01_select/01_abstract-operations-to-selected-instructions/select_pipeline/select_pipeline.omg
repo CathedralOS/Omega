@@ -26,6 +26,7 @@ use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
 use {boolean_branch_fusion}/boolean_branch_fusion.omg as branch_fuse;
 use {boolean_value_and_conversion}/compare.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
 use {selected_instruction_program}/selected_functions.omg as sel_funcs;
@@ -399,11 +400,12 @@ machine valid_integer_operands(
 machine project_integer(
     operation: @|abstract_ir|::AbstractOperationEntry,
     machine_id: u64,
-    facts: @|abstract_ir|::OperationFacts
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64
 ) -> u32 {
-    let count: u64 = facts.count;
+    let count: u64 = fact_count;
     transition {
-        count > facts.rows.length -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        count > fact_rows.length -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
         operation.operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC -> {
             let ty: u8 = operation.result_scalar_type;
             let scalar: |geometry|::ClosedScalarEntry = |geometry|::ClosedScalarEntry {
@@ -417,7 +419,7 @@ machine project_integer(
             let projected: |legal|::ProjectionStatus = |legal|::project_arithmetic_operation(
                 operation.arithmetic,
                 scalar,
-                @facts.rows[..count],
+                @fact_rows[..count],
                 machine_id,
                 operation.psi_operation
             );
@@ -432,7 +434,7 @@ machine project_integer(
                 true -> operation.conversion.obligation,
                 false -> operation.shift.obligation
             };
-            match |legal|::project_operation_obligation(@facts.rows[..count], machine_id, operation.psi_operation, obligation).ok {
+            match |legal|::project_operation_obligation(@fact_rows[..count], machine_id, operation.psi_operation, obligation).ok {
                 true -> |selected_ir|::SELECT_OK,
                 false -> |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION
             }
@@ -797,33 +799,93 @@ machine select_integer_arithmetic(
     }
 }
 
-// Selection can split the caller and callee across batches. Capture the
-// ABI shape here, while the complete admitted signature table is available.
-machine signature(
-    program: @|abstract_ir|::AbstractOperationProgram,
-    machine_id: u64,
-    index: u64
-) -> |calls|::AbstractCallSignature
-    requires index <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-    terminates by |abstract_ir|::MAX_ABSTRACT_FUNCTIONS - index {
-    transition {
-        index >= program.function_count || index >= program.functions.length -> |calls|::AbstractCallSignature { .. },
-        program.functions[index].row.machine_id == machine_id -> program.functions[index].signature,
-        _ -> signature(program, machine_id, index + 1)
+data CalleeLookup [copy] {
+    found: bool8;
+    param_span: |calls|::ScalarTypeSpan;
+    result_span: |calls|::ScalarTypeSpan;
+    result_structural_type: u64;
+    use_input_types: bool8;
+}
+
+// Selection can split the caller and callee across batches. Look up the callee
+// in the full input function table when supplied; otherwise scan the local table.
+machine lookup_callee(
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    machine_id: u64
+) -> CalleeLookup {
+    match callee_functions.length > 0 {
+        true -> scan_input(callee_functions, machine_id, 0),
+        false -> scan_abstract(functions, function_count, machine_id, 0)
+    }
+
+    machine scan_input(
+        rows: @[|abstract_ir|::AdmittedFunctionInput],
+        target: u64,
+        index: u64
+    ) -> CalleeLookup
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index >= rows.length -> CalleeLookup { .. },
+            rows[index].machine_id == target ->
+                CalleeLookup {
+                    found: true,
+                    param_span: rows[index].parameter_types,
+                    result_span: rows[index].result_fields,
+                    result_structural_type: rows[index].result_structural_type,
+                    use_input_types: true
+                },
+            _ -> scan_input(rows, target, index + 1)
+        }
+    }
+
+    machine scan_abstract(
+        rows: @[|abstract_ir|::AbstractFunctionEntry],
+        limit: u64,
+        target: u64,
+        index: u64
+    ) -> CalleeLookup
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index >= limit || index >= rows.length -> CalleeLookup { .. },
+            rows[index].row.machine_id == target && rows[index].signature.kind == |calls|::SIG_MACHINE ->
+                CalleeLookup {
+                    found: true,
+                    param_span: rows[index].signature.scalar_params,
+                    result_span: rows[index].signature.result_fields,
+                    result_structural_type: rows[index].signature.result_structural_type,
+                    use_input_types: false
+                },
+            _ -> scan_abstract(rows, limit, target, index + 1)
+        }
     }
 }
 
 machine call_parameters(
-    program: @|abstract_ir|::AbstractOperationProgram,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
     machine_id: u64,
     widths: @mutable [u16]
 ) -> bool8 {
-    let row: |calls|::AbstractCallSignature = signature(program, machine_id, 0);
-    let start: u64 = row.scalar_params.start as u64;
-    let count: u64 = row.scalar_params.count as u64;
-    transition row.kind == |calls|::SIG_MACHINE && |abstract_ir|::scalar_type_span_valid(@program.scalar_types, row.scalar_params) && count == widths.length
-            && |lowering|::scalar_call_arity(count, row.structural_params_len, widths.length) {
-        true -> fill(@program.scalar_types.types[start..start + count], widths, 0),
+    let row: CalleeLookup = lookup_callee(functions, function_count, callee_functions, machine_id);
+    let types_pool: @|abstract_ir|::ScalarTypePool = match row.use_input_types {
+        true -> callee_types,
+        false -> scalar_types
+    };
+    let start: u64 = row.param_span.start as u64;
+    let count: u64 = row.param_span.count as u64;
+    transition row.found && |abstract_ir|::scalar_type_span_valid(types_pool, row.param_span) && count == widths.length && |lowering|::scalar_call_arity(
+            count,
+            0u64,
+            widths.length
+        ) {
+        true -> fill(@types_pool.types[start..start + count], widths, 0),
         false -> false
     }
 
@@ -855,19 +917,28 @@ machine call_parameters(
 // Both ends of a call derive the physical result from the declared
 // fields and the selected target. Leave indirect results to a memory home.
 machine result_layout(
-    program: @|abstract_ir|::AbstractOperationProgram,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    admitted_entry: |publication|::AdmittedEntry,
     machine_id: u64,
     fields: u64
 ) -> |record|::Layout {
-    let row: |calls|::AbstractCallSignature = signature(program, machine_id, 0);
-    let rf_start: u64 = row.result_fields.start as u64;
-    let rf_count: u64 = row.result_fields.count as u64;
+    let row: CalleeLookup = lookup_callee(functions, function_count, callee_functions, machine_id);
+    let types_pool: @|abstract_ir|::ScalarTypePool = match row.use_input_types {
+        true -> callee_types,
+        false -> scalar_types
+    };
+    let rf_start: u64 = row.result_span.start as u64;
+    let rf_count: u64 = row.result_span.count as u64;
     let missing: |record|::Layout = |record|::Layout { .. };
-    transition row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(@program.scalar_types, row.result_fields) {
+    transition row.found && row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(types_pool, row.result_span) {
         false -> missing,
         true -> {
-            mutable plan: |record|::Layout = |record|::layout(@program.scalar_types.types[rf_start..rf_start + rf_count]);
-            match program.entry {
+            mutable plan: |record|::Layout = |record|::layout(@types_pool.types[rf_start..rf_start + rf_count]);
+            match admitted_entry {
                 |publication|::AdmittedEntry::Published { entry } -> {
                     let placement: |abi|::IntegerResult = |abi|::integer_result(entry.target_profile, plan.bytes);
                     plan.indirect = placement.indirect;
@@ -927,7 +998,14 @@ data ReturnWords [copy] {
 }
 
 machine packed_return(
-    program: @|abstract_ir|::AbstractOperationProgram,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    entry: |publication|::AdmittedEntry,
+    arg_values: @[u32],
+    arg_count: u64,
     span: |abstract_ir|::CallArgumentSpan,
     state: @mutable BlockSelectionState,
     out: @mutable |selected_ir|::SelectedInstructionProgram
@@ -935,12 +1013,12 @@ machine packed_return(
     let invalid: ReturnWords = ReturnWords { low: MAX_TRACKED_VREGS, high: 0 };
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    let plan: |record|::Layout = result_layout(program, state.machine_id, count);
-    transition count > 1 && plan.count == count && |abstract_ir|::contains_arguments(@program.arguments, span) && start <= program.arguments.values.length
-            && count <= program.arguments.values.length - start {
+    let plan: |record|::Layout = result_layout(functions, function_count, scalar_types, callee_functions, callee_types, entry, state.machine_id, count);
+    transition count > 1 && plan.count == count && |abstract_ir|::contains_argument_slice(arg_values, arg_count, span) && start <= arg_values.length
+            && count <= arg_values.length - start {
         false -> invalid,
         true -> {
-            let fields: @[u32] = @program.arguments.values[start..start + count];
+            let fields: @[u32] = @arg_values[start..start + count];
             transition {
                 !use_fields(fields, state, 0) -> invalid,
                 plan.indirect ->
@@ -982,14 +1060,25 @@ machine packed_return(
 }
 
 machine select_single_operation(
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
     operation_index: u64,
     state: @mutable BlockSelectionState,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
-    requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    let operation: @|abstract_ir|::AbstractOperationEntry = @abstract_program.operations[operation_index];
-    let target_arch: u8 = abstract_program.target_arch;
+    requires operation_index < operations.length {
+    let operation: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
     let projection: u32 = match valid_integer_operands(operation) {
         true ->
@@ -999,7 +1088,8 @@ machine select_single_operation(
                     true -> state.machine_id,
                     false -> operation.psi_machine
                 },
-                @abstract_program.facts
+                fact_rows,
+                fact_count
             ),
         false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
     };
@@ -1015,14 +1105,14 @@ machine select_single_operation(
             transition {
                 target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-                start > 65535u64 || lit_start > abstract_program.literals.count || abstract_program.literals.count > abstract_program.literals.bytes.length || lit_len > abstract_program.literals.count - lit_start ->
+                start > 65535u64 || lit_start > literals.count || literals.count > literals.bytes.length || lit_len > literals.count - lit_start ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                 _ -> {
-                    transition lit_start <= abstract_program.literals.bytes.length && lit_len <= abstract_program.literals.bytes.length - lit_start {
+                    transition lit_start <= literals.bytes.length && lit_len <= literals.bytes.length - lit_start {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                         true -> {
                             // Each linked package owns only its functions' literals.
-                            let bytes: @[u8] = @abstract_program.literals.bytes[lit_start..lit_start + lit_len];
+                            let bytes: @[u8] = @literals.bytes[lit_start..lit_start + lit_len];
                             let address: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
                                 opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
                                 register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
@@ -1451,8 +1541,9 @@ machine select_single_operation(
                                                                                     let arg_count: u64 = span.count as u64;
                                                                                     let start: u64 = span.start as u64;
                                                                                     let first: u64 = out_selected.arguments.count;
-                                                                                    transition |abstract_ir|::contains_arguments(
-                                                                                            @abstract_program.arguments,
+                                                                                    transition |abstract_ir|::contains_argument_slice(
+                                                                                            arg_values,
+                                                                                            arg_count_pool,
                                                                                             span
                                                                                         ) && arg_count <= |selected_ir|::MAX_SCALAR_PARAMETERS
                                                                                             && first <= out_selected.arguments.vregs.length && arg_count <= out_selected.arguments.vregs.length - first {
@@ -1469,12 +1560,16 @@ machine select_single_operation(
                                                                                                 && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                                                                                                 && arg_count > 8;
                                                                                             transition (!needs_layout || call_parameters(
-                                                                                                    abstract_program,
+                                                                                                    functions,
+                                                                                                    function_count,
+                                                                                                    scalar_types,
+                                                                                                    callee_functions,
+                                                                                                    callee_types,
                                                                                                     operation.call_target_id,
                                                                                                     @mutable out_selected.arguments.parameter_bits[first..first + arg_count]
                                                                                                 )) && check_call_args_defined(
                                                                                                     state,
-                                                                                                    @abstract_program.arguments.values[start..start + arg_count],
+                                                                                                    @arg_values[start..start + arg_count],
                                                                                                     @mutable out_selected.arguments.vregs[first..first + arg_count],
                                                                                                     0
                                                                                                 ) {
@@ -1493,7 +1588,12 @@ machine select_single_operation(
                                                                                                     let plan: |record|::Layout = match operation.result_field_count > 1u32 {
                                                                                                         true ->
                                                                                                             result_layout(
-                                                                                                                abstract_program,
+                                                                                                                functions,
+                                                                                                                function_count,
+                                                                                                                scalar_types,
+                                                                                                                callee_functions,
+                                                                                                                callee_types,
+                                                                                                                entry,
                                                                                                                 operation.call_target_id,
                                                                                                                 operation.result_field_count as u64
                                                                                                             ),
@@ -1592,20 +1692,68 @@ machine select_single_operation(
 }
 
 machine select_block_operations_loop(
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    arg_values: @[u32],
+    arg_count_pool: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
     operation_cursor: u64,
     operation_end: u64,
     state: @mutable BlockSelectionState,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
-    requires operation_cursor <= operation_end && operation_end <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires operation_cursor <= operation_end && operation_end <= operations.length
     terminates by operation_end - operation_cursor {
     transition operation_cursor < operation_end {
         true -> {
-            let status: u32 = select_single_operation(abstract_program, operation_cursor, state, out_selected);
+            let status: u32 = select_single_operation(
+                target_arch,
+                entry,
+                literals,
+                functions,
+                function_count,
+                scalar_types,
+                callee_functions,
+                callee_types,
+                operations,
+                arg_values,
+                arg_count_pool,
+                fact_rows,
+                fact_count,
+                operation_cursor,
+                state,
+                out_selected
+            );
             match status != |selected_ir|::SELECT_OK {
                 true -> status,
-                false -> select_block_operations_loop(abstract_program, operation_cursor + 1u64, operation_end, state, out_selected)
+                false ->
+                    select_block_operations_loop(
+                        target_arch,
+                        entry,
+                        literals,
+                        functions,
+                        function_count,
+                        scalar_types,
+                        callee_functions,
+                        callee_types,
+                        operations,
+                        arg_values,
+                        arg_count_pool,
+                        fact_rows,
+                        fact_count,
+                        operation_cursor + 1u64,
+                        operation_end,
+                        state,
+                        out_selected
+                    )
             }
         },
         false -> |selected_ir|::SELECT_OK
@@ -2164,44 +2312,46 @@ machine probe_slp_adjacent_loads(
 // when no instruction or terminator outside this block observes them.
 // Summarize all uses once per function, including calls and terminators.
 machine collect_use_owners(
-    program: @|abstract_ir|::AbstractOperationProgram,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    binding_rows: @[|abstract_ir|::ScalarBinding],
+    arg_values: @[u32],
+    arg_count: u64,
     state: @mutable BlockSelectionState,
     index: u64,
     end: u64
 )
-    requires index <= end && end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires index <= end && end <=
+    blocks.length && end <= terminators.length && end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by end - index {
     transition index < end {
         false -> {},
         true -> {
-            let block: @|abstract_ir|::AbstractBlockEntry = @program.blocks[index];
-            let term: @|abstract_ir|::AbstractTerminatorEntry = @program.terminators[index];
+            let block: @|abstract_ir|::AbstractBlockEntry = @blocks[index];
+            let term: @|abstract_ir|::AbstractTerminatorEntry = @terminators[index];
             let returned: |abstract_ir|::CallArgumentSpan = term.returned_fields;
-            match returned.count != 0 && |abstract_ir|::contains_arguments(@program.arguments, returned) {
-                true ->
-                    reserve_arguments(
-                        state,
-                        (index + 1u64) as u32,
-                        @program.arguments.values[(returned.start as u64)..(returned.start as u64) + (returned.count as u64)],
-                        0
-                    ),
+            let rs: u64 = returned.start as u64;
+            let rc: u64 = returned.count as u64;
+            match rc != 0 && |abstract_ir|::contains_argument_slice(arg_values, arg_count, returned) && rs <= arg_values.length && rc <= arg_values.length - rs {
+                true -> reserve_arguments(state, (index + 1u64) as u32, @arg_values[rs..rs + rc], 0),
                 false ->
                     match term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
                         true -> reserve(state, (index + 1u64) as u32, (term.value_id as u64)),
                         false -> {}
                     }
             };
-            edge_uses(@program.bindings, term.scalar_edges.taken.start as u64, term.scalar_edges.taken.count as u64, 0, state);
-            edge_uses(@program.bindings, term.scalar_edges.other.start as u64, term.scalar_edges.other.count as u64, 0, state);
-            visit(program, state, (index + 1u64) as u32, block.operations_start as u64, block.operations_len as u64);
-            collect_use_owners(program, state, index + 1, end)
+            edge_uses(binding_rows, term.scalar_edges.taken.start as u64, term.scalar_edges.taken.count as u64, 0, state);
+            edge_uses(binding_rows, term.scalar_edges.other.start as u64, term.scalar_edges.other.count as u64, 0, state);
+            visit(operations, arg_values, arg_count, state, (index + 1u64) as u32, block.operations_start as u64, block.operations_len as u64);
+            collect_use_owners(blocks, terminators, operations, binding_rows, arg_values, arg_count, state, index + 1, end)
         }
     }
 
     // Block parameters are definitions even on a loop backedge. An
     // outgoing argument must survive any fusion in the predecessor.
     machine edge_uses(
-        bindings: @|abstract_ir|::ScalarBindings,
+        binding_rows: @[|abstract_ir|::ScalarBinding],
         edge_start: u64,
         edge_count: u64,
         offset: u64,
@@ -2209,30 +2359,33 @@ machine collect_use_owners(
     )
         requires offset <= edge_count
         terminates by edge_count - offset {
-        transition offset < edge_count && offset < bindings.rows.length && edge_start < bindings.rows.length - offset {
+        transition offset < edge_count && offset < binding_rows.length && edge_start < binding_rows.length - offset {
             false -> {},
             true -> {
-                let pair: |abstract_ir|::ScalarBinding = bindings.rows[edge_start + offset];
+                let pair: |abstract_ir|::ScalarBinding = binding_rows[edge_start + offset];
                 reserve(state, (|abstract_ir|::MAX_ABSTRACT_BLOCKS + 1u64) as u32, pair.argument as u64);
                 _ = note_vreg_defined(state, pair.parameter as u64);
-                edge_uses(bindings, edge_start, edge_count, offset + 1, state)
+                edge_uses(binding_rows, edge_start, edge_count, offset + 1, state)
             }
         }
     }
 
     machine visit(
-        program: @|abstract_ir|::AbstractOperationProgram,
+        operations: @[|abstract_ir|::AbstractOperationEntry],
+        arg_values: @[u32],
+        arg_count: u64,
         state: @mutable BlockSelectionState,
         owner: u32,
         index: u64,
         remaining: u64
     )
         terminates by remaining {
-        transition remaining != 0 && index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+        transition remaining != 0 && index < operations.length {
+            false -> {},
             true -> {
-                let res_id: u64 = program.operations[index].result_value_id;
-                let res_fields: u64 = program.operations[index].result_field_count as u64;
-                let op_kind: u8 = program.operations[index].operation_kind;
+                let res_id: u64 = operations[index].result_value_id;
+                let res_fields: u64 = operations[index].result_field_count as u64;
+                let op_kind: u8 = operations[index].operation_kind;
                 // Reserve the full function's register interval before the
                 // first edge can allocate scratch for a cycle.
                 let width: u64 = match res_fields > 1 {
@@ -2247,18 +2400,18 @@ machine collect_use_owners(
                 };
                 match {
                     op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
-                        let span: |abstract_ir|::CallArgumentSpan = program.operations[index].arguments;
+                        let span: |abstract_ir|::CallArgumentSpan = operations[index].arguments;
                         let start: u64 = span.start as u64;
                         let count: u64 = span.count as u64;
-                        match |abstract_ir|::contains_arguments(@program.arguments, span) && start <= program.arguments.values.length && count <= program.arguments.values.length - start {
-                            true -> reserve_arguments(state, owner, @program.arguments.values[start..start + count], 0),
+                        match |abstract_ir|::contains_argument_slice(arg_values, arg_count, span) && start <= arg_values.length && count <= arg_values.length - start {
+                            true -> reserve_arguments(state, owner, @arg_values[start..start + count], 0),
                             false -> {}
                         };
                     },
                     |abstract_ir|::scalar_constant(op_kind) -> {},
                     _ -> {
-                        let lv: u64 = program.operations[index].left_value_id;
-                        let rv: u64 = program.operations[index].right_value_id;
+                        let lv: u64 = operations[index].left_value_id;
+                        let rv: u64 = operations[index].right_value_id;
                         match lv != 0u64 {
                             true -> reserve(state, owner, lv),
                             false -> {}
@@ -2269,7 +2422,7 @@ machine collect_use_owners(
                         };
                     }
                 };
-                visit(program, state, owner, index + 1, remaining - 1)
+                visit(operations, arg_values, arg_count, state, owner, index + 1, remaining - 1)
             },
             false -> {}
         }
@@ -2325,7 +2478,24 @@ machine collect_use_owners(
 }
 
 machine select_function_blocks_loop(
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_count: u64,
+    binding_rows: @[|abstract_ir|::ScalarBinding],
+    binding_count: u64,
+    arg_values: @[u32],
+    arg_count: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
     block_start: u64,
     block_cursor: u64,
     block_end: u64,
@@ -2333,17 +2503,17 @@ machine select_function_blocks_loop(
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
-    requires block_start <= block_cursor && block_cursor <= block_end && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires block_start <= block_cursor && block_cursor <= block_end && block_end <=
+    blocks.length && block_end <= terminators.length && block_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by block_end - block_cursor {
     transition block_cursor < block_end {
         true -> {
             let dest: u64 = out_selected.block_count;
-            let block_entry: @|abstract_ir|::AbstractBlockEntry = @abstract_program.blocks[block_cursor];
+            let block_entry: @|abstract_ir|::AbstractBlockEntry = @blocks[block_cursor];
             let ops_start: u64 = block_entry.operations_start as u64;
             let ops_len: u64 = block_entry.operations_len as u64;
-            transition dest < |selected_ir|::MAX_SELECTED_BLOCKS && ops_start <= abstract_program.operation_count && ops_len <= abstract_program.operation_count - ops_start
-                    && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ops_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-                    && ops_len <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - ops_start {
+            transition dest < |selected_ir|::MAX_SELECTED_BLOCKS && ops_start <= operation_count && ops_len <= operation_count - ops_start && operation_count <= operations.length
+                    && ops_start <= operations.length && ops_len <= operations.length - ops_start {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
                     state.current_block = (block_cursor + 1u64) as u32;
@@ -2359,16 +2529,47 @@ machine select_function_blocks_loop(
                             }
                         ) {
                         true -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
-                        false -> select_block_operations_loop(abstract_program, ops_start, ops_start + ops_len, state, out_selected)
+                        false ->
+                            select_block_operations_loop(
+                                target_arch,
+                                entry,
+                                literals,
+                                functions,
+                                function_count,
+                                scalar_types,
+                                callee_functions,
+                                callee_types,
+                                operations,
+                                arg_values,
+                                arg_count,
+                                fact_rows,
+                                fact_count,
+                                ops_start,
+                                ops_start + ops_len,
+                                state,
+                                out_selected
+                            )
                     };
                     match ops_status != |selected_ir|::SELECT_OK {
                         true -> ops_status,
                         false -> {
-                            mutable term_entry: |abstract_ir|::AbstractTerminatorEntry = abstract_program.terminators[block_cursor];
+                            mutable term_entry: |abstract_ir|::AbstractTerminatorEntry = terminators[block_cursor];
                             mutable high: u64 = 0;
                             match term_entry.returned_fields.count != 0 {
                                 true -> {
-                                    let words: ReturnWords = packed_return(abstract_program, term_entry.returned_fields, state, out_selected);
+                                    let words: ReturnWords = packed_return(
+                                        functions,
+                                        function_count,
+                                        scalar_types,
+                                        callee_functions,
+                                        callee_types,
+                                        entry,
+                                        arg_values,
+                                        arg_count,
+                                        term_entry.returned_fields,
+                                        state,
+                                        out_selected
+                                    );
                                     term_entry.value_id = match words.low <= 0xffffffffu64 {
                                         true -> words.low as u32,
                                         false -> 0u32
@@ -2394,7 +2595,7 @@ machine select_function_blocks_loop(
                                     let after_shift_len: u64 = match allow_shift_fuse && raw_len >= 2u64 {
                                         true ->
                                             apply_shifted_alu_fusion_to_block(
-                                                abstract_program.target_arch,
+                                                target_arch,
                                                 inst_start,
                                                 raw_len,
                                                 term_entry.value_id as u64,
@@ -2451,8 +2652,9 @@ machine select_function_blocks_loop(
                                                                 false -> {}
                                                             };
                                                             let has_edges: bool8 = term_entry.scalar_edges.taken.count != 0 || term_entry.scalar_edges.other.count != 0;
-                                                            transition has_edges && !|transfers|::emit(
-                                                                    @abstract_program.bindings,
+                                                            transition has_edges && !|transfers|::emit_slice(
+                                                                    binding_rows,
+                                                                    binding_count,
                                                                     term_entry,
                                                                     targets,
                                                                     state.highest_vreg,
@@ -2463,7 +2665,24 @@ machine select_function_blocks_loop(
                                                                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                                                 false ->
                                                                     select_function_blocks_loop(
-                                                                        abstract_program,
+                                                                        target_arch,
+                                                                        entry,
+                                                                        literals,
+                                                                        functions,
+                                                                        function_count,
+                                                                        scalar_types,
+                                                                        callee_functions,
+                                                                        callee_types,
+                                                                        blocks,
+                                                                        terminators,
+                                                                        operations,
+                                                                        operation_count,
+                                                                        binding_rows,
+                                                                        binding_count,
+                                                                        arg_values,
+                                                                        arg_count,
+                                                                        fact_rows,
+                                                                        fact_count,
                                                                         block_start,
                                                                         block_cursor + 1u64,
                                                                         block_end,
@@ -2515,7 +2734,24 @@ machine select_parameter_carriers(
 }
 
 machine select_functions_loop(
-    abstract_program: @|abstract_ir|::AbstractOperationProgram,
+    target_arch: u8,
+    entry: |publication|::AdmittedEntry,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_count: u64,
+    binding_rows: @[|abstract_ir|::ScalarBinding],
+    binding_count: u64,
+    arg_values: @[u32],
+    arg_count: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
     function_cursor: u64,
     function_limit: u64,
     block_limit: u64,
@@ -2526,98 +2762,134 @@ machine select_functions_loop(
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u32
-    requires function_cursor <= function_limit && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires function_cursor <= function_limit && function_limit <= functions.length && block_limit <=
+    blocks.length && block_limit <= terminators.length && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by function_limit - function_cursor {
     transition function_cursor < function_limit {
         true -> {
-            let index: u64 = out_selected.function_count;
-            let start: u64 = out_selected.block_count;
-            let fn_entry: @|abstract_ir|::AbstractFunctionEntry = @abstract_program.functions[function_cursor];
+            let fn_entry: @|abstract_ir|::AbstractFunctionEntry = @functions[function_cursor];
+            let blocks_start: u64 = fn_entry.row.blocks_start as u64;
+            let blocks_len: u64 = fn_entry.row.blocks_len as u64;
             let param_start: u64 = fn_entry.signature.scalar_params.start as u64;
             let count: u64 = fn_entry.signature.scalar_params.count as u64;
-            let blocks_start: u64 = (fn_entry.row.blocks_start as u64);
-            let blocks_len: u64 = (fn_entry.row.blocks_len as u64);
-            let blocks_end: u64 = blocks_start +| blocks_len;
-            transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && |abstract_ir|::scalar_type_span_valid(
-                    @abstract_program.scalar_types,
-                    fn_entry.signature.scalar_params
-                ) && param_start <= abstract_program.scalar_types.types.length && count <= abstract_program.scalar_types.types.length - param_start
-                    && blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start && blocks_start <= blocks_end
-                    && blocks_end <= block_limit {
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
-                true -> {
-                    match |sel_funcs|::functions_table_push_slice(fn_header, fn_pages, fn_entries, fn_entry.row.machine_id) {
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
+            let index: u64 = out_selected.function_count;
+            transition {
+                index >= |selected_ir|::MAX_SELECTED_FUNCTIONS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                !|abstract_ir|::scalar_type_span_valid(scalar_types, fn_entry.signature.scalar_params) || param_start > scalar_types.types.length || count > scalar_types.types.length - param_start || count > |selected_ir|::MAX_SCALAR_PARAMETERS ->
+                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                blocks_len == 0u64 || blocks_start >= block_limit || blocks_len > block_limit - blocks_start ->
+                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
+                _ -> {
+                    let blocks_end: u64 = blocks_start + blocks_len;
+                    let start: u64 = out_selected.block_count;
+                    match blocks_start <= blocks_end && blocks_end <= blocks.length && blocks_end <= terminators.length && blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, function_cursor),
                         true -> {
-                            transition blocks_start <= blocks_end && blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
-                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                            init_block_state(state, count);
+                            state.current_block = 0u32;
+                            state.machine_id = fn_entry.row.machine_id;
+                            state.entry_block = fn_entry.row.entry_block_id as u64;
+                            collect_use_owners(blocks, terminators, operations, binding_rows, arg_values, arg_count, state, blocks_start, blocks_end);
+                            state.result_pointer = 0;
+                            let fields: u64 = fn_entry.signature.result_fields.count as u64;
+                            match fields > 1 && result_layout(
+                                    functions,
+                                    function_count,
+                                    scalar_types,
+                                    callee_functions,
+                                    callee_types,
+                                    entry,
+                                    fn_entry.row.machine_id,
+                                    fields
+                                ).indirect {
                                 true -> {
-                                    init_block_state(state, count);
-                                    state.current_block = 0u32;
-                                    state.machine_id = fn_entry.row.machine_id;
-                                    collect_use_owners(abstract_program, state, blocks_start, blocks_end);
-                                    state.entry_block = (fn_entry.row.entry_block_id as u64);
-                                    state.result_pointer = 0;
-                                    let fields: u64 = fn_entry.signature.result_fields.count as u64;
-                                    match fields > 1 && result_layout(abstract_program, fn_entry.row.machine_id, fields).indirect {
-                                        true -> {
-                                            let pointer: u64 = match
-                                            state.highest_vreg == 0 {
-                                                true -> 1, false -> state.highest_vreg
-                                            }
-                                            ;
-                                            state.result_pointer = pointer;
-                                            _ = note_vreg_defined(state, pointer);
-                                        },
-                                        false -> {}
+                                    let pointer: u64 = match
+                                    state.highest_vreg == 0 {
+                                        true -> 1, false -> state.highest_vreg
+                                    }
+                                    ;
+                                    state.result_pointer = pointer;
+                                    _ = note_vreg_defined(state, pointer);
+                                },
+                                false -> {}
+                            };
+                            let block_status: u32 = select_function_blocks_loop(
+                                target_arch,
+                                entry,
+                                literals,
+                                functions,
+                                function_count,
+                                scalar_types,
+                                callee_functions,
+                                callee_types,
+                                blocks,
+                                terminators,
+                                operations,
+                                operation_count,
+                                binding_rows,
+                                binding_count,
+                                arg_values,
+                                arg_count,
+                                fact_rows,
+                                fact_count,
+                                blocks_start,
+                                blocks_start,
+                                blocks_end,
+                                state,
+                                scratch,
+                                out_selected
+                            );
+                            transition {
+                                block_status != |selected_ir|::SELECT_OK -> block_status,
+                                out_selected.block_count < start -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                                _ -> {
+                                    out_selected.function_count = index + 1;
+                                    out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
+                                        indirect_result: state.result_pointer != 0,
+                                        machine_id: fn_entry.row.machine_id,
+                                        entry_block_id: (fn_entry.row.entry_block_id as u64),
+                                        parameter_count: count,
+                                        blocks_start: start,
+                                        blocks_len: out_selected.block_count - start,
+                                        storage_id: fn_header.next_storage_id,
+                                        ..
                                     };
-                                    let block_status: u32 = select_function_blocks_loop(
-                                        abstract_program,
-                                        blocks_start,
-                                        blocks_start,
-                                        blocks_end,
-                                        state,
-                                        scratch,
-                                        out_selected
-                                    );
-                                    transition {
-                                        block_status != |selected_ir|::SELECT_OK -> block_status,
-                                        out_selected.block_count < start ->
-                                            record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
-                                        _ -> {
-                                            out_selected.function_count = index + 1;
-                                            out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
-                                                indirect_result: state.result_pointer != 0,
-                                                machine_id: fn_entry.row.machine_id,
-                                                entry_block_id: (fn_entry.row.entry_block_id as u64),
-                                                parameter_count: count,
-                                                blocks_start: start,
-                                                blocks_len: out_selected.block_count - start,
-                                                storage_id: fn_header.next_storage_id,
-                                                ..
-                                            };
-                                            transition select_parameter_carriers(
-                                                    @abstract_program.scalar_types.types[param_start..param_start + count],
-                                                    @mutable out_selected.functions[index],
-                                                    0
-                                                ) {
-                                                false ->
-                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
-                                                true -> {
-                                                    select_functions_loop(
-                                                        abstract_program,
-                                                        function_cursor + 1u64,
-                                                        function_limit,
-                                                        block_limit,
-                                                        fn_header,
-                                                        fn_pages,
-                                                        fn_entries,
-                                                        state,
-                                                        scratch,
-                                                        out_selected
-                                                    )
-                                                }
-                                            }
+                                    transition select_parameter_carriers(
+                                            @scalar_types.types[param_start..param_start + count],
+                                            @mutable out_selected.functions[index],
+                                            0
+                                        ) {
+                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                                        true -> {
+                                            select_functions_loop(
+                                                target_arch,
+                                                entry,
+                                                literals,
+                                                functions,
+                                                function_count,
+                                                scalar_types,
+                                                callee_functions,
+                                                callee_types,
+                                                blocks,
+                                                terminators,
+                                                operations,
+                                                operation_count,
+                                                binding_rows,
+                                                binding_count,
+                                                arg_values,
+                                                arg_count,
+                                                fact_rows,
+                                                fact_count,
+                                                function_cursor + 1u64,
+                                                function_limit,
+                                                block_limit,
+                                                fn_header,
+                                                fn_pages,
+                                                fn_entries,
+                                                state,
+                                                scratch,
+                                                out_selected
+                                            )
                                         }
                                     }
                                 }
@@ -2629,6 +2901,141 @@ machine select_functions_loop(
         },
         false -> |selected_ir|::SELECT_OK
     }
+}
+
+machine select_slices_with_workspace(
+    admitted: bool8,
+    target_arch: u8,
+    entry_machine_id: u64,
+    entry: |publication|::AdmittedEntry,
+    external_imports: @|publication|::ExternalImportTable,
+    literals: @|literals|::Pool,
+    functions: @[|abstract_ir|::AbstractFunctionEntry],
+    function_count: u64,
+    scalar_types: @|abstract_ir|::ScalarTypePool,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    blocks: @[|abstract_ir|::AbstractBlockEntry],
+    terminators: @[|abstract_ir|::AbstractTerminatorEntry],
+    block_count: u64,
+    operations: @[|abstract_ir|::AbstractOperationEntry],
+    operation_count: u64,
+    binding_rows: @[|abstract_ir|::ScalarBinding],
+    binding_count: u64,
+    arg_values: @[u32],
+    arg_count: u64,
+    fact_rows: @[|proof|::AcceptedObligationFactRecord],
+    fact_count: u64,
+    selections: |selections|::OptimizationSelections,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    first: u64,
+    limit: u64,
+    workspace: @mutable SelectionWorkspace
+) -> u32 {
+    match admitted {
+        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
+        true -> {
+            let supported_target: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            match supported_target {
+                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
+                true -> {
+                    transition first < limit && limit <= function_count && function_count > 0u64 && function_count <= functions.length && block_count > 0u64
+                            && block_count <= blocks.length && block_count <= terminators.length && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM, 0u64),
+                        true -> {
+                            clear_selection(out_selected);
+                            out_selected.refusal_code = |selected_ir|::SELECT_OK;
+                            out_selected.refusal_site = 0;
+                            out_selected.target_arch = target_arch;
+                            out_selected.entry_machine_id = entry_machine_id;
+                            |sel_funcs|::functions_table_init_header(@mutable workspace.functions_header);
+                            workspace.state.selections = selections;
+                            let status: u32 = select_functions_loop(
+                                target_arch,
+                                entry,
+                                literals,
+                                functions,
+                                function_count,
+                                scalar_types,
+                                callee_functions,
+                                callee_types,
+                                blocks,
+                                terminators,
+                                operations,
+                                operation_count,
+                                binding_rows,
+                                binding_count,
+                                arg_values,
+                                arg_count,
+                                fact_rows,
+                                fact_count,
+                                first,
+                                limit,
+                                block_count,
+                                @mutable workspace.functions_header,
+                                @mutable workspace.function_pages[..],
+                                @mutable workspace.function_entries[..],
+                                @mutable workspace.state,
+                                @mutable workspace.scratch,
+                                out_selected
+                            );
+                            match status != |selected_ir|::SELECT_OK {
+                                true -> status,
+                                false -> {
+                                    out_selected.entry = entry;
+                                    |publication|::copy_external_imports(@mutable out_selected.external_imports, external_imports);
+                                    out_selected.admitted = true;
+                                    |selected_ir|::SELECT_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Read a batch-sized AbstractBatchProgram packed from zero while resolving
+// cross-batch callee signatures against the full admitted input function table.
+public machine select_batch_with_workspace(
+    batch: @|abstract_ir|::AbstractBatchProgram,
+    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
+    callee_types: @|abstract_ir|::ScalarTypePool,
+    selections: |selections|::OptimizationSelections,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    workspace: @mutable SelectionWorkspace
+) -> u32 {
+    select_slices_with_workspace(
+        batch.admitted,
+        batch.target_arch,
+        batch.entry_machine_id,
+        batch.entry,
+        @batch.external_imports,
+        @batch.literals,
+        @batch.functions[..],
+        batch.function_count,
+        @batch.scalar_types,
+        callee_functions,
+        callee_types,
+        @batch.blocks[..],
+        @batch.terminators[..],
+        batch.block_count,
+        @batch.operations[..],
+        batch.operation_count,
+        @batch.bindings[..],
+        batch.binding_count,
+        @batch.arguments[..],
+        batch.argument_count,
+        @batch.facts[..],
+        batch.fact_count,
+        selections,
+        out_selected,
+        0u64,
+        batch.function_count,
+        workspace
+    )
 }
 
 // Read absolute source spans, but pack the selected rows from zero in each batch.
@@ -2651,55 +3058,36 @@ public machine select_range_with_workspace(
     limit: u64,
     workspace: @mutable SelectionWorkspace
 ) -> u32 {
-    match abstract_program.admitted {
-        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
-        true -> {
-            let target_arch: u8 = abstract_program.target_arch;
-            let supported_target: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64
-                || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
-            match supported_target {
-                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
-                true -> {
-                    let function_limit: u64 = abstract_program.function_count;
-                    let block_limit: u64 = abstract_program.block_count;
-                    transition first < limit && limit <= function_limit && function_limit > 0u64 && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
-                            && block_limit > 0u64 && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_EMPTY_PROGRAM, 0u64),
-                        true -> {
-                            clear_selection(out_selected);
-                            out_selected.refusal_code = |selected_ir|::SELECT_OK;
-                            out_selected.refusal_site = 0;
-                            out_selected.target_arch = target_arch;
-                            out_selected.entry_machine_id = abstract_program.entry_machine_id;
-                            |sel_funcs|::functions_table_init_header(@mutable workspace.functions_header);
-                            workspace.state.selections = selections;
-                            let status: u32 = select_functions_loop(
-                                abstract_program,
-                                first,
-                                limit,
-                                block_limit,
-                                @mutable workspace.functions_header,
-                                @mutable workspace.function_pages[..],
-                                @mutable workspace.function_entries[..],
-                                @mutable workspace.state,
-                                @mutable workspace.scratch,
-                                out_selected
-                            );
-                            match status != |selected_ir|::SELECT_OK {
-                                true -> status,
-                                false -> {
-                                    out_selected.entry = abstract_program.entry;
-                                    |publication|::copy_external_imports(@mutable out_selected.external_imports, @abstract_program.external_imports);
-                                    out_selected.admitted = true;
-                                    |selected_ir|::SELECT_OK
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let empty_callees: [|abstract_ir|::AdmittedFunctionInput; 0] = [];
+    select_slices_with_workspace(
+        abstract_program.admitted,
+        abstract_program.target_arch,
+        abstract_program.entry_machine_id,
+        abstract_program.entry,
+        @abstract_program.external_imports,
+        @abstract_program.literals,
+        @abstract_program.functions[..],
+        abstract_program.function_count,
+        @abstract_program.scalar_types,
+        @empty_callees[..],
+        @abstract_program.scalar_types,
+        @abstract_program.blocks[..],
+        @abstract_program.terminators[..],
+        abstract_program.block_count,
+        @abstract_program.operations[..],
+        abstract_program.operation_count,
+        @abstract_program.bindings.rows[..],
+        abstract_program.bindings.count,
+        @abstract_program.arguments.values[..],
+        abstract_program.arguments.count,
+        @abstract_program.facts.rows[..],
+        abstract_program.facts.count,
+        selections,
+        out_selected,
+        first,
+        limit,
+        workspace
+    )
 }
 
 // Unified lowering entrypoints.

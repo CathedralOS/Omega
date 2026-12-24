@@ -4961,22 +4961,19 @@ public machine test_alpha_byte_views_retain_the_published_literal_pool(
         @mutable bufs.inspection
     );
     require_ok(compiled.admitted && compiled.image_byte_length > 0);
-    let first: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[0];
-    let next: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
-    let empty: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[4];
+    let first: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_batch.operations[0];
+    let next: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_batch.operations[2];
+    let empty: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_batch.operations[4];
     require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS && first.local_storage_bytes == 0 && first.literal.start == 0 && first.literal.length == 3);
     require_ok(next.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS && next.literal.start == 3 && next.literal.length == 1);
     require_ok(empty.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS && empty.literal.start == 4 && empty.literal.length == 0);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.count == 4);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.bytes[0] == 97 && bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.bytes[3] == 33);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.count == 4);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.bytes[0] == 97 && bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.bytes[3] == 33);
 
     // Extending the final, empty span by one would point outside the image.
     bufs.bridge_workspace.input_program.operations[4].literal.length = 1;
-    require_ok(|admission|::admit_native_inputs_to_abstract_operations(
-        @bufs.bridge_workspace.input_program,
-        @mutable bufs.bridge_workspace.pipeline_workspace.abstract_program
-    ) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.literals.count == 0);
+    require_ok(|admission|::admit_batch(@bufs.bridge_workspace.input_program, 0u64, 1u64, @mutable bufs.bridge_workspace.pipeline_workspace.abstract_batch) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_batch.literals.count == 0);
 }
 
 public machine test_byte_sequence_literal_lowering(

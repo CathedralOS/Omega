@@ -23,6 +23,7 @@ public data SavedPsiTestBuffers {
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     artifact_bytes: [u8; 16384];
     compile_workspace: |bridge|::PsiartCanonicalNativeWorkspace;
+    wasm_workspace: |pipeline|::WasmCompileWorkspace;
     identities: [|semantic_prefix|::IdentitySlot; 8192];
     inspection: |scalar_inspection|::InspectionWorkspace;
     image_output: [u8; 65536];
@@ -143,14 +144,27 @@ machine compile_image(
     requires size <= 16384 {
     mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(profile);
     request.load_limits = limits;
-    |bridge|::compile_saved_psi(
-        @bufs.artifact_bytes[..size],
-        request,
-        @mutable bufs.compile_workspace,
-        @mutable bufs.image_output[..],
-        @mutable bufs.identities[..],
-        @mutable bufs.inspection
-    )
+    match |target_profile_mod|::profile_is_wasm(profile) {
+        true ->
+            |bridge|::compile_saved_psi_wasm(
+                @bufs.artifact_bytes[..size],
+                request,
+                @mutable bufs.compile_workspace,
+                @mutable bufs.wasm_workspace,
+                @mutable bufs.image_output[..],
+                @mutable bufs.identities[..],
+                @mutable bufs.inspection
+            ),
+        false ->
+            |bridge|::compile_saved_psi(
+                @bufs.artifact_bytes[..size],
+                request,
+                @mutable bufs.compile_workspace,
+                @mutable bufs.image_output[..],
+                @mutable bufs.identities[..],
+                @mutable bufs.inspection
+            )
+    }
 }
 
 machine literal(
@@ -321,26 +335,7 @@ public machine test_saved_psi_to_elf64_and_macho_arm64(
     require_true(read_u16_le(@buffers.image_output[..], 18u64) == |elf_static|::EM_AARCH64);
     // mov x0,42 / mov w0,w0 / mov x8,94 / svc / brk
     let linux_text: [u8; 20] = [
-        64,
-        5,
-        128,
-        210,
-        224,
-        3,
-        0,
-        42,
-        200,
-        11,
-        128,
-        210,
-        1,
-        0,
-        0,
-        212,
-        0,
-        0,
-        32,
-        212
+        64, 5, 128, 210, 224, 3, 0, 42, 200, 11, 128, 210, 1, 0, 0, 212, 0, 0, 32, 212
     ];
     require_true(|target_profile_mod|::bytes_eq(@buffers.image_output[4096..4116], @linux_text[..]));
 
@@ -1688,118 +1683,18 @@ public machine test_freestanding_closed_module(
     // process wrapper, which traps on a nonzero exit. The arena reserves
     // 18 pages and initializes the stack and heap pointers before exports.
     let expected: [u8; 105] = [
-        0u8,
-        97u8,
-        115u8,
-        109u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        8u8,
-        2u8,
-        96u8,
-        0u8,
-        1u8,
-        126u8,
-        96u8,
-        0u8,
-        0u8,
-        3u8,
-        3u8,
-        2u8,
-        0u8,
-        1u8,
-        5u8,
-        3u8,
-        1u8,
-        0u8,
-        18u8,
-        6u8,
-        17u8,
-        2u8,
-        127u8,
-        1u8,
-        65u8,
-        128u8,
-        136u8,
-        192u8,
-        0u8,
-        11u8,
-        127u8,
-        1u8,
-        65u8,
-        128u8,
-        128u8,
-        196u8,
-        0u8,
-        11u8,
-        7u8,
-        19u8,
-        2u8,
-        6u8,
-        109u8,
-        101u8,
-        109u8,
-        111u8,
-        114u8,
-        121u8,
-        2u8,
-        0u8,
-        6u8,
-        95u8,
-        115u8,
-        116u8,
-        97u8,
-        114u8,
-        116u8,
-        0u8,
-        1u8,
-        10u8,
-        35u8,
-        2u8,
-        21u8,
-        1u8,
-        3u8,
-        126u8,
-        66u8,
-        19u8,
-        33u8,
-        0u8,
-        66u8,
-        23u8,
-        33u8,
-        1u8,
-        32u8,
-        0u8,
-        32u8,
-        1u8,
-        124u8,
-        33u8,
-        2u8,
-        32u8,
-        2u8,
-        11u8,
-        11u8,
-        0u8,
-        16u8,
-        0u8,
-        66u8,
-        0u8,
-        82u8,
-        4u8,
-        64u8,
-        0u8,
-        11u8,
-        11u8
+        0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8, 1u8, 8u8, 2u8, 96u8, 0u8, 1u8, 126u8, 96u8, 0u8, 0u8, 3u8, 3u8, 2u8, 0u8, 1u8, 5u8, 3u8, 1u8, 0u8, 18u8,
+        6u8, 17u8, 2u8, 127u8, 1u8, 65u8, 128u8, 136u8, 192u8, 0u8, 11u8, 127u8, 1u8, 65u8, 128u8, 128u8, 196u8, 0u8, 11u8, 7u8, 19u8, 2u8, 6u8, 109u8, 101u8,
+        109u8, 111u8, 114u8, 121u8, 2u8, 0u8, 6u8, 95u8, 115u8, 116u8, 97u8, 114u8, 116u8, 0u8, 1u8, 10u8, 35u8, 2u8, 21u8, 1u8, 3u8, 126u8, 66u8, 19u8, 33u8,
+        0u8, 66u8, 23u8, 33u8, 1u8, 32u8, 0u8, 32u8, 1u8, 124u8, 33u8, 2u8, 32u8, 2u8, 11u8, 11u8, 0u8, 16u8, 0u8, 66u8, 0u8, 82u8, 4u8, 64u8, 0u8, 11u8, 11u8
     ];
     require_true(result_image.image_byte_length == expected.length && |target_profile_mod|::bytes_eq(@buffers.image_output[..105], @expected[..]));
     buffers.image_output[0u64] = 199u8;
-    let short: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+    let short: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi_wasm(
         @buffers.artifact_bytes[..published.written],
         |bridge|::saved_psi_request(profile),
         @mutable buffers.compile_workspace,
+        @mutable buffers.wasm_workspace,
         @mutable buffers.image_output[..104],
         @mutable buffers.identities[..],
         @mutable buffers.inspection
@@ -1813,10 +1708,11 @@ public machine test_freestanding_closed_module(
     buffers.publish_input.ops[2].kind = |scalar_body|::SATURATING_INTEGER_ADD;
     let other: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(other.ok && other.written > 0u64 && other.written <= 16384u64);
-    let guarded: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+    let guarded: |pipeline|::CanonicalNativeResult = |bridge|::compile_saved_psi_wasm(
         @buffers.artifact_bytes[..other.written],
         |bridge|::saved_psi_request(profile),
         @mutable buffers.compile_workspace,
+        @mutable buffers.wasm_workspace,
         @mutable buffers.image_output[..105],
         @mutable buffers.identities[..],
         @mutable buffers.inspection
@@ -2205,17 +2101,7 @@ machine verify_narrow_integer_semantics(
     let u8_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u8_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
     require_true(u8_x64.admitted && u8_x64.text_file_offset == 4096 && u8_x64.text_byte_length <= 4096u64);
     let compare_u8_x64: [u8; 11] = [
-        0xb8,
-        0x53,
-        0x00,
-        0x00,
-        0x00,
-        0x48,
-        0x3d,
-        0xc8,
-        0x00,
-        0x00,
-        0x00
+        0xb8, 0x53, 0x00, 0x00, 0x00, 0x48, 0x3d, 0xc8, 0x00, 0x00, 0x00
     ];
     require_true(text_contains(@bufs.image_output[4096..4096 + u8_x64.text_byte_length], @compare_u8_x64[..], false, 0));
 
@@ -2269,36 +2155,13 @@ machine verify_narrow_integer_semantics(
     let i16_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
     require_true(i16_x64.admitted && i16_x64.text_file_offset == 4096 && i16_x64.abstract_operation_count == 6u64 && i16_x64.text_byte_length <= 4096u64);
     let compare_i16_x64: [u8; 13] = [
-        0x48,
-        0xc7,
-        0xc0,
-        0x20,
-        0xce,
-        0xff,
-        0xff,
-        0x48,
-        0x3d,
-        0x10,
-        0x27,
-        0x00,
-        0x00
+        0x48, 0xc7, 0xc0, 0x20, 0xce, 0xff, 0xff, 0x48, 0x3d, 0x10, 0x27, 0x00, 0x00
     ];
     require_true(text_contains(@bufs.image_output[4096..4096 + i16_x64.text_byte_length], @compare_i16_x64[..], false, 0));
     let i16_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, i16_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
     require_true(i16_arm64.admitted && i16_arm64.text_file_offset == 4096 && i16_arm64.abstract_operation_count == 6u64 && i16_arm64.text_byte_length <= 4096u64);
     let compare_i16_arm64: [u8; 12] = [
-        0xe0,
-        0x3b,
-        0x86,
-        0x92,
-        0x01,
-        0xe2,
-        0x84,
-        0xd2,
-        0x1f,
-        0x00,
-        0x01,
-        0xeb
+        0xe0, 0x3b, 0x86, 0x92, 0x01, 0xe2, 0x84, 0xd2, 0x1f, 0x00, 0x01, 0xeb
     ];
     require_true(text_contains(@bufs.image_output[4096..4096 + i16_arm64.text_byte_length], @compare_i16_arm64[..], true, 0));
 

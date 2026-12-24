@@ -245,6 +245,15 @@ public const MAX_ABSTRACT_CALL_ARGS: u64 = |call_defs|::MAX_SCALAR_PARAMETERS;
 public const MAX_INTEGER_EVIDENCE: u64 = 8192u64;
 public const MAX_ABSTRACT_FACTS: u64 = 8192u64;
 
+// Batch-sized abstract IR used by hosted register-target compilation so
+// CanonicalNativeWorkspace does not hold full 32k/49k tables for a 128-fn batch.
+public const MAX_BATCH_FUNCTIONS: u64 = 128u64;
+public const MAX_BATCH_BLOCKS: u64 = 1024u64;
+public const MAX_BATCH_OPERATIONS: u64 = 2560u64;
+public const MAX_BATCH_FACTS: u64 = 2560u64;
+public const MAX_BATCH_BINDINGS: u64 = 4096u64;
+public const MAX_BATCH_ARGUMENTS: u64 = 4096u64;
+
 public data ScalarTypePool {
     count: u64;
     types: [u8; |call_defs|::MAX_SCALAR_TYPES];
@@ -452,15 +461,24 @@ public data CallArguments {
     values: [u32; MAX_ABSTRACT_OPERATIONS];
 }
 
+public machine contains_argument_slice(
+    values: @[u32],
+    active_count: u64,
+    span: CallArgumentSpan
+) -> bool8
+    ensures !result || ((span.start as u64) <= values.length && (span.count as u64) <= values.length - (span.start as u64)) {
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
+    start <= values.length && count <= values.length - start && active_count <= values.length && start <= active_count && count <= active_count - start
+        && count <= MAX_ABSTRACT_CALL_ARGS
+}
+
 public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
 ) -> bool8
     ensures !result || ((span.start as u64) <= table.values.length && (span.count as u64) <= table.values.length - (span.start as u64)) {
-    let start: u64 = span.start as u64;
-    let count: u64 = span.count as u64;
-    start <= table.values.length && count <= table.values.length - start && table.count <= table.values.length && start <= table.count && count <= table.count - start
-        && count <= MAX_ABSTRACT_CALL_ARGS
+    contains_argument_slice(@table.values[..], table.count, span)
 }
 
 public machine copy_call_arguments(
@@ -700,6 +718,31 @@ public data AbstractOperationProgram {
     blocks: [AbstractBlockEntry; MAX_ABSTRACT_BLOCKS];
     operations: [AbstractOperationEntry; MAX_ABSTRACT_OPERATIONS];
     terminators: [AbstractTerminatorEntry; MAX_ABSTRACT_BLOCKS];
+}
+
+public data AbstractBatchProgram {
+    literals: |literals|::Pool;
+    scalar_types: ScalarTypePool;
+    binding_count: u64;
+    bindings: [ScalarBinding; MAX_BATCH_BINDINGS];
+    argument_count: u64;
+    arguments: [u32; MAX_BATCH_ARGUMENTS];
+    fact_count: u64;
+    facts: [|proof|::AcceptedObligationFactRecord; MAX_BATCH_FACTS];
+    admitted: bool8;
+    refusal_code: u32;
+    refusal_site: u64;
+    target_arch: u8;
+    entry_machine_id: u64;
+    entry: |publication|::AdmittedEntry;
+    external_imports: |publication|::ExternalImportTable;
+    function_count: u64;
+    block_count: u64;
+    operation_count: u64;
+    functions: [AbstractFunctionEntry; MAX_BATCH_FUNCTIONS];
+    blocks: [AbstractBlockEntry; MAX_BATCH_BLOCKS];
+    operations: [AbstractOperationEntry; MAX_BATCH_OPERATIONS];
+    terminators: [AbstractTerminatorEntry; MAX_BATCH_BLOCKS];
 }
 
 public machine abstract_program_total_operations(

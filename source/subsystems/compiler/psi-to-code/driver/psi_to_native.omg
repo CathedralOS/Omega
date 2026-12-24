@@ -59,6 +59,23 @@ public machine compile_saved_psi_to_native(
     |psiart_bridge|::compile_saved_psi(artifact_bytes, request, workspace, image_output, ids, scratch)
 }
 
+public machine compile_saved_psi_to_wasm(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    imports: |psiart_bridge|::ExternalImports,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    wasm_workspace: @mutable |canonical_native|::WasmCompileWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult {
+    mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
+    request.load_limits = load_limits;
+    request.imports = imports;
+    |psiart_bridge|::compile_saved_psi_wasm(artifact_bytes, request, workspace, wasm_workspace, image_output, ids, scratch)
+}
+
 public machine compile_verified_psi_program(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
