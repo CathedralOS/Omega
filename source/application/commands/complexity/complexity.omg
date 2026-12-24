@@ -49,6 +49,12 @@ use project_build/inputs/slab_views.omg;
 const ARTIFACT_BUF_INITIAL_BYTES: u64 = 8388608u64;
 const REPORT_BUF_INITIAL_BYTES: u64 = 65536u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
+const COMPLEXITY_SUMMARY_CAP: u64 = 1024u64;
+const COMPLEXITY_CALL_FRAMES_CAP: u64 = 64u64;
+const COMPLEXITY_WALK_FRAMES_CAP: u64 = 128u64;
+const COMPLEXITY_ACTIVE_LOOPS_CAP: u64 = 64u64;
+const COMPLEXITY_PARTIAL_HELPERS_CAP: u64 = 64u64;
+const COMPLEXITY_SEEN_CASES_CAP: u64 = 256u64;
 
 data ComplexityWorkspace {
     children: |bundled|::Workspace;
@@ -60,29 +66,151 @@ data ComplexityWorkspace {
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
     extraction: |publication_api|::ExtractionWorkspace;
-    summary_table: [|complexity_sum|::SummaryRecord; 1024];
-    call_frames: [|complexity_paths|::CallFrameState; 64];
-    walk_frames: [|complexity_paths|::WalkFrame; 128];
-    active_loops: [|complexity_paths|::LoopEntry; 64];
-    partial_helpers: [|complexity_rep|::PartialHelperEntry; 64];
-    seen_cases: [|inspection_summary|::TextSpan; 256];
+}
+
+data ComplexityBuffers [linear] {
+    summary_table: |db|::DynamicBuffer<|complexity_sum|::SummaryRecord>;
+    call_frames: |db|::DynamicBuffer<|complexity_paths|::CallFrameState>;
+    walk_frames: |db|::DynamicBuffer<|complexity_paths|::WalkFrame>;
+    active_loops: |db|::DynamicBuffer<|complexity_paths|::LoopEntry>;
+    partial_helpers: |db|::DynamicBuffer<|complexity_rep|::PartialHelperEntry>;
+    seen_cases: |db|::DynamicBuffer<|inspection_summary|::TextSpan>;
+}
+
+data ComplexityBuffersOutcome {
+    case Ok(buffers: ComplexityBuffers);
+    case Failed;
+}
+
+machine allocate_zeroed_buffer<T [copy]>(
+    initial_length: u64
+) -> |db|::CreateOutcome<T>
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<T>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<T>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<T>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<T>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<T>(move unchanged);
+                    |db|::CreateOutcome::<T>::Failed
+                }
+            }
+    }
+}
+
+machine release_complexity_buffers(
+    buffers: ComplexityBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let {
+        summary_table,
+        call_frames,
+        walk_frames,
+        active_loops,
+        partial_helpers,
+        seen_cases
+    } = move buffers;
+    |db|::release::<|inspection_summary|::TextSpan>(move seen_cases);
+    |db|::release::<|complexity_rep|::PartialHelperEntry>(move partial_helpers);
+    |db|::release::<|complexity_paths|::LoopEntry>(move active_loops);
+    |db|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
+    |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
+    |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
+}
+
+machine allocate_complexity_buffers(
+) -> ComplexityBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|complexity_sum|::SummaryRecord>(COMPLEXITY_SUMMARY_CAP) {
+        |db|::CreateOutcome::Failed -> ComplexityBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as summary_table } -> {
+            transition allocate_zeroed_buffer::<|complexity_paths|::CallFrameState>(COMPLEXITY_CALL_FRAMES_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
+                    ComplexityBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as call_frames } -> {
+                    allocate_complexity_buffers_mid(move summary_table, move call_frames)
+                }
+            }
+        }
+    }
+}
+
+machine allocate_complexity_buffers_mid(
+    summary_table: |db|::DynamicBuffer<|complexity_sum|::SummaryRecord>,
+    call_frames: |db|::DynamicBuffer<|complexity_paths|::CallFrameState>
+) -> ComplexityBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|complexity_paths|::WalkFrame>(COMPLEXITY_WALK_FRAMES_CAP) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
+            |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
+            ComplexityBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as walk_frames } -> {
+            transition allocate_zeroed_buffer::<|complexity_paths|::LoopEntry>(COMPLEXITY_ACTIVE_LOOPS_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
+                    |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
+                    |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
+                    ComplexityBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as active_loops } -> {
+                    allocate_complexity_buffers_tail(move summary_table, move call_frames, move walk_frames, move active_loops)
+                }
+            }
+        }
+    }
+}
+
+machine allocate_complexity_buffers_tail(
+    summary_table: |db|::DynamicBuffer<|complexity_sum|::SummaryRecord>,
+    call_frames: |db|::DynamicBuffer<|complexity_paths|::CallFrameState>,
+    walk_frames: |db|::DynamicBuffer<|complexity_paths|::WalkFrame>,
+    active_loops: |db|::DynamicBuffer<|complexity_paths|::LoopEntry>
+) -> ComplexityBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|complexity_rep|::PartialHelperEntry>(COMPLEXITY_PARTIAL_HELPERS_CAP) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|complexity_paths|::LoopEntry>(move active_loops);
+            |db|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
+            |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
+            |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
+            ComplexityBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as partial_helpers } -> {
+            transition allocate_zeroed_buffer::<|inspection_summary|::TextSpan>(COMPLEXITY_SEEN_CASES_CAP) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|complexity_rep|::PartialHelperEntry>(move partial_helpers);
+                    |db|::release::<|complexity_paths|::LoopEntry>(move active_loops);
+                    |db|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
+                    |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
+                    |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
+                    ComplexityBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as seen_cases } ->
+                    ComplexityBuffersOutcome::Ok {
+                        buffers: ComplexityBuffers {
+                            summary_table: move summary_table,
+                            call_frames: move call_frames,
+                            walk_frames: move walk_frames,
+                            active_loops: move active_loops,
+                            partial_helpers: move partial_helpers,
+                            seen_cases: move seen_cases
+                        }
+                    }
+            }
+        }
+    }
 }
 
 machine allocate_bytes_buffer(
     initial_length: u64
 ) -> |db|::CreateOutcome<u8>
     reaches |vmem|::OsPageMemory {
-    transition |db|::allocate::<u8>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |db|::CreateOutcome::<u8>::Failed
-                }
-            }
-    }
+    allocate_zeroed_buffer::<u8>(initial_length)
 }
 
 data SingleAnalysisOutcome [copy] {
@@ -228,6 +356,7 @@ machine analyze_checked_workspace(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8],
     frontend_workspace: @|frontend|::Stage06Workspace
@@ -252,7 +381,7 @@ machine analyze_checked_workspace(
                     fail_analysis()
                 },
                 |publication_api|::Extraction::Ready { count } ->
-                    analyze_extraction(request, effective_limit, selected_id, fingerprint, optimizations, count, ws, report_text)
+                    analyze_extraction(request, effective_limit, selected_id, fingerprint, optimizations, count, ws, bufs, report_text)
             }
         }
     }
@@ -266,6 +395,7 @@ machine analyze_extraction(
     optimizations: [u8; 32],
     machine_count: u64,
     ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     report_text: @mutable [u8]
 ) -> SingleAnalysisOutcome
     reaches |process|::ProcessArguments + |process|::StandardError {
@@ -351,18 +481,18 @@ machine analyze_extraction(
                 request.has_analysis_limit,
                 request.analysis_limit,
                 config,
-                @mutable ws.summary_table[..],
-                @mutable ws.call_frames[..],
-                @mutable ws.walk_frames[..],
-                @mutable ws.active_loops[..],
-                @mutable ws.partial_helpers[..]
+                |db|::as_mut_slice::<|complexity_sum|::SummaryRecord>(@mutable bufs.summary_table),
+                |db|::as_mut_slice::<|complexity_paths|::CallFrameState>(@mutable bufs.call_frames),
+                |db|::as_mut_slice::<|complexity_paths|::WalkFrame>(@mutable bufs.walk_frames),
+                |db|::as_mut_slice::<|complexity_paths|::LoopEntry>(@mutable bufs.active_loops),
+                |db|::as_mut_slice::<|complexity_rep|::PartialHelperEntry>(@mutable bufs.partial_helpers)
             );
             let rendered: |complexity_rep|::RenderedReport = |src|::render_complexity_report_text(
                 @report,
                 @ws.extraction.name_bytes[..],
                 @ws.extraction.name_starts[..],
                 @ws.extraction.name_lengths[..],
-                @ws.partial_helpers[..],
+                |db|::as_slice::<|complexity_rep|::PartialHelperEntry>(@bufs.partial_helpers),
                 report_text
             );
             transition !rendered.ok {
@@ -395,6 +525,7 @@ machine build_and_analyze_with_slabs(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -430,6 +561,7 @@ machine build_and_analyze_with_slabs(
                 request,
                 effective_limit,
                 ws,
+                bufs,
                 artifact_bytes,
                 report_text,
                 frontend_workspace,
@@ -455,6 +587,7 @@ machine build_and_analyze_inner(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -527,6 +660,7 @@ machine build_and_analyze_inner(
                         request,
                         effective_limit,
                         ws,
+                        bufs,
                         artifact_bytes,
                         report_text,
                         frontend_workspace
@@ -547,6 +681,7 @@ machine check_product_and_analyze_with_slabs(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -594,6 +729,7 @@ machine check_product_and_analyze_with_slabs(
                                 request,
                                 effective_limit,
                                 ws,
+                                bufs,
                                 artifact_bytes,
                                 report_text,
                                 frontend_workspace
@@ -612,6 +748,7 @@ machine compile_and_analyze_path(
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     ws: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -675,6 +812,7 @@ machine compile_and_analyze_path(
                                                         request,
                                                         effective_limit,
                                                         ws,
+                                                        bufs,
                                                         artifact_bytes,
                                                         report_text,
                                                         frontend_workspace
@@ -691,6 +829,7 @@ machine compile_and_analyze_path(
                                                         request,
                                                         effective_limit,
                                                         ws,
+                                                        bufs,
                                                         artifact_bytes,
                                                         report_text,
                                                         frontend_workspace
@@ -788,6 +927,7 @@ machine analyze_argument(
     effective_limit: u64,
     write_baseline: bool8,
     workspace: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8],
     frontend_workspace: @mutable |frontend|::Stage06Workspace
@@ -824,6 +964,7 @@ machine analyze_argument(
                 request,
                 effective_limit,
                 workspace,
+                bufs,
                 artifact_bytes,
                 report_text,
                 frontend_workspace
@@ -954,6 +1095,7 @@ machine execute_complexity_in_workspace(
     inventory: @|capture|::Inventory,
     request: |args|::ComplexityRequest,
     workspace: @mutable ComplexityWorkspace,
+    bufs: @mutable ComplexityBuffers,
     artifact_bytes: @mutable [u8],
     baseline_text: @mutable [u8],
     current_text: @mutable [u8],
@@ -989,6 +1131,7 @@ machine execute_complexity_in_workspace(
                         preflight.effective_limit,
                         true,
                         workspace,
+                        bufs,
                         artifact_bytes,
                         baseline_text,
                         frontend_workspace
@@ -1008,6 +1151,7 @@ machine execute_complexity_in_workspace(
                         preflight.effective_limit,
                         false,
                         workspace,
+                        bufs,
                         artifact_bytes,
                         current_text,
                         frontend_workspace
@@ -1035,7 +1179,7 @@ machine execute_complexity_in_workspace(
                                                 @current_text[..current_length],
                                                 artifact_bytes,
                                                 measurements_out,
-                                                @mutable workspace.seen_cases[..]
+                                                |db|::as_mut_slice::<|inspection_summary|::TextSpan>(@mutable bufs.seen_cases)
                                             )
                                     }
                                 },
@@ -1072,17 +1216,30 @@ machine run_complexity_with_workspaces(
             |err|::ErrorConsole::write_line("omega: complexity workspace initialization failed");
             1i32
         },
-        true ->
-            blocks? execute_complexity_in_workspace(
-                inventory,
-                request,
-                ws,
-                artifact_bytes,
-                baseline_text,
-                current_text,
-                measurements_out,
-                @mutable workspaces[0u64]
-            )
+        true -> {
+            transition allocate_complexity_buffers() {
+                ComplexityBuffersOutcome::Failed -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
+                    1i32
+                },
+                ComplexityBuffersOutcome::Ok { buffers as owned_bufs } -> {
+                    mutable bufs: ComplexityBuffers = move owned_bufs;
+                    let code: i32 = blocks? execute_complexity_in_workspace(
+                        inventory,
+                        request,
+                        ws,
+                        @mutable bufs,
+                        artifact_bytes,
+                        baseline_text,
+                        current_text,
+                        measurements_out,
+                        @mutable workspaces[0u64]
+                    );
+                    release_complexity_buffers(move bufs);
+                    code
+                }
+            }
+        }
     }
 }
 

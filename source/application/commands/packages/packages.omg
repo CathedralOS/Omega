@@ -34,11 +34,13 @@ use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as fshost;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 
 const MAX_LOCKFILE_READ_BYTES: u64 = 1048576u64;
 const REPORT_BUFFER_BYTES: u64 = 65536u64;
+const STREAM_CHUNK_BUFFER_BYTES: u64 = 65536u64;
 // LocalSourceLimits::default() in the package resolver.
 const MAX_TREE_ENTRIES: u64 = 4096u64;
 const MAX_TREE_BYTES: u64 = 268435456u64;
@@ -47,10 +49,7 @@ const MAX_TREE_PATH_BYTES: u64 = 4194304u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 
 public data PackageAuditScratch {
-    lockfile_bytes: [u8; 1048576];
-    report_buffer: [u8; 65536];
     entries: [|inventory|::Entry; 4096];
-    paths: [u8; 4194304];
     entry_count: u64;
     paths_used: u64;
     identity_state: |identity|::TreeIdentity;
@@ -62,6 +61,23 @@ public data PackageAuditScratch {
     retained: u64;
     executable: bool8;
     records: [|member|::Entry; 4096];
+}
+
+machine allocate_bytes_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<u8>
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<u8>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u8>(move unchanged);
+                    |db|::CreateOutcome::<u8>::Failed
+                }
+            }
+    }
 }
 
 public data FrozenLibrary [copy] {
@@ -314,25 +330,26 @@ machine audit_error(
     |command_policies|::package_audit_exit_status(false, false)
 }
 
-machine audit_project_in_scratch(
+machine audit_project_with_report(
     profiles: @[u8],
     project_path: @[u8],
     include_details: bool8,
-    scratch: @mutable PackageAuditScratch
+    lockfile_bytes: @mutable [u8],
+    report_buffer: @mutable [u8]
 ) -> i32
     reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, @mutable scratch.lockfile_bytes[..]);
+    let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, lockfile_bytes);
     transition snapshot {
         |publication|::AuditSnapshot::Busy -> audit_error("another package operation holds the project lock"),
         |publication|::AuditSnapshot::Unavailable -> audit_error("cannot verify project files or transaction lock"),
         |publication|::AuditSnapshot::Pending -> audit_error("pending publication recovery required"),
         |publication|::AuditSnapshot::Journal { length } -> {
-            transition length <= MAX_LOCKFILE_READ_BYTES {
+            transition length <= MAX_LOCKFILE_READ_BYTES && length <= lockfile_bytes.length {
                 false -> audit_error("pending publication recovery required"),
                 true ->
-                    match |pm_driver|::is_pending_publication_journal_valid(@scratch.lockfile_bytes[..length], MAX_LOCKFILE_READ_BYTES, MAX_LOCKFILE_READ_BYTES) {
+                    match |pm_driver|::is_pending_publication_journal_valid(@lockfile_bytes[..length], MAX_LOCKFILE_READ_BYTES, MAX_LOCKFILE_READ_BYTES) {
                         true -> audit_error("pending publication recovery required"),
                         false -> audit_error("invalid pending publication recovery journal")
                     }
@@ -351,11 +368,11 @@ machine audit_project_in_scratch(
         },
         |publication|::AuditSnapshot::OversizedLock -> audit_error("omega.lock exceeds hosted byte limit"),
         |publication|::AuditSnapshot::Ready { length } -> {
-            transition length <= MAX_LOCKFILE_READ_BYTES {
+            transition length <= MAX_LOCKFILE_READ_BYTES && length <= lockfile_bytes.length {
                 false -> audit_error("omega.lock exceeds buffer capacity"),
                 true -> {
                     let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
-                        @scratch.lockfile_bytes[0u64..length],
+                        @lockfile_bytes[0u64..length],
                         |pm_driver|::default_lockfile_limits()
                     );
                     let missing: u8 = first_missing_target(@summary, profiles, 0, |profile|::PROFILE_NONE, 0);
@@ -367,19 +384,14 @@ machine audit_project_in_scratch(
                         },
                         missing != |profile|::PROFILE_NONE -> missing_target_error(missing),
                         _ -> {
-                            let report_len: u64 = |pm_driver|::render_project_lock_audit_report(
-                                project_path,
-                                @summary,
-                                include_details,
-                                @mutable scratch.report_buffer[..]
-                            );
-                            transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES {
+                            let report_len: u64 = |pm_driver|::render_project_lock_audit_report(project_path, @summary, include_details, report_buffer);
+                            transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES && report_len <= report_buffer.length {
                                 false -> {
                                     |err|::ErrorConsole::write_line("cannot inspect packages: report formatting exceeded buffer");
                                     |command_policies|::package_audit_exit_status(false, false)
                                 },
                                 true -> {
-                                    write_stdout_chunks(@scratch.report_buffer[0u64..report_len], 0u64);
+                                    write_stdout_chunks(@report_buffer[0u64..report_len], 0u64);
                                     |command_policies|::package_audit_exit_status(true, false)
                                 }
                             }
@@ -387,6 +399,51 @@ machine audit_project_in_scratch(
                     }
                 }
             }
+        }
+    }
+}
+
+machine audit_project_with_lock(
+    profiles: @[u8],
+    project_path: @[u8],
+    include_details: bool8,
+    lockfile_bytes: @mutable [u8]
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
+        |db|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let code: i32 = blocks? audit_project_with_report(
+                profiles,
+                project_path,
+                include_details,
+                lockfile_bytes,
+                |db|::as_mut_slice::<u8>(@mutable active)
+            );
+            |db|::release::<u8>(move active);
+            code
+        }
+    }
+}
+
+machine audit_project_in_scratch(
+    profiles: @[u8],
+    project_path: @[u8],
+    include_details: bool8
+) -> i32
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition allocate_bytes_buffer(MAX_LOCKFILE_READ_BYTES) {
+        |db|::CreateOutcome::Failed -> audit_error("virtual memory allocation failed"),
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let code: i32 = blocks? audit_project_with_lock(profiles, project_path, include_details, |db|::as_mut_slice::<u8>(@mutable active));
+            |db|::release::<u8>(move active);
+            code
         }
     }
 }
@@ -424,22 +481,20 @@ machine within_directory_depth(
 machine remember_entry(
     path: @[u8],
     directory: bool8,
+    paths_buf: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
     reaches |process|::StandardError {
     let count: u64 = scratch.entry_count;
     let used: u64 = scratch.paths_used;
-    transition count < MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && path.length <= MAX_TREE_PATH_BYTES - used && (!directory || within_directory_depth(
-            path,
-            0u64,
-            MAX_TREE_DEPTH
-        )) {
+    transition count < MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && used <= paths_buf.length && path.length <= MAX_TREE_PATH_BYTES - used
+            && path.length <= paths_buf.length - used && (!directory || within_directory_depth(path, 0u64, MAX_TREE_DEPTH)) {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect package source: tree exceeds hosted inventory capacity");
             false
         },
         true -> {
-            copy_bytes_at(@mutable scratch.paths[..], used, path, 0u64);
+            copy_bytes_at(paths_buf, used, path, 0u64);
             scratch.entries[count] = |inventory|::Entry { start: used, end: used + path.length, directory: directory };
             scratch.entry_count = count + 1u64;
             scratch.paths_used = used + path.length;
@@ -473,6 +528,7 @@ public machine source_entry_metadata(
 machine inspect_entry(
     path: @[u8],
     relative_length: u64,
+    paths_buf: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery
@@ -494,7 +550,7 @@ machine inspect_entry(
                             |err|::ErrorConsole::write_line(path);
                             false
                         },
-                        true -> remember_entry(@path[path.length - relative_length..path.length], directory, scratch)
+                        true -> remember_entry(@path[path.length - relative_length..path.length], directory, paths_buf, scratch)
                     }
                 }
             }
@@ -506,15 +562,16 @@ machine inspect_entry(
 // byte or I/O failure invalidates the entire digest before publication.
 machine retain_chunk(
     scratch: @mutable PackageAuditScratch,
+    chunk_buf: @[u8],
     payload: @mutable [u8],
     count: u64
 ) -> bool8 {
     let at: u64 = scratch.retained;
     transition {
         !scratch.retain -> true,
-        at > payload.length || count > payload.length - at || count > scratch.lockfile_bytes.length -> false,
+        at > payload.length || count > payload.length - at || count > chunk_buf.length -> false,
         _ -> {
-            copy_bytes_at(payload, at, @scratch.lockfile_bytes[..count], 0);
+            copy_bytes_at(payload, at, @chunk_buf[..count], 0);
             scratch.retained = at + count;
             true
         }
@@ -524,6 +581,7 @@ machine retain_chunk(
 machine stream_local_file(
     file: |fs|::File,
     remaining: u64,
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -531,20 +589,25 @@ machine stream_local_file(
     blocks?
     terminates? {
     let requested: u64 = match remaining > 0u64 {
-        true -> min_chunk(remaining, 65536u64),
+        true -> min_chunk(remaining, STREAM_CHUNK_BUFFER_BYTES),
         false -> 1u64
     };
-    match blocks? |fs|::Filesystem::read(file, @mutable scratch.lockfile_bytes[0u64..requested], requested) {
-        |fs|::IoResult::Error { kind as _ } -> false,
-        |fs|::IoResult::Ok { count } -> {
-            transition count == 0u64 {
-                true -> remaining == 0u64,
-                false -> {
-                    transition count <= requested && count <= remaining && retain_chunk(scratch, payload, count) {
-                        false -> false,
-                        true -> {
-                            |identity|::file_chunk(@mutable scratch.identity_state, @scratch.lockfile_bytes[0u64..count]);
-                            blocks? stream_local_file(file, remaining - count, payload, scratch)
+    transition requested <= chunk_buf.length {
+        false -> false,
+        true -> {
+            match blocks? |fs|::Filesystem::read(file, @mutable chunk_buf[0u64..requested], requested) {
+                |fs|::IoResult::Error { kind as _ } -> false,
+                |fs|::IoResult::Ok { count } -> {
+                    transition count == 0u64 {
+                        true -> remaining == 0u64,
+                        false -> {
+                            transition count <= requested && count <= remaining && retain_chunk(scratch, @chunk_buf[..], payload, count) {
+                                false -> false,
+                                true -> {
+                                    |identity|::file_chunk(@mutable scratch.identity_state, @chunk_buf[0u64..count]);
+                                    blocks? stream_local_file(file, remaining - count, chunk_buf, payload, scratch)
+                                }
+                            }
                         }
                     }
                 }
@@ -595,6 +658,7 @@ machine account_local_file_valid(
     file_path: @[u8],
     relative_path: @[u8],
     expected: @|fs|::Metadata,
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -621,8 +685,13 @@ machine account_local_file_valid(
                         |fs|::OpenResult::Error { kind as _ } -> false,
                         |fs|::OpenResult::Ok { file } -> {
                             |identity|::begin_file(@mutable scratch.identity_state, relative_path, executable, length);
-                            let complete: bool8 = blocks? verify_open_file(file, expected) && blocks? stream_local_file(file, length, payload, scratch)
-                                && blocks? verify_open_file(file, expected);
+                            let complete: bool8 = blocks? verify_open_file(file, expected) && blocks? stream_local_file(
+                                file,
+                                length,
+                                chunk_buf,
+                                payload,
+                                scratch
+                            ) && blocks? verify_open_file(file, expected);
                             _ = blocks? |fs|::Filesystem::close(file);
                             complete
                         }
@@ -637,6 +706,7 @@ machine account_local_file(
     file_path: @[u8],
     relative_path: @[u8],
     expected: @|fs|::Metadata,
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -645,7 +715,7 @@ machine account_local_file(
     terminates? {
     transition |bytes|::no_nul(file_path) {
         false -> false,
-        true -> blocks? account_local_file_valid(file_path, relative_path, expected, payload, scratch)
+        true -> blocks? account_local_file_valid(file_path, relative_path, expected, chunk_buf, payload, scratch)
     }
 }
 
@@ -653,6 +723,7 @@ machine scan_source_dir_entries(
     directory: @mutable |fs|::ReadDir,
     dir_path: @[u8],
     logical_dir_len: u64,
+    paths_buf: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -672,7 +743,7 @@ machine scan_source_dir_entries(
                     let skip_dot: bool8 = |tokens|::bytes_equal(entry_name, ".") || |tokens|::bytes_equal(entry_name, "..");
                     let excluded: bool8 = skip_dot || |pm_driver|::is_local_entry_excluded(logical_dir_len, entry_name);
                     transition excluded {
-                        true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch),
+                        true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, paths_buf, scratch),
                         false -> {
                             match !|pm_driver|::is_valid_snapshot_entry_name(entry_name) {
                                 true -> {
@@ -691,12 +762,12 @@ machine scan_source_dir_entries(
                                         true -> {
                                             let child_path: @[u8] = @child_buf[0u64..child_len];
                                             let step_ok: bool8 = match logical_dir_len <= 4096u64 && entry_name.length <= 4096u64 {
-                                                true -> blocks? inspect_entry(child_path, logical_dir_len + entry_name.length, scratch),
+                                                true -> blocks? inspect_entry(child_path, logical_dir_len + entry_name.length, paths_buf, scratch),
                                                 false -> false
                                             };
                                             match step_ok {
                                                 false -> false,
-                                                true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch)
+                                                true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, paths_buf, scratch)
                                             }
                                         }
                                     }
@@ -713,6 +784,7 @@ machine scan_source_dir_entries(
 machine open_and_scan_source_dir_valid(
     path: @[u8],
     logical_dir_len: u64,
+    paths_buf: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -727,7 +799,7 @@ machine open_and_scan_source_dir_valid(
         },
         |fs|::OpenDirResult::Ok { directory } -> {
             mutable dir_handle: |fs|::ReadDir = move directory;
-            let scanned_ok: bool8 = blocks? scan_source_dir_entries(@mutable dir_handle, path, logical_dir_len, scratch);
+            let scanned_ok: bool8 = blocks? scan_source_dir_entries(@mutable dir_handle, path, logical_dir_len, paths_buf, scratch);
             _ = blocks? |fs|::Filesystem::close_dir(move dir_handle);
             scanned_ok
         }
@@ -737,6 +809,7 @@ machine open_and_scan_source_dir_valid(
 machine open_and_scan_source_dir(
     path: @[u8],
     logical_dir_len: u64,
+    paths_buf: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
@@ -744,7 +817,7 @@ machine open_and_scan_source_dir(
     terminates? {
     transition |bytes|::no_nul(path) {
         false -> false,
-        true -> blocks? open_and_scan_source_dir_valid(path, logical_dir_len, scratch)
+        true -> blocks? open_and_scan_source_dir_valid(path, logical_dir_len, paths_buf, scratch)
     }
 }
 
@@ -755,6 +828,8 @@ machine visit_path(
     relative_length: u64,
     directory: bool8,
     hashing: bool8,
+    paths_buf: @mutable [u8],
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -774,7 +849,7 @@ machine visit_path(
                                 false -> false,
                                 true ->
                                     match hashing {
-                                        false -> blocks? open_and_scan_source_dir(path, relative_length + 1u64, scratch),
+                                        false -> blocks? open_and_scan_source_dir(path, relative_length + 1u64, paths_buf, scratch),
                                         true -> {
                                             |identity|::add_directory(@mutable scratch.identity_state, relative);
                                             true
@@ -785,7 +860,7 @@ machine visit_path(
                             match |fs|::metadata_is_file(@meta) {
                                 false -> false,
                                 true -> {
-                                    blocks? account_local_file(path, relative, @meta, payload, scratch)
+                                    blocks? account_local_file(path, relative, @meta, chunk_buf, payload, scratch)
                                 }
                             }
                     }
@@ -799,6 +874,8 @@ machine visit_inventory(
     root: @[u8],
     index: u64,
     hashing: bool8,
+    paths_buf: @mutable [u8],
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -810,18 +887,27 @@ machine visit_inventory(
         true -> {
             let entry: |inventory|::Entry = scratch.entries[index];
             transition hashing || entry.directory {
-                false -> blocks? visit_inventory(root, index + 1u64, hashing, payload, scratch),
+                false -> blocks? visit_inventory(root, index + 1u64, hashing, paths_buf, chunk_buf, payload, scratch),
                 true -> {
-                    transition entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES {
+                    transition entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES && entry.end <= paths_buf.length {
                         false -> false,
                         true -> {
                             mutable path: [u8; 4096];
-                            let length: u64 = join_child_path(root, @scratch.paths[entry.start..entry.end], @mutable path[..]);
+                            let length: u64 = join_child_path(root, @paths_buf[entry.start..entry.end], @mutable path[..]);
                             transition length > 0u64 && length <= path.length {
                                 false -> false,
                                 true -> {
                                     let body: u64 = scratch.retained;
-                                    match blocks? visit_path(@path[0u64..length], entry.end - entry.start, entry.directory, hashing, payload, scratch) {
+                                    match blocks? visit_path(
+                                            @path[0u64..length],
+                                            entry.end - entry.start,
+                                            entry.directory,
+                                            hashing,
+                                            paths_buf,
+                                            chunk_buf,
+                                            payload,
+                                            scratch
+                                        ) {
                                         false -> false,
                                         true -> {
                                             match scratch.retain && hashing {
@@ -837,7 +923,7 @@ machine visit_inventory(
                                                 },
                                                 false -> {}
                                             };
-                                            blocks? visit_inventory(root, index + 1u64, hashing, payload, scratch)
+                                            blocks? visit_inventory(root, index + 1u64, hashing, paths_buf, chunk_buf, payload, scratch)
                                         }
                                     }
                                 }
@@ -852,6 +938,8 @@ machine visit_inventory(
 
 machine hash_inventory(
     root: @[u8],
+    paths_buf: @mutable [u8],
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -860,14 +948,14 @@ machine hash_inventory(
     terminates? {
     let count: u64 = scratch.entry_count;
     let used: u64 = scratch.paths_used;
-    transition count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES {
+    transition count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && used <= paths_buf.length {
         false -> false,
         true -> {
-            match |inventory|::sort(@mutable scratch.entries[0u64..count], @scratch.paths[0u64..used]) {
+            match |inventory|::sort(@mutable scratch.entries[0u64..count], @paths_buf[0u64..used]) {
                 false -> false,
                 true -> {
                     |identity|::begin(@mutable scratch.identity_state, count);
-                    blocks? visit_inventory(root, 0u64, true, payload, scratch)
+                    blocks? visit_inventory(root, 0u64, true, paths_buf, chunk_buf, payload, scratch)
                 }
             }
         }
@@ -882,7 +970,7 @@ public machine capture_library(
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> FrozenLibrary
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |vmem|::OsPageMemory + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     match blocks? source_entry_metadata(root) {
@@ -899,9 +987,11 @@ public machine capture_library(
     }
 }
 
-machine capture(
+machine capture_with_buffers(
     root: @[u8],
     retain: bool8,
+    paths_buf: @mutable [u8],
+    chunk_buf: @mutable [u8],
     payload: @mutable [u8],
     scratch: @mutable PackageAuditScratch
 ) -> bool8
@@ -915,19 +1005,81 @@ machine capture(
     scratch.retain = retain;
     scratch.retained = 0;
     transition {
-        !blocks? open_and_scan_source_dir(root, 0, scratch) -> false,
-        !blocks? visit_inventory(root, 0, false, payload, scratch) -> false,
-        !retain -> blocks? hash_inventory(root, payload, scratch),
+        !blocks? open_and_scan_source_dir(root, 0, paths_buf, scratch) -> false,
+        !blocks? visit_inventory(root, 0, false, paths_buf, chunk_buf, payload, scratch) -> false,
+        !retain -> blocks? hash_inventory(root, paths_buf, chunk_buf, payload, scratch),
         _ -> {
             let used: u64 = scratch.paths_used;
-            transition used <= scratch.paths.length && used <= payload.length {
+            transition used <= paths_buf.length && used <= payload.length {
                 false -> false,
                 true -> {
-                    copy_bytes_at(payload, 0, @scratch.paths[..used], 0);
+                    copy_bytes_at(payload, 0, @paths_buf[..used], 0);
                     scratch.retained = used;
-                    blocks? hash_inventory(root, payload, scratch)
+                    blocks? hash_inventory(root, paths_buf, chunk_buf, payload, scratch)
                 }
             }
+        }
+    }
+}
+
+machine capture_with_paths(
+    root: @[u8],
+    retain: bool8,
+    paths_buf: @mutable [u8],
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch
+) -> bool8
+    reaches |vmem|::OsPageMemory + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    transition allocate_bytes_buffer(STREAM_CHUNK_BUFFER_BYTES) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let ok: bool8 = blocks? capture_with_buffers(root, retain, paths_buf, |db|::as_mut_slice::<u8>(@mutable active), payload, scratch);
+            |db|::release::<u8>(move active);
+            ok
+        }
+    }
+}
+
+machine capture(
+    root: @[u8],
+    retain: bool8,
+    payload: @mutable [u8],
+    scratch: @mutable PackageAuditScratch
+) -> bool8
+    reaches |vmem|::OsPageMemory + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    transition allocate_bytes_buffer(MAX_TREE_PATH_BYTES) {
+        |db|::CreateOutcome::Failed -> false,
+        |db|::CreateOutcome::Ok { buffer } -> {
+            mutable active: |db|::DynamicBuffer<u8> = move buffer;
+            let ok: bool8 = blocks? capture_with_paths(root, retain, |db|::as_mut_slice::<u8>(@mutable active), payload, scratch);
+            |db|::release::<u8>(move active);
+            ok
+        }
+    }
+}
+
+machine audit_local_source_report(
+    resolved_path: @[u8],
+    digest: @[u8; 32],
+    file_count: u64,
+    byte_count: u64,
+    report_buffer: @mutable [u8]
+) -> i32
+    reaches |process|::StandardOutput + |process|::StandardError {
+    let report_len: u64 = |pm_driver|::render_local_source_audit_report(resolved_path, digest, file_count, byte_count, report_buffer);
+    transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES && report_len <= report_buffer.length {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect package source: report formatting failed");
+            1i32
+        },
+        true -> {
+            write_stdout_chunks(@report_buffer[0u64..report_len], 0u64);
+            0i32
         }
     }
 }
@@ -936,7 +1088,7 @@ machine audit_local_source_in_scratch(
     locator: @[u8],
     scratch: @mutable PackageAuditScratch
 ) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     let req: |pm_driver|::SourceAuditRequestSummary = |pm_driver|::check_source_audit_request("local", locator, false);
@@ -958,21 +1110,22 @@ machine audit_local_source_in_scratch(
                         },
                         true -> {
                             let digest: [u8; 32] = |identity|::finish(@scratch.identity_state);
-                            let report_len: u64 = |pm_driver|::render_local_source_audit_report(
-                                resolved_path,
-                                @digest,
-                                scratch.file_count,
-                                scratch.byte_count,
-                                @mutable scratch.report_buffer[..]
-                            );
-                            transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES {
-                                false -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect package source: report formatting failed");
+                            transition allocate_bytes_buffer(REPORT_BUFFER_BYTES) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |err|::ErrorConsole::write_line("cannot inspect package source: virtual memory allocation failed");
                                     1i32
                                 },
-                                true -> {
-                                    write_stdout_chunks(@scratch.report_buffer[0u64..report_len], 0u64);
-                                    0i32
+                                |db|::CreateOutcome::Ok { buffer } -> {
+                                    mutable active: |db|::DynamicBuffer<u8> = move buffer;
+                                    let code: i32 = audit_local_source_report(
+                                        resolved_path,
+                                        @digest,
+                                        scratch.file_count,
+                                        scratch.byte_count,
+                                        |db|::as_mut_slice::<u8>(@mutable active)
+                                    );
+                                    |db|::release::<u8>(move active);
+                                    code
                                 }
                             }
                         }
@@ -997,24 +1150,6 @@ machine audit_local_source_in_scratch(
 // Public CLI entrypoints
 // =========================================================================
 
-machine run_project_audit_in_slots(
-    profiles: @[u8],
-    project_path: @[u8],
-    include_details: bool8,
-    slots: @mutable [PackageAuditScratch]
-) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates? {
-    transition slots.length > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("cannot inspect packages: workspace initialization failed");
-            1i32
-        },
-        true -> blocks? audit_project_in_scratch(profiles, project_path, include_details, @mutable slots[0u64])
-    }
-}
-
 public machine run_project_audit(
     profiles: @[u8],
     has_project: bool8,
@@ -1030,35 +1165,20 @@ public machine run_project_audit(
         true -> project_path,
         false -> "."
     };
-    transition |vm_pages|::allocate_zeroed::<PackageAuditScratch>(1u64) {
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-            mutable storage: |vm_pages|::PageBuffer<PackageAuditScratch> = move owned;
-            let exit_code: i32 = blocks? run_project_audit_in_slots(
-                profiles,
-                effective_path,
-                include_details,
-                |vm_pages|::as_mut_slice::<PackageAuditScratch>(@mutable storage)
-            );
-            |vm_pages|::release_plain::<PackageAuditScratch>(move storage);
-            match exit_code == 0i32 {
-                true -> {},
-                false -> {
-                    |process_exit|::ProcessExit::exit_process(exit_code);
-                }
-            };
-        },
-        |vm_pages|::ZeroedAllocation::Failed -> {
-            |err|::ErrorConsole::write_line("cannot inspect packages: virtual memory allocation failed");
-            |process_exit|::ProcessExit::exit_process(1);
+    let exit_code: i32 = blocks? audit_project_in_scratch(profiles, effective_path, include_details);
+    match exit_code == 0i32 {
+        true -> {},
+        false -> {
+            |process_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 }
 
 machine run_source_audit_in_slots(
     locator: @[u8],
     slots: @mutable [PackageAuditScratch]
 ) -> i32
-    reaches |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    reaches |vmem|::OsPageMemory + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates? {
     transition slots.length > 0u64 {
