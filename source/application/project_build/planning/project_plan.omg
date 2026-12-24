@@ -950,6 +950,7 @@ public data Libraries [copy] {
     case NeedsServices;
     case NeedsLibrary;
     case Selected;
+    case Deferred;
 }
 
 // The preparing receiver still owns its aliases here. bind authenticates
@@ -1020,8 +1021,9 @@ machine bind_catalog(
         count == 0 || count > inputs.requests.packages.length -> Libraries::Invalid,
         |supply|::requires_providers(host) -> Libraries::NeedsServices,
         _ -> {
-            let aliases: Libraries = check_aliases(plan, @inputs.requests, catalog in |libraries|::Catalog::Request, 0);
+            let aliases: Libraries = check_aliases(plan, parsed, slabs, @inputs.requests, catalog in |libraries|::Catalog::Request, true, 0);
             transition aliases {
+                Libraries::Deferred -> Libraries::Selected,
                 Libraries::Selected -> {
                     transition |bundles|::bind(plan, candidates, catalog, bytes, entries, host, parsed, inputs, slabs) {
                         |pages|::Result::Absent { .. } -> Libraries::MissingFile,
@@ -1044,23 +1046,50 @@ machine bind_catalog(
 // The bundle adapter checks the full supply, including unused children.
 machine check_aliases(
     plan: @|planner|::ValidatedBuildPlan,
+    parsed: @|syntax|::ParsedText,
+    slabs: @mutable |slab_views|::PageSlabs,
     requests: @|authored|::EntryImports,
     captured: bool8,
+    all_deferred: bool8,
     index: u64
 ) -> Libraries
     requires index <= requests.package_count
     terminates by requests.package_count - index {
     transition {
-        index >= requests.package_count -> Libraries::Selected,
+        index >= requests.package_count ->
+            match all_deferred {
+                true -> Libraries::Deferred,
+                false -> Libraries::Selected
+            },
         _ ->
             match |supplied|::select(plan, requests, index) {
-                |supplied|::Selection::Missing -> Libraries::Missing,
+                |supplied|::Selection::Missing ->
+                    match slabs.scratch.length > 0 && |bundles|::is_description_only(
+                            parsed,
+                            @slabs.additional[..],
+                            @mutable slabs.scratch[0].parsed,
+                            requests,
+                            index
+                        ) {
+                        true -> check_aliases(plan, parsed, slabs, requests, captured, all_deferred, index + 1),
+                        false -> Libraries::Missing
+                    },
                 |supplied|::Selection::Invalid -> Libraries::Invalid,
                 |supplied|::Selection::Direct { dependency,.. } ->
                     match {
                         dependency >= plan.resolved_dependencies.length -> Libraries::Invalid,
-                        !captured && plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH -> Libraries::NeedsLocal,
-                        _ -> check_aliases(plan, requests, captured, index + 1)
+                        !captured && plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH ->
+                            match slabs.scratch.length > 0 && |bundles|::is_description_only(
+                                    parsed,
+                                    @slabs.additional[..],
+                                    @mutable slabs.scratch[0].parsed,
+                                    requests,
+                                    index
+                                ) {
+                                true -> check_aliases(plan, parsed, slabs, requests, captured, all_deferred, index + 1),
+                                false -> Libraries::NeedsLocal
+                            },
+                        _ -> check_aliases(plan, parsed, slabs, requests, captured, false, index + 1)
                     }
             }
     }

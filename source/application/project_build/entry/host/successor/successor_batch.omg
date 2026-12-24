@@ -42,6 +42,27 @@ public machine bind(
     prepared: @|prelude|::PreparedSources,
     next: @mutable Extension
 ) -> Result {
+    let empty: [bool8; 0] = [];
+    bind_with_deferred(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, selection, pool, prepared, @empty[..], next)
+}
+
+public machine bind_with_deferred(
+    plan: @|planner|::ValidatedBuildPlan,
+    children: @|children|::Workspace,
+    imports: @|authored|::EntryImports,
+    catalog: |libraries|::Catalog,
+    snapshot: @[u8],
+    inventory: @[|member|::Entry],
+    roots: @[|custody|::TextSpan],
+    names: @[u8],
+    files: @mutable [|custody|::SourceFile],
+    generations: @[u32],
+    selection: @|selected|::SourceSelection,
+    pool: @mutable [u8],
+    prepared: @|prelude|::PreparedSources,
+    deferred: @[bool8],
+    next: @mutable Extension
+) -> Result {
     let used: u64 = prepared.import_count;
     let count: u64 = imports.package_count;
     transition {
@@ -55,7 +76,7 @@ public machine bind(
             next.selection.kind = selection.kind;
             next.selection.flags = selection.flags;
             next.selection.flag_len = selection.flag_len;
-            let res: Result = collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, next, 0);
+            let res: Result = collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, deferred, next, 0);
             transition res {
                 Result::Bound { count as bound } -> {
                     ensure_imports_sorted(@mutable next.prepared.imports[..], next.prepared.import_count);
@@ -79,6 +100,7 @@ machine collect(
     files: @mutable [|custody|::SourceFile],
     generations: @[u32],
     pool: @mutable [u8],
+    deferred: @[bool8],
     next: @mutable Extension,
     index: u64
 ) -> Result
@@ -93,6 +115,8 @@ machine collect(
                 |aliases|::Selection::Direct { dependency, request } -> {
                     let id: u64 = request.source_id;
                     transition {
+                        !(catalog in |libraries|::Catalog::Request) && dependency < plan.dependency_count && dependency < plan.resolved_dependencies.length && plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH && index < deferred.length && deferred[index] ->
+                            collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, deferred, next, index + 1),
                         dependency >= roots.length || id >= generations.length || id >= files.length -> Result::Refused,
                         // A supplied package has its own dependency scope. Only
                         // workspace pages use the preparing Build's bindings.
@@ -141,6 +165,7 @@ machine collect(
                                                 files,
                                                 generations,
                                                 pool,
+                                                deferred,
                                                 next,
                                                 index + 1
                                             )
@@ -151,6 +176,15 @@ machine collect(
                         }
                     }
                 },
+                // A Product-description-only import (e.g. Build::service::<|alias|::Service>)
+                // with no matching Build-purpose dependency stays unbound until Product query
+                // time, matching Stage 1 Rust's `files.rs::package_owner`.
+                |aliases|::Selection::Missing ->
+                    match index < deferred.length && deferred[index] {
+                        true ->
+                            collect(plan, children, imports, catalog, snapshot, inventory, roots, names, files, generations, pool, deferred, next, index + 1),
+                        false -> Result::Refused
+                    },
                 _ -> Result::Refused
             }
         }

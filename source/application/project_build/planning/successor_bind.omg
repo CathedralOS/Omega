@@ -8,6 +8,8 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_entry}/host/successor/successor_batch.omg as pages;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_source_to_psi}/driver/source_batch/source_declarations.omg as declarations;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as scope;
@@ -40,6 +42,52 @@ public machine bind(
     }
 }
 
+// Return true iff this pending import has a valid non-empty qualifier range,
+// at least one Description use, and zero Code uses — matching Stage 1 Rust's
+// `files.rs::package_owner` deferring Build-scope alias checks for Product
+// operands such as `Build::service::<|sound|::AudioOutput>(builder)`.
+public machine is_description_only(
+    entry: @|syntax|::ParsedText,
+    additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
+    requests: @|authored|::EntryImports,
+    index: u64
+) -> bool8 {
+    transition {
+        index >= requests.package_count || index >= requests.packages.length -> false,
+        _ -> {
+            let request: |authored|::PendingPackage = requests.packages[index];
+            match request.source_id == 0 {
+                true -> |declarations|::description_only(entry, request.source_id, request.generation, request.ordinal),
+                false ->
+                    match |packed|::read(additional, request.source_id - 1, restored) {
+                        true -> |declarations|::description_only(restored, request.source_id, request.generation, request.ordinal),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine mark_deferred(
+    entry: @|syntax|::ParsedText,
+    additional: @[|batch|::ParsedSource],
+    restored: @mutable |syntax|::ParsedText,
+    requests: @|authored|::EntryImports,
+    deferred: @mutable [bool8],
+    index: u64
+)
+    requires index <= requests.package_count && requests.package_count <= deferred.length
+    terminates by requests.package_count - index {
+    transition index == requests.package_count {
+        true -> {},
+        false -> {
+            deferred[index] = is_description_only(entry, additional, restored, requests, index);
+            mark_deferred(entry, additional, restored, requests, deferred, index + 1)
+        }
+    }
+}
+
 machine project(
     plan: @|planner|::ValidatedBuildPlan,
     children: @|children|::Workspace,
@@ -57,14 +105,18 @@ machine project(
     mutable roots: [|custody|::TextSpan; |planner|::MAX_MANIFEST_DEPS];
     mutable next: |pages|::Extension;
     mutable generations: [u32; |scope|::SRC_MAX_FILES];
+    mutable deferred: [bool8; |authored|::PACKAGE_IMPORT_CAPACITY];
+    let package_count: u64 = inputs.requests.package_count;
     transition {
         length > inputs.pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
+        package_count > deferred.length || package_count > inputs.requests.packages.length -> |pages|::Result::Capacity,
         slots > roots.length -> |pages|::Result::Capacity,
         !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
         slabs.scratch.length == 0 -> |pages|::Result::Capacity,
         !read_pages(entry, inputs, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
         _ -> {
-            let installed: |pages|::Result = |pages|::bind(
+            mark_deferred(entry, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @inputs.requests, @mutable deferred[..], 0);
+            let installed: |pages|::Result = |pages|::bind_with_deferred(
                 plan,
                 children,
                 @inputs.requests,
@@ -78,6 +130,7 @@ machine project(
                 @inputs.selection,
                 @mutable inputs.pool[..],
                 @inputs.prepared,
+                @deferred[..package_count],
                 @mutable next
             );
             transition installed {

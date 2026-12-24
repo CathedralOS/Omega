@@ -89,6 +89,19 @@ public machine page_import(
     }
 }
 
+public machine description_only(
+    page: @Page,
+    source_id: u64,
+    generation: u32,
+    index: u64
+) -> bool8 {
+    transition {
+        generation == 0 || index >= page.roots.import_count || index >= page.roots.imports.length -> false,
+        page.roots.imports[index].span.source_id != source_id -> false,
+        _ -> |qualifiers|::description_only(@page.roots.qualifiers, page.roots.imports[index], generation)
+    }
+}
+
 // The checked Product may declare several records and machine signatures.
 // A field reply does not authorize executing any of those bodies. Keep
 // each authored page on the declaration path, including local imports.
