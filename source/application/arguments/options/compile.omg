@@ -7,6 +7,7 @@ use {backend_target}/explicit_target_set.omg as sets;
 use subcommands.omg as tokens;
 
 public const MAX_INSTALLATION_ASSUMPTION_BYTES: u64 = 1048576u64;
+public const MAX_DISABLED_OPT_ARGS: u64 = 32u64;
 
 public data BatchOutcomeKind [copy] {
     case Complete;
@@ -256,6 +257,8 @@ public data BuildOptions {
     stats: bool8;
     no_opt: bool8;
     disabled_opt_count: u64;
+    disabled_opt_arg_indices: [u64; 32];
+    disabled_opt_overflow: bool8;
     dump_psi: bool8;
     dump_checked: bool8;
     dump_psi_opt: bool8;
@@ -432,6 +435,8 @@ public machine finish_build_arguments(
                     stats: options.stats,
                     no_opt: options.no_opt,
                     disabled_opt_count: options.disabled_opt_count,
+                    disabled_opt_arg_indices: options.disabled_opt_arg_indices,
+                    disabled_opt_overflow: options.disabled_opt_overflow,
                     dump_psi: options.dump_psi,
                     dump_checked: options.dump_checked,
                     dump_psi_opt: options.dump_psi_opt,
@@ -471,6 +476,8 @@ public data ProjectBuildRequest [copy] {
     stats: bool8;
     no_opt: bool8;
     disabled_opt_count: u64;
+    disabled_opt_arg_indices: [u64; 32];
+    disabled_opt_overflow: bool8;
     dump_psi: bool8;
     dump_checked: bool8;
     dump_psi_opt: bool8;

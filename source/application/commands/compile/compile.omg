@@ -13,6 +13,7 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {application_source_to_native}/application_image.omg as executable;
 use commands/compile/saved_psi.omg as saved;
 use {cli_options}/compile.omg;
+use {compiler_build_settings}/optimization_requests.omg as opt_req;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -183,6 +184,144 @@ machine check_assumption_file(
     }
 }
 
+machine validate_disabled_optimizations(
+    request: |compile|::ProjectBuildRequest,
+    argument: @mutable [u8]
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError {
+    transition request.disabled_opt_count == 0u64 && !request.disabled_opt_overflow {
+        true -> true,
+        false -> {
+            transition request.disabled_opt_overflow || request.disabled_opt_count > |compile|::MAX_DISABLED_OPT_ARGS {
+                true -> {
+                    |err|::ErrorConsole::write_line("error: too many --disable-optimization flags (maximum 32)");
+                    false
+                },
+                false -> {
+                    mutable name_pool: [u8; 4096];
+                    mutable starts: [u64; 32];
+                    mutable ends: [u64; 32];
+                    let loaded_used: u64 = read_disabled_opt_names(
+                        @request.disabled_opt_arg_indices[..],
+                        request.disabled_opt_count,
+                        argument,
+                        @mutable name_pool[..],
+                        @mutable starts[..],
+                        @mutable ends[..],
+                        0u64,
+                        0u64
+                    );
+                    transition loaded_used == 18446744073709551615u64 || loaded_used > name_pool.length {
+                        true -> {
+                            |err|::ErrorConsole::write_line("error: could not read --disable-optimization rule name");
+                            false
+                        },
+                        false -> {
+                            let parsed: |opt_req|::OptimizationRollbackBuildResult = |opt_req|::rollback_from_exact_names(
+                                @name_pool[..loaded_used],
+                                @starts[..request.disabled_opt_count],
+                                @ends[..request.disabled_opt_count]
+                            );
+                            transition parsed.status {
+                                1u8 -> {
+                                    |err|::ErrorConsole::write("error: unknown optimization rule `");
+                                    match parsed.bad_index < request.disabled_opt_count {
+                                        true -> {
+                                            let s: u64 = starts[parsed.bad_index];
+                                            let e: u64 = ends[parsed.bad_index];
+                                            match s <= e && e <= loaded_used {
+                                                true -> |err|::ErrorConsole::write(@name_pool[s..e]),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    |err|::ErrorConsole::write_line("` for --disable-optimization");
+                                    false
+                                },
+                                2u8 -> {
+                                    |err|::ErrorConsole::write_line("error: duplicate optimization rule for --disable-optimization");
+                                    false
+                                },
+                                _ -> {
+                                    let scope: u8 = match request.mode {
+                                        |compile|::ProjectBuildModeKind::Check -> |opt_req|::ROLLBACK_SCOPE_CHECK,
+                                        |compile|::ProjectBuildModeKind::EmitPsi -> |opt_req|::ROLLBACK_SCOPE_PSI,
+                                        |compile|::ProjectBuildModeKind::Build -> |opt_req|::ROLLBACK_SCOPE_NATIVE
+                                    };
+                                    let scoped: |opt_req|::RollbackScopeValidationResult = |opt_req|::rollback_scope_validate(scope, parsed.rollback);
+                                    transition scoped.status != |opt_req|::ROLLBACK_SCOPE_OK {
+                                        true -> {
+                                            |err|::ErrorConsole::write_line("error: --disable-optimization rule is invalid for the selected output mode");
+                                            false
+                                        },
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("omega: --disable-optimization rollback forwarding to native emission is not yet wired in the hosted compiler");
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_disabled_opt_names(
+        indices: @[u64],
+        count: u64,
+        argument: @mutable [u8],
+        name_pool: @mutable [u8],
+        starts: @mutable [u64],
+        ends: @mutable [u64],
+        slot: u64,
+        used: u64
+    ) -> u64
+        reaches |process|::ProcessArguments
+        requires count <= indices.length && count <= starts.length && count <= ends.length && slot <= count && used <= name_pool.length
+        ensures result == 18446744073709551615u64 || result <= name_pool.length
+        terminates by count - slot {
+        transition slot == count {
+            true -> used,
+            false -> {
+                transition |argv|::ProcessArgumentReader::read_argument(indices[slot], argument) {
+                    |argv|::ArgumentRead::Ok { length } -> {
+                        transition length == 0u64 || length > argument.length || length > name_pool.length - used {
+                            true -> 18446744073709551615u64,
+                            false -> {
+                                copy_arg_bytes(name_pool, used, @argument[..length], 0u64);
+                                starts[slot] = used;
+                                ends[slot] = used + length;
+                                read_disabled_opt_names(indices, count, argument, name_pool, starts, ends, slot + 1u64, used + length)
+                            }
+                        }
+                    },
+                    _ -> 18446744073709551615u64
+                }
+            }
+        }
+    }
+
+    machine copy_arg_bytes(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        byte_index: u64
+    )
+        requires offset <= destination.length && source.length <= destination.length - offset && byte_index <= source.length
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
+            true -> {
+                destination[offset + byte_index] = source[byte_index];
+                copy_arg_bytes(destination, offset, source, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 machine emit_compile_observations(
     request: |compile|::ProjectBuildRequest,
     ok: bool8,
@@ -255,10 +394,7 @@ public machine run_build(
             |err|::ErrorConsole::write_line("omega: IR dumps (--dump-*) are not yet wired in the hosted compiler");
             true
         },
-        request.disabled_opt_count > 0u64 -> {
-            |err|::ErrorConsole::write_line("omega: --disable-optimization is not yet wired in the hosted compiler");
-            true
-        },
+        request.disabled_opt_count > 0u64 || request.disabled_opt_overflow -> !validate_disabled_optimizations(request, argument),
         request.build_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("omega: --build-directories-* mappings are not yet wired in the hosted compiler");
             true
