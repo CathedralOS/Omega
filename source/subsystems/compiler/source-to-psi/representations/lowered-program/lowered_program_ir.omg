@@ -589,6 +589,8 @@ public data ResultUpperBound [copy] {
     strict: bool8;
     equal: bool8;
     field_offset: u32;
+    has_sentinel: bool8;
+    sentinel: u64;
 }
 
 public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
@@ -1788,7 +1790,7 @@ public machine append_result_upper_bound_exact(
     strict: bool8,
     equal: bool8
 ) -> bool8 {
-    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32)
+    append_result_upper_bound_full(program, owner, param_local, is_length, offset, strict, equal, 0u32, false, 0u64)
 }
 
 public machine append_result_upper_bound_field(
@@ -1801,8 +1803,18 @@ public machine append_result_upper_bound_field(
 ) -> bool8 {
     transition field_offset == 0u32 || strict || equal {
         true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, false, field_offset)
+        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, false, field_offset, false, 0u64)
     }
+}
+
+public machine append_result_upper_bound_sentinel(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    param_local: u32,
+    is_length: bool8,
+    sentinel: u64
+) -> bool8 {
+    append_result_upper_bound_full(program, owner, param_local, is_length, 0u64, false, false, 0u32, true, sentinel)
 }
 
 machine append_result_upper_bound_full(
@@ -1813,7 +1825,9 @@ machine append_result_upper_bound_full(
     offset: u64,
     strict: bool8,
     equal: bool8,
-    field_offset: u32
+    field_offset: u32,
+    has_sentinel: bool8,
+    sentinel: u64
 ) -> bool8 {
     transition owner >= MAX_LOWERED_MACHINES || param_local == 0u32 || (strict && equal) || program.result_upper_bound_count > MAX_RESULT_UPPER_BOUNDS {
         true -> false,
@@ -1827,6 +1841,8 @@ machine append_result_upper_bound_full(
                 strict,
                 equal,
                 field_offset,
+                has_sentinel,
+                sentinel,
                 0u64,
                 program.result_upper_bound_count
             );
@@ -1842,10 +1858,12 @@ machine append_result_upper_bound_full(
                         offset: offset,
                         strict: strict,
                         equal: equal,
-                        field_offset: field_offset
+                        field_offset: field_offset,
+                        has_sentinel: has_sentinel,
+                        sentinel: sentinel
                     };
                     program.result_upper_bound_count = slot + 1u64;
-                    match field_offset == 0u32 && offset == 0u64 && program.result_upper_param[owner] == 0u32 {
+                    match !has_sentinel && field_offset == 0u32 && offset == 0u64 && program.result_upper_param[owner] == 0u32 {
                         true -> {
                             program.result_upper_param[owner] = param_local;
                             program.result_upper_param_is_length[owner] = is_length;
@@ -1867,6 +1885,8 @@ machine append_result_upper_bound_full(
         strict: bool8,
         equal: bool8,
         field_offset: u32,
+        has_sentinel: bool8,
+        sentinel: u64,
         index: u64,
         limit: u64
     ) -> bool8
@@ -1877,9 +1897,23 @@ machine append_result_upper_bound_full(
             false -> {
                 let row: ResultUpperBound = program.result_upper_bounds[index];
                 transition row.owner == owner && row.param_local == param_local && row.is_length == is_length && row.offset == offset && row.strict == strict
-                        && row.equal == equal && row.field_offset == field_offset {
+                        && row.equal == equal && row.field_offset == field_offset && row.has_sentinel == has_sentinel && (!has_sentinel || row.sentinel == sentinel) {
                     true -> true,
-                    false -> has_upper_bound(program, owner, param_local, is_length, offset, strict, equal, field_offset, index + 1u64, limit)
+                    false ->
+                        has_upper_bound(
+                            program,
+                            owner,
+                            param_local,
+                            is_length,
+                            offset,
+                            strict,
+                            equal,
+                            field_offset,
+                            has_sentinel,
+                            sentinel,
+                            index + 1u64,
+                            limit
+                        )
                 }
             }
         }

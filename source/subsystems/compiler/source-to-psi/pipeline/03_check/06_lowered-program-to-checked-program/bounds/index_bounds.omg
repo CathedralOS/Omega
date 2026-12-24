@@ -1019,8 +1019,8 @@ machine call_result_below_length(
                 let pstart: u64 = callee.param_start as u64;
                 let param_off: u64 = (up_local -| pstart) -| 1u64;
                 let arg_pos: u64 = (call_inst.arg_b as u64) +| param_off;
-                let arg_ok: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && up_local > pstart && param_off < (callee.param_count as u64)
-                    && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32;
+                let arg_ok: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 && up_local > pstart
+                    && param_off < (callee.param_count as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32;
                 let matched: bool8 = match arg_ok {
                     false -> false,
                     true -> {
@@ -4181,18 +4181,8 @@ machine call_upper_below_slice_length(
             true -> false,
             false -> {
                 let row: |lpir|::ResultUpperBound = program.result_upper_bounds[slot];
-                let hit: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && !row.is_length && upper_param_below_slice(
-                    program,
-                    facts,
-                    workspace,
-                    verdict,
-                    machine_idx,
-                    block,
-                    callee,
-                    call,
-                    row.param_local,
-                    receiver
-                );
+                let hit: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 && !row.is_length
+                    && upper_param_below_slice(program, facts, workspace, verdict, machine_idx, block, callee, call, row.param_local, receiver);
                 transition hit {
                     true -> true,
                     false -> scan_upper_bounds(program, facts, workspace, verdict, machine_idx, block, callee_slot, callee, call, receiver, slot + 1u64, limit)

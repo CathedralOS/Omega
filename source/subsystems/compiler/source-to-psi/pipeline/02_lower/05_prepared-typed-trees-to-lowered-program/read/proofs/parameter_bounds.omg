@@ -682,6 +682,17 @@ public machine collect(
                                         a - 1,
                                         b - 1,
                                         program
+                                    ) || |pb_res|::retain_result_sentinel_or_upper(
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        program.machines[machine_index],
+                                        machine_index,
+                                        generation,
+                                        a - 1,
+                                        b - 1,
+                                        program
                                     ) || |pb_res|::retain_result_bool_guard_disjunction(
                                         tables,
                                         resolved,

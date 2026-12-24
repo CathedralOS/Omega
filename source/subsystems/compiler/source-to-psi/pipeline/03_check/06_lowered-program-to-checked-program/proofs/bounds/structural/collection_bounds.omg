@@ -1077,7 +1077,7 @@ machine scan_scalar_result_bounds(
         true -> false,
         false -> {
             let row: |ir|::ResultUpperBound = program.result_upper_bounds[remaining - 1u64];
-            let matched: bool8 = row.owner == owner && row.field_offset == 0u32 && row.offset == 0u64 && scalar_bound_matches_collection(
+            let matched: bool8 = row.owner == owner && !row.has_sentinel && row.field_offset == 0u32 && row.offset == 0u64 && scalar_bound_matches_collection(
                 program,
                 facts,
                 machine_idx,

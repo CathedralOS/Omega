@@ -273,7 +273,7 @@ machine call_result_upper_param_range(
             true -> acc,
             false -> {
                 let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
-                let next_acc: |cverdict|::Interval = match row.owner == callee_slot && row.field_offset == 0u32 {
+                let next_acc: |cverdict|::Interval = match row.owner == callee_slot && !row.has_sentinel && row.field_offset == 0u32 {
                     false -> acc,
                     true -> {
                         let raw_iv: |cverdict|::Interval = upper_param_arg_range(program, callee, row.param_local, row.is_length, inst, workspace, verdict);
@@ -1506,6 +1506,20 @@ machine proves_all_result_upper_bounds(
                     false -> true,
                     true ->
                         match {
+                            row.has_sentinel ->
+                                !row.equal && !row.strict && row.offset == 0u64 && row.field_offset == 0u32 && proves_upper_param_sentinel_bound(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    value_id,
+                                    row.param_local,
+                                    row.is_length,
+                                    row.sentinel,
+                                    verdict
+                                ),
                             row.field_offset != 0u32 ->
                                 !row.equal && !row.strict && row.offset == 0u64 && !row.is_length && proves_upper_param_field_bound(
                                     program,
@@ -1579,6 +1593,274 @@ machine proves_all_result_upper_bounds(
                 transition ok {
                     false -> false,
                     true -> check_rows(program, facts, workspace, machine_id, owner, block_id, block_local_slot, value_id, verdict, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine proves_upper_param_sentinel_bound(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_id: u32,
+    block_id: u32,
+    block_local_slot: u64,
+    value_id: u32,
+    param_local: u32,
+    is_length: bool8,
+    sentinel: u64,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let owner_idx: u64 = (machine_id as u64) -| 1u64;
+    transition machine_id == 0u32 || owner_idx >= program.machines.length || owner_idx >= (program.machine_count as u64) || param_local == 0u32 {
+        true -> false,
+        false -> {
+            let owner_row: |lpir|::LoweredMachine = program.machines[owner_idx];
+            mutable stack: [u32; 16];
+            stack[0] = value_id;
+            drain(
+                program,
+                facts,
+                workspace,
+                machine_id,
+                block_id,
+                block_local_slot,
+                owner_row,
+                param_local,
+                is_length,
+                sentinel,
+                verdict,
+                @mutable stack,
+                1u64,
+                32u64
+            )
+        }
+    }
+
+    machine push_phi_arms(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner_row: |lpir|::LoweredMachine,
+        phi_id: u64,
+        edge: u64,
+        end: u64,
+        stack: @mutable [u32; 16],
+        count: u64,
+        saw_arm: bool8
+    ) -> u64
+        requires count <= 16u64 && edge <= end && end <= workspace.pred_sources.length
+        terminates by end - edge {
+        transition edge == end {
+            true ->
+                match saw_arm {
+                    true -> count,
+                    false -> 0u64
+                },
+            false -> {
+                let pred: u64 = workspace.pred_sources[edge];
+                let global_blk: u64 = (owner_row.block_start as u64) +| pred;
+                transition {
+                    pred >= workspace.normal_exit.length || pred >= workspace.block_checked.length || !workspace.block_checked[pred] -> 0u64,
+                    !workspace.normal_exit[pred] -> push_phi_arms(program, workspace, owner_row, phi_id, edge + 1u64, end, stack, count, saw_arm),
+                    global_blk >= program.blocks.length || count >= 16u64 -> 0u64,
+                    _ -> {
+                        let blk: |lpir|::LoweredBlock = program.blocks[global_blk];
+                        let arm: u64 = blk.term_val_a as u64;
+                        transition blk.terminator_kind == |lpir|::TERM_JUMP && arm > 0u64 && arm < phi_id && arm <= program.insts.length {
+                            false -> 0u64,
+                            true -> {
+                                stack[count] = blk.term_val_a;
+                                push_phi_arms(program, workspace, owner_row, phi_id, edge + 1u64, end, stack, count + 1u64, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine call_proves_sentinel_upper(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        call_inst: |lpir|::LoweredInst,
+        param_local: u32,
+        is_length: bool8,
+        sentinel: u64
+    ) -> bool8 {
+        let resolved: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+        let lim: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+            true -> program.result_upper_bound_count,
+            false -> program.result_upper_bounds.length
+        };
+        transition resolved == |lpir|::MACHINE_NONE || (resolved as u64) > program.machines.length || lim == 0u64 {
+            true -> false,
+            false ->
+                scan_rub(
+                    program,
+                    facts,
+                    (resolved as u64) - 1u64,
+                    program.machines[(resolved as u64) - 1u64],
+                    call_inst,
+                    param_local,
+                    is_length,
+                    sentinel,
+                    0u64,
+                    lim
+                )
+        }
+
+        machine scan_rub(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            callee_slot: u64,
+            callee: |lpir|::LoweredMachine,
+            call_inst: |lpir|::LoweredInst,
+            param_local: u32,
+            is_length: bool8,
+            sentinel: u64,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit && limit <= program.result_upper_bounds.length
+            terminates by limit - index {
+            transition index == limit {
+                true -> false,
+                false -> {
+                    let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                    let arg_ok: bool8 = match row.param_local > callee.param_start {
+                        false -> false,
+                        true -> {
+                            let poff: u64 = ((row.param_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                            let apos: u64 = (call_inst.arg_b as u64) +| poff;
+                            poff < (callee.param_count as u64) && apos < (program.arg_count as u64) && apos < program.args.length && match is_length {
+                                true -> |branch_bounds|::stable_collection_local(program, facts, program.args[apos]) == param_local,
+                                false -> stable_or_param_local(program, program.args[apos]) == param_local
+                            }
+                        }
+                    };
+                    let ok: bool8 = row.owner == callee_slot && row.field_offset == 0u32 && row.offset == 0u64 && !row.strict && !row.equal && row.is_length == is_length
+                        && (!row.has_sentinel || row.sentinel == sentinel) && arg_ok;
+                    transition ok {
+                        true -> true,
+                        false -> scan_rub(program, facts, callee_slot, callee, call_inst, param_local, is_length, sentinel, index + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_id: u32,
+        block_id: u32,
+        block_local_slot: u64,
+        owner_row: |lpir|::LoweredMachine,
+        param_local: u32,
+        is_length: bool8,
+        sentinel: u64,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        stack: @mutable [u32; 16],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let cur: u32 = stack[top];
+                let cid: u64 = cur as u64;
+                transition cid == 0u64 || cid >(program.inst_count as u64) || cid > program.insts.length || cid > |cverdict|::MAX_CHECKED_VALUES {
+                    true -> false,
+                    false -> {
+                        let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, cid - 1u64);
+                        let is_sentinel: bool8 = iv.known && iv.minimum == (sentinel as i128) && iv.maximum == (sentinel as i128);
+                        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, cur);
+                        let eff: u32 = match unwrapped != 0u32 {
+                            true -> unwrapped,
+                            false -> cur
+                        };
+                        let eid: u64 = eff as u64;
+                        let call_ok: bool8 = !is_sentinel && eid > 0u64 && eid <= program.insts.length && program.insts[eid - 1u64].op == |lpir|::OP_CALL
+                            && call_proves_sentinel_upper(program, facts, program.insts[eid - 1u64], param_local, is_length, sentinel);
+                        let direct_ok: bool8 = is_sentinel || call_ok || proves_upper_param_bound(
+                            program,
+                            facts,
+                            workspace,
+                            machine_id,
+                            block_id,
+                            block_local_slot,
+                            cur,
+                            param_local,
+                            is_length,
+                            verdict
+                        );
+                        transition direct_ok {
+                            true ->
+                                drain(
+                                    program,
+                                    facts,
+                                    workspace,
+                                    machine_id,
+                                    block_id,
+                                    block_local_slot,
+                                    owner_row,
+                                    param_local,
+                                    is_length,
+                                    sentinel,
+                                    verdict,
+                                    stack,
+                                    top,
+                                    fuel - 1u64
+                                ),
+                            false -> {
+                                let is_phi: bool8 = eid > 0u64 && eid <= program.insts.length && |check_workspace|::inst_slot_in_window(workspace, eid - 1u64)
+                                    && program.insts[eid - 1u64].op == |lpir|::OP_BLOCK_PARAM;
+                                let def_block: u64 = match is_phi {
+                                    true -> |check_workspace|::val_def_block_at(workspace, eid - 1u64) as u64,
+                                    false -> 0u64
+                                };
+                                transition is_phi && def_block > 0u64 && def_block <= (owner_row.block_count as u64) && def_block < workspace.pred_offsets.length {
+                                    false -> false,
+                                    true -> {
+                                        let edge_start: u64 = workspace.pred_offsets[def_block - 1u64];
+                                        let edge_end: u64 = workspace.pred_offsets[def_block];
+                                        transition edge_start <= edge_end && edge_end <= workspace.pred_sources.length {
+                                            false -> false,
+                                            true -> {
+                                                let next_count: u64 = push_phi_arms(program, workspace, owner_row, eid, edge_start, edge_end, stack, top, false);
+                                                transition next_count > top && next_count <= 16u64 {
+                                                    true ->
+                                                        drain(
+                                                            program,
+                                                            facts,
+                                                            workspace,
+                                                            machine_id,
+                                                            block_id,
+                                                            block_local_slot,
+                                                            owner_row,
+                                                            param_local,
+                                                            is_length,
+                                                            sentinel,
+                                                            verdict,
+                                                            stack,
+                                                            next_count,
+                                                            fuel - 1u64
+                                                        ),
+                                                    false -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1778,8 +2060,8 @@ machine proves_upper_param_field_bound(
                             ) == param_local
                         }
                     };
-                    let ok: bool8 = row.owner == callee_slot && row.field_offset == field_one && !row.equal && !row.strict && row.offset == 0u64
-                        && !row.is_length && arg_ok;
+                    let ok: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == field_one && !row.equal && !row.strict
+                        && row.offset == 0u64 && !row.is_length && arg_ok;
                     transition ok {
                         true -> true,
                         false -> scan_rub(program, callee_slot, callee, call_inst, param_local, field_one, index + 1u64, limit)
