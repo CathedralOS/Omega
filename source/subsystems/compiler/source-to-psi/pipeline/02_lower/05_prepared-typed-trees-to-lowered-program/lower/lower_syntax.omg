@@ -44,6 +44,7 @@ use read/proofs/ranking_inputs.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -7489,5 +7490,42 @@ public machine lower_machine_with_core(
                 drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, work_stack, program, fuel - 1u64)
             }
         }
+    }
+}
+
+// Elaborate a `boundary let` mathematical assumption (`|math|::Body::Assumption`)
+// into the program's kernel assumption table without creating a runtime provider
+// slot or machine. Non-assumption bodies and non-math symbols fail closed.
+public machine lower_mathematical_assumption(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    definition: @|math|::Definition,
+    sym_id: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> bool8 {
+    let sym_slot: u64 = (sym_id as u64) -| 1u64;
+    let is_math_sym: bool8 = sym_id > 0u32 && sym_slot < resolved.symbol_kind.length && resolved.symbol_kind[sym_slot] == |rside|::KIND_MATHEMATICAL_DEFINITION;
+    let is_assumption: bool8 = definition.body in |math|::Body::Assumption;
+    let result_ty: u32 = match sym_id > 0u32 && sym_slot < typed.sym_types.length {
+        true -> typed.sym_types[sym_slot],
+        false -> |tside|::TYPE_NONE
+    };
+    let tp_count: u64 = definition.type_parameters.count as u64;
+    let p_count: u64 = definition.parameters.count as u64;
+    match {
+        !is_math_sym || !is_assumption || result_ty == |tside|::TYPE_NONE || tp_count > 65535u64 || p_count > 65535u64 -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, sym_id);
+            false
+        },
+        _ ->
+            |lpir|::append_kernel_assumption(
+                program,
+                |lpir|::LoweredKernelAssumption {
+                    sym_id: sym_id,
+                    result_type: result_ty,
+                    type_param_count: tp_count as u16,
+                    param_count: p_count as u16
+                }
+            )
     }
 }

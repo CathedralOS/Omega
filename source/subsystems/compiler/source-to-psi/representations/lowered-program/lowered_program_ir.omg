@@ -458,6 +458,16 @@ public data LowerRefusal [copy] {
 // One lowered row per written crash clause on the file's ClausePage.
 // A guarded route is a possible callee effect, never a blanket permission.
 public const MAX_CRASH_ROUTES: u64 = 4096u64;
+public const MAX_KERNEL_ASSUMPTIONS: u64 = 256u64;
+
+// Declared `boundary let` mathematical assumption (no provider, no algorithm).
+public data LoweredKernelAssumption [copy] {
+    sym_id: u32;
+    result_type: u32;
+    type_param_count: u16;
+    param_count: u16;
+}
+
 public const MAX_CALLBACK_DELEGATIONS: u64 = 256u64;
 
 public data LoweredCallbackDelegation [copy] {
@@ -1077,6 +1087,10 @@ public data LoweredProgram {
     crash_route_count: u64;
     callback_delegations: [LoweredCallbackDelegation; MAX_CALLBACK_DELEGATIONS];
     callback_delegation_count: u64;
+    kernel_assumptions: [LoweredKernelAssumption; MAX_KERNEL_ASSUMPTIONS];
+    kernel_assumption_count: u64;
+    assumption_closure: [u32; MAX_KERNEL_ASSUMPTIONS];
+    assumption_closure_count: u64;
     // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
     crash_route_first: [u32; MAX_LOWERED_MACHINES];
     crash_route_last: [u32; MAX_LOWERED_MACHINES];
@@ -2278,6 +2292,8 @@ machine init_lowered_program_with_extents(
     program.case_count = 0;
     program.crash_route_count = 0;
     program.callback_delegation_count = 0u64;
+    program.kernel_assumption_count = 0u64;
+    program.assumption_closure_count = 0u64;
     program.boundary_crash_count = 0;
     program.boundary_crash_indexed_count = 0u64;
     program.requirement_crash_ceiling_count = 0;
@@ -3123,6 +3139,86 @@ machine index_appended_crash_route(
             program.crash_route_indexed_count = slot + 1u64;
         },
         _ -> rebuild_crash_route_index(program)
+    }
+}
+
+public machine is_kernel_assumption(
+    program: @LoweredProgram,
+    sym_id: u32
+) -> bool8 {
+    scan_kernel_assumptions(program, sym_id, 0u64, program.kernel_assumption_count)
+
+    machine scan_kernel_assumptions(
+        program: @LoweredProgram,
+        sym_id: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        terminates by limit -| index {
+        transition {
+            sym_id == 0u32 || index >= limit || index >= program.kernel_assumptions.length -> false,
+            program.kernel_assumptions[index].sym_id == sym_id -> true,
+            _ -> scan_kernel_assumptions(program, sym_id, index + 1u64, limit)
+        }
+    }
+}
+
+public machine append_kernel_assumption(
+    program: @mutable LoweredProgram,
+    row: LoweredKernelAssumption
+) -> bool8 {
+    let slot: u64 = program.kernel_assumption_count;
+    transition {
+        row.sym_id == 0u32 || row.result_type == 0u32 || is_kernel_assumption(program, row.sym_id) -> {
+            record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, row.sym_id);
+            false
+        },
+        slot >= MAX_KERNEL_ASSUMPTIONS -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, row.sym_id);
+            false
+        },
+        _ -> {
+            program.kernel_assumptions[slot] = row;
+            program.kernel_assumption_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine record_assumption_closure(
+    program: @mutable LoweredProgram,
+    sym_id: u32
+) -> bool8 {
+    let count: u64 = program.assumption_closure_count;
+    transition {
+        sym_id == 0u32 || !is_kernel_assumption(program, sym_id) -> {
+            record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, sym_id);
+            false
+        },
+        in_closure(program, sym_id, 0u64, count) -> true,
+        count >= MAX_KERNEL_ASSUMPTIONS -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, sym_id);
+            false
+        },
+        _ -> {
+            program.assumption_closure[count] = sym_id;
+            program.assumption_closure_count = count + 1u64;
+            true
+        }
+    }
+
+    machine in_closure(
+        program: @LoweredProgram,
+        sym_id: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        terminates by limit -| index {
+        transition {
+            index >= limit || index >= program.assumption_closure.length -> false,
+            program.assumption_closure[index] == sym_id -> true,
+            _ -> in_closure(program, sym_id, index + 1u64, limit)
+        }
     }
 }
 
