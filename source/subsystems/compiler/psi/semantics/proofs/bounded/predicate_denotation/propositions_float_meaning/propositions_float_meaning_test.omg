@@ -18,14 +18,107 @@ machine require_true(
     }
 }
 
+data TestEGraphBufs {
+    header: |pfm|::FloatEGraphHeader;
+    nodes: [|pfm|::FloatEGraphNode; 32];
+    users: [|pfm|::UserNode; 64];
+    adj: [|pfm|::AdjNode; 128];
+    edges: [|pfm|::ProofEdge; 64];
+    queue: [u32; 128];
+    vis: [bool8; 32];
+    pnode: [u32; 32];
+    pedge: [u32; 32];
+    bfs_q: [u32; 32];
+    rev_s: [|pfm|::PathStep; 32];
+}
+
+machine test_egraph_init(
+    g: @mutable TestEGraphBufs
+) {
+    |pfm|::egraph_slice_init(@mutable g.header, @mutable g.nodes[..]);
+}
+
+machine test_egraph_intern(
+    g: @mutable TestEGraphBufs,
+    value: |pfm|::RawFloatValue
+) -> u32 {
+    |pfm|::egraph_slice_intern(
+        @mutable g.header,
+        @mutable g.nodes[..],
+        @mutable g.users[..],
+        @mutable g.adj[..],
+        @mutable g.edges[..],
+        @mutable g.queue[..],
+        value
+    )
+}
+
+machine test_egraph_join(
+    g: @mutable TestEGraphBufs,
+    left: u32,
+    right: u32,
+    reason: u8,
+    extra: u32
+) {
+    |pfm|::egraph_slice_join(
+        @mutable g.header,
+        @mutable g.nodes[..],
+        @mutable g.users[..],
+        @mutable g.adj[..],
+        @mutable g.edges[..],
+        @mutable g.queue[..],
+        left,
+        right,
+        reason,
+        extra
+    );
+}
+
+machine test_egraph_finish(
+    g: @mutable TestEGraphBufs
+) {
+    |pfm|::egraph_slice_finish(@mutable g.header, @mutable g.nodes[..], @mutable g.users[..], @mutable g.adj[..], @mutable g.edges[..], @mutable g.queue[..]);
+}
+
+machine test_egraph_root(
+    g: @TestEGraphBufs,
+    node: u32
+) -> u32 {
+    |pfm|::egraph_slice_root(@g.header, @g.nodes[..], node)
+}
+
+machine test_egraph_find_path(
+    g: @mutable TestEGraphBufs,
+    from: u32,
+    to: u32,
+    max_time: u32,
+    out_steps: @mutable [|pfm|::PathStep]
+) -> |pfm|::SlicePathResult {
+    |pfm|::egraph_slice_find_path(
+        @g.header,
+        @g.nodes[..],
+        @g.adj[..],
+        @g.edges[..],
+        from,
+        to,
+        max_time,
+        @mutable g.vis[..],
+        @mutable g.pnode[..],
+        @mutable g.pedge[..],
+        @mutable g.bfs_q[..],
+        @mutable g.rev_s[..],
+        out_steps
+    )
+}
+
 public machine test_congruence_and_timestamped_proof_forest()
     satisfies PropositionsFloatMeaningTests::run
     crashes? Trap {
-    mutable g: |pfm|::FloatEGraphState;
-    |pfm|::egraph_init(@mutable g);
+    mutable g: TestEGraphBufs = zero_value::<TestEGraphBufs>();
+    test_egraph_init(@mutable g);
 
     // Projections a, b, c in f32
-    let a: u32 = |pfm|::egraph_intern(
+    let a: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -39,7 +132,7 @@ public machine test_congruence_and_timestamped_proof_forest()
             arg2: 0u32
         }
     );
-    let b: u32 = |pfm|::egraph_intern(
+    let b: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -53,7 +146,7 @@ public machine test_congruence_and_timestamped_proof_forest()
             arg2: 0u32
         }
     );
-    let c: u32 = |pfm|::egraph_intern(
+    let c: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -68,7 +161,7 @@ public machine test_congruence_and_timestamped_proof_forest()
         }
     );
 
-    let add_ac: u32 = |pfm|::egraph_intern(
+    let add_ac: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -82,7 +175,7 @@ public machine test_congruence_and_timestamped_proof_forest()
             arg2: 0u32
         }
     );
-    let add_bc: u32 = |pfm|::egraph_intern(
+    let add_bc: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -98,33 +191,34 @@ public machine test_congruence_and_timestamped_proof_forest()
     );
 
     // Premise edge 0: a == b
-    |pfm|::egraph_join(@mutable g, a, b, |pfm|::REASON_PREMISE, 0u32);
-    |pfm|::egraph_finish(@mutable g);
+    test_egraph_join(@mutable g, a, b, |pfm|::REASON_PREMISE, 0u32);
+    test_egraph_finish(@mutable g);
 
-    require_true(|pfm|::egraph_root(@g, add_ac) == |pfm|::egraph_root(@g, add_bc));
-    require_true(g.edge_count == 2u32);
-    require_true(g.proof_edges[1u64].reason == |pfm|::REASON_CONGRUENCE);
+    require_true(g.header.ok);
+    require_true(test_egraph_root(@g, add_ac) == test_egraph_root(@g, add_bc));
+    require_true(g.header.edge_count == 2u32);
+    require_true(g.edges[1u64].reason == |pfm|::REASON_CONGRUENCE);
 
     // Timestamped proof forest: add_ac == add_bc uses edge 1 (available at max_time=2, NOT at max_time=1).
     mutable steps: [|pfm|::PathStep; 8];
-    let p_blocked: |pfm|::PathResult = |pfm|::egraph_find_path(@g, add_ac, add_bc, 1u32, @mutable steps[..]);
-    require_true(!p_blocked.found);
+    let p_blocked: |pfm|::SlicePathResult = test_egraph_find_path(@mutable g, add_ac, add_bc, 1u32, @mutable steps[..]);
+    require_true(p_blocked.ok && !p_blocked.found);
 
-    let p_full: |pfm|::PathResult = |pfm|::egraph_find_path(@g, add_ac, add_bc, 2u32, @mutable steps[..]);
-    require_true(p_full.found && p_full.step_count == 1u32 && steps[0u64].edge_idx == 1u32);
+    let p_full: |pfm|::SlicePathResult = test_egraph_find_path(@mutable g, add_ac, add_bc, 2u32, @mutable steps[..]);
+    require_true(p_full.ok && p_full.found && p_full.step_count == 1u32 && steps[0u64].edge_idx == 1u32);
 
     // Subproof for congruence edge 1 uses max_time=1 -> strictly finds premise edge 0 (a == b).
-    let p_sub: |pfm|::PathResult = |pfm|::egraph_find_path(@g, a, b, 1u32, @mutable steps[..]);
-    require_true(p_sub.found && p_sub.step_count == 1u32 && steps[0u64].edge_idx == 0u32 && !steps[0u64].reversed);
+    let p_sub: |pfm|::SlicePathResult = test_egraph_find_path(@mutable g, a, b, 1u32, @mutable steps[..]);
+    require_true(p_sub.ok && p_sub.found && p_sub.step_count == 1u32 && steps[0u64].edge_idx == 0u32 && !steps[0u64].reversed);
 }
 
 public machine test_multiply_then_add_and_widen_narrow_roundtrip()
     satisfies PropositionsFloatMeaningTests::run
     crashes? Trap {
-    mutable g: |pfm|::FloatEGraphState;
-    |pfm|::egraph_init(@mutable g);
+    mutable g: TestEGraphBufs = zero_value::<TestEGraphBufs>();
+    test_egraph_init(@mutable g);
 
-    let x: u32 = |pfm|::egraph_intern(
+    let x: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -138,7 +232,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
             arg2: 0u32
         }
     );
-    let y: u32 = |pfm|::egraph_intern(
+    let y: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -152,7 +246,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
             arg2: 0u32
         }
     );
-    let z: u32 = |pfm|::egraph_intern(
+    let z: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -168,7 +262,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
     );
 
     // MultiplyThenAdd(x, y, z) vs Add(Mul(x, y), z)
-    let mta: u32 = |pfm|::egraph_intern(
+    let mta: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -182,7 +276,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
             arg2: z
         }
     );
-    let mul: u32 = |pfm|::egraph_intern(
+    let mul: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -196,7 +290,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
             arg2: 0u32
         }
     );
-    let add: u32 = |pfm|::egraph_intern(
+    let add: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -212,7 +306,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
     );
 
     // WidenNarrowRoundtrip: convert(f32, convert(f64, x)) == x
-    let wide: u32 = |pfm|::egraph_intern(
+    let wide: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -226,7 +320,7 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
             arg2: 0u32
         }
     );
-    let narrow: u32 = |pfm|::egraph_intern(
+    let narrow: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -241,19 +335,20 @@ public machine test_multiply_then_add_and_widen_narrow_roundtrip()
         }
     );
 
-    |pfm|::egraph_finish(@mutable g);
-    require_true(|pfm|::egraph_root(@g, mta) == |pfm|::egraph_root(@g, add));
-    require_true(|pfm|::egraph_root(@g, narrow) == |pfm|::egraph_root(@g, x));
+    test_egraph_finish(@mutable g);
+    require_true(g.header.ok);
+    require_true(test_egraph_root(@g, mta) == test_egraph_root(@g, add));
+    require_true(test_egraph_root(@g, narrow) == test_egraph_root(@g, x));
 }
 
 public machine test_literal_projection_closed_eval_and_balanced_join()
     satisfies PropositionsFloatMeaningTests::run
     crashes? Trap {
-    mutable g: |pfm|::FloatEGraphState;
-    |pfm|::egraph_init(@mutable g);
+    mutable g: TestEGraphBufs = zero_value::<TestEGraphBufs>();
+    test_egraph_init(@mutable g);
 
     // Projection of f32 +1.0 (0x3f80_0000 = 1065353216) -> auto-joins Literal(+1.0)
-    let proj_one: u32 = |pfm|::egraph_intern(
+    let proj_one: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -267,7 +362,7 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
             arg2: 0u32
         }
     );
-    let neg_one: u32 = |pfm|::egraph_intern(
+    let neg_one: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -282,7 +377,7 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
         }
     );
     // Literal -1.0 (0xbf80_0000 = 3212836864)
-    let lit_neg_one: u32 = |pfm|::egraph_intern(
+    let lit_neg_one: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_LITERAL,
@@ -297,8 +392,9 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
         }
     );
 
-    |pfm|::egraph_finish(@mutable g);
-    require_true(|pfm|::egraph_root(@g, neg_one) == |pfm|::egraph_root(@g, lit_neg_one));
+    test_egraph_finish(@mutable g);
+    require_true(g.header.ok);
+    require_true(test_egraph_root(@g, neg_one) == test_egraph_root(@g, lit_neg_one));
 
     // Verify logarithmic depth of balanced binary identity joining.
     require_true(|pfm|::balanced_identity_join_depth(1u32) == 0u32);
@@ -308,7 +404,7 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
     require_true(|pfm|::balanced_identity_join_depth(8u32) == 3u32);
 
     // Negative twins: malformed intern (unknown kind/format/OOB arg) returns INVALID_U32.
-    let bad_kind: u32 = |pfm|::egraph_intern(
+    let bad_kind: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: 9u8,
@@ -323,7 +419,7 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
         }
     );
     require_true(bad_kind == |pfm|::INVALID_U32);
-    let bad_arg: u32 = |pfm|::egraph_intern(
+    let bad_arg: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_APPLICATION,
@@ -339,8 +435,8 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
     );
     require_true(bad_arg == |pfm|::INVALID_U32);
 
-    // Negative twin: cross-format egraph_join (f32 vs f64) must not merge equivalence classes.
-    let f64_node: u32 = |pfm|::egraph_intern(
+    // Negative twin: cross-format join (f32 vs f64) must not merge equivalence classes.
+    let f64_node: u32 = test_egraph_intern(
         @mutable g,
         |pfm|::RawFloatValue {
             kind: |pfm|::VAL_PROJECTION,
@@ -355,13 +451,13 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
         }
     );
     require_true(f64_node != |pfm|::INVALID_U32);
-    |pfm|::egraph_join(@mutable g, proj_one, f64_node, |pfm|::REASON_PREMISE, 0u32);
-    require_true(|pfm|::egraph_root(@g, proj_one) != |pfm|::egraph_root(@g, f64_node));
+    test_egraph_join(@mutable g, proj_one, f64_node, |pfm|::REASON_PREMISE, 0u32);
+    require_true(test_egraph_root(@g, proj_one) != test_egraph_root(@g, f64_node));
 
-    // Negative twins: OOB identical endpoints and undersized out_steps buffer fail closed in egraph_find_path.
+    // Negative twins: OOB identical endpoints and undersized out_steps buffer fail closed in egraph_slice_find_path.
     mutable steps: [|pfm|::PathStep; 2];
-    require_true(!|pfm|::egraph_find_path(@g, 30u32, 30u32, 64u32, @mutable steps[..]).found);
-    require_true(!|pfm|::egraph_find_path(@g, neg_one, lit_neg_one, 64u32, @mutable steps[0u64..0u64]).found);
+    require_true(!test_egraph_find_path(@mutable g, 30u32, 30u32, 64u32, @mutable steps[..]).found);
+    require_true(!test_egraph_find_path(@mutable g, neg_one, lit_neg_one, 64u32, @mutable steps[0u64..0u64]).found);
 }
 
 public machine test_float_egraph_unbounded_slices()
