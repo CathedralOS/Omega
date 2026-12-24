@@ -1,7 +1,7 @@
 // A toolchain dependency supplies an alias template to a checked use.
 // Capture the direct shape A<T> = D<T, P<T>> under the alias's module.
 // User aliases still take the ordinary eager declaration path.
-use implementation_arguments.omg as implementations;
+use lookup/implementation_arguments.omg as implementations;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/storage/relocation.omg as spans;

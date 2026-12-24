@@ -1,9 +1,9 @@
 // Declaration and symbol indexing for Stage 02 syntax resolution (`resolve_syntax.omg`).
 
-use resolve_syntax_table_primitives.omg as primitives;
-use declaration_lookup.omg as declarations;
-use implementation_arguments.omg as implementations;
-use stored_view.omg;
+use resolve/resolve_syntax_table_primitives.omg as primitives;
+use lookup/declaration_lookup.omg as declarations;
+use lookup/implementation_arguments.omg as implementations;
+use resolve/stored_view.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;

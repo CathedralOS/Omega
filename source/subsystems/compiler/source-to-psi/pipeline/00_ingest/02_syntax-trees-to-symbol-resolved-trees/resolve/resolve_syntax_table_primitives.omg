@@ -1,9 +1,9 @@
 // Low-level worklist, refusal, name-interning, symbol-insertion, and body-demand
 // primitives for Stage 02 syntax resolution (`resolve_syntax.omg`).
 
-use build_prelude.omg;
+use prelude/build_prelude.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
-use declaration_lookup.omg as declarations;
+use lookup/declaration_lookup.omg as declarations;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as functions;
 use {syntax_trees_text}/expressions/values.omg as exprs;

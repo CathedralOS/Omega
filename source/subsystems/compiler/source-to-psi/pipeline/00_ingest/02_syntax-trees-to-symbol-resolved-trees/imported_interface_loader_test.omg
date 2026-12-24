@@ -1,7 +1,7 @@
 // Positive and negative twin tests for Stage 02 imported Section 6 interface
 // loading (`imported_interface_loader.omg` + `imported_interfaces.omg`).
 
-use imported_interface_loader.omg as loader;
+use prelude/imported_interface_loader.omg as loader;
 use resolve_syntax.omg as resolver;
 use {symbol_table}/imported_interfaces.omg as imp;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;

@@ -25,7 +25,7 @@ use driver/source_batch/import_path.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as selection;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
-use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as types;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
@@ -157,17 +157,17 @@ machine bind(
                     match item {
                         |parser|::Root::Conformance { declaration } ->
                             |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
-    |parser|::Root::Data { .. } -> {},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Domain { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Machine { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                        |parser|::Root::Data { .. } -> {},
+                        |parser|::Root::Measure { .. } -> {},
+                        |parser|::Root::Mathematical { .. } -> {},
+                        |parser|::Root::Domain { .. } -> {},
+                        |parser|::Root::Constant { .. } -> {},
+                        |parser|::Root::Trait { .. } -> {},
+                        |parser|::Root::Capability { .. } -> {},
+                        |parser|::Root::Package { .. } -> {},
+                        |parser|::Root::Machine { .. } -> {},
+                        |parser|::Root::Use { .. } -> {}
+                    };
                     mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
                     transition ready && |symbols|::is_ok(table) && row.root_index < root_syms.length && index_helpers(
                             source,
@@ -230,17 +230,17 @@ machine index_imports(
                         |records|::DataItem::Definition { definition } -> {
                             _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, table);
                         },
-    |records|::DataItem::Alias { .. } -> {}
-},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Machine { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                        |records|::DataItem::Alias { .. } -> {}
+                    },
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Machine { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             index_imports(source, roots, policy, table, index + 1)
         }
     }
@@ -342,18 +342,18 @@ machine type_fields(
                                     }
                                 };
                             },
-    |records|::DataItem::Alias { .. } -> {}
-},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Machine { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                            |records|::DataItem::Alias { .. } -> {}
+                        },
+                    |parser|::Root::Measure { .. } -> {},
+                    |parser|::Root::Mathematical { .. } -> {},
+                    |parser|::Root::Constant { .. } -> {},
+                    |parser|::Root::Conformance { .. } -> {},
+                    |parser|::Root::Trait { .. } -> {},
+                    |parser|::Root::Capability { .. } -> {},
+                    |parser|::Root::Package { .. } -> {},
+                    |parser|::Root::Machine { .. } -> {},
+                    |parser|::Root::Use { .. } -> {}
+                };
                 fields(source, roots, scope, table, typed, index + 1)
             }
         }
@@ -403,17 +403,17 @@ machine index_helpers(
                         },
                         false -> {}
                     },
-    |parser|::Root::Data { .. } -> {},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Domain { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Data { .. } -> {},
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Domain { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Trait { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             index_helpers(source, roots, realization, root_syms, table, index + 1)
         }
     }
@@ -895,17 +895,17 @@ machine visit_helpers(
                         },
                         false -> {}
                     },
-    |parser|::Root::Data { .. } -> {},
-    |parser|::Root::Measure { .. } -> {},
-    |parser|::Root::Mathematical { .. } -> {},
-    |parser|::Root::Domain { .. } -> {},
-    |parser|::Root::Constant { .. } -> {},
-    |parser|::Root::Conformance { .. } -> {},
-    |parser|::Root::Trait { .. } -> {},
-    |parser|::Root::Capability { .. } -> {},
-    |parser|::Root::Package { .. } -> {},
-    |parser|::Root::Use { .. } -> {}
-};
+                |parser|::Root::Data { .. } -> {},
+                |parser|::Root::Measure { .. } -> {},
+                |parser|::Root::Mathematical { .. } -> {},
+                |parser|::Root::Domain { .. } -> {},
+                |parser|::Root::Constant { .. } -> {},
+                |parser|::Root::Conformance { .. } -> {},
+                |parser|::Root::Trait { .. } -> {},
+                |parser|::Root::Capability { .. } -> {},
+                |parser|::Root::Package { .. } -> {},
+                |parser|::Root::Use { .. } -> {}
+            };
             visit_helpers(source, roots, realization, phase, table, typed, index + 1)
         }
     }
@@ -1067,19 +1067,19 @@ machine predicates(
                             |typing|::type_domain_predicates(@roots.tables, table, @roots.clauses, definition.requires_facts, typed);
                             symbol != |symbols|::SYMBOL_NONE && definition.name.source_span.source_id == source_id
                         },
-    |records|::DataItem::Alias { .. } -> true
-},
-    |parser|::Root::Measure { .. } -> true,
-    |parser|::Root::Mathematical { .. } -> true,
-    |parser|::Root::Domain { .. } -> true,
-    |parser|::Root::Constant { .. } -> true,
-    |parser|::Root::Conformance { .. } -> true,
-    |parser|::Root::Trait { .. } -> true,
-    |parser|::Root::Capability { .. } -> true,
-    |parser|::Root::Package { .. } -> true,
-    |parser|::Root::Machine { .. } -> true,
-    |parser|::Root::Use { .. } -> true
-};
+                        |records|::DataItem::Alias { .. } -> true
+                    },
+                |parser|::Root::Measure { .. } -> true,
+                |parser|::Root::Mathematical { .. } -> true,
+                |parser|::Root::Domain { .. } -> true,
+                |parser|::Root::Constant { .. } -> true,
+                |parser|::Root::Conformance { .. } -> true,
+                |parser|::Root::Trait { .. } -> true,
+                |parser|::Root::Capability { .. } -> true,
+                |parser|::Root::Package { .. } -> true,
+                |parser|::Root::Machine { .. } -> true,
+                |parser|::Root::Use { .. } -> true
+            };
             transition ready {
                 true -> predicates(source, roots, table, typed, symbols, source_id, index + 1),
                 false -> false

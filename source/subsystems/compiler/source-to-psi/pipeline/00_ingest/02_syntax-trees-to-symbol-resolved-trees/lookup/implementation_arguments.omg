@@ -1,7 +1,7 @@
 // A const binder is declared on the applied type or trait's page. Keep
 // its name and qualifier there while indexing. Resolve them after every
 // page has been indexed, independently of the caller's type handles.
-use declaration_lookup.omg as lookup;
+use lookup/declaration_lookup.omg as lookup;
 use {syntax_trees_text}/declarations.omg as decl;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;

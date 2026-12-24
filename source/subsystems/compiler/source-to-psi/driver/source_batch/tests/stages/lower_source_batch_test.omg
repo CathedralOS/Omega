@@ -25,7 +25,7 @@ use driver/source_batch/semantics/natural_ranking.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolver;
-use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
 
 public trait LowerSourceBatchTests {
     machine run()

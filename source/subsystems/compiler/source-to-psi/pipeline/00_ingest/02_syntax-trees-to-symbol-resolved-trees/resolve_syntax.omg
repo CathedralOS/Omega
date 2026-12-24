@@ -12,13 +12,13 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
-use resolve_syntax_table_primitives.omg as primitives;
-use resolve_syntax_declarations.omg as decl_index;
-use resolve_syntax_worklist_enqueue.omg as enqueue;
-use resolve_syntax_calls_and_demands.omg as calls;
-use declaration_lookup.omg as declarations;
-use installed_aliases.omg;
-use spelled_integers.omg;
+use resolve/resolve_syntax_table_primitives.omg as primitives;
+use resolve/resolve_syntax_declarations.omg as decl_index;
+use resolve/resolve_syntax_worklist_enqueue.omg as enqueue;
+use resolve/resolve_syntax_calls_and_demands.omg as calls;
+use lookup/declaration_lookup.omg as declarations;
+use prelude/installed_aliases.omg;
+use lookup/spelled_integers.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;

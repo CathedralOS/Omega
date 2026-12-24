@@ -24,7 +24,7 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
-use {syntax_trees_to_symbol_resolved_trees}/implementation_arguments.omg as implementations;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/implementation_arguments.omg as implementations;
 use {symbol_resolved_trees_to_typed_trees}/declarations/saved_subjects.omg;
 use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg as stage03_type;
 use driver/source_batch/prepare_source_batch.omg as prepare_batch;
