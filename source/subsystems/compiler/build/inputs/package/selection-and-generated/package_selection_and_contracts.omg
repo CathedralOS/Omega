@@ -636,26 +636,6 @@ machine captured_entries_sorted_loop(
     }
 }
 
-// Mirrors `finalize_captured_entries` in `entry_contract_seed.rs`:
-// O(N) sorted fast path + stable insertion sort by `key`, then last-wins compaction.
-public machine finalize_captured_entries_last_wins(
-    entries: @mutable [CapturedEntryKeyed],
-    len: u64
-) -> u64
-    requires len <= entries.length
-    ensures result <= len {
-    transition len <= 1u64 {
-        true -> len,
-        false -> {
-            match captured_entries_sorted_loop(@entries[..], len, 1u64) {
-                true -> {},
-                false -> sort_captured_entries(entries, len, 1u64)
-            };
-            compact_last_wins(entries, len, 1u64, 0u64)
-        }
-    }
-}
-
 machine copy_captured_range(
     src: @[CapturedEntryKeyed],
     dst: @mutable [CapturedEntryKeyed],
@@ -809,50 +789,6 @@ public machine finalize_captured_entries_last_wins_with_scratch(
                 false -> mergesort_captured_rounds(entries, scratch, len, 1u64, false)
             };
             compact_last_wins(entries, len, 1u64, 0u64)
-        }
-    }
-}
-
-machine sort_captured_entries(
-    entries: @mutable [CapturedEntryKeyed],
-    len: u64,
-    idx: u64
-)
-    requires len <= entries.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
-        true -> {},
-        false -> {
-            let item: CapturedEntryKeyed = entries[idx];
-            sift_captured_left(entries, idx, item);
-            sort_captured_entries(entries, len, idx + 1u64)
-        }
-    }
-}
-
-machine sift_captured_left(
-    entries: @mutable [CapturedEntryKeyed],
-    pos: u64,
-    item: CapturedEntryKeyed
-)
-    requires pos < entries.length
-    terminates by pos {
-    transition pos == 0u64 {
-        true -> {
-            entries[0u64] = item;
-        },
-        false -> {
-            let prev: CapturedEntryKeyed = entries[pos - 1u64];
-            transition prev.key > item.key {
-                true -> {
-                    entries[pos] = prev;
-                    sift_captured_left(entries, pos - 1u64, item)
-                },
-                false -> {
-                    entries[pos] = item;
-                }
-            }
         }
     }
 }

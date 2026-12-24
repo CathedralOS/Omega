@@ -154,13 +154,14 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(seed_cap_err.status == |sel|::SEED_ERR_CAPACITY);
     require_true(guard_pkg[0u64] == 77u8 && guard_tc[0u64] == 99u8);
 
-    // 6. finalize_captured_entries_last_wins (keeps later entry on duplicate keys).
+    // 6. finalize_captured_entries_last_wins_with_scratch (keeps later entry on duplicate keys).
     mutable cap_entries: [|sel|::CapturedEntryKeyed; 4];
     cap_entries[0u64] = |sel|::CapturedEntryKeyed { key: 20u64, node_kind: 1u8, payload_id: 1u64 };
     cap_entries[1u64] = |sel|::CapturedEntryKeyed { key: 10u64, node_kind: 0u8, payload_id: 2u64 };
     cap_entries[2u64] = |sel|::CapturedEntryKeyed { key: 20u64, node_kind: 1u8, payload_id: 99u64 };
     cap_entries[3u64] = |sel|::CapturedEntryKeyed { key: 10u64, node_kind: 1u8, payload_id: 77u64 };
-    let final_len: u64 = |sel|::finalize_captured_entries_last_wins(@mutable cap_entries[..], 4u64);
+    mutable cap_scratch: [|sel|::CapturedEntryKeyed; 4];
+    let final_len: u64 = |sel|::finalize_captured_entries_last_wins_with_scratch(@mutable cap_entries[..], 4u64, @mutable cap_scratch[..]);
     require_true(final_len == 2u64);
     require_true(cap_entries[0u64].key == 10u64 && cap_entries[0u64].payload_id == 77u64);
     require_true(cap_entries[1u64].key == 20u64 && cap_entries[1u64].payload_id == 99u64);
