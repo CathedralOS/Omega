@@ -140,20 +140,133 @@ machine allocate_analyze_buffers(
     }
 }
 
+machine allocate_zeroed_buffer<T [copy]>(
+    initial_length: u64
+) -> |db|::CreateOutcome<T>
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<T>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<T>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<T>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<T>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<T>(move unchanged);
+                    |db|::CreateOutcome::<T>::Failed
+                }
+            }
+    }
+}
+
 machine allocate_bytes_buffer(
     initial_length: u64
 ) -> |db|::CreateOutcome<u8>
     reaches |vmem|::OsPageMemory {
-    transition |db|::allocate::<u8>(initial_length) {
-        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
-        |db|::CreateOutcome::Ok { buffer } ->
-            match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
-                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u8>::Ok { buffer: move sized },
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    |db|::CreateOutcome::<u8>::Failed
+    allocate_zeroed_buffer::<u8>(initial_length)
+}
+
+data PaddingBuffers [linear] {
+    pending: |db|::DynamicBuffer<u64>;
+    constrained: |db|::DynamicBuffer<bool8>;
+    order_work: |db|::DynamicBuffer<u32>;
+    dp_work: |db|::DynamicBuffer<|ordering|::SubsetBest>;
+}
+
+data PaddingBuffersOutcome {
+    case Ok(buffers: PaddingBuffers);
+    case Failed;
+}
+
+machine release_padding_buffers(
+    buffers: PaddingBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let { pending, constrained, order_work, dp_work } = move buffers;
+    |db|::release::<|ordering|::SubsetBest>(move dp_work);
+    |db|::release::<u32>(move order_work);
+    |db|::release::<bool8>(move constrained);
+    |db|::release::<u64>(move pending);
+}
+
+machine allocate_padding_buffers(
+) -> PaddingBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<u64>(MAX_FIELDS + MAX_TYPES + MAX_TYPES) {
+        |db|::CreateOutcome::Failed -> PaddingBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as pending } -> {
+            transition allocate_zeroed_buffer::<bool8>(16384u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move pending);
+                    PaddingBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as constrained } -> {
+                    transition allocate_zeroed_buffer::<u32>(MAX_FIELDS) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<bool8>(move constrained);
+                            |db|::release::<u64>(move pending);
+                            PaddingBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as order_work } -> {
+                            transition allocate_zeroed_buffer::<|ordering|::SubsetBest>(4096u64) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<u32>(move order_work);
+                                    |db|::release::<bool8>(move constrained);
+                                    |db|::release::<u64>(move pending);
+                                    PaddingBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as dp_work } ->
+                                    PaddingBuffersOutcome::Ok {
+                                        buffers: PaddingBuffers {
+                                            pending: move pending,
+                                            constrained: move constrained,
+                                            order_work: move order_work,
+                                            dp_work: move dp_work
+                                        }
+                                    }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+data WireScratchBuffers [linear] {
+    strings: |db|::DynamicBuffer<|model|::TextSlice>;
+    identities: |db|::DynamicBuffer<|sa_wire|::WireIdentityEntry>;
+}
+
+data WireScratchBuffersOutcome {
+    case Ok(buffers: WireScratchBuffers);
+    case Failed;
+}
+
+machine release_wire_buffers(
+    buffers: WireScratchBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let { strings, identities } = move buffers;
+    |db|::release::<|sa_wire|::WireIdentityEntry>(move identities);
+    |db|::release::<|model|::TextSlice>(move strings);
+}
+
+machine allocate_wire_buffers(
+) -> WireScratchBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    transition allocate_zeroed_buffer::<|model|::TextSlice>(4096u64) {
+        |db|::CreateOutcome::Failed -> WireScratchBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as strings } -> {
+            transition allocate_zeroed_buffer::<|sa_wire|::WireIdentityEntry>(1024u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|model|::TextSlice>(move strings);
+                    WireScratchBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as identities } ->
+                    WireScratchBuffersOutcome::Ok {
+                        buffers: WireScratchBuffers { strings: move strings, identities: move identities }
+                    }
+            }
+        }
     }
 }
 
@@ -174,13 +287,7 @@ public data AnalyzeScratch {
     // Layout / constraint / padding scratch
     records_scratch: [|layout|::MeasuredRecord; 256];
     placements_scratch: [|ordering|::Placement; MAX_FIELDS];
-    // External and intrinsic roots each contribute at most one entry per type.
-    // A visited record adds its edges once. Single-child nodes reuse their slot.
-    pending_scratch: [u64; MAX_FIELDS + MAX_TYPES + MAX_TYPES];
     visited_scratch: [bool8; 256];
-    constrained_scratch: [bool8; 16384];
-    order_work: [u32; MAX_FIELDS];
-    dp_work: [|ordering|::SubsetBest; 4096];
     // Decoded wire slots and the shared graph query's packed cycle spans.
     blk_ids: [u64; MAX_BLOCKS];
     blk_offsets: [u64; MAX_BLOCKS];
@@ -214,8 +321,6 @@ public data AnalyzeScratch {
     padding_fields: [|model|::Field; MAX_FIELDS];
     padding_orders: [u32; MAX_FIELDS];
     sparse_fields: [|model|::TextSlice; 2048];
-    wire_strings: [|model|::TextSlice; 4096];
-    wire_identities: [|sa_wire|::WireIdentityEntry; 1024];
     path_buf: [u8; 4096];
     wire_path_buf: [u8; 4096];
 }
@@ -3691,7 +3796,7 @@ machine analyze_layout(
     text_pool: @mutable [u8]
 ) -> LayoutPass
     requires type_count <= MAX_TYPES, identity_count <= 16384
-    reaches |time_host|::TimeHost
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost
     terminates? {
     transition {
         !config.padding && !config.sparse -> LayoutPass { status: |layout|::LAYOUT_OK, text_used: text_used, .. },
@@ -3723,7 +3828,7 @@ machine measure_layout(
 ) -> LayoutPass
     requires type_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS
-    reaches |time_host|::TimeHost
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost
     terminates? {
     let layout_start: |timings|::Sample = |timings|::sample(trace.enabled);
     let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
@@ -3753,6 +3858,79 @@ machine measure_layout(
     }
 }
 
+machine analyze_padding_with_buffers(
+    trace: @mutable |timings|::Trace,
+    config: |model|::Config,
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    identity_count: u64,
+    extraction: ExtractState,
+    records: SparseLayoutContext,
+    placement_count: u64,
+    scratch: @mutable AnalyzeScratch,
+    pending_buf: @mutable [u64],
+    constrained_buf: @mutable [bool8],
+    order_work_buf: @mutable [u32],
+    dp_work_buf: @mutable [|ordering|::SubsetBest]
+) -> LayoutPass
+    requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
+    requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
+    reaches |time_host|::TimeHost
+    terminates? {
+    transition identity_count > constrained_buf.length {
+        true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+        false -> {
+            let type_count: u64 = records.type_count;
+            let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
+            mutable external_roots: [u64; MAX_TYPES];
+            let root_count: u64 = |constraint_roots|::collect(semantic, @scratch.tables, counts, @mutable external_roots[..type_count]);
+            let constrained: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+                @scratch.constraint_nodes[..type_count],
+                type_count,
+                @scratch.constraint_field_refs[..extraction.constraint_count],
+                @external_roots[..root_count],
+                root_count,
+                identity_count,
+                pending_buf,
+                @mutable scratch.visited_scratch[..type_count],
+                @mutable constrained_buf[..identity_count],
+                0
+            );
+            transition constrained.ok {
+                false -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+                true -> {
+                    let padding: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+                        @scratch.declarations[..type_count],
+                        @scratch.field_specs[..extraction.field_count],
+                        @scratch.records_scratch[..records.record_count],
+                        records.record_count,
+                        @scratch.placements_scratch[..placement_count],
+                        @constrained_buf[..identity_count],
+                        identity_count,
+                        config,
+                        order_work_buf,
+                        dp_work_buf,
+                        @mutable scratch.findings[..],
+                        0,
+                        @mutable scratch.padding_fields[..],
+                        0,
+                        @mutable scratch.padding_orders[..],
+                        0,
+                        constrained.peak_scratch_bytes
+                    );
+                    |timings|::record(@mutable trace.parts.padding, padding_start, padding.peak_scratch_bytes);
+                    LayoutPass {
+                        status: |layout|::LAYOUT_OK,
+                        records: records,
+                        text_used: extraction.text_used,
+                        finding_count: padding.finding_count
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine analyze_padding(
     trace: @mutable |timings|::Trace,
     config: |model|::Config,
@@ -3766,53 +3944,29 @@ machine analyze_padding(
 ) -> LayoutPass
     requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
-    reaches |time_host|::TimeHost
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost
     terminates? {
-    let type_count: u64 = records.type_count;
-    let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
-    mutable external_roots: [u64; MAX_TYPES];
-    let root_count: u64 = |constraint_roots|::collect(semantic, @scratch.tables, counts, @mutable external_roots[..type_count]);
-    let constrained: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
-        @scratch.constraint_nodes[..type_count],
-        type_count,
-        @scratch.constraint_field_refs[..extraction.constraint_count],
-        @external_roots[..root_count],
-        root_count,
-        identity_count,
-        @mutable scratch.pending_scratch[..],
-        @mutable scratch.visited_scratch[..type_count],
-        @mutable scratch.constrained_scratch[..identity_count],
-        0
-    );
-    transition constrained.ok {
-        false -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
-        true -> {
-            let padding: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
-                @scratch.declarations[..type_count],
-                @scratch.field_specs[..extraction.field_count],
-                @scratch.records_scratch[..records.record_count],
-                records.record_count,
-                @scratch.placements_scratch[..placement_count],
-                @scratch.constrained_scratch[..identity_count],
-                identity_count,
+    transition allocate_padding_buffers() {
+        PaddingBuffersOutcome::Failed -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+        PaddingBuffersOutcome::Ok { buffers as owned } -> {
+            mutable buffers: PaddingBuffers = move owned;
+            let result: LayoutPass = analyze_padding_with_buffers(
+                trace,
                 config,
-                @mutable scratch.order_work[..],
-                @mutable scratch.dp_work[..],
-                @mutable scratch.findings[..],
-                0,
-                @mutable scratch.padding_fields[..],
-                0,
-                @mutable scratch.padding_orders[..],
-                0,
-                constrained.peak_scratch_bytes
+                semantic,
+                counts,
+                identity_count,
+                extraction,
+                records,
+                placement_count,
+                scratch,
+                |db|::as_mut_slice::<u64>(@mutable buffers.pending),
+                |db|::as_mut_slice::<bool8>(@mutable buffers.constrained),
+                |db|::as_mut_slice::<u32>(@mutable buffers.order_work),
+                |db|::as_mut_slice::<|ordering|::SubsetBest>(@mutable buffers.dp_work)
             );
-            |timings|::record(@mutable trace.parts.padding, padding_start, padding.peak_scratch_bytes);
-            LayoutPass {
-                status: |layout|::LAYOUT_OK,
-                records: records,
-                text_used: extraction.text_used,
-                finding_count: padding.finding_count
-            }
+            release_padding_buffers(move buffers);
+            result
         }
     }
 }
@@ -4076,13 +4230,15 @@ machine emit_wire_report(
     }
 }
 
-machine emit_wire_report_into(
+machine emit_wire_report_with_scratch(
     trace: @mutable |timings|::Trace,
     wire_arg_index: u64,
     header: |model|::ReportHeader,
     scratch: @mutable AnalyzeScratch,
     text_pool: @mutable [u8],
-    wire_buf: @mutable [u8]
+    wire_buf: @mutable [u8],
+    wire_strings: @mutable [|model|::TextSlice],
+    wire_identities: @mutable [|sa_wire|::WireIdentityEntry]
 ) -> bool8
     reaches |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
@@ -4103,8 +4259,8 @@ machine emit_wire_report_into(
                 @scratch.padding_fields[..],
                 @scratch.padding_orders[..],
                 @scratch.sparse_fields[..],
-                @mutable scratch.wire_strings[..],
-                @mutable scratch.wire_identities[..],
+                wire_strings,
+                wire_identities,
                 wire_buf
             );
             transition enc.status != |sa_wire|::WIRE_OK || enc.bytes_written > wire_buf.length {
@@ -4116,8 +4272,8 @@ machine emit_wire_report_into(
                     let verified: |wire_dec|::DecodeOutcome = |wire_dec|::decode_report(
                         @wire_buf[..],
                         enc.bytes_written,
-                        @mutable scratch.wire_strings[..],
-                        @mutable scratch.wire_identities[..],
+                        wire_strings,
+                        wire_identities,
                         text_pool,
                         @mutable scratch.findings[..],
                         @mutable scratch.padding_fields[..],
@@ -4141,6 +4297,40 @@ machine emit_wire_report_into(
                     }
                 }
             }
+        }
+    }
+}
+
+machine emit_wire_report_into(
+    trace: @mutable |timings|::Trace,
+    wire_arg_index: u64,
+    header: |model|::ReportHeader,
+    scratch: @mutable AnalyzeScratch,
+    text_pool: @mutable [u8],
+    wire_buf: @mutable [u8]
+) -> bool8
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition allocate_wire_buffers() {
+        WireScratchBuffersOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            false
+        },
+        WireScratchBuffersOutcome::Ok { buffers as owned } -> {
+            mutable buffers: WireScratchBuffers = move owned;
+            let ok: bool8 = blocks? emit_wire_report_with_scratch(
+                trace,
+                wire_arg_index,
+                header,
+                scratch,
+                text_pool,
+                wire_buf,
+                |db|::as_mut_slice::<|model|::TextSlice>(@mutable buffers.strings),
+                |db|::as_mut_slice::<|sa_wire|::WireIdentityEntry>(@mutable buffers.identities)
+            );
+            release_wire_buffers(move buffers);
+            ok
         }
     }
 }
