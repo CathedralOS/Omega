@@ -633,6 +633,126 @@ machine projected_field_order_holds(
     }
 }
 
+machine len_matches_collection(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    len_val: u32,
+    col_local: u32,
+    col_base: u32
+) -> bool8 {
+    let init_val: u32 = |bounds|::unique_immutable_init(program, len_val);
+    let row: |ir|::LoweredInst = instruction(program, init_val);
+    row.op == |ir|::OP_COLLECTION_LENGTH && row.type_id == |types|::TYPE_U64 && ((col_local != 0u32 && |bounds|::stable_collection_local(
+        program,
+        facts,
+        row.arg_a
+    ) == col_local) || |projections|::same_path_with_types(program, facts, history, unwrap_borrow(program, row.arg_a), col_base, 0u64, 16u64))
+}
+
+machine branch_proves_field_length_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    rec_base: u32,
+    field_one_based: u32,
+    col_local: u32,
+    col_base: u32,
+    field_val: u32,
+    len_val: u32,
+    ord: |bounds|::Order
+) -> bool8 {
+    let init_val: u32 = |bounds|::unique_immutable_init(program, field_val);
+    let read: |ir|::LoweredInst = instruction(program, init_val);
+    !ord.greater && (ord.less || ord.equal) && field_one_based != 0u32 && read.op == |ir|::OP_FIELD_READ && read.imm_u64 == 0u64 && read.arg_b == field_one_based - 1u32
+        && read.type_id == |types|::TYPE_U64 && |projections|::same_path_with_types(
+        program,
+        facts,
+        history,
+        read.arg_a,
+        rec_base,
+        field_one_based as u64,
+        16u64
+    ) && len_matches_collection(program, facts, history, len_val, col_local, col_base)
+}
+
+machine scan_field_length_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    rec_base: u32,
+    field_one_based: u32,
+    col_local: u32,
+    col_base: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        false -> false,
+        true -> {
+            let yes: bool8 = |bounds|::has_block(positive, slot);
+            let no: bool8 = |bounds|::has_block(negative, slot);
+            let b: |bounds|::Branch = branches[slot];
+            let ok: bool8 = yes != no && (branch_proves_field_length_bound(
+                program,
+                facts,
+                history,
+                rec_base,
+                field_one_based,
+                col_local,
+                col_base,
+                b.left_value,
+                b.right_value,
+                |bounds|::order(b.op, yes, true)
+            ) || branch_proves_field_length_bound(
+                program,
+                facts,
+                history,
+                rec_base,
+                field_one_based,
+                col_local,
+                col_base,
+                b.right_value,
+                b.left_value,
+                |bounds|::order(b.op, yes, false)
+            ));
+            transition ok {
+                true -> true,
+                false ->
+                    scan_field_length_bound(program, facts, history, rec_base, field_one_based, col_local, col_base, branches, positive, negative, slot + 1u64)
+            }
+        }
+    }
+}
+
+machine projected_field_length_bound_holds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projections|::History,
+    call: |ir|::LoweredInst,
+    value: |ir|::GuardSubject,
+    collection: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let record_val: u32 = actual(program, call, value);
+    let col_val: u32 = actual(program, call, collection);
+    transition value.field == 0u32 || value.is_length || collection.field != 0u32 || collection.is_length || record_val == 0u32 || col_val == 0u32 {
+        true -> false,
+        false -> {
+            let rec_base: u32 = unwrap_borrow(program, record_val);
+            let col_local: u32 = |bounds|::stable_collection_local(program, facts, col_val);
+            let col_base: u32 = unwrap_borrow(program, col_val);
+            scan_field_length_bound(program, facts, history, rec_base, value.field, col_local, col_base, branches, positive, negative, 0u64)
+        }
+    }
+}
+
 machine ordered_arguments(
     program: @|ir|::LoweredProgram,
     history: @|projections|::History,
@@ -879,7 +999,7 @@ public machine admits(
                     false
                 )),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
-                guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && |result_field_limit|::argument_bound(
+                guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && (|result_field_limit|::argument_bound(
                     program,
                     facts,
                     workspace,
@@ -891,7 +1011,7 @@ public machine admits(
                     value.field,
                     actual(program, call, collection),
                     true
-                ),
+                ) || projected_field_length_bound_holds(program, facts, history, call, value, collection, branches, positive, negative)),
             |ir|::ScalarGuard::Window { start, buffer, count } -> {
                 let index: u32 = actual(program, call, |ir|::GuardSubject { local: start,.. });
                 let receiver: u32 = actual(program, call, |ir|::GuardSubject { local: buffer,.. });
