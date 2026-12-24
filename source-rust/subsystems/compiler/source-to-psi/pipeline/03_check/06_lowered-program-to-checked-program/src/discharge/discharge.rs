@@ -66,7 +66,7 @@ pub(crate) use preparation::{
     ModuleCheckContext, prepare_inhabitation, with_prepared_machine,
 };
 pub(crate) use substitution::{
-    Bindings, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
+    Bindings, CallClauseMode, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, entry_goal,
     entry_snapshot_conjuncts, erased_actuals, is_unsupported_operation_semantics, operation_result,
     position, push_knowledge, result_equation, scalar_actual, scalar_actuals, semantics_refusal,
     storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
