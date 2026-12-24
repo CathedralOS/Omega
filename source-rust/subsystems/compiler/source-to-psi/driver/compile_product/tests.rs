@@ -161,7 +161,7 @@ fn native_supply_requires_exact_formation_and_service_commitments() {
         formation.source_occurrence_digest
     );
     assert_eq!(
-        local.producer.callable_identity,
+        local.producer.callable_identity.as_ref(),
         formation.callable_identity
     );
     assert_eq!(

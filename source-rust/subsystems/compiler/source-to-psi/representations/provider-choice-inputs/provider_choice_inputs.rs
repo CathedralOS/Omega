@@ -168,7 +168,7 @@ impl NativeBuildSupply {
             service_declaration: self.selection.service_declaration,
             target: self.selection.target.canonical_name().to_owned(),
             locator: self.selection.locator.clone(),
-            producer_identity: self.selection.producer.callable_identity.clone(),
+            producer_identity: self.selection.producer.callable_identity.to_string(),
             supplier_package: self.selection.supplier_package,
             source_occurrence_digest: self.selection.source_occurrence_digest,
             evaluation: std::sync::Arc::clone(&self.evaluation),

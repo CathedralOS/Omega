@@ -27,6 +27,7 @@ use crate::{
     StructuralTypeId, TargetMachineCallable, ValueId,
 };
 use arena::IdTable;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum ProductTarget {
@@ -195,8 +196,8 @@ pub enum CompositionMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBindingProducer {
     pub package: crate::PackageKeyIdentity,
-    pub declaration_path: String,
-    pub callable_identity: String,
+    pub declaration_path: Arc<str>,
+    pub callable_identity: Arc<str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
@@ -232,10 +233,10 @@ pub struct BuildCallSite {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionDeclaration {
-    pub identity: String,
+    pub identity: Arc<str>,
     /// Callable type meaning can be shared by distinct source declarations.
-    pub callable_identity: Option<String>,
-    pub name: String,
+    pub callable_identity: Option<Arc<str>>,
+    pub name: Arc<str>,
     pub custody: DeclarationCustody,
     pub purpose: SelectionPurpose,
 }
@@ -318,7 +319,7 @@ pub enum SelectionReference {
     /// A runtime call uses its structural callable meaning, without selecting
     /// the package in which an equivalent contract happened to be written.
     RuntimeContract {
-        identity: String,
+        identity: Arc<str>,
     },
     /// An exact Build operand whose declaration is resolved by Product admission.
     /// Recording this input grants no declaration or execution permission.
@@ -326,7 +327,7 @@ pub enum SelectionReference {
         input_selection: [u8; 32],
     },
     Intrinsic {
-        identity: String,
+        identity: Arc<str>,
     },
     LocalBinding {
         owner: SelectionDeclarationId,
@@ -418,7 +419,7 @@ pub enum SelectionJoin {
     Structure {
         declaration: SelectionDeclarationId,
         structural_type: StructuralTypeId,
-        storage_identity: String,
+        storage_identity: Arc<str>,
     },
 }
 
