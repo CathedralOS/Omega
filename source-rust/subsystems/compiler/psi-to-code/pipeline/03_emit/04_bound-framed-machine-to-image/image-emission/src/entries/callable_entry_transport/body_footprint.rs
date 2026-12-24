@@ -169,7 +169,7 @@ pub(super) fn collect_from(
             if let Some(branch) = &row.branch {
                 let effects = match branch.as_ref() {
                     ResolvedBranchEvidence::Conditional(branch) => {
-                        for view in &branch.decoded_register_reads {
+                        for view in branch.decoded_register_reads.iter() {
                             footprint.read_view(model, *view)?;
                         }
                         &branch.decoded_effects

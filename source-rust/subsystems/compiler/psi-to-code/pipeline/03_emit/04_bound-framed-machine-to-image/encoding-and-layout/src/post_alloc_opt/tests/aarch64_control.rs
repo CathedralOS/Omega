@@ -121,8 +121,8 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
                     when_fallthrough_block: SelectedBlockId(index as u32 + 1),
                     when_fallthrough_offset: 0,
                     byte_displacement: 0,
-                    decoded_register_reads: footprint.register_reads.clone(),
-                    decoded_effects: footprint.encoded.clone(),
+                    decoded_register_reads: footprint.register_reads.clone().into(),
+                    decoded_effects: footprint.encoded.clone().into(),
                 })
             } else {
                 Branch::Jump(ResolvedJumpEvidence {
@@ -131,7 +131,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
                     target_block: SelectedBlockId(target),
                     target_offset: 0,
                     byte_displacement: 0,
-                    decoded_effects: footprint.encoded.clone(),
+                    decoded_effects: footprint.encoded.clone().into(),
                 })
             }));
             let baseline = EncodedBranchAlternative {

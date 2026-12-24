@@ -393,7 +393,7 @@ pub(crate) fn patch_branches(
                     };
                     branch.target_offset = target;
                     branch.byte_displacement = checked_delta(target, reference)?;
-                    if template.footprint.encoded != branch.decoded_effects {
+                    if template.footprint.encoded != *branch.decoded_effects {
                         return Err(
                             FunctionFragmentFrameApplicationError::BranchEffectsMismatch(
                                 row.instruction,
@@ -412,8 +412,9 @@ pub(crate) fn patch_branches(
                         resolved_offsets.0,
                         resolved_offsets.1,
                     )?;
-                    if template.footprint.encoded != branch.decoded_effects
-                        || template.footprint.register_reads != branch.decoded_register_reads
+                    if template.footprint.encoded != *branch.decoded_effects
+                        || template.footprint.register_reads.as_slice()
+                            != branch.decoded_register_reads.as_ref()
                     {
                         return Err(
                             FunctionFragmentFrameApplicationError::BranchEffectsMismatch(
@@ -931,11 +932,12 @@ mod loop_header_set_tests {
                         target_block: SelectedBlockId(ids[1]),
                         target_offset: 4,
                         byte_displacement: -13,
-                        decoded_effects:
+                        decoded_effects: std::sync::Arc::new(
                             selected_instructions::MachineEncodedEffects::fallthrough_v1(
                                 Vec::new(),
                                 Vec::new(),
                             ),
+                        ),
                     },
                 ))),
                 internal_machine_fixup: None,

@@ -110,6 +110,42 @@ pub(crate) struct OrdinaryOrderScratch {
     jump_target: Vec<u32>,
     chain_head: Vec<u32>,
     chain_tail: Vec<u32>,
+    branch_effects: Vec<std::sync::Arc<selected_instructions::MachineEncodedEffects>>,
+    branch_reads: Vec<std::sync::Arc<[register_model::RegisterViewId]>>,
+}
+
+impl OrdinaryOrderScratch {
+    fn intern_effects(
+        &mut self,
+        effects: &selected_instructions::MachineEncodedEffects,
+    ) -> std::sync::Arc<selected_instructions::MachineEncodedEffects> {
+        for existing in &self.branch_effects {
+            if existing.as_ref() == effects {
+                return std::sync::Arc::clone(existing);
+            }
+        }
+        let shared = std::sync::Arc::new(effects.clone());
+        if self.branch_effects.len() < 256 {
+            self.branch_effects.push(std::sync::Arc::clone(&shared));
+        }
+        shared
+    }
+
+    fn intern_reads(
+        &mut self,
+        reads: &[register_model::RegisterViewId],
+    ) -> std::sync::Arc<[register_model::RegisterViewId]> {
+        for existing in &self.branch_reads {
+            if existing.as_ref() == reads {
+                return std::sync::Arc::clone(existing);
+            }
+        }
+        let shared: std::sync::Arc<[register_model::RegisterViewId]> = std::sync::Arc::from(reads);
+        if self.branch_reads.len() < 256 {
+            self.branch_reads.push(std::sync::Arc::clone(&shared));
+        }
+        shared
+    }
 }
 
 #[cfg(test)]
@@ -437,6 +473,7 @@ pub(crate) fn layout_with_scratch(
                 physical,
                 layout.widened_branches.contains(instruction.id),
                 encoded,
+                order_scratch,
             )?;
             let byte_count = u64::try_from(bytes.len()).map_err(|_| Error::OffsetOverflow)?;
             instructions.push(ResolvedSelectedFormRow {
@@ -490,6 +527,7 @@ fn resolve_row(
     _physical: &ValidatedPhysicalRegisterModel,
     widened: bool,
     encoded: &SelectedFormEncodedRowStore,
+    order_scratch: &mut OrdinaryOrderScratch,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -568,6 +606,7 @@ fn resolve_row(
             machine,
             alternatives,
             widened,
+            order_scratch,
         )
         .map(|(bytes, branch)| (bytes, branch, None, None, None)),
         _ => unexpected(instruction.id),
@@ -816,6 +855,7 @@ fn resolve_branch(
     machine: &selected_instructions::MachineAlternative,
     alternatives: &machine_code::EncodedControlAlternatives,
     widened: bool,
+    order_scratch: &mut OrdinaryOrderScratch,
 ) -> Result<
     (
         machine_code::InstructionBytes,
@@ -841,10 +881,10 @@ fn resolve_branch(
         if encoded.alternative != machine.key {
             return Err(Error::AlternativeMismatch(instruction.id));
         }
-        let effects = encoded.footprint.encoded.clone();
-        if effects != machine.encoded {
+        if encoded.footprint.encoded != machine.encoded {
             return unexpected(instruction.id);
         }
+        let effects = order_scratch.intern_effects(&encoded.footprint.encoded);
         if branches.is_elided(instruction.id) {
             if target_offset != instruction_offset {
                 return Err(Error::BranchFallthroughMismatch(instruction.id));
@@ -865,6 +905,7 @@ fn resolve_branch(
         }
         // x86-64 PC-relative displacements measure from the end of the branch;
         // AArch64 displacements measure from the branch instruction's own offset.
+        let instr_disp = byte_displacement(target_offset, instruction_offset)?;
         let displacement = match architecture {
             Architecture::X86_64 => byte_displacement(
                 target_offset,
@@ -872,7 +913,7 @@ fn resolve_branch(
                     .checked_add(encoded.bytes.len() as u64)
                     .ok_or(Error::OffsetOverflow)?,
             )?,
-            Architecture::Aarch64 => byte_displacement(target_offset, instruction_offset)?,
+            Architecture::Aarch64 => instr_disp,
             Architecture::Riscv64
             | Architecture::Alpha
             | Architecture::Wasm32
@@ -881,7 +922,7 @@ fn resolve_branch(
             }
         };
         let bytes = encoded
-            .patch(byte_displacement(target_offset, instruction_offset)?)
+            .patch(instr_disp)
             .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
         if !declared_size_matches(machine.size, bytes.len() as u64) {
             return unexpected(instruction.id);
@@ -939,9 +980,10 @@ fn resolve_branch(
     }
     // x86-64 PC-relative displacements measure from the end of the branch;
     // AArch64 displacements measure from the branch instruction's own offset.
+    let instr_disp = byte_displacement(taken_offset, instruction_offset)?;
     let displacement = match architecture {
         Architecture::X86_64 => byte_displacement(taken_offset, branch_end)?,
-        Architecture::Aarch64 => byte_displacement(taken_offset, instruction_offset)?,
+        Architecture::Aarch64 => instr_disp,
         Architecture::Riscv64
         | Architecture::Alpha
         | Architecture::Wasm32
@@ -954,13 +996,13 @@ fn resolve_branch(
         return Err(Error::AlternativeMismatch(instruction.id));
     }
     let bytes = encoded
-        .patch(byte_displacement(taken_offset, instruction_offset)?)
+        .patch(instr_disp)
         .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-    let register_reads = encoded.footprint.register_reads.clone();
-    let effects = encoded.footprint.encoded.clone();
-    if effects != machine.encoded {
+    if encoded.footprint.encoded != machine.encoded {
         return Err(Error::BranchEffectsMismatch(instruction.id));
     }
+    let register_reads = order_scratch.intern_reads(&encoded.footprint.register_reads);
+    let effects = order_scratch.intern_effects(&encoded.footprint.encoded);
     if u64::try_from(bytes.len()).ok() != Some(byte_count)
         || !declared_size_matches(machine.size, byte_count)
     {

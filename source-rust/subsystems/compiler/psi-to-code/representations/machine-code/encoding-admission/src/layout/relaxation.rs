@@ -348,7 +348,7 @@ fn branch_preserves_edge(
                 && before.target_edge == after.target_edge
                 && before.target_block == after.target_block
                 && before.decoded_effects == after.decoded_effects
-                && after.decoded_effects == form.footprint.encoded =>
+                && after.decoded_effects.as_ref() == &form.footprint.encoded =>
         {
             (
                 after.target_block,
@@ -366,9 +366,10 @@ fn branch_preserves_edge(
                 && offsets.get(after.when_fallthrough_block) == Some(end)
                 && after.when_fallthrough_offset == end
                 && before.decoded_effects == after.decoded_effects
-                && after.decoded_effects == form.footprint.encoded
+                && after.decoded_effects.as_ref() == &form.footprint.encoded
                 && before.decoded_register_reads == after.decoded_register_reads
-                && after.decoded_register_reads == form.footprint.register_reads =>
+                && after.decoded_register_reads.as_ref()
+                    == form.footprint.register_reads.as_slice() =>
         {
             (
                 after.when_taken_block,

@@ -638,8 +638,8 @@ fn frame_epilogue_growth_widens_out_of_range_rel8_and_preserves_in_range_rel8() 
                     when_fallthrough_block: SelectedBlockId(2),
                     when_fallthrough_offset: 2,
                     byte_displacement: padding + 1,
-                    decoded_register_reads: encoded.footprint().register_reads.clone(),
-                    decoded_effects: encoded.footprint().encoded.clone(),
+                    decoded_register_reads: encoded.footprint().register_reads.clone().into(),
+                    decoded_effects: encoded.footprint().encoded.clone().into(),
                 },
             )));
             let mut filler = branch.clone();
@@ -941,8 +941,8 @@ fn aarch64_source(
             when_fallthrough_block: SelectedBlockId(fallthrough),
             when_fallthrough_offset: fallthrough_offset,
             byte_displacement: displacement,
-            decoded_register_reads: encoded.footprint().register_reads.clone(),
-            decoded_effects: encoded.footprint().encoded.clone(),
+            decoded_register_reads: encoded.footprint().register_reads.clone().into(),
+            decoded_effects: encoded.footprint().encoded.clone().into(),
         },
     )));
     function.bytes = function
@@ -1166,10 +1166,8 @@ fn placed_cbnz_preserves_the_encoded_register_and_backward_target() {
     )
     .unwrap();
     row.bytes.copy_from_slice(cbnz.bytes());
-    branch
-        .decoded_register_reads
-        .clone_from(&cbnz.footprint().register_reads);
-    branch.decoded_effects.clone_from(&cbnz.footprint().encoded);
+    branch.decoded_register_reads = cbnz.footprint().register_reads.clone().into();
+    branch.decoded_effects = cbnz.footprint().encoded.clone().into();
     let offset = row.offset as usize;
     function.bytes[offset..offset + 4].copy_from_slice(cbnz.bytes());
     let controls = fixture_controls(&source, physical);
@@ -1292,7 +1290,7 @@ fn an_elided_jump_falls_into_the_next_blocks_return_epilogue() {
             target_block: next,
             target_offset: 0,
             byte_displacement: 0,
-            decoded_effects: encoding.footprint().encoded.clone(),
+            decoded_effects: encoding.footprint().encoded.clone().into(),
         },
     )));
     row.internal_machine_fixup = None;
@@ -1383,7 +1381,7 @@ fn check_loop_entry(elide_jump: bool) {
                 target_block: jump_target,
                 target_offset: header_offset + displacement as u64,
                 byte_displacement: displacement,
-                decoded_effects: jump_enc.footprint().encoded.clone(),
+                decoded_effects: jump_enc.footprint().encoded.clone().into(),
             },
         ))),
         internal_machine_fixup: None,
@@ -1441,8 +1439,8 @@ fn check_loop_entry(elide_jump: bool) {
                 when_fallthrough_block: b3,
                 when_fallthrough_offset: header_offset + 6,
                 byte_displacement: -6,
-                decoded_effects: cond_enc.footprint().encoded.clone(),
-                decoded_register_reads: cond_enc.footprint().register_reads.clone(),
+                decoded_effects: cond_enc.footprint().encoded.clone().into(),
+                decoded_register_reads: cond_enc.footprint().register_reads.clone().into(),
             },
         ))),
         internal_machine_fixup: None,

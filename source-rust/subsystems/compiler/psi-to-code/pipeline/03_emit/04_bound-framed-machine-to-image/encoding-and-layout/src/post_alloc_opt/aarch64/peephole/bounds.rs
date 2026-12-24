@@ -272,8 +272,11 @@ mod tests {
                 when_fallthrough_block: SelectedBlockId(fall),
                 when_fallthrough_offset: 0,
                 byte_displacement: 0,
-                decoded_register_reads: Vec::new(),
-                decoded_effects: MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(MachineEncodedEffects::fallthrough_v1(
+                    Vec::new(),
+                    Vec::new(),
+                )),
             })));
             row
         };

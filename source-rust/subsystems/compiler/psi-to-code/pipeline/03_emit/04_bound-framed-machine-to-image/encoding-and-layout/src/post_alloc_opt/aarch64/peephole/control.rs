@@ -437,8 +437,9 @@ pub(in crate::post_alloc_opt) fn rotate_loop_tests(
         };
         let template = &forms.baseline;
         if template.bytes.len() != 4
-            || template.footprint.register_reads != condition.decoded_register_reads
-            || template.footprint.encoded != condition.decoded_effects
+            || template.footprint.register_reads.as_slice()
+                != condition.decoded_register_reads.as_ref()
+            || template.footprint.encoded != *condition.decoded_effects
         {
             continue;
         }
@@ -564,8 +565,11 @@ mod tests {
                 when_fallthrough_block: SelectedBlockId(fall),
                 when_fallthrough_offset: 0,
                 byte_displacement: 0,
-                decoded_register_reads: Vec::new(),
-                decoded_effects: MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+                decoded_register_reads: std::sync::Arc::from([]),
+                decoded_effects: std::sync::Arc::new(MachineEncodedEffects::fallthrough_v1(
+                    Vec::new(),
+                    Vec::new(),
+                )),
             })));
             Block {
                 block: SelectedBlockId(id),

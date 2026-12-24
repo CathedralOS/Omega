@@ -12,25 +12,66 @@ use selected_instruction_analyses::simd_cost::{MicroarchModel, PortPressure};
 /// Larger regions are split into consecutive windows to bound compile time.
 pub(crate) const MAX_SCHED_REGION: usize = 64;
 
+/// Recycled 4 KiB edge-latency scratch matrix so scheduling windows avoid
+/// zero-initializing 4 KiB on the stack per window (only entries whose bit is
+/// set in `succ_mask` are read).
+pub(crate) struct SchedulerScratch {
+    edge_lat: [[u8; MAX_SCHED_REGION]; MAX_SCHED_REGION],
+}
+
+impl Default for SchedulerScratch {
+    fn default() -> Self {
+        Self {
+            edge_lat: [[0_u8; MAX_SCHED_REGION]; MAX_SCHED_REGION],
+        }
+    }
+}
+
 /// Schedule a straight-line pure region of up to `MAX_SCHED_REGION` decoded
 /// instructions into caller-provided stack storage with zero heap allocations.
 ///
 /// Returns `true` when reordering reduces or hides stalls (writing a
 /// permutation of `0..insns.len()` into `order_out[..insns.len()]`), or
 /// `false` when the schedule equals the original order.
+#[cfg(test)]
 pub(crate) fn schedule_region_into(
     insns: &[DecodedInsn],
     order_out: &mut [usize; MAX_SCHED_REGION],
 ) -> bool {
-    schedule_region_into_with_model(insns, &MicroarchModel::X86_64_ZEN4, order_out)
+    let mut scratch = SchedulerScratch::default();
+    schedule_region_into_with_scratch(insns, order_out, &mut scratch)
+}
+
+pub(crate) fn schedule_region_into_with_scratch(
+    insns: &[DecodedInsn],
+    order_out: &mut [usize; MAX_SCHED_REGION],
+    scratch: &mut SchedulerScratch,
+) -> bool {
+    schedule_region_into_with_model_and_scratch(
+        insns,
+        &MicroarchModel::X86_64_ZEN4,
+        order_out,
+        scratch,
+    )
 }
 
 /// Schedule a straight-line pure region of up to `MAX_SCHED_REGION` decoded
 /// instructions using execution-port vectors from `model`.
+#[cfg(test)]
 pub(crate) fn schedule_region_into_with_model(
     insns: &[DecodedInsn],
     model: &MicroarchModel,
     order_out: &mut [usize; MAX_SCHED_REGION],
+) -> bool {
+    let mut scratch = SchedulerScratch::default();
+    schedule_region_into_with_model_and_scratch(insns, model, order_out, &mut scratch)
+}
+
+fn schedule_region_into_with_model_and_scratch(
+    insns: &[DecodedInsn],
+    model: &MicroarchModel,
+    order_out: &mut [usize; MAX_SCHED_REGION],
+    scratch: &mut SchedulerScratch,
 ) -> bool {
     let n = insns.len();
     debug_assert!(n <= MAX_SCHED_REGION);
@@ -38,10 +79,10 @@ pub(crate) fn schedule_region_into_with_model(
         return false;
     }
 
-    // Stack-only 64-bit successor bitmasks and compact u8 edge latency matrix:
-    // eliminates 65+ `Vec` heap allocations and halves stack zero-init per window.
+    // Stack-only 64-bit successor bitmasks and recycled u8 edge latency matrix:
+    // eliminates 65+ `Vec` heap allocations and per-window 4 KiB stack zero-init.
     let mut succ_mask = [0_u64; MAX_SCHED_REGION];
-    let mut edge_lat = [[0_u8; MAX_SCHED_REGION]; MAX_SCHED_REGION];
+    let edge_lat = &mut scratch.edge_lat;
     let mut in_degree = [0_u8; MAX_SCHED_REGION];
 
     let has_barrier = insns.iter().any(|insn| insn.is_barrier);

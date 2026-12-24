@@ -353,8 +353,8 @@ mod tests {
             when_fallthrough_block: block,
             when_fallthrough_offset: 0,
             byte_displacement: 0,
-            decoded_register_reads: Vec::new(),
-            decoded_effects: conditional_effects.clone(),
+            decoded_register_reads: std::sync::Arc::from([]),
+            decoded_effects: std::sync::Arc::new(conditional_effects.clone()),
         });
         let jump = ResolvedBranchEvidence::Jump(ResolvedJumpEvidence {
             source_block: block,
@@ -362,7 +362,7 @@ mod tests {
             target_block: block,
             target_offset: 0,
             byte_displacement: 0,
-            decoded_effects: jump_effects.clone(),
+            decoded_effects: std::sync::Arc::new(jump_effects.clone()),
         });
 
         assert_eq!(

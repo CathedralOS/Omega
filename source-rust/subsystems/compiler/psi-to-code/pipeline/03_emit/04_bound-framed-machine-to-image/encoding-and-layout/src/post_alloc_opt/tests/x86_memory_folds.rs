@@ -203,9 +203,11 @@ fn folds_stop_at_target_block_entries() {
                     target_block: super::SelectedBlockId(1),
                     target_offset: offset,
                     byte_displacement: displacement,
-                    decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
-                        vec![],
-                        vec![],
+                    decoded_effects: std::sync::Arc::new(
+                        selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                            vec![],
+                            vec![],
+                        ),
                     ),
                 },
             ),
