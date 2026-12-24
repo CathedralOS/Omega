@@ -19,7 +19,7 @@ pub(super) struct Member {
     symbol: u32,
     selection: usize,
     method: usize,
-    member: String,
+    member: std::sync::Arc<str>,
 }
 
 pub(super) fn lower_members(
@@ -151,7 +151,7 @@ pub(super) fn lower_members(
                 symbol,
                 selection: selection_index,
                 method: method_index,
-                member: member_path,
+                member: std::sync::Arc::from(member_path),
             });
         }
     }

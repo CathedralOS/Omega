@@ -671,9 +671,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                 callee.name.as_str(context.syntax),
                 plan.machine_id,
             )?;
-            owner
-                .path
-                .push_str(&format!("::<{}>", argument.identity(None)));
+            owner.path =
+                std::sync::Arc::from(format!("{}::<{}>", owner.path, argument.identity(None)));
         }
         let scalar = nominal.as_ref().and_then(|source| {
             let context::MachineSource::Item(item) = plan.source else {

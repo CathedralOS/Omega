@@ -8,9 +8,9 @@ use syntax_trees::statement::StatementNode;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct Application {
-    family: usize,         // Index into `context.indexed.records`.
+    family: usize,                   // Index into `context.indexed.records`.
     at: Vec<EvidenceTerm>, // Concrete literal or enclosing parameter index for each value index.
-    types: Vec<String>,    // Written type-parameter names in declaration order.
+    types: Vec<std::sync::Arc<str>>, // Written type-parameter names in declaration order.
 }
 
 #[derive(Default)]
@@ -178,7 +178,9 @@ impl EvidenceScope {
                 .iter()
                 .any(|&(ordinal, _)| ordinal as usize == position)
             {
-                applied.types.push(ident.ok_or_else(invalid)?.to_owned());
+                applied
+                    .types
+                    .push(std::sync::Arc::from(ident.ok_or_else(invalid)?));
             } else {
                 let expected = record.indices[applied.at.len()]
                     .integer()
@@ -344,7 +346,7 @@ impl EvidenceScope {
                             == Some(params[position as usize].name.as_str(syntax))
                     })
                     .ok_or_else(invalid)?;
-                let expected = &applied.types[type_index];
+                let expected = applied.types[type_index].as_ref();
                 let valid = match syntax.expressions.expression(written.value) {
                     ExpressionNode::Boolean(_) => expected == "bool",
                     ExpressionNode::Name { .. } => {

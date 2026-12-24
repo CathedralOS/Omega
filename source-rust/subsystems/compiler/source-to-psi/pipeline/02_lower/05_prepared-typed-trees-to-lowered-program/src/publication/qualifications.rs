@@ -665,9 +665,16 @@ impl Qualifications {
                     }
                     RouteKind::Exact => {
                         if issuer.bodies.is_empty() {
-                            let path = issuer.exact_path.clone().unwrap_or_else(|| {
-                                format!("side_table::unselected::{}", issuer.name)
-                            });
+                            let path = issuer
+                                .exact_path
+                                .as_deref()
+                                .map(std::borrow::Cow::Borrowed)
+                                .unwrap_or_else(|| {
+                                    std::borrow::Cow::Owned(format!(
+                                        "side_table::unselected::{}",
+                                        issuer.name
+                                    ))
+                                });
                             let semantic = self.identities.intern(&path);
                             let machine_identity =
                                 self.identities.intern(&format!("machine {path}"));
@@ -779,9 +786,16 @@ impl Qualifications {
                                 let owner_str =
                                     caller.declaration.as_deref().ok_or_else(unsupported)?;
                                 let entry_str = owner_str.to_owned();
-                                let path = caller.exact_path.clone().unwrap_or_else(|| {
-                                    format!("side_table::unselected::{}", caller.name)
-                                });
+                                let path = caller
+                                    .exact_path
+                                    .as_deref()
+                                    .map(std::borrow::Cow::Borrowed)
+                                    .unwrap_or_else(|| {
+                                        std::borrow::Cow::Owned(format!(
+                                            "side_table::unselected::{}",
+                                            caller.name
+                                        ))
+                                    });
                                 let callable_str = format!("machine {path}");
                                 let owner_id = identities.intern(owner_str);
                                 let callable_id = identities.intern(&callable_str);
@@ -797,7 +811,7 @@ impl Qualifications {
                                     (
                                         false,
                                         [
-                                            path.into_bytes(),
+                                            path.as_bytes().to_vec(),
                                             applied.into_bytes(),
                                             revision_bytes.to_vec(),
                                         ],

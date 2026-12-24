@@ -327,8 +327,8 @@ pub(in crate::side_table_lowering) fn needs_static_arguments(
 pub(in crate::side_table_lowering) struct NominalSource {
     pub(in crate::side_table_lowering) crypto_round: Option<terminal_psi::CheckedCryptoRound>,
     pub(in crate::side_table_lowering) package: Option<semantic_vocabulary::PackageKeyIdentity>, // None for toolchain sources.
-    pub(in crate::side_table_lowering) owner: String, // Encoded `OwnerForm::Package` or `OwnerForm::ToolchainSource` atom.
-    pub(in crate::side_table_lowering) path: String,  // `<logical_filename>::<declaration_name>`.
+    pub(in crate::side_table_lowering) owner: std::sync::Arc<str>, // Encoded `OwnerForm::Package` or `OwnerForm::ToolchainSource` atom.
+    pub(in crate::side_table_lowering) path: std::sync::Arc<str>, // `<logical_filename>::<declaration_name>`.
 }
 
 impl NominalSource {
@@ -337,13 +337,13 @@ impl NominalSource {
             encoding::{atom, compound},
             vocabulary::{Label, NameForm},
         };
-        let path = match state {
-            Some(state) => format!("{}::{state}", self.path),
-            None => self.path.clone(),
+        let path_atom = match state {
+            Some(state) => atom(Label::Path, &format!("{}::{state}", self.path)),
+            None => atom(Label::Path, &self.path),
         };
         compound(
             NameForm::Nominal,
-            [self.owner.clone(), atom(Label::Path, &path)],
+            [self.owner.as_ref().to_owned(), path_atom],
         )
     }
 
@@ -356,15 +356,15 @@ impl NominalSource {
             )
         });
         self.package.is_none()
-            && self.owner == *EXPECTED_OWNER
+            && self.owner.as_ref() == EXPECTED_OWNER.as_str()
             && self.path.starts_with("concurrency/synchronization.omg::")
     }
 }
 
 pub(in crate::side_table_lowering) struct NominalSourceOwner {
     package: Option<semantic_vocabulary::PackageKeyIdentity>,
-    owner: String,
-    filename: String,
+    owner: std::sync::Arc<str>,
+    filename: std::sync::Arc<str>,
 }
 
 impl NominalSourceOwner {
@@ -406,8 +406,8 @@ impl NominalSourceOwner {
         };
         Some(Self {
             package,
-            owner,
-            filename,
+            owner: std::sync::Arc::from(owner),
+            filename: std::sync::Arc::from(filename),
         })
     }
 
@@ -416,7 +416,7 @@ impl NominalSourceOwner {
             crypto_round: None,
             package: self.package,
             owner: self.owner.clone(),
-            path: format!("{}::{name}", self.filename),
+            path: std::sync::Arc::from(format!("{}::{name}", self.filename)),
         }
     }
 }
