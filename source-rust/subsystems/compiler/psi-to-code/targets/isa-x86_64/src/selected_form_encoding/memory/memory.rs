@@ -74,13 +74,14 @@ fn store_width(kind: Kind) -> Result<u8, Error> {
     }
 }
 
-fn ordinary_request(
+fn ordinary_request_into(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     displacement: i64,
-) -> Result<(Vec<u8>, X86_64SelectedFormFootprint), Error> {
+    scratch: &mut super::X86_64SelectedFormScratch,
+) -> Result<(), Error> {
     if matches!(
         kind,
         Kind::Store64 {
@@ -122,7 +123,8 @@ fn ordinary_request(
         return Err(Error::EncodedFormMismatch);
     }
     let narrow_load = matches!(kind, Kind::Load8 { .. } | Kind::Load16 { .. });
-    let mut bytes = Vec::with_capacity(9);
+    scratch.bytes.clear();
+    let bytes = &mut scratch.bytes;
     // AddressOffset carries a u32 byte offset, but LEA sign-extends disp32.
     // Accumulate full positive steps in the destination, preserving flags
     // and the original register footprint even when base and result alias.
@@ -130,7 +132,7 @@ fn ordinary_request(
     if matches!(kind, Kind::AddressOffset { .. }) {
         while displacement > i64::from(i32::MAX) {
             bytes.extend([rex64(reg, 0, base), opcode]);
-            append_base_displacement(&mut bytes, reg, base, i32::MAX);
+            append_base_displacement(bytes, reg, base, i32::MAX);
             base = reg;
             displacement -= i64::from(i32::MAX);
         }
@@ -149,7 +151,7 @@ fn ordinary_request(
         bytes.push(0x0f);
     }
     bytes.push(opcode);
-    append_base_displacement(&mut bytes, reg, base, disp);
+    append_base_displacement(bytes, reg, base, disp);
 
     let catalog = crate::x86_64_register_constraint_catalog_for(physical);
     let constraint = catalog
@@ -157,17 +159,17 @@ fn ordinary_request(
         .expect("canonical memory constraint");
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let (reads, writes, memory, trap) = match kind {
+    let (reads, writes, memory, trap): (&[u16], &[u16], MemEff, Trap) = match kind {
         Kind::Store { .. } => (
-            vec![0u16, 1],
-            vec![],
+            &[0u16, 1],
+            &[],
             MemEff::WritePointerV1 { pointer_operand: 0 },
             Trap::MayArchitecturalFaultV1,
         ),
-        Kind::AddressOffset { .. } => (vec![0], vec![1], MemEff::NoneV1, Trap::NeverV1),
+        Kind::AddressOffset { .. } => (&[0], &[1], MemEff::NoneV1, Trap::NeverV1),
         _ => (
-            vec![0],
-            vec![1],
+            &[0],
+            &[1],
             MemEff::ReadPointerV1 {
                 pointer_operand: 0,
                 byte_count: u16::from(width),
@@ -175,24 +177,36 @@ fn ordinary_request(
             Trap::MayArchitecturalFaultV1,
         ),
     };
-    let footprint = X86_64SelectedFormFootprint {
-        register_reads: reads.iter().map(|&i| operands[i as usize]).collect(),
-        register_writes: writes.iter().map(|&i| operands[i as usize]).collect(),
-        writes_rflags: false,
-        encoded: MachineEncodedEffects {
-            external_operand_reads: reads,
-            external_operand_writes: writes,
-            implicit_state: selected_instructions::ImplicitMachineState::None,
-            implicit_unit_uses: constraint.implicit_uses.clone(),
-            implicit_unit_defs: constraint.implicit_defs.clone(),
-            implicit_unit_clobbers: constraint.clobbers.clone(),
-            memory,
-            stack: MachineEncodedStackEffect::UnchangedV1,
-            trap,
-            control: MachineEncodedControlEffect::FallThroughV1,
-        },
-    };
-    Ok((bytes, footprint))
+    scratch.clear_effects();
+    scratch
+        .register_reads
+        .extend(reads.iter().map(|&i| operands[i as usize]));
+    scratch
+        .register_writes
+        .extend(writes.iter().map(|&i| operands[i as usize]));
+    scratch
+        .encoded
+        .external_operand_reads
+        .extend_from_slice(reads);
+    scratch
+        .encoded
+        .external_operand_writes
+        .extend_from_slice(writes);
+    scratch
+        .encoded
+        .implicit_unit_uses
+        .extend_from_slice(&constraint.implicit_uses);
+    scratch
+        .encoded
+        .implicit_unit_defs
+        .extend_from_slice(&constraint.implicit_defs);
+    scratch
+        .encoded
+        .implicit_unit_clobbers
+        .extend_from_slice(&constraint.clobbers);
+    scratch.encoded.memory = memory;
+    scratch.encoded.trap = trap;
+    Ok(())
 }
 
 fn mem_alu_request(
@@ -354,15 +368,23 @@ fn mem_alu_request(
     Ok(Some((bytes, footprint)))
 }
 
-pub fn encode_x86_64_selected_memory_form(
+pub fn encode_x86_64_selected_memory_form_into(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     displacement: i64,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    scratch: &mut super::X86_64SelectedFormScratch,
+) -> Result<(), Error> {
     if let Some((ord, alt)) = accessor_scalar_target(kind, alternative)? {
-        return encode_x86_64_selected_memory_form(physical, ord, alt, operands, displacement);
+        return encode_x86_64_selected_memory_form_into(
+            physical,
+            ord,
+            alt,
+            operands,
+            displacement,
+            scratch,
+        );
     }
     if matches!(
         kind,
@@ -384,33 +406,77 @@ pub fn encode_x86_64_selected_memory_form(
             | Kind::LoadFloat64Frame { .. }
             | Kind::StoreFloat64Frame { .. }
     ) {
-        return frame::encode(physical, kind, alternative, operands, displacement, 1);
-    }
-    if matches!(
-        kind,
-        Kind::SaveFloatingControl { .. } | Kind::RestoreFloatingControl { .. }
-    ) {
-        return super::floating_control::encode_x86_64_selected_floating_control_form(
+        return frame::encode_into(
             physical,
             kind,
             alternative,
             operands,
             displacement,
+            1,
+            scratch,
         );
     }
+    if matches!(
+        kind,
+        Kind::SaveFloatingControl { .. } | Kind::RestoreFloatingControl { .. }
+    ) {
+        scratch.assign_from_validated(
+            super::floating_control::encode_x86_64_selected_floating_control_form(
+                physical,
+                kind,
+                alternative,
+                operands,
+                displacement,
+            )?,
+        );
+        return Ok(());
+    }
     if matches!(kind, Kind::LoadPacked { .. } | Kind::StorePacked { .. }) {
-        return packed::encode(physical, kind, alternative, operands, displacement);
+        scratch.assign_from_validated(packed::encode(
+            physical,
+            kind,
+            alternative,
+            operands,
+            displacement,
+        )?);
+        return Ok(());
     }
     if kind.is_indexed_load() || matches!(kind, Kind::StoreIndexed { .. }) {
-        return indexed::encode(physical, kind, alternative, operands, displacement);
+        scratch.assign_from_validated(indexed::encode(
+            physical,
+            kind,
+            alternative,
+            operands,
+            displacement,
+        )?);
+        return Ok(());
     }
     if let Some((bytes, footprint)) =
         mem_alu_request(physical, kind, alternative, operands, displacement)?
     {
-        return Ok(ValidatedX86_64SelectedFormEncoding { bytes, footprint });
+        scratch.assign_from_validated(ValidatedX86_64SelectedFormEncoding { bytes, footprint });
+        return Ok(());
     }
-    let (bytes, footprint) = ordinary_request(physical, kind, alternative, operands, displacement)?;
-    Ok(ValidatedX86_64SelectedFormEncoding { bytes, footprint })
+    ordinary_request_into(physical, kind, alternative, operands, displacement, scratch)
+}
+
+pub fn encode_x86_64_selected_memory_form(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let mut scratch = super::X86_64SelectedFormScratch::new();
+    encode_x86_64_selected_memory_form_into(
+        physical,
+        kind,
+        alternative,
+        operands,
+        displacement,
+        &mut scratch,
+    )?;
+    Ok(scratch.clone_validated())
 }
 
 pub fn validate_x86_64_selected_memory_form(
@@ -494,8 +560,18 @@ pub fn validate_x86_64_selected_memory_form(
             footprint,
         });
     }
-    let (expected, footprint) =
-        ordinary_request(physical, kind, alternative, operands, displacement)?;
+    let mut scratch = super::X86_64SelectedFormScratch::new();
+    ordinary_request_into(
+        physical,
+        kind,
+        alternative,
+        operands,
+        displacement,
+        &mut scratch,
+    )?;
+    let validated = scratch.clone_validated();
+    let expected = validated.bytes;
+    let footprint = validated.footprint;
     if bytes.len() != expected.len() {
         return Err(Error::MalformedEncoding);
     }

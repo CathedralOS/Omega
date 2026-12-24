@@ -663,6 +663,12 @@ pub struct RegisterConstraintCatalog {
 
 impl RegisterConstraintCatalog {
     pub fn constraint(&self, key: RegisterConstraintKey) -> Option<&RegisterInstructionConstraint> {
+        if self.required.len() == self.constraints.len()
+            && let Ok(position) = self.required.binary_search(&key)
+            && self.constraints[position].key == key
+        {
+            return Some(&self.constraints[position]);
+        }
         find_register_constraint(&self.constraints, key)
     }
 
@@ -727,9 +733,10 @@ impl PreparedRegisterConstraintCatalog {
     }
 
     pub fn constraint(&self, key: RegisterConstraintKey) -> Option<&RegisterInstructionConstraint> {
+        // `required` holds 8-byte keys in strict 1:1 order with `constraints` (112 B/row).
         self.catalog
-            .constraints
-            .binary_search_by_key(&key, |row| row.key)
+            .required
+            .binary_search(&key)
             .ok()
             .map(|position| &self.catalog.constraints[position])
     }

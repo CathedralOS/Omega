@@ -307,23 +307,23 @@ fn check_activation_base(kind: Kind, displacement: i64, alignment_bytes: u16) ->
     Ok(())
 }
 
-fn finish(
+fn fill_finish(
     physical: &ValidatedPhysicalRegisterModel,
     req: &FrameRequest,
     operands: &[RegisterViewId],
     alignment_bytes: u16,
-    bytes: Vec<u8>,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    scratch: &mut super::super::X86_64SelectedFormScratch,
+) -> Result<(), Error> {
     let catalog = crate::x86_64_register_constraint_catalog_for(physical);
     let constraint = catalog
         .constraint(req.constraint_key)
         .ok_or(Error::AlternativeMismatch)?;
     let stack_pointer = canonical_rsp_view_id(physical)?;
-    let (reads, writes, memory, trap) = match req.access {
-        FrameAccess::Address => (vec![], vec![0], MemEff::NoneV1, Trap::NeverV1),
+    let (reads, writes, memory, trap): (&[u16], &[u16], MemEff, Trap) = match req.access {
+        FrameAccess::Address => (&[], &[0], MemEff::NoneV1, Trap::NeverV1),
         FrameAccess::Load { width } => (
-            vec![],
-            vec![0],
+            &[],
+            &[0],
             MemEff::ReadFrameStorageV1 {
                 stack_pointer,
                 byte_count: u16::from(width),
@@ -331,8 +331,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::Store { width } => (
-            vec![0],
-            vec![1],
+            &[0],
+            &[1],
             MemEff::WriteFrameStorageV1 {
                 stack_pointer,
                 byte_count: u16::from(width),
@@ -340,8 +340,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::FloatLoad64 => (
-            vec![],
-            vec![0, 1],
+            &[],
+            &[0, 1],
             MemEff::ReadFrameStorageV1 {
                 stack_pointer,
                 byte_count: 8,
@@ -349,8 +349,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::FloatStore64 => (
-            vec![0],
-            vec![1],
+            &[0],
+            &[1],
             MemEff::WriteFrameStorageV1 {
                 stack_pointer,
                 byte_count: 8,
@@ -358,8 +358,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::Wide { width, load: true } => (
-            vec![],
-            vec![0],
+            &[],
+            &[0],
             MemEff::ReadFrameStorageV1 {
                 stack_pointer,
                 byte_count: u16::from(width),
@@ -367,8 +367,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::Wide { width, load: false } => (
-            vec![0],
-            vec![],
+            &[0],
+            &[],
             MemEff::WriteFrameStorageV1 {
                 stack_pointer,
                 byte_count: u16::from(width),
@@ -376,8 +376,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::PackedLoad128 => (
-            vec![],
-            vec![0, 1],
+            &[],
+            &[0, 1],
             MemEff::ReadFrameStorageV1 {
                 stack_pointer,
                 byte_count: 16,
@@ -385,8 +385,8 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
         FrameAccess::PackedStore128 => (
-            vec![0],
-            vec![1],
+            &[0],
+            &[1],
             MemEff::WriteFrameStorageV1 {
                 stack_pointer,
                 byte_count: 16,
@@ -394,85 +394,81 @@ fn finish(
             Trap::MayArchitecturalFaultV1,
         ),
     };
-    Ok(ValidatedX86_64SelectedFormEncoding {
-        bytes,
-        footprint: X86_64SelectedFormFootprint {
-            register_reads: reads.iter().map(|&i| operands[usize::from(i)]).collect(),
-            register_writes: writes.iter().map(|&i| operands[usize::from(i)]).collect(),
-            // Over-aligned frame addresses emit an `and` mask that clobbers RFLAGS;
-            // unaligned (`alignment_bytes == 1`) accesses use `lea` or `[rsp + disp]`.
-            writes_rflags: alignment_bytes != 1,
-            encoded: MachineEncodedEffects {
-                external_operand_reads: reads,
-                external_operand_writes: writes,
-                implicit_state: selected_instructions::ImplicitMachineState::None,
-                implicit_unit_uses: constraint.implicit_uses.clone(),
-                implicit_unit_defs: constraint.implicit_defs.clone(),
-                implicit_unit_clobbers: constraint.clobbers.clone(),
-                memory,
-                stack: MachineEncodedStackEffect::UnchangedV1,
-                trap,
-                control: MachineEncodedControlEffect::FallThroughV1,
-            },
-        },
-    })
+    scratch.clear_effects();
+    scratch
+        .register_reads
+        .extend(reads.iter().map(|&i| operands[usize::from(i)]));
+    scratch
+        .register_writes
+        .extend(writes.iter().map(|&i| operands[usize::from(i)]));
+    // Over-aligned frame addresses emit an `and` mask that clobbers RFLAGS;
+    // unaligned (`alignment_bytes == 1`) accesses use `lea` or `[rsp + disp]`.
+    scratch.writes_rflags = alignment_bytes != 1;
+    scratch
+        .encoded
+        .external_operand_reads
+        .extend_from_slice(reads);
+    scratch
+        .encoded
+        .external_operand_writes
+        .extend_from_slice(writes);
+    scratch
+        .encoded
+        .implicit_unit_uses
+        .extend_from_slice(&constraint.implicit_uses);
+    scratch
+        .encoded
+        .implicit_unit_defs
+        .extend_from_slice(&constraint.implicit_defs);
+    scratch
+        .encoded
+        .implicit_unit_clobbers
+        .extend_from_slice(&constraint.clobbers);
+    scratch.encoded.memory = memory;
+    scratch.encoded.trap = trap;
+    Ok(())
 }
 
-pub fn encode(
+pub fn encode_into(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     displacement: i64,
     alignment_bytes: u16,
-) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    scratch: &mut super::super::X86_64SelectedFormScratch,
+) -> Result<(), Error> {
     check_activation_base(kind, displacement, alignment_bytes)?;
     let req = parse_request(physical, kind, alternative, operands)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    let bytes = match req.access {
+    scratch.bytes.clear();
+    match req.access {
         FrameAccess::Wide { width, load } => {
-            // A dynamic alignment mask would need a scratch register and change flags.
             if alignment_bytes != 1 {
                 return Err(Error::EncodedFormMismatch);
             }
-            crate::frame_protocol::encode_frame_memory_signed(
+            crate::frame_protocol::encode_frame_memory_signed_into(
                 physical,
                 req.data_or_addr,
                 disp,
                 width,
                 load,
+                &mut scratch.bytes,
             )
-            .map_err(|_| Error::EncodedFormMismatch)?
+            .map_err(|_| Error::EncodedFormMismatch)?;
         }
         FrameAccess::Address => {
             if alignment_bytes == 1 {
-                crate::frame_protocol::encode_frame_address_signed(physical, req.data_or_addr, disp)
-                    .map_err(|_| Error::EncodedFormMismatch)?
-            } else {
-                let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                crate::encode_x86_64_aligned_frame_address(
-                    physical,
-                    req.data_or_addr,
-                    offset,
-                    alignment_bytes,
-                    req.member_offset,
-                )
-                .map_err(|_| Error::EncodedFormMismatch)?
-            }
-        }
-        FrameAccess::Load { width } => {
-            if alignment_bytes == 1 {
-                crate::frame_protocol::encode_frame_memory_signed(
+                crate::frame_protocol::encode_frame_address_signed_into(
                     physical,
                     req.data_or_addr,
                     disp,
-                    width,
-                    true,
+                    &mut scratch.bytes,
                 )
-                .map_err(|_| Error::EncodedFormMismatch)?
+                .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let mut bytes = crate::encode_x86_64_aligned_frame_address(
+                let tmp = crate::encode_x86_64_aligned_frame_address(
                     physical,
                     req.data_or_addr,
                     offset,
@@ -480,7 +476,32 @@ pub fn encode(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                bytes.extend_from_slice(
+                scratch.bytes.extend_from_slice(&tmp);
+            }
+        }
+        FrameAccess::Load { width } => {
+            if alignment_bytes == 1 {
+                crate::frame_protocol::encode_frame_memory_signed_into(
+                    physical,
+                    req.data_or_addr,
+                    disp,
+                    width,
+                    true,
+                    &mut scratch.bytes,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?;
+            } else {
+                let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
+                let tmp = crate::encode_x86_64_aligned_frame_address(
+                    physical,
+                    req.data_or_addr,
+                    offset,
+                    alignment_bytes,
+                    req.member_offset,
+                )
+                .map_err(|_| Error::EncodedFormMismatch)?;
+                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
@@ -491,42 +512,42 @@ pub fn encode(
                     )
                     .map_err(|_| Error::EncodedFormMismatch)?,
                 );
-                bytes
             }
         }
         FrameAccess::Store { width } => {
             if alignment_bytes == 1 {
-                crate::frame_protocol::encode_frame_memory_signed(
+                crate::frame_protocol::encode_frame_memory_signed_into(
                     physical,
                     req.data_or_addr,
                     disp,
                     width,
                     false,
+                    &mut scratch.bytes,
                 )
-                .map_err(|_| Error::EncodedFormMismatch)?
+                .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
-                let scratch = req.scratch.expect("store carries address scratch");
+                let addr_scratch = req.scratch.expect("store carries address scratch");
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let mut bytes = crate::encode_x86_64_aligned_frame_address(
+                let tmp = crate::encode_x86_64_aligned_frame_address(
                     physical,
-                    scratch,
+                    addr_scratch,
                     offset,
                     alignment_bytes,
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                bytes.extend_from_slice(
+                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
-                        scratch,
+                        addr_scratch,
                         0,
                         width,
                         false,
                     )
                     .map_err(|_| Error::EncodedFormMismatch)?,
                 );
-                bytes
             }
         }
         FrameAccess::FloatLoad64
@@ -546,41 +567,63 @@ pub fn encode(
                 }
             };
             if alignment_bytes == 1 {
-                crate::frame_protocol::encode_frame_memory_signed(
+                crate::frame_protocol::encode_frame_memory_signed_into(
                     physical,
                     req.data_or_addr,
                     disp,
                     width,
                     is_load,
+                    &mut scratch.bytes,
                 )
-                .map_err(|_| Error::EncodedFormMismatch)?
+                .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
-                let scratch = req.scratch.expect("packed frame access carries scratch");
+                let addr_scratch = req.scratch.expect("packed frame access carries scratch");
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let mut bytes = crate::encode_x86_64_aligned_frame_address(
+                let tmp = crate::encode_x86_64_aligned_frame_address(
                     physical,
-                    scratch,
+                    addr_scratch,
                     offset,
                     alignment_bytes,
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                bytes.extend_from_slice(
+                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
                         req.data_or_addr,
-                        scratch,
+                        addr_scratch,
                         0,
                         width,
                         is_load,
                     )
                     .map_err(|_| Error::EncodedFormMismatch)?,
                 );
-                bytes
             }
         }
-    };
-    finish(physical, &req, operands, alignment_bytes, bytes)
+    }
+    fill_finish(physical, &req, operands, alignment_bytes, scratch)
+}
+
+pub fn encode(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    displacement: i64,
+    alignment_bytes: u16,
+) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    let mut scratch = super::super::X86_64SelectedFormScratch::new();
+    encode_into(
+        physical,
+        kind,
+        alternative,
+        operands,
+        displacement,
+        alignment_bytes,
+        &mut scratch,
+    )?;
+    Ok(scratch.clone_validated())
 }
 
 pub fn validate(

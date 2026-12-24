@@ -69,9 +69,14 @@ pub use hosted_write_byte::{
 };
 pub use jump::{encode_x86_64_selected_jump_form, validate_x86_64_selected_jump_form};
 pub use memory::frame::{
-    encode as encode_x86_64_selected_frame_form, validate as validate_x86_64_selected_frame_form,
+    encode as encode_x86_64_selected_frame_form,
+    encode_into as encode_x86_64_selected_frame_form_into,
+    validate as validate_x86_64_selected_frame_form,
 };
-pub use memory::{encode_x86_64_selected_memory_form, validate_x86_64_selected_memory_form};
+pub use memory::{
+    encode_x86_64_selected_memory_form, encode_x86_64_selected_memory_form_into,
+    validate_x86_64_selected_memory_form,
+};
 pub use normalized_foreign_call::{
     X86_64CallbackAddressMaterialization, X86_64CallbackMaterializationDestination,
     X86_64NormalizedForeignCallFixup, X86_64NormalizedForeignCallFixupKind,
@@ -116,6 +121,132 @@ impl ValidatedX86_64SelectedFormEncoding {
 
     pub const fn footprint(&self) -> &X86_64SelectedFormFootprint {
         &self.footprint
+    }
+}
+
+/// Reusable per-worker encoding buffers so steady-state row encoding allocates
+/// zero heap `Vec`s for encoded bytes, operand views, or implicit register sets.
+#[derive(Debug, Clone)]
+pub struct X86_64SelectedFormScratch {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) register_reads: Vec<RegisterViewId>,
+    pub(crate) register_writes: Vec<RegisterViewId>,
+    pub(crate) writes_rflags: bool,
+    pub(crate) encoded: MachineEncodedEffects,
+}
+
+impl Default for X86_64SelectedFormScratch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl X86_64SelectedFormScratch {
+    pub fn new() -> Self {
+        Self {
+            bytes: Vec::with_capacity(48),
+            register_reads: Vec::with_capacity(4),
+            register_writes: Vec::with_capacity(4),
+            writes_rflags: false,
+            encoded: MachineEncodedEffects {
+                external_operand_reads: Vec::with_capacity(4),
+                external_operand_writes: Vec::with_capacity(4),
+                implicit_state: selected_instructions::ImplicitMachineState::None,
+                implicit_unit_uses: Vec::with_capacity(4),
+                implicit_unit_defs: Vec::with_capacity(4),
+                implicit_unit_clobbers: Vec::with_capacity(8),
+                memory: MachineEncodedMemoryEffect::NoneV1,
+                stack: MachineEncodedStackEffect::UnchangedV1,
+                trap: MachineEncodedTrapBehavior::NeverV1,
+                control: MachineEncodedControlEffect::FallThroughV1,
+            },
+        }
+    }
+
+    #[inline]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    #[inline]
+    pub fn register_reads(&self) -> &[RegisterViewId] {
+        &self.register_reads
+    }
+
+    #[inline]
+    pub fn register_writes(&self) -> &[RegisterViewId] {
+        &self.register_writes
+    }
+
+    #[inline]
+    pub fn encoded(&self) -> &MachineEncodedEffects {
+        &self.encoded
+    }
+
+    #[inline]
+    pub(crate) fn clear_effects(&mut self) {
+        self.register_reads.clear();
+        self.register_writes.clear();
+        self.writes_rflags = false;
+        self.encoded.external_operand_reads.clear();
+        self.encoded.external_operand_writes.clear();
+        self.encoded.implicit_state = selected_instructions::ImplicitMachineState::None;
+        self.encoded.implicit_unit_uses.clear();
+        self.encoded.implicit_unit_defs.clear();
+        self.encoded.implicit_unit_clobbers.clear();
+        self.encoded.memory = MachineEncodedMemoryEffect::NoneV1;
+        self.encoded.stack = MachineEncodedStackEffect::UnchangedV1;
+        self.encoded.trap = MachineEncodedTrapBehavior::NeverV1;
+        self.encoded.control = MachineEncodedControlEffect::FallThroughV1;
+    }
+
+    pub(crate) fn assign_from_validated(&mut self, validated: ValidatedX86_64SelectedFormEncoding) {
+        self.bytes.clear();
+        self.bytes.extend_from_slice(&validated.bytes);
+        self.register_reads.clear();
+        self.register_reads
+            .extend_from_slice(&validated.footprint.register_reads);
+        self.register_writes.clear();
+        self.register_writes
+            .extend_from_slice(&validated.footprint.register_writes);
+        self.writes_rflags = validated.footprint.writes_rflags;
+        self.encoded.external_operand_reads.clear();
+        self.encoded
+            .external_operand_reads
+            .extend_from_slice(&validated.footprint.encoded.external_operand_reads);
+        self.encoded.external_operand_writes.clear();
+        self.encoded
+            .external_operand_writes
+            .extend_from_slice(&validated.footprint.encoded.external_operand_writes);
+        self.encoded.implicit_state = validated.footprint.encoded.implicit_state;
+        self.encoded.implicit_unit_uses.clear();
+        self.encoded
+            .implicit_unit_uses
+            .extend_from_slice(&validated.footprint.encoded.implicit_unit_uses);
+        self.encoded.implicit_unit_defs.clear();
+        self.encoded
+            .implicit_unit_defs
+            .extend_from_slice(&validated.footprint.encoded.implicit_unit_defs);
+        self.encoded.implicit_unit_clobbers.clear();
+        self.encoded
+            .implicit_unit_clobbers
+            .extend_from_slice(&validated.footprint.encoded.implicit_unit_clobbers);
+        self.encoded.memory = validated.footprint.encoded.memory;
+        self.encoded.stack = validated.footprint.encoded.stack;
+        self.encoded.trap = validated.footprint.encoded.trap;
+        self.encoded.control = validated.footprint.encoded.control;
+    }
+
+    pub(crate) fn clone_validated(&self) -> ValidatedX86_64SelectedFormEncoding {
+        ValidatedX86_64SelectedFormEncoding {
+            bytes: self.bytes.clone(),
+            footprint: X86_64SelectedFormFootprint {
+                register_reads: self.register_reads.clone(),
+                register_writes: self.register_writes.clone(),
+                writes_rflags: self.writes_rflags,
+                encoded: self.encoded.clone(),
+            },
+        }
     }
 }
 
@@ -632,6 +763,136 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedInterleave4U8x16RegsToMem
             | SelectedInstructionKind::PackedInterleave4U8x8RegsToMem
     )
+}
+
+pub fn encode_x86_64_selected_form_into(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: SelectedInstructionKind,
+    alternative: MachineAlternativeKey,
+    operands: &[RegisterViewId],
+    scratch: &mut X86_64SelectedFormScratch,
+) -> Result<(), X86_64SelectedFormEncodingError> {
+    if installed_interrupt::Form::from_kind(kind).is_some() {
+        scratch.assign_from_validated(installed_interrupt::encode(
+            physical,
+            kind,
+            alternative,
+            operands,
+        )?);
+        return Ok(());
+    }
+    if matches!(
+        kind,
+        SelectedInstructionKind::CopyBytes
+            | SelectedInstructionKind::VectorCopyBytes
+            | SelectedInstructionKind::StreamingCopy
+    ) {
+        // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
+        #[allow(clippy::wildcard_enum_match_arm)]
+        let family = match kind {
+            SelectedInstructionKind::StreamingCopy => MachineAlternativeFamily::StreamingCopy,
+            SelectedInstructionKind::VectorCopyBytes => MachineAlternativeFamily::VectorCopyBytes,
+            _ => MachineAlternativeFamily::CopyBytes,
+        };
+        if alternative.family != family {
+            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
+        }
+        scratch.assign_from_validated(copy_bytes::encode(physical, alternative, operands, 0)?);
+        return Ok(());
+    }
+    if is_packed_simd(kind) {
+        scratch.assign_from_validated(packed_integer::encode(
+            physical,
+            kind,
+            alternative,
+            operands,
+        )?);
+        return Ok(());
+    }
+    if matches!(
+        kind,
+        SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::VectorZeroBytes
+    ) {
+        let family = if kind == SelectedInstructionKind::VectorZeroBytes {
+            MachineAlternativeFamily::VectorZeroBytes
+        } else {
+            MachineAlternativeFamily::ZeroBytes
+        };
+        if alternative.family != family {
+            return Err(X86_64SelectedFormEncodingError::AlternativeMismatch);
+        }
+        scratch.assign_from_validated(zero_bytes::encode(physical, alternative, operands)?);
+        return Ok(());
+    }
+    if matches!(
+        kind,
+        SelectedInstructionKind::LoadEncodedScalar | SelectedInstructionKind::StoreEncodedScalar
+    ) {
+        scratch.assign_from_validated(encoded_scalar::encode(
+            physical,
+            kind,
+            alternative,
+            operands,
+        )?);
+        return Ok(());
+    }
+    if let SelectedInstructionKind::ScanByteSequence { predicate } = kind {
+        scratch.assign_from_validated(scan_byte_sequence::encode(
+            physical,
+            predicate,
+            alternative,
+            operands,
+            0,
+        )?);
+        return Ok(());
+    }
+    if kind == SelectedInstructionKind::CompareByteSequences {
+        scratch.assign_from_validated(compare_byte_sequences::encode(
+            physical,
+            alternative,
+            operands,
+            0,
+        )?);
+        return Ok(());
+    }
+    if is_float_bit_transfer(kind) {
+        scratch.assign_from_validated(float_bits::encode(physical, kind, alternative, operands)?);
+        return Ok(());
+    }
+    if let SelectedInstructionKind::NearestIeeeFloatArithmetic { form } = kind {
+        scratch.assign_from_validated(ieee_float_arithmetic::encode(
+            physical,
+            form,
+            alternative,
+            operands,
+        )?);
+        return Ok(());
+    }
+    if scalar_float_reg::is_scalar_float_reg(kind) {
+        scratch.assign_from_validated(scalar_float_reg::encode(
+            physical,
+            kind,
+            alternative,
+            operands,
+        )?);
+        return Ok(());
+    }
+    if let SelectedInstructionKind::FloatResultPolicy { form } = kind {
+        scratch.assign_from_validated(float_result_policy::encode(
+            physical,
+            form,
+            alternative,
+            operands,
+        )?);
+        return Ok(());
+    }
+    request_validation::validate_request(physical, kind, alternative, operands)?;
+    let regs = request_validation::resolve_scalar_registers(physical, kind, operands)?;
+    request_validation::validate_return_home(kind, &regs)?;
+    request_validation::validate_alias_partition(kind, alternative, &regs)?;
+    scalar_forms::encode_unchecked_into(kind, alternative, &regs, &mut scratch.bytes)?;
+    scalar_forms::fill_footprint(kind, alternative, operands, scratch);
+    Ok(())
 }
 
 pub fn encode_x86_64_selected_form(

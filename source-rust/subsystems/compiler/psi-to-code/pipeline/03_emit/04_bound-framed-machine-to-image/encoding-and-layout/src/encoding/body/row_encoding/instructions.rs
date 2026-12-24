@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_address_routed(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -13,47 +14,76 @@ pub(super) fn encode_address_routed(
     physical: &ValidatedPhysicalRegisterModel,
     address: ResolvedPhysicalAddress,
     store: &mut SelectedFormEncodedRowStore,
+    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
 ) -> Result<EncodedRowOutcome, Error> {
     let views = operand_views(machine);
     let views = views.as_slice();
     use post_allocation_machine::instructions::AddressForm;
     let displacement = address.displacement;
     match target.architecture {
-        Architecture::X86_64 => {
-            let encoded = match address.symbolic.form() {
-                AddressForm::Frame => encode_x86_64_selected_frame_form(
+        Architecture::X86_64 => match address.symbolic.form() {
+            AddressForm::Frame => {
+                isa_x86_64::encode_x86_64_selected_frame_form_into(
                     physical,
                     kind,
                     alternative,
                     views,
                     displacement,
                     address.frame_alignment_bytes,
-                ),
-                AddressForm::Memory => encode_x86_64_selected_memory_form(
+                    x86_64_scratch,
+                )
+                .map_err(Error::X86_64)?;
+                intern_validated_form(
+                    store,
+                    instruction,
+                    machine,
+                    x86_64_scratch.bytes(),
+                    x86_64_scratch.register_reads(),
+                    x86_64_scratch.register_writes(),
+                    x86_64_scratch.encoded(),
+                    Error::ArtifactMismatch,
+                )
+            }
+            AddressForm::Memory => {
+                isa_x86_64::encode_x86_64_selected_memory_form_into(
                     physical,
                     kind,
                     alternative,
                     views,
                     displacement,
-                ),
-                AddressForm::HostedWrite => encode_x86_64_selected_hosted_write_byte_form(
+                    x86_64_scratch,
+                )
+                .map_err(Error::X86_64)?;
+                intern_validated_form(
+                    store,
+                    instruction,
+                    machine,
+                    x86_64_scratch.bytes(),
+                    x86_64_scratch.register_reads(),
+                    x86_64_scratch.register_writes(),
+                    x86_64_scratch.encoded(),
+                    Error::ArtifactMismatch,
+                )
+            }
+            AddressForm::HostedWrite => {
+                let encoded = encode_x86_64_selected_hosted_write_byte_form(
                     target,
                     physical,
                     kind,
                     alternative,
                     views,
                     displacement,
-                ),
+                )
+                .map_err(Error::X86_64)?;
+                intern_encoded_form!(
+                    store,
+                    instruction,
+                    machine,
+                    encoded,
+                    Error::ArtifactMismatch
+                )
             }
-            .map_err(Error::X86_64)?;
-            intern_encoded_form!(
-                store,
-                instruction,
-                machine,
-                encoded,
-                Error::ArtifactMismatch
-            )
-        }
+        },
         Architecture::Aarch64 => {
             let encoded = match address.symbolic.form() {
                 AddressForm::Frame => encode_aarch64_selected_frame_form(
@@ -96,6 +126,7 @@ pub(super) fn encode_address_routed(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_scalar(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -105,27 +136,45 @@ pub(super) fn encode_scalar(
     machine: &PostAllocationMachineInstruction,
     physical: &ValidatedPhysicalRegisterModel,
     store: &mut SelectedFormEncodedRowStore,
+    x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
 ) -> Result<EncodedRowOutcome, Error> {
     let views = operand_views(machine);
     let views = views.as_slice();
     let mismatch_err = Error::ImplicitFootprintMismatch(instruction);
     match target.architecture {
-        Architecture::X86_64 => {
-            let encoded = match channel {
-                HostedChannel::ExitProcessI32 => encode_x86_64_selected_hosted_exit_process_form(
+        Architecture::X86_64 => match channel {
+            HostedChannel::ExitProcessI32 => {
+                let encoded = encode_x86_64_selected_hosted_exit_process_form(
                     target,
                     physical,
                     kind,
                     alternative,
                     views,
-                ),
-                HostedChannel::None => {
-                    encode_x86_64_selected_form(physical, kind, alternative, views)
-                }
+                )
+                .map_err(Error::X86_64)?;
+                intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
             }
-            .map_err(Error::X86_64)?;
-            intern_encoded_form!(store, instruction, machine, encoded, mismatch_err)
-        }
+            HostedChannel::None => {
+                isa_x86_64::encode_x86_64_selected_form_into(
+                    physical,
+                    kind,
+                    alternative,
+                    views,
+                    x86_64_scratch,
+                )
+                .map_err(Error::X86_64)?;
+                intern_validated_form(
+                    store,
+                    instruction,
+                    machine,
+                    x86_64_scratch.bytes(),
+                    x86_64_scratch.register_reads(),
+                    x86_64_scratch.register_writes(),
+                    x86_64_scratch.encoded(),
+                    mismatch_err,
+                )
+            }
+        },
         Architecture::Aarch64 => {
             let encoded = match channel {
                 HostedChannel::ExitProcessI32 => encode_aarch64_selected_hosted_exit_process_form(
