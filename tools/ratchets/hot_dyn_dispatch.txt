@@ -18,8 +18,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/package_publication.rs
 3 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee.rs
-1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/div_sqrt_ops.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/comparison.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/judgments.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/invocations/synchronous_calls/synchronous_calls.rs
@@ -31,9 +29,6 @@
 4 source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/owned_structure/complete_claims.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/primitive_place.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/structural/projections/static_path.rs
-1 source-rust/subsystems/compiler/psi/types/structural/home_layout.rs
-2 source-rust/subsystems/compiler/psi/types/structural/portable_propositions.rs
-1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/side_table/declarations.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 4 source-rust/subsystems/interpreter/embedding/boundary_effects/original_storage.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/results.rs

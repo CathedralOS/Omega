@@ -1037,7 +1037,7 @@ pub fn portable_proposition_digest(
 /// regardless of structural arena allocation order.
 pub fn hash_proposition_for_commitment<'a>(
     structural_types: &[StructuralTypeDeclaration],
-    identity_text: &'a dyn Fn(TerminalIdentityIndex) -> Option<&'a str>,
+    identity_text: &'a impl Fn(TerminalIdentityIndex) -> Option<&'a str>,
     proposition: &Proposition,
     hasher: &mut impl Hasher,
 ) {
@@ -1056,7 +1056,7 @@ pub fn hash_proposition_for_commitment<'a>(
 /// from `structural_types` and `identity_text` whenever uniquely available.
 pub fn hash_structural_path_for_commitment<'a>(
     structural_types: &[StructuralTypeDeclaration],
-    identity_text: &'a dyn Fn(TerminalIdentityIndex) -> Option<&'a str>,
+    identity_text: &'a impl Fn(TerminalIdentityIndex) -> Option<&'a str>,
     path: &[CanonicalStructuralPathSegment],
     hasher: &mut impl Hasher,
 ) {
