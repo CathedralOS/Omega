@@ -34,7 +34,63 @@ enum CallsOrder {
     Unsorted,
 }
 
+#[derive(Clone, Copy)]
+pub struct FunctionOriginCursor {
+    calls_order: CallsOrder,
+    call_cursor: usize,
+}
+
+impl FunctionOriginCursor {
+    pub fn new(function: &SelectedFunction) -> Self {
+        Self {
+            calls_order: classify_calls_order(function),
+            call_cursor: 0,
+        }
+    }
+
+    pub fn control_for(
+        &mut self,
+        function: &selected_instructions::SelectedFunctionContracts,
+        block: &SelectedBlock,
+        terminal_id: selected_instructions::SelectedInstructionId,
+        instruction: &SelectedInstruction,
+    ) -> Result<FunctionFragmentControlProvenance, ResolvedFragmentEmissionError> {
+        control_provenance(
+            function,
+            self.calls_order,
+            &mut self.call_cursor,
+            block,
+            terminal_id,
+            instruction,
+        )
+    }
+
+    pub fn import_free_for(
+        function: &selected_instructions::SelectedFunctionContracts,
+        instruction: &SelectedInstruction,
+    ) -> Result<bool, ResolvedFragmentEmissionError> {
+        if let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } =
+            instruction.kind
+        {
+            function
+                .normalized_foreign_calls
+                .get(ordinal as usize)
+                .filter(|call| call.instruction == instruction.id && call.call.boundary == boundary)
+                .map(|call| {
+                    call.call.binding.import_locator().is_none()
+                        && call.call.binding.fixed_activation().is_none()
+                })
+                .ok_or(ResolvedFragmentEmissionError::RootMismatch)
+        } else {
+            Ok(false)
+        }
+    }
+}
+
 fn classify_calls_order(function: &selected_instructions::SelectedFunctionContracts) -> CallsOrder {
+    if function.calls.len() <= 1 {
+        return CallsOrder::StrictlySorted;
+    }
     let mut strictly_sorted = true;
     for pair in function.calls.windows(2) {
         if pair[0].instruction > pair[1].instruction {

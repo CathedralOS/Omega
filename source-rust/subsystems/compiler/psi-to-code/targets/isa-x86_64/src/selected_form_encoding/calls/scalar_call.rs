@@ -222,11 +222,7 @@ fn expected_effects(
         X86_64SelectedAbi::SystemV => x86_64_system_v_register_call_keys()[arity],
         X86_64SelectedAbi::Microsoft => crate::x86_64_microsoft_register_call_keys()[arity],
     };
-    let row = catalog
-        .constraints
-        .iter()
-        .find(|r| r.key == key)
-        .expect("canonical scalar-call row");
+    let row = catalog.constraint(key).expect("canonical scalar-call row");
     let rsp = physical
         .model()
         .view_named("rsp")
@@ -390,9 +386,8 @@ pub fn validate_x86_64_selected_scalar_call_template(
     }
     let catalog = x86_64_register_constraint_catalog_for(physical);
     let row = catalog
-        .constraints
-        .iter()
-        .find(|row| row.key == constraint && row_matches_views(row, &abi_views))
+        .constraint(constraint)
+        .filter(|row| row_matches_views(row, &abi_views))
         .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
     let is_tail = matches!(kind, SelectedInstructionKind::TailCall { .. });
     let expected = if is_tail {

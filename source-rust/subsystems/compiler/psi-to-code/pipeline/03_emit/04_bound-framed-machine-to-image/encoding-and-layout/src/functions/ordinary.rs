@@ -36,7 +36,7 @@ use crate::{
 pub(crate) use encoding_admission::layout::geometry::{
     BaselineBranchTargets, BlockTable, ConditionalBranchDescriptor, InstructionRows,
     byte_displacement, conditional_branch_descriptor, conditional_branch_family, derive_plan,
-    function_pre_rows, instructions, select, unexpected,
+    instructions, unexpected,
 };
 
 const NO_BLOCK: u32 = u32::MAX;
@@ -369,11 +369,18 @@ pub(crate) fn layout(
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<ResolvedSelectedFunctionLayout, Error> {
     let mut order_scratch = OrdinaryOrderScratch::default();
+    let alt_rows = InstructionRows::new(
+        machine_rows
+            .rows()
+            .iter()
+            .map(|(id, row)| (*id, &*row.alternative)),
+    )
+    .map_err(Error::DuplicateInstruction)?;
     layout_with_scratch(
         architecture,
         function,
         pre_rows,
-        machine_rows,
+        &alt_rows,
         physical,
         policy,
         encoded,
@@ -386,7 +393,7 @@ pub(crate) fn layout_with_scratch(
     architecture: Architecture,
     function: &EncodedLayoutFunction,
     pre_rows: &InstructionRows<SelectedFormEncodingRow>,
-    machine_rows: &InstructionRows<EncodedAlternativeRequirement>,
+    machine_rows: &InstructionRows<selected_instructions::MachineAlternative>,
     physical: &ValidatedPhysicalRegisterModel,
     policy: SelectedFunctionLayoutPolicy,
     encoded: &SelectedFormEncodedRowStore,
@@ -409,7 +416,7 @@ pub(crate) fn layout_with_scratch(
             let machine = machine_rows
                 .get(instruction.id)
                 .ok_or(Error::MissingInstruction(instruction.id))?;
-            if machine.alternative.key != pre.alternative {
+            if machine.key != pre.alternative {
                 return Err(Error::AlternativeMismatch(instruction.id));
             }
             let (
@@ -478,7 +485,7 @@ fn resolve_row(
     instruction_offset: u64,
     block_offsets: &BlockTable<u64>,
     branches: &BaselineBranchTargets,
-    machine: &EncodedAlternativeRequirement,
+    machine: &selected_instructions::MachineAlternative,
     pre: &SelectedFormEncodingRow,
     _physical: &ValidatedPhysicalRegisterModel,
     widened: bool,
@@ -806,7 +813,7 @@ fn resolve_branch(
     instruction_offset: u64,
     block_offsets: &BlockTable<u64>,
     branches: &BaselineBranchTargets,
-    machine: &EncodedAlternativeRequirement,
+    machine: &selected_instructions::MachineAlternative,
     alternatives: &machine_code::EncodedControlAlternatives,
     widened: bool,
 ) -> Result<
@@ -831,11 +838,11 @@ fn resolve_branch(
             .get(target_block)
             .ok_or(Error::BranchFallthroughMismatch(instruction.id))?;
         let encoded = &alternatives.baseline;
-        if encoded.alternative != machine.alternative.key {
+        if encoded.alternative != machine.key {
             return Err(Error::AlternativeMismatch(instruction.id));
         }
         let effects = encoded.footprint.encoded.clone();
-        if effects != machine.alternative.encoded {
+        if effects != machine.encoded {
             return unexpected(instruction.id);
         }
         if branches.is_elided(instruction.id) {
@@ -876,7 +883,7 @@ fn resolve_branch(
         let bytes = encoded
             .patch(byte_displacement(target_offset, instruction_offset)?)
             .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
-        if !declared_size_matches(machine.alternative.size, bytes.len() as u64) {
+        if !declared_size_matches(machine.size, bytes.len() as u64) {
             return unexpected(instruction.id);
         }
         return Ok((
@@ -905,7 +912,7 @@ fn resolve_branch(
     if terminator.id != instruction.id {
         return unexpected(instruction.id);
     }
-    if machine.alternative.key.family != conditional_branch_family(predicate) {
+    if machine.key.family != conditional_branch_family(predicate) {
         return Err(Error::AlternativeMismatch(instruction.id));
     }
     let taken_block = branches.resolve(when_taken.block);
@@ -943,7 +950,7 @@ fn resolve_branch(
         }
     };
 
-    if encoded.alternative != machine.alternative.key {
+    if encoded.alternative != machine.key {
         return Err(Error::AlternativeMismatch(instruction.id));
     }
     let bytes = encoded
@@ -951,11 +958,11 @@ fn resolve_branch(
         .map_err(|_| Error::UnexpectedEncodingState(instruction.id))?;
     let register_reads = encoded.footprint.register_reads.clone();
     let effects = encoded.footprint.encoded.clone();
-    if effects != machine.alternative.encoded {
+    if effects != machine.encoded {
         return Err(Error::BranchEffectsMismatch(instruction.id));
     }
     if u64::try_from(bytes.len()).ok() != Some(byte_count)
-        || !declared_size_matches(machine.alternative.size, byte_count)
+        || !declared_size_matches(machine.size, byte_count)
     {
         return Err(Error::BranchSizeMismatch(instruction.id));
     }

@@ -779,6 +779,348 @@ pub fn resolve_and_validate_with_geometry(
     resolve_and_validate_with_geometry_ordered(function, geometry, instruction, None)
 }
 
+#[derive(Clone, Copy)]
+struct LocalSlotInfo {
+    id: LocalStorageSlotId,
+    frame_offset_bytes: u64,
+    size_bytes: u32,
+    frame_alignment_bytes: u16,
+    has_address_loan: bool,
+}
+
+#[derive(Clone, Copy)]
+struct OutgoingSlotInfo {
+    id: selected_instructions::OutgoingArgumentSlotId,
+    abi_stack_byte_offset: u64,
+    byte_size: u32,
+    frame_alignment_bytes: u16,
+}
+
+/// Recycled per-function slot lookup table built once before encoding a function's
+/// instructions so every frame instruction resolves offset, size, alignment, and
+/// loan checks in a single lookup instead of scanning slot tables 3-4 times per row.
+#[derive(Default)]
+pub struct FunctionSlotTable {
+    locals: Vec<LocalSlotInfo>,
+    locals_sorted: bool,
+    outgoing: Vec<OutgoingSlotInfo>,
+    outgoing_sorted: bool,
+    frame_size_bytes: u64,
+    outgoing_area_bytes: u64,
+    outgoing_shadow_bytes: u64,
+    red_zone_resident_bytes: u64,
+    has_geometry: bool,
+    order: FunctionSlotOrder,
+}
+
+impl FunctionSlotTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn prepare(
+        &mut self,
+        function: &PostAllocationMachineFunction,
+        geometry: Option<&FunctionTargetFrameLayout>,
+    ) {
+        self.locals.clear();
+        self.outgoing.clear();
+        self.locals_sorted = false;
+        self.outgoing_sorted = false;
+        self.has_geometry = false;
+        self.order = FunctionSlotOrder::of(function, geometry);
+        let Some(geometry) = geometry.filter(|row| row.machine == function.machine) else {
+            return;
+        };
+        self.has_geometry = true;
+        self.frame_size_bytes = geometry.frame_size_bytes;
+        self.outgoing_area_bytes = geometry.outgoing_abi_area.byte_size;
+        self.outgoing_shadow_bytes = u64::from(geometry.outgoing_abi_area.shadow_bytes);
+        self.red_zone_resident_bytes = geometry.red_zone_resident_bytes;
+
+        let abi_align = geometry.abi_stack_alignment_bytes;
+        let red_zone = geometry.red_zone_resident_bytes;
+        let mut locals_sorted = true;
+        let mut prev_local: Option<LocalStorageSlotId> = None;
+        for entry in &function.local_storage_slots {
+            let Ok(position) = unique_by_id(
+                &geometry.local_storage_slots,
+                entry.id,
+                Some(self.order.frame_local_sorted),
+                |row| row.id,
+            ) else {
+                continue;
+            };
+            if entry.byte_size != position.size_bytes
+                || entry.alignment != position.alignment_bytes
+                || position.frame_offset_bytes < geometry.outgoing_abi_area.byte_size
+            {
+                continue;
+            }
+            let frame_alignment_bytes = if position.alignment_bytes <= abi_align {
+                1
+            } else if abi_align == 16
+                && red_zone == 0
+                && position.alignment_bytes.is_power_of_two()
+                && position.frame_offset_bytes.is_multiple_of(16)
+            {
+                position.alignment_bytes
+            } else {
+                continue;
+            };
+            let has_address_loan = check_address_loan(geometry, entry.id).is_ok();
+            if let Some(prev) = prev_local
+                && entry.id <= prev
+            {
+                locals_sorted = false;
+            }
+            prev_local = Some(entry.id);
+            self.locals.push(LocalSlotInfo {
+                id: entry.id,
+                frame_offset_bytes: position.frame_offset_bytes,
+                size_bytes: entry.byte_size,
+                frame_alignment_bytes,
+                has_address_loan,
+            });
+        }
+        self.locals_sorted = locals_sorted;
+
+        let mut outgoing_sorted = true;
+        let mut prev_out: Option<selected_instructions::OutgoingArgumentSlotId> = None;
+        for entry in &function.outgoing_arguments {
+            let frame_alignment_bytes = if entry.id.role
+                == selected_instructions::OutgoingArgumentSlotRole::ValueCopy
+                && entry.alignment > abi_align
+            {
+                if abi_align == 16
+                    && red_zone == 0
+                    && entry.alignment.is_power_of_two()
+                    && u64::from(entry.abi_stack_byte_offset).is_multiple_of(16)
+                {
+                    entry.alignment
+                } else {
+                    continue;
+                }
+            } else {
+                1
+            };
+            if let Some(prev) = prev_out
+                && entry.id <= prev
+            {
+                outgoing_sorted = false;
+            }
+            prev_out = Some(entry.id);
+            self.outgoing.push(OutgoingSlotInfo {
+                id: entry.id,
+                abi_stack_byte_offset: u64::from(entry.abi_stack_byte_offset),
+                byte_size: entry.byte_size,
+                frame_alignment_bytes,
+            });
+        }
+        self.outgoing_sorted = outgoing_sorted;
+    }
+
+    #[inline]
+    fn find_local(&self, id: LocalStorageSlotId) -> Option<&LocalSlotInfo> {
+        if self.locals.len() > 8 && self.locals_sorted {
+            self.locals
+                .binary_search_by_key(&id, |entry| entry.id)
+                .ok()
+                .map(|index| &self.locals[index])
+        } else {
+            self.locals.iter().find(|entry| entry.id == id)
+        }
+    }
+
+    #[inline]
+    fn find_outgoing(
+        &self,
+        id: selected_instructions::OutgoingArgumentSlotId,
+    ) -> Option<&OutgoingSlotInfo> {
+        if self.outgoing.len() > 8 && self.outgoing_sorted {
+            self.outgoing
+                .binary_search_by_key(&id, |entry| entry.id)
+                .ok()
+                .map(|index| &self.outgoing[index])
+        } else {
+            self.outgoing.iter().find(|entry| entry.id == id)
+        }
+    }
+}
+
+#[inline]
+pub fn resolve_and_validate_with_table(
+    function: &PostAllocationMachineFunction,
+    geometry: Option<&FunctionTargetFrameLayout>,
+    instruction: &PostAllocationMachineInstruction,
+    table: &FunctionSlotTable,
+) -> Result<Option<ResolvedPhysicalAddress>, Error> {
+    let Some(symbolic) = instruction.address() else {
+        return Ok(None);
+    };
+    if table.has_geometry {
+        match symbolic {
+            Address::Frame(FrameSlotAccess {
+                slot: FrameStorageSlotId::Local(id),
+                byte_offset,
+                access,
+            }) => {
+                if let Some(info) = table.find_local(id) {
+                    let width = u32::from(access.direct_byte_width().unwrap_or(0));
+                    let is_address = matches!(access, FrameSlotAccessKind::Address);
+                    if info.frame_alignment_bytes == 1
+                        && (!is_address || info.has_address_loan)
+                        && byte_offset
+                            .checked_add(width)
+                            .is_some_and(|end| end <= info.size_bytes)
+                    {
+                        let frame_offset_bytes = info.frame_offset_bytes + u64::from(byte_offset);
+                        if frame_offset_bytes >= table.outgoing_shadow_bytes
+                            && frame_offset_bytes <= table.frame_size_bytes
+                            && u64::from(width)
+                                <= table.frame_size_bytes.saturating_sub(frame_offset_bytes)
+                            && let (Ok(offset_i64), Ok(res_i64)) = (
+                                i64::try_from(frame_offset_bytes),
+                                i64::try_from(table.red_zone_resident_bytes),
+                            )
+                            && let Some(displacement) = offset_i64.checked_sub(res_i64)
+                            && i32::try_from(displacement).is_ok()
+                        {
+                            return Ok(Some(ResolvedPhysicalAddress {
+                                symbolic,
+                                displacement,
+                                frame_alignment_bytes: info.frame_alignment_bytes,
+                            }));
+                        }
+                    }
+                }
+            }
+            Address::Frame(FrameSlotAccess {
+                slot: FrameStorageSlotId::Outgoing(id),
+                byte_offset,
+                access,
+            }) => {
+                if let Some(info) = table.find_outgoing(id) {
+                    let width = u32::from(access.direct_byte_width().unwrap_or(0));
+                    if info.frame_alignment_bytes == 1
+                        && byte_offset < info.byte_size
+                        && byte_offset
+                            .checked_add(width)
+                            .is_some_and(|end| end <= info.byte_size)
+                    {
+                        let frame_offset_bytes =
+                            info.abi_stack_byte_offset + u64::from(byte_offset);
+                        if frame_offset_bytes <= table.outgoing_area_bytes
+                            && let (Ok(offset_i64), Ok(res_i64)) = (
+                                i64::try_from(frame_offset_bytes),
+                                i64::try_from(table.red_zone_resident_bytes),
+                            )
+                            && let Some(displacement) = offset_i64.checked_sub(res_i64)
+                            && i32::try_from(displacement).is_ok()
+                        {
+                            return Ok(Some(ResolvedPhysicalAddress {
+                                symbolic,
+                                displacement,
+                                frame_alignment_bytes: info.frame_alignment_bytes,
+                            }));
+                        }
+                    }
+                }
+            }
+            Address::Load {
+                base_operand: 0,
+                byte_offset,
+                byte_size: 1 | 2 | 4 | 8,
+                ..
+            }
+            | Address::Store {
+                base_operand: 0,
+                byte_offset,
+                byte_size: 1 | 2 | 4 | 8,
+                ..
+            }
+            | Address::LoadPacked {
+                base_operand: 0,
+                byte_offset,
+                ..
+            }
+            | Address::StorePacked {
+                base_operand: 0,
+                byte_offset,
+                ..
+            }
+            | Address::AddressOffset {
+                base_operand: 0,
+                byte_offset,
+                ..
+            } => {
+                return Ok(Some(ResolvedPhysicalAddress {
+                    symbolic,
+                    displacement: i64::from(byte_offset),
+                    frame_alignment_bytes: 1,
+                }));
+            }
+            Address::LoadIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset,
+                byte_size: 1 | 2 | 4 | 8,
+                scale: 1 | 2 | 4 | 8,
+                ..
+            }
+            | Address::StoreIndexed {
+                base_operand: 0,
+                index_operand: 1,
+                byte_offset,
+                byte_size: 1 | 2 | 4 | 8,
+                scale: 1 | 2 | 4 | 8,
+                ..
+            }
+            | Address::CompareMemI64 {
+                base_operand: 1,
+                byte_offset,
+                ..
+            }
+            | Address::AddMemI64 {
+                base_operand: 1,
+                byte_offset,
+                ..
+            }
+            | Address::CompareMemI64Immediate {
+                base_operand: 0,
+                byte_offset,
+                byte_size: 1 | 8,
+                ..
+            } => {
+                return Ok(Some(ResolvedPhysicalAddress {
+                    symbolic,
+                    displacement: i64::from(byte_offset),
+                    frame_alignment_bytes: 1,
+                }));
+            }
+            Address::Frame(FrameSlotAccess {
+                slot: FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Incoming { .. },
+                ..
+            })
+            | Address::SaveFloatingControl { .. }
+            | Address::RestoreFloatingControl { .. }
+            | Address::HostedWriteByteI32 { .. }
+            | Address::Load { .. }
+            | Address::Store { .. }
+            | Address::AddressOffset { .. }
+            | Address::LoadIndexed { .. }
+            | Address::StoreIndexed { .. }
+            | Address::CompareMemI64 { .. }
+            | Address::AddMemI64 { .. }
+            | Address::CompareMemI64Immediate { .. }
+            | Address::LoadPacked { .. }
+            | Address::StorePacked { .. }
+            | Address::AccessorScalarAccess { .. } => {}
+        }
+    }
+    resolve_and_validate_with_geometry_ordered(function, geometry, instruction, Some(table.order))
+}
+
 pub fn resolve_and_validate_with_geometry_ordered(
     function: &PostAllocationMachineFunction,
     geometry: Option<&FunctionTargetFrameLayout>,

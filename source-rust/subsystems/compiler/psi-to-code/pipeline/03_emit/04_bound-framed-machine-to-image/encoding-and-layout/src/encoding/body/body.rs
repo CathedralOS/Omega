@@ -20,8 +20,8 @@ mod row_encoding;
 use crate::encoding::{BoundForm, sealed::BoundFormSealed};
 use encoded_body::EncodedFunctionBody;
 use encoding_admission::{
-    OptimizedSelectedFormEncodingError, counts_of, exit_requirements, frame_address,
-    layout_requirements, program_context, validate_current_selected_form_encoding,
+    OptimizedSelectedFormEncodingError, counts_of, frame_address, program_context,
+    validate_current_selected_form_encoding,
 };
 use machine_code::{SelectedFormEncodedRowStore, SelectedFormEncoding, TargetFrameLayoutPlan};
 use selected_instructions::terminator_instruction;
@@ -120,27 +120,17 @@ fn encode_program(
         Arc::clone(&input.frame_demands),
         machine_code::SelectedFormEncodingHandle::of(&program),
     ));
-    let exit_requirements =
-        exit_requirements::prepare_exit_requirements(&input.instructions, &program);
-    let layout_requirements = layout_requirements::prepare_layout_requirements(&input.instructions);
-    let exit_requirements =
-        Arc::new(exit_requirements.map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?);
-    let layout_requirements = Arc::new(layout_requirements);
     let machine_code::FramedMachineProgram {
         bindings,
-        fragment_origins,
         frame_demands,
         storage,
         instructions,
         frame,
         protocol,
     } = input;
-    parallel_drop_post_allocation_program(instructions);
     Ok(machine_code::EncodedMachineProgram {
         bindings,
-        exit_requirements,
-        fragment_origins,
-        layout_requirements,
+        source: Arc::new(instructions),
         frame_demands,
         storage,
         context,
@@ -148,12 +138,6 @@ fn encode_program(
         protocol,
         encoding: program,
     })
-}
-
-fn parallel_drop_post_allocation_program(
-    program: post_allocation_machine::PostAllocationMachineProgram,
-) {
-    drop(program);
 }
 
 fn compute(
@@ -199,14 +183,15 @@ fn encode_functions(
          local_rows: &mut Vec<machine_code::SelectedFormEncodingRow>,
          local_encoded: &mut SelectedFormEncodedRowStore,
          control_forms: &mut row_encoding::ControlFormTable,
-         x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch|
+         x86_64_scratch: &mut isa_x86_64::X86_64SelectedFormScratch,
+         slot_table: &mut frame_address::FunctionSlotTable|
          -> Result<(), OptimizedSelectedFormEncodingError> {
             if function.machine != machine_function.machine
                 || function.blocks.len() != machine_function.blocks.len()
             {
                 return Err(OptimizedSelectedFormEncodingError::FunctionRosterMismatch);
             }
-            let slot_order = frame_address::FunctionSlotOrder::of(machine_function, geometry);
+            slot_table.prepare(machine_function, geometry);
             for (block, machine_block) in function.blocks.iter().zip(&machine_function.blocks) {
                 if block.id != machine_block.block
                     || block.instructions.len() + 1 != machine_block.instructions.len()
@@ -222,11 +207,11 @@ fn encode_functions(
                     if operation.id != machine_instruction.instruction {
                         return Err(OptimizedSelectedFormEncodingError::InstructionRosterMismatch);
                     }
-                    let address = frame_address::resolve_and_validate_with_geometry_ordered(
+                    let address = frame_address::resolve_and_validate_with_table(
                         machine_function,
                         geometry,
                         machine_instruction,
-                        Some(slot_order),
+                        slot_table,
                     )?;
                     local_rows.push(row_encoding::encode_row_with_control_forms(
                         target,
@@ -248,6 +233,7 @@ fn encode_functions(
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
         let mut control_forms = row_encoding::ControlFormTable::new();
         let mut x86_64_scratch = isa_x86_64::X86_64SelectedFormScratch::new();
+        let mut slot_table = frame_address::FunctionSlotTable::new();
         for (index, (function, machine_function)) in
             functions.iter().zip(&machine.functions).enumerate()
         {
@@ -259,6 +245,7 @@ fn encode_functions(
                 &mut encoded,
                 &mut control_forms,
                 &mut x86_64_scratch,
+                &mut slot_table,
             )?;
         }
         let counts = counts_of(&rows)?;

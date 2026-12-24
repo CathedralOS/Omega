@@ -8,7 +8,8 @@ pub(crate) fn validate_resolved_function_fragments(
     program: &ResolvedMachineProgram,
     fragments: &FunctionFragmentEmissionPlan,
 ) -> Result<(), ResolvedFragmentEmissionError> {
-    let selected = &program.fragment_origins;
+    let selected = encoding_admission::fragment_origins::prepare_fragment_origins(&program.source);
+    let selected = &selected;
     let layout = &program.layout;
     require(
         fragments.psi == selected.psi

@@ -64,9 +64,8 @@ impl RetainedPhysicalInputs {
             && program.protocol == self.encoding.protocol
             && program.frame == self.encoding.frame
             && program.context == self.encoding.context
-            && program.layout_requirements == self.encoding.layout_requirements
-            && program.exit_requirements == self.encoding.exit_requirements
-            && program.fragment_origins == self.encoding.fragment_origins
+            && (std::sync::Arc::ptr_eq(&program.source, &self.encoding.source)
+                || program.source == self.encoding.source)
             && program.frame_demands == self.encoding.frame_demands
             && program.encoding.as_ref() == self.encoding.encoding.as_ref()
             && program.control_alternatives == self.baseline_layout.control_alternatives
@@ -1236,22 +1235,12 @@ pub mod physical {
             ),
         )
         .map_err(|error| refused("callee-saved requirements", error))?;
-        if encoding_admission::fragment_origins::prepare_fragment_origins(instructions)
-            != *program.fragment_origins
-        {
-            return Err(VerificationError::RootMismatch);
-        }
-        let exits = encoding_admission::exit_requirements::prepare_exit_requirements(
-            instructions,
-            &program.encoding,
-        )
-        .map_err(|error| refused("whole-function exits", error))?;
         let demands = frame_admission::frame_layout::prepare_frame_demands(
             &instructions.machine,
             &instructions.environment,
         )
         .map_err(|error| refused("frame demands", error))?;
-        if exits != *program.exit_requirements || demands != *program.frame_demands {
+        if program.source.as_ref() != instructions || demands != *program.frame_demands {
             return Err(VerificationError::RootMismatch);
         }
         Ok(requirements)

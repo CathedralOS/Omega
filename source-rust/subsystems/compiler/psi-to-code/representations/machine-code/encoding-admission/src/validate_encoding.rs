@@ -101,11 +101,7 @@ pub fn validate_optimized_layout_independent_selected_form_encoding(
         Arc::clone(&artifact.frame_demands),
         machine_code::SelectedFormEncodingHandle::of(&artifact.encoding),
     ) != *artifact.context
-        || layout_requirements::prepare_layout_requirements(physical)
-            != *artifact.layout_requirements
-        || exit_requirements::prepare_exit_requirements(physical, &artifact.encoding)
-            .map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?
-            != *artifact.exit_requirements
+        || physical != artifact.source.as_ref()
     {
         return Err(OptimizedSelectedFormEncodingError::ArtifactMismatch);
     }

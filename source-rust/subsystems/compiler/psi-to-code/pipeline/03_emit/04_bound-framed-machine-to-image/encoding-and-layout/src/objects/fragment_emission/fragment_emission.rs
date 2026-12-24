@@ -33,13 +33,15 @@ fn fragment_call_state(
     }
 }
 
+#[cfg(test)]
+use machine_code::ResolvedSelectedBlockLayout;
 use machine_code::{
     FunctionFragment, FunctionFragmentBlockSpan, FunctionFragmentEmissionPlan,
     FunctionFragmentInstructionSpan, FunctionFragmentInternalMachineFixup,
     FunctionFragmentInternalMachineFixupState, FunctionFragmentNormalizedForeignCallFixup,
     FunctionFragmentNormalizedForeignCallFixupState, ResolvedMachineLayout, ResolvedMachineProgram,
-    ResolvedSelectedBlockLayout, ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout,
-    SelectedFormInternalMachineFixupState, SelectedFormNormalizedForeignCallFixupState,
+    ResolvedSelectedFormRow, ResolvedSelectedFunctionLayout, SelectedFormInternalMachineFixupState,
+    SelectedFormNormalizedForeignCallFixupState,
 };
 
 pub(crate) use machine_code::fragment_origins::ResolvedFragmentEmissionError;
@@ -71,30 +73,33 @@ pub(super) fn emit_functions(
     retain_original: bool,
     check_branches: bool,
 ) -> Result<FramedFunctions, FunctionTextLayoutError> {
-    let selected = &program.fragment_origins;
+    let source = &program.source;
+    let selected_handle =
+        selected_instructions::SelectedInstructionPlanHandle::of(&source.machine.selected);
     let layout = &program.layout;
-    if selected.target != layout.target
-        || layout.selected != selected.selected
-        || selected.functions.len() != layout.functions.len()
-        || program.context.publication.record().selected != selected.selected
-        || program.context.machine.selected != selected.selected
+    if source.target != layout.target
+        || layout.selected != selected_handle
+        || source.functions.len() != layout.functions.len()
+        || program.context.publication.record().selected != selected_handle
+        || program.context.machine.selected != selected_handle
     {
         return Err(ResolvedFragmentEmissionError::RootMismatch.into());
     }
     let protocol = &program.protocol;
-    if selected.target != protocol.target {
+    if source.target != protocol.target {
         return Err(FrameError::RootMismatch.into());
     }
-    if selected.functions.len() != protocol.functions.len()
-        || selected.functions.len() != program.control_alternatives.len()
+    if source.functions.len() != protocol.functions.len()
+        || source.functions.len() != program.control_alternatives.len()
     {
         return Err(FrameError::FunctionRosterMismatch.into());
     }
-    let aligned_roster = selected
+    let aligned_roster = source
         .functions
-        .windows(2)
-        .all(|pair| pair[0].machine < pair[1].machine)
-        && selected
+        .iter()
+        .zip(source.functions.iter().skip(1))
+        .all(|(left, right)| left.machine < right.machine)
+        && source
             .functions
             .iter()
             .zip(&layout.functions)
@@ -116,7 +121,7 @@ pub(super) fn emit_functions(
             .map(|row| (row.machine, row))
             .collect();
         protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
-        let mut selected_machines: Vec<_> = selected.functions.iter().map(|f| f.machine).collect();
+        let mut selected_machines: Vec<_> = source.functions.iter().map(|f| f.machine).collect();
         selected_machines.sort_unstable();
         selected_machines.dedup();
         (
@@ -125,8 +130,8 @@ pub(super) fn emit_functions(
             Some(selected_machines),
         )
     };
-    let frame_aligned = program.frame.functions.len() == selected.functions.len()
-        && selected
+    let frame_aligned = program.frame.functions.len() == source.functions.len()
+        && source
             .functions
             .iter()
             .zip(&program.frame.functions)
@@ -149,11 +154,11 @@ pub(super) fn emit_functions(
     let run_post_alloc_peephole =
         selections.contains(optimization_core::Optimization::PostAllocPeephole);
     let ipra_callees = if run_post_alloc_peephole
-        && selected.target.architecture == target::Architecture::Aarch64
-        && selected.functions.len() >= 2
+        && source.target.architecture == target::Architecture::Aarch64
+        && source.functions.len() >= 2
         && selections.contains(optimization_core::Optimization::InterproceduralRegisterAllocation)
     {
-        collect_origin_direct_callees(&selected.functions)
+        collect_selected_direct_callees(&source.functions)
     } else {
         Vec::new()
     };
@@ -167,7 +172,10 @@ pub(super) fn emit_functions(
     let emit_one = |scratch: &mut crate::post_alloc_opt::PostAllocScratch,
                     (index, (function, controls)): (
         usize,
-        (&FragmentFunctionOrigin, &machine_code::EncodedControlIndex),
+        (
+            &selected_instructions::SelectedFunction,
+            &machine_code::EncodedControlIndex,
+        ),
     )| {
         let resolved = if aligned_roster {
             &layout.functions[index]
@@ -206,10 +214,10 @@ pub(super) fn emit_functions(
             .bytes(&protocol.bytes)
             .ok_or(FrameError::InvalidProtocolSpan(function.machine))?;
         let writer = FrameWriter::new(function.machine, resolved.byte_count, prologue, epilogue)?;
-        let (mut fragment, mut frame) = emit_function(function, resolved, writer)?;
+        let (mut fragment, mut frame) = emit_function_from_selected(function, resolved, writer)?;
         let original = if retain_original {
             let writer = FrameWriter::new(function.machine, resolved.byte_count, &[], &[])?;
-            Some(emit_function(function, resolved, writer)?.0)
+            Some(emit_function_from_selected(function, resolved, writer)?.0)
         } else {
             None
         };
@@ -217,7 +225,7 @@ pub(super) fn emit_functions(
             crate::pgo_layout::reorder_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
-                selected.target.architecture,
+                source.target.architecture,
                 controls,
                 &pgo_profile,
             )?
@@ -253,11 +261,11 @@ pub(super) fn emit_functions(
             crate::post_alloc_opt::optimize_function_fragment_with_scratch(
                 &mut fragment,
                 &mut frame.epilogues,
-                selected.target.architecture,
+                source.target.architecture,
                 Some(crate::post_alloc_opt::PlacementContext {
                     controls: &mut resolved_controls,
                     contracts: Some(&program.context.contracts),
-                    next_machine: selected
+                    next_machine: source
                         .functions
                         .get(index + 1)
                         .filter(|_| adjacent_tails)
@@ -275,7 +283,7 @@ pub(super) fn emit_functions(
         crate::frame_application::patch_branches(
             &mut fragment,
             &mut frame.epilogues,
-            selected.target.architecture,
+            source.target.architecture,
             &resolved_controls,
         )?;
         if let Some(state) = worker_budget::experiment::<optimization_core::emission::Comparison>()
@@ -290,21 +298,21 @@ pub(super) fn emit_functions(
     };
     let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
     let mut fragments = FunctionFragmentEmissionPlan {
-        psi: selected.psi,
-        work_schedule: selected.work_schedule,
-        selected: selected.selected.clone(),
-        target: selected.target,
-        entry: selected.entry,
-        functions: Vec::with_capacity(selected.functions.len()),
+        psi: source.psi,
+        work_schedule: source.work_schedule,
+        selected: selected_handle,
+        target: source.target,
+        entry: source.entry,
+        functions: Vec::with_capacity(source.functions.len()),
     };
     let mut unframed = retain_original.then(|| fragments.clone());
     let mut branches = Vec::with_capacity(if check_branches {
-        selected.functions.len()
+        source.functions.len()
     } else {
         0
     });
-    let mut frames = Vec::with_capacity(selected.functions.len());
-    for item in selected
+    let mut frames = Vec::with_capacity(source.functions.len());
+    for item in source
         .functions
         .iter()
         .zip(&program.control_alternatives[..])
@@ -338,15 +346,19 @@ pub(super) fn emit_functions(
     })
 }
 
-fn collect_origin_direct_callees(
-    functions: &[FragmentFunctionOrigin],
+fn collect_selected_direct_callees(
+    functions: &selected_instructions::SelectedFunctions,
 ) -> Vec<semantic_vocabulary::MachineId> {
     let mut callees = Vec::new();
-    for function in functions {
+    for function in functions.iter() {
         for block in &function.blocks {
-            for instruction in &block.instructions {
-                if let Ok(control) = instruction.control()
-                    && let Some(callee) = crate::post_alloc_opt::direct_internal_callee(control)
+            let terminal = selected_instructions::terminator_instruction(&block.terminator);
+            for instruction in block.instructions.iter().chain(std::iter::once(terminal)) {
+                if let Some(callee) = instruction.kind.machine_callee()
+                    && !matches!(
+                        instruction.kind,
+                        selected_instructions::SelectedInstructionKind::TailCall { .. }
+                    )
                     && callee != function.machine
                 {
                     callees.push(callee);
@@ -357,6 +369,249 @@ fn collect_origin_direct_callees(
     callees.sort_unstable();
     callees.dedup();
     callees
+}
+
+fn emit_function_from_selected(
+    selected: &selected_instructions::SelectedFunction,
+    resolved: &ResolvedSelectedFunctionLayout,
+    mut writer: FrameWriter<'_>,
+) -> Result<(FunctionFragment, machine_code::FunctionAppliedFrameProtocol), FunctionTextLayoutError>
+{
+    let mut cursor = encoding_admission::fragment_origins::FunctionOriginCursor::new(selected);
+    let mut blocks = Vec::with_capacity(resolved.blocks.len());
+    let mut block_position_index: Option<Vec<(selected_instructions::SelectedBlockId, usize)>> =
+        None;
+    for (block_index, resolved_block) in resolved.blocks.iter().enumerate() {
+        let selected_block = if let Some(candidate) = selected
+            .blocks
+            .get(block_index)
+            .filter(|b| b.id == resolved_block.block)
+        {
+            candidate
+        } else {
+            let index = block_position_index.get_or_insert_with(|| {
+                let mut entries: Vec<_> = selected
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(pos, b)| (b.id, pos))
+                    .collect();
+                entries.sort_unstable_by_key(|&(id, _)| id);
+                entries
+            });
+            let pos = index.partition_point(|&(id, _)| id < resolved_block.block);
+            match index.get(pos) {
+                Some(&(id, row_index)) if id == resolved_block.block => &selected.blocks[row_index],
+                _ => {
+                    return Err(
+                        ResolvedFragmentEmissionError::MissingBlock(resolved_block.block).into(),
+                    );
+                }
+            }
+        };
+        if writer.source_offset != resolved_block.offset {
+            return Err(ResolvedFragmentEmissionError::RootMismatch.into());
+        }
+        let block_start = writer.bytes.len() as u64;
+        let terminal = selected_instructions::terminator_instruction(&selected_block.terminator);
+        let terminal_id = terminal.id;
+        let mut instructions = Vec::with_capacity(resolved_block.instructions.len());
+        let mut sel_iter = selected_block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminal));
+        for (index, row) in resolved_block.instructions.iter().enumerate() {
+            let instruction =
+                sel_iter
+                    .next()
+                    .ok_or(ResolvedFragmentEmissionError::MissingInstruction(
+                        row.instruction,
+                    ))?;
+            if instruction.id != row.instruction {
+                return Err(
+                    ResolvedFragmentEmissionError::MissingInstruction(row.instruction).into(),
+                );
+            }
+            if writer.source_offset != row.offset {
+                return Err(ResolvedFragmentEmissionError::RootMismatch.into());
+            }
+            let control = cursor.control_for(selected, selected_block, terminal_id, instruction)?;
+            let offset = writer.write(
+                resolved_block.block,
+                row.instruction,
+                &control,
+                &row.bytes,
+                index + 1 == resolved_block.instructions.len(),
+            )?;
+            let callee = instruction.kind.machine_callee();
+            let foreign =
+                if let selected_instructions::SelectedInstructionKind::NormalizedForeignCall {
+                    boundary,
+                    ordinal,
+                } = instruction.kind
+                {
+                    Some((boundary, ordinal))
+                } else {
+                    None
+                };
+            let image_reference =
+                if let selected_instructions::SelectedInstructionKind::ImageAddress { reference } =
+                    instruction.kind
+                {
+                    Some(reference)
+                } else {
+                    None
+                };
+            let import_free =
+                encoding_admission::fragment_origins::FunctionOriginCursor::import_free_for(
+                    selected,
+                    instruction,
+                )?;
+            let internal_machine_fixup = match (row.internal_machine_fixup(), callee) {
+                (None, None) => None,
+                (Some(fixup), Some(callee))
+                    if fixup.state
+                        == SelectedFormInternalMachineFixupState::UnresolvedZeroFieldV1
+                        && fixup.callee == callee
+                        && row.branch.is_none() =>
+                {
+                    let translate = |field: u16| {
+                        offset
+                            .checked_add(u64::from(field))
+                            .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
+                    };
+                    Some(Box::new(FunctionFragmentInternalMachineFixup {
+                        kind: fixup.kind,
+                        state: FunctionFragmentInternalMachineFixupState::UnresolvedZeroFieldV1,
+                        callee,
+                        opcode_function_offset: translate(fixup.opcode_row_offset)?,
+                        patch_function_offset: translate(fixup.patch_row_offset)?,
+                        reference_function_offset: translate(fixup.reference_row_offset)?,
+                        patch_byte_width: fixup.patch_byte_width,
+                        addend: fixup.addend,
+                    }))
+                }
+                _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
+            };
+            let normalized_foreign_call_fixup = if import_free {
+                if row.normalized_foreign_call_fixup.is_some()
+                    || row.internal_machine_fixup.is_some()
+                    || row.branch.is_some()
+                {
+                    return Err(ResolvedFragmentEmissionError::RootMismatch.into());
+                }
+                None
+            } else {
+                match (row.normalized_foreign_call_fixup.as_ref(), foreign) {
+                    (None, None) => None,
+                    (Some(fixup), Some((boundary, ordinal)))
+                        if fixup.boundary == boundary
+                            && fixup.ordinal == ordinal
+                            && row.branch.is_none() =>
+                    {
+                        let translate = |field: u16| {
+                            offset
+                                .checked_add(u64::from(field))
+                                .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)
+                        };
+                        let callbacks = fixup
+                            .callbacks
+                            .iter()
+                            .map(|callback| {
+                                Ok(machine_code::FunctionFragmentCallbackMaterialization {
+                                    destination: callback.destination.clone(),
+                                    code_function_offset: translate(callback.code_row_offset)?,
+                                    code_byte_count: u64::from(callback.code_byte_count),
+                                    encoding: match callback.encoding {
+                                        machine_code::SelectedFormCallbackMaterializationEncoding::X86_64Relative32 {
+                                            patch_row_offset,
+                                        } => machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                                            patch_function_offset: translate(patch_row_offset)?,
+                                        },
+                                        machine_code::SelectedFormCallbackMaterializationEncoding::Aarch64PageAddress {
+                                            page_patch_row_offset,
+                                            page_offset_patch_row_offset,
+                                        } => machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                                            page_patch_function_offset: translate(page_patch_row_offset)?,
+                                            page_offset_patch_function_offset: translate(
+                                                page_offset_patch_row_offset,
+                                            )?,
+                                        },
+                                    },
+                                })
+                            })
+                            .collect::<Result<Vec<_>, ResolvedFragmentEmissionError>>()?;
+                        Some(Box::new(FunctionFragmentNormalizedForeignCallFixup {
+                            kind: fixup.kind,
+                            state: fragment_call_state(fixup.state),
+                            boundary,
+                            ordinal,
+                            opcode_function_offset: translate(fixup.opcode_row_offset)?,
+                            patch_function_offset: translate(fixup.patch_row_offset)?,
+                            reference_function_offset: translate(fixup.reference_row_offset)?,
+                            patch_byte_width: fixup.patch_byte_width,
+                            addend: fixup.addend,
+                            callbacks,
+                        }))
+                    }
+                    _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
+                }
+            };
+            let image_address_fixup = match (row.image_address_fixup(), image_reference) {
+                (None, None) => None,
+                (Some(fixup), Some(reference))
+                    if fixup.reference == reference && row.branch.is_none() =>
+                {
+                    Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
+                        reference,
+                        fields: fixup
+                            .fields
+                            .shifted(offset)
+                            .ok_or(ResolvedFragmentEmissionError::OffsetOverflow)?,
+                    }))
+                }
+                _ => return Err(ResolvedFragmentEmissionError::RootMismatch.into()),
+            };
+            instructions.push(FunctionFragmentInstructionSpan {
+                instruction: row.instruction,
+                alternative: row.alternative,
+                offset,
+                bytes: row.bytes.clone(),
+                branch: row.branch.clone(),
+                internal_machine_fixup,
+                normalized_foreign_call_fixup,
+                image_address_fixup,
+                provenance: instruction.provenance.clone(),
+                control,
+            });
+        }
+        if sel_iter.next().is_some()
+            || writer.source_offset.checked_sub(resolved_block.offset)
+                != Some(resolved_block.byte_count)
+        {
+            return Err(ResolvedFragmentEmissionError::RootMismatch.into());
+        }
+        blocks.push(FunctionFragmentBlockSpan {
+            block: resolved_block.block,
+            offset: block_start,
+            byte_count: writer.bytes.len() as u64 - block_start,
+            instructions,
+        });
+    }
+    if writer.source_offset != resolved.byte_count {
+        return Err(ResolvedFragmentEmissionError::RootMismatch.into());
+    }
+    Ok((
+        FunctionFragment {
+            machine: selected.machine,
+            attachment: selected.attachment,
+            provenance: selected.provenance.clone(),
+            byte_count: writer.bytes.len() as u64,
+            bytes: writer.bytes,
+            blocks,
+        },
+        writer.frame,
+    ))
 }
 
 pub(super) enum BlockOriginLookup<'a> {
@@ -429,6 +684,7 @@ pub(super) fn find_block_origin<'a>(
         .ok_or(ResolvedFragmentEmissionError::MissingBlock(id))
 }
 
+#[cfg(test)]
 pub(super) fn emit_function(
     selected: &FragmentFunctionOrigin,
     resolved: &ResolvedSelectedFunctionLayout,
@@ -462,6 +718,7 @@ pub(super) fn emit_function(
     ))
 }
 
+#[cfg(test)]
 fn emit_block<'a>(
     selected: &'a FragmentFunctionOrigin,
     block_index: usize,
@@ -506,6 +763,7 @@ fn emit_block<'a>(
     })
 }
 
+#[cfg(test)]
 fn emit_instruction(
     instruction: &FragmentInstructionOrigin,
     row: &ResolvedSelectedFormRow,
@@ -536,6 +794,7 @@ fn emit_instruction(
     })
 }
 
+#[cfg(test)]
 fn translate_byte_literal_fixup(
     row: &ResolvedSelectedFormRow,
     instruction: &FragmentInstructionOrigin,
@@ -558,6 +817,7 @@ fn translate_byte_literal_fixup(
     }
 }
 
+#[cfg(test)]
 fn translate_fixup(
     row: &ResolvedSelectedFormRow,
     instruction: &FragmentInstructionOrigin,
@@ -595,6 +855,7 @@ fn translate_fixup(
     }))
 }
 
+#[cfg(test)]
 fn translate_foreign_fixup(
     row: &ResolvedSelectedFormRow,
     instruction: &FragmentInstructionOrigin,

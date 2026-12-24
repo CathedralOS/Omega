@@ -108,13 +108,12 @@ pub fn validate_optimized_resolved_selected_form_layout(
     if pre_layout != artifact.encoding.as_ref() {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
-    if crate::layout_requirements::prepare_layout_requirements(physical)
-        != *artifact.layout_requirements
-    {
+    if physical != artifact.source.as_ref() {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
+    let layout_requirements = crate::layout_requirements::prepare_layout_requirements(physical);
     validation::validate(
-        &artifact.layout_requirements,
+        &layout_requirements,
         artifact.context.physical(),
         pre_layout,
         &artifact.layout,
@@ -151,8 +150,10 @@ fn validate_layout_forms(
     if allow_x86_short && program.context.target.architecture != target::Architecture::X86_64 {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }
+    let layout_requirements =
+        crate::layout_requirements::prepare_layout_requirements(&program.source);
     validation::validate(
-        &program.layout_requirements,
+        &layout_requirements,
         program.context.physical(),
         &program.encoding,
         &program.layout,
@@ -166,8 +167,8 @@ fn check_layout_inputs(
     check_control_alternatives(program)?;
     crate::validate_encoded_integrity(&program.context, &program.frame, &program.encoding)
         .map_err(|_| OptimizedResolvedSelectedFormLayoutError::RootMismatch)?;
-    if program.layout_requirements.machine != program.context.plan
-        || program.layout_requirements.target != program.context.target
+    if !program.context.plan.names(&program.source.machine)
+        || program.source.target != program.context.target
     {
         return Err(OptimizedResolvedSelectedFormLayoutError::RootMismatch);
     }

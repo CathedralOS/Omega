@@ -554,7 +554,7 @@ pub fn prepare_trap(
         clobbers,
     })
 }
-fn prepare_process_exit(
+pub fn prepare_process_exit(
     physical: &ValidatedPhysicalRegisterModel,
     function: &selected_instructions::SelectedFunctionContracts,
     block: &selected_instructions::SelectedBlock,
@@ -781,7 +781,7 @@ fn balanced_temporary_stack(
         && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
 }
 
-fn validate_non_return_effects(
+pub fn validate_non_return_effects(
     architecture: Architecture,
     instruction: SelectedInstructionId,
     kind: SelectedInstructionKind,
