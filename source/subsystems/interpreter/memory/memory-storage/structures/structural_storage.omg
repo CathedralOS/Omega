@@ -43,10 +43,6 @@ public const SS_REGION_SUBTREE: u32 = 1u32;
 public const SS_REGION_STEPS: u32 = 2u32;
 public const SS_REGION_ELEMENTS: u32 = 3u32;
 
-public const SS_WHOLE_CAP: u64 = 128u64;
-public const SS_REGION_CAP: u64 = 64u64;
-public const SS_FRAME_ARR_CAP: u64 = 32u64;
-
 public data SegAtom [copy] {
     tag: u32;
     val: u64;
@@ -144,16 +140,6 @@ public data SuffixMatchOutcome [copy] {
 public data FrameArrayEntry [copy] {
     depth: u64;
     slot_id: u64;
-}
-
-public data RetainedTracker [copy] {
-    whole_has_zero: bool8;
-    whole_count: u64;
-    whole_slots: [u64; 128];
-    region_count: u64;
-    regions: [RetainedRegion; 64];
-    frame_array_count: u64;
-    frame_arrays: [FrameArrayEntry; 32];
 }
 
 public data RetainedTrackerHeader [copy] {
@@ -843,22 +829,6 @@ public machine clear_whole_slots(
     }
 }
 
-public machine empty_retained_tracker(
-) -> RetainedTracker {
-    mutable empty_whole: [u64; 128];
-    mutable empty_regions: [RetainedRegion; 64];
-    mutable empty_frames: [FrameArrayEntry; 32];
-    RetainedTracker {
-        whole_has_zero: false,
-        whole_count: 0u64,
-        whole_slots: empty_whole,
-        region_count: 0u64,
-        regions: empty_regions,
-        frame_array_count: 0u64,
-        frame_arrays: empty_frames
-    }
-}
-
 machine whole_hash_bucket(
     identity: u64,
     slot_capacity: u64
@@ -906,16 +876,6 @@ public machine retained_whole_contains_in_slices(
                 true -> false,
                 false -> whole_contains_probe(whole_slots, identity, whole_hash_bucket(identity, whole_slots.length), whole_slots.length)
             }
-    }
-}
-
-public machine retained_whole_contains(
-    tracker: @RetainedTracker,
-    identity: u64
-) -> bool8 {
-    match identity == 0u64 {
-        true -> tracker.whole_has_zero,
-        false -> whole_contains_probe(@tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP)
     }
 }
 
@@ -979,32 +939,6 @@ public machine retained_insert_whole_in_slices(
     }
 }
 
-public machine retained_insert_whole(
-    tracker: @mutable RetainedTracker,
-    identity: u64
-) -> bool8 {
-    match identity == 0u64 {
-        true ->
-            match tracker.whole_has_zero {
-                true -> false,
-                false -> {
-                    tracker.whole_has_zero = true;
-                    true
-                }
-            },
-        false -> {
-            let inserted: bool8 = whole_insert_probe(@mutable tracker.whole_slots[..], identity, whole_hash_bucket(identity, SS_WHOLE_CAP), SS_WHOLE_CAP);
-            match inserted && tracker.whole_count < SS_WHOLE_CAP {
-                true -> {
-                    tracker.whole_count = tracker.whole_count + 1u64;
-                    true
-                },
-                false -> inserted
-            }
-        }
-    }
-}
-
 machine region_eq(
     a: RetainedRegion,
     b: RetainedRegion
@@ -1055,28 +989,6 @@ public machine retained_insert_region_in_slices(
     }
 }
 
-// Mirrors `RetainedStorage::insert`: skips if whole identity is already retained, promotes
-// whole-identity subtrees into `whole_slots`, and deduplicates partial regions.
-public machine retained_insert_region(
-    tracker: @mutable RetainedTracker,
-    region: RetainedRegion
-) -> bool8 {
-    let id: u64 = region.root.opaque_identity;
-    let is_whole: bool8 = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
-    transition {
-        retained_whole_contains(tracker, id) -> false,
-        is_whole -> retained_insert_whole(tracker, id),
-        tracker.region_count >= SS_REGION_CAP -> false,
-        region_exists_step(@tracker.regions[..], tracker.region_count, region, 0u64) -> false,
-        _ -> {
-            let pos: u64 = tracker.region_count;
-            tracker.regions[pos] = region;
-            tracker.region_count = pos + 1u64;
-            true
-        }
-    }
-}
-
 machine any_region_matches_id_step(
     regions: @[RetainedRegion],
     count: u64,
@@ -1104,18 +1016,6 @@ public machine retained_retains_identity_in_slices(
     retained_whole_contains_in_slices(header, whole_slots, identity) || (header.region_count <= regions.length && any_region_matches_id_step(
         regions,
         header.region_count,
-        identity,
-        0u64
-    ))
-}
-
-public machine retained_retains_identity(
-    tracker: @RetainedTracker,
-    identity: u64
-) -> bool8 {
-    retained_whole_contains(tracker, identity) || (tracker.region_count <= SS_REGION_CAP && any_region_matches_id_step(
-        @tracker.regions[..],
-        tracker.region_count,
         identity,
         0u64
     ))
@@ -1155,19 +1055,6 @@ public machine retained_reference_is_retained_in_slices(
     ))
 }
 
-// Mirrors `RetainedStorage::reference_is_retained`.
-public machine retained_reference_is_retained(
-    tracker: @RetainedTracker,
-    query: RefHome
-) -> bool8 {
-    retained_whole_contains(tracker, query.opaque_identity) || (tracker.region_count <= SS_REGION_CAP && ref_retained_step(
-        @tracker.regions[..],
-        tracker.region_count,
-        query,
-        0u64
-    ))
-}
-
 machine view_retained_step(
     regions: @[RetainedRegion],
     count: u64,
@@ -1202,19 +1089,6 @@ public machine retained_view_is_retained_in_slices(
     ))
 }
 
-// Mirrors `RetainedStorage::view_is_retained`.
-public machine retained_view_is_retained(
-    tracker: @RetainedTracker,
-    query: RefHome
-) -> bool8 {
-    retained_whole_contains(tracker, query.opaque_identity) || (tracker.region_count <= SS_REGION_CAP && view_retained_step(
-        @tracker.regions[..],
-        tracker.region_count,
-        query,
-        0u64
-    ))
-}
-
 machine frame_array_contains_step(
     entries: @[FrameArrayEntry],
     count: u64,
@@ -1243,14 +1117,6 @@ public machine retained_contains_frame_array_in_slices(
     header.frame_array_count <= frame_arrays.length && frame_array_contains_step(frame_arrays, header.frame_array_count, depth, slot_id, 0u64)
 }
 
-public machine retained_contains_frame_array(
-    tracker: @RetainedTracker,
-    depth: u64,
-    slot_id: u64
-) -> bool8 {
-    tracker.frame_array_count <= SS_FRAME_ARR_CAP && frame_array_contains_step(@tracker.frame_arrays[..], tracker.frame_array_count, depth, slot_id, 0u64)
-}
-
 public machine retained_insert_frame_array_in_slices(
     header: @mutable RetainedTrackerHeader,
     frame_arrays: @mutable [FrameArrayEntry],
@@ -1264,23 +1130,6 @@ public machine retained_insert_frame_array_in_slices(
             let pos: u64 = header.frame_array_count;
             frame_arrays[pos] = FrameArrayEntry { depth: depth, slot_id: slot_id };
             header.frame_array_count = pos + 1u64;
-            true
-        }
-    }
-}
-
-public machine retained_insert_frame_array(
-    tracker: @mutable RetainedTracker,
-    depth: u64,
-    slot_id: u64
-) -> bool8 {
-    transition {
-        retained_contains_frame_array(tracker, depth, slot_id) -> false,
-        tracker.frame_array_count >= SS_FRAME_ARR_CAP -> false,
-        _ -> {
-            let pos: u64 = tracker.frame_array_count;
-            tracker.frame_arrays[pos] = FrameArrayEntry { depth: depth, slot_id: slot_id };
-            tracker.frame_array_count = pos + 1u64;
             true
         }
     }

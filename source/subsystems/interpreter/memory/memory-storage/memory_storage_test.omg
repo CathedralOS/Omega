@@ -1617,7 +1617,11 @@ public machine test_structural_storage_contents_and_retained_tracker()
     let step_idx1: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_EXACT, exact: idx1 };
     let step_elem: |sstor|::OriginStep = |sstor|::OriginStep { kind: |sstor|::SS_ORIGIN_STEP_ELEMENT, exact: idx0 };
 
-    mutable tracker: |sstor|::RetainedTracker = |sstor|::empty_retained_tracker();
+    mutable header: |sstor|::RetainedTrackerHeader = |sstor|::empty_retained_tracker_header();
+    mutable whole_slots: [u64; 16];
+    |sstor|::clear_whole_slots(@mutable whole_slots[..], 0u64);
+    mutable regions: [|sstor|::RetainedRegion; 8];
+    mutable frame_arrays: [|sstor|::FrameArrayEntry; 4];
     let reg_sub0: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
         kind: |sstor|::SS_REGION_SUBTREE,
         root: |sstor|::RefHome { opaque_identity: 7u64, seg: seg_0 },
@@ -1636,14 +1640,39 @@ public machine test_structural_storage_contents_and_retained_tracker()
         step0: step_idx1,
         step1: step_elem
     };
-    assert_true(|sstor|::retained_insert_region(@mutable tracker, reg_sub0));
-    assert_true(!|sstor|::retained_insert_region(@mutable tracker, reg_sub0));
-    assert_true(|sstor|::retained_insert_region(@mutable tracker, reg_step1));
-    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_0 }));
-    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_1 }));
-    assert_true(!|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_2 }));
-    assert_true(|sstor|::retained_view_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg }));
-    assert_true(!|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 8u64, seg: seg_0 }));
+    assert_true(|sstor|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], reg_sub0));
+    assert_true(!|sstor|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], reg_sub0));
+    assert_true(|sstor|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], reg_step1));
+    assert_true(|sstor|::retained_reference_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 7u64, seg: seg_0 }
+    ));
+    assert_true(|sstor|::retained_reference_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 7u64, seg: seg_1 }
+    ));
+    assert_true(!|sstor|::retained_reference_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 7u64, seg: seg_2 }
+    ));
+    assert_true(|sstor|::retained_view_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg }
+    ));
+    assert_true(!|sstor|::retained_reference_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 8u64, seg: seg_0 }
+    ));
 
     // Whole identity insertion subsumes all subsequent partial regions on identity 7.
     let reg_whole7: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
@@ -1655,8 +1684,8 @@ public machine test_structural_storage_contents_and_retained_tracker()
         step0: step_elem,
         step1: step_elem
     };
-    assert_true(|sstor|::retained_insert_region(@mutable tracker, reg_whole7));
-    let count_after_whole: u64 = tracker.region_count;
+    assert_true(|sstor|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], reg_whole7));
+    let count_after_whole: u64 = header.region_count;
     let reg_elems7: |sstor|::RetainedRegion = |sstor|::RetainedRegion {
         kind: |sstor|::SS_REGION_ELEMENTS,
         root: |sstor|::RefHome { opaque_identity: 7u64, seg: empty_seg },
@@ -1666,20 +1695,30 @@ public machine test_structural_storage_contents_and_retained_tracker()
         step0: step_elem,
         step1: step_elem
     };
-    assert_true(!|sstor|::retained_insert_region(@mutable tracker, reg_elems7));
-    assert_true(tracker.region_count == count_after_whole);
-    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 7u64, seg: seg_2 }));
-    assert_true(|sstor|::retained_retains_identity(@tracker, 7u64));
-    assert_true(!|sstor|::retained_retains_identity(@tracker, 8u64));
+    assert_true(!|sstor|::retained_insert_region_in_slices(@mutable header, @mutable whole_slots[..], @mutable regions[..], reg_elems7));
+    assert_true(header.region_count == count_after_whole);
+    assert_true(|sstor|::retained_reference_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 7u64, seg: seg_2 }
+    ));
+    assert_true(|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 7u64));
+    assert_true(!|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 8u64));
 
     // Identity 0 sentinel handling and frame-array tracking.
-    assert_true(|sstor|::retained_insert_whole(@mutable tracker, 0u64));
-    assert_true(|sstor|::retained_retains_identity(@tracker, 0u64));
-    assert_true(|sstor|::retained_reference_is_retained(@tracker, |sstor|::RefHome { opaque_identity: 0u64, seg: seg_2 }));
-    assert_true(|sstor|::retained_insert_frame_array(@mutable tracker, 2u64, 15u64));
-    assert_true(!|sstor|::retained_insert_frame_array(@mutable tracker, 2u64, 15u64));
-    assert_true(|sstor|::retained_contains_frame_array(@tracker, 2u64, 15u64));
-    assert_true(!|sstor|::retained_contains_frame_array(@tracker, 99u64, 15u64));
+    assert_true(|sstor|::retained_insert_whole_in_slices(@mutable header, @mutable whole_slots[..], 0u64));
+    assert_true(|sstor|::retained_retains_identity_in_slices(@header, @whole_slots[..], @regions[..], 0u64));
+    assert_true(|sstor|::retained_reference_is_retained_in_slices(
+        @header,
+        @whole_slots[..],
+        @regions[..],
+        |sstor|::RefHome { opaque_identity: 0u64, seg: seg_2 }
+    ));
+    assert_true(|sstor|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 2u64, 15u64));
+    assert_true(!|sstor|::retained_insert_frame_array_in_slices(@mutable header, @mutable frame_arrays[..], 2u64, 15u64));
+    assert_true(|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 2u64, 15u64));
+    assert_true(!|sstor|::retained_contains_frame_array_in_slices(@header, @frame_arrays[..], 99u64, 15u64));
 }
 
 public machine test_scalar_array_bindings_retirement_and_funding()
