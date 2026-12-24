@@ -267,138 +267,168 @@ public machine decode_once_custody(
 }
 
 // Fail-fast precheck mirroring Rust `encode_atomic_access`.
-public machine validate_atomic_event_for_encode(
-    ev: AtomicEventRecord
+machine empty_once_custody(
+) -> OnceCustodyRecord {
+    OnceCustodyRecord { attempt: 0u8, observation: 0u8, outcome_identity: 0u8 }
+}
+
+machine empty_atomic_event(
+) -> AtomicEventRecord {
+    AtomicEventRecord {
+        tag: 0u8,
+        rmw_op: 0u8,
+        custody: empty_once_custody(),
+        value_a: 0u64,
+        value_b: 0u64,
+        ordering_a: 0u8,
+        ordering_b: 0u8
+    }
+}
+
+machine decode_atomic_event_err(
+    code: u32,
+    offset: u64
+) -> DecodeAtomicEvent {
+    DecodeAtomicEvent { code: code, offset: offset, value: empty_atomic_event() }
+}
+
+machine validate_compare_exchange_event(
+    event: AtomicEventRecord
 ) -> u32 {
-    match ev.tag == TAG_EVENT_LOAD {
+    transition event.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE && !is_canonical_once_custody(event.custody) {
+        true -> ERR_INCONSISTENT_RESULT_CUSTODY,
+        false ->
+            match event.value_a == 0u64 || event.value_b == 0u64 {
+                true -> ERR_ZERO_IDENTITY,
+                false ->
+                    match is_valid_memory_ordering(event.ordering_a) && is_valid_memory_ordering(event.ordering_b) {
+                        true -> OK,
+                        false -> ERR_INVALID_TAG
+                    }
+            }
+    }
+}
+
+public machine validate_atomic_event_for_encode(
+    event: AtomicEventRecord
+) -> u32 {
+    transition event.tag == TAG_EVENT_LOAD {
         true ->
-            match is_valid_memory_ordering(ev.ordering_a) {
+            match is_valid_memory_ordering(event.ordering_a) {
                 true -> OK,
                 false -> ERR_INVALID_TAG
             },
         false ->
-            match ev.tag == TAG_EVENT_STORE || ev.tag == TAG_EVENT_SWAP {
+            match event.tag == TAG_EVENT_STORE || event.tag == TAG_EVENT_SWAP {
                 true ->
-                    match ev.value_a == 0u64 {
+                    match event.value_a == 0u64 {
                         true -> ERR_ZERO_IDENTITY,
                         false ->
-                            match is_valid_memory_ordering(ev.ordering_a) {
+                            match is_valid_memory_ordering(event.ordering_a) {
                                 true -> OK,
                                 false -> ERR_INVALID_TAG
                             }
                     },
                 false ->
-                    match ev.tag == TAG_EVENT_RMW {
+                    match event.tag == TAG_EVENT_RMW {
                         true ->
-                            match !is_valid_rmw_op(ev.rmw_op) || !is_valid_memory_ordering(ev.ordering_a) {
+                            match !is_valid_rmw_op(event.rmw_op) || !is_valid_memory_ordering(event.ordering_a) {
                                 true -> ERR_INVALID_TAG,
                                 false ->
-                                    match ev.value_a == 0u64 {
+                                    match event.value_a == 0u64 {
                                         true -> ERR_ZERO_IDENTITY,
                                         false -> OK
                                     }
                             },
                         false ->
-                            match ev.tag == TAG_EVENT_COMPARE_EXCHANGE {
-                                true ->
-                                    match ev.value_a == 0u64 || ev.value_b == 0u64 {
-                                        true -> ERR_ZERO_IDENTITY,
-                                        false ->
-                                            match is_valid_memory_ordering(ev.ordering_a) && is_valid_memory_ordering(ev.ordering_b) {
-                                                true -> OK,
-                                                false -> ERR_INVALID_TAG
-                                            }
-                                    },
-                                false ->
-                                    match ev.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
-                                        false -> ERR_INVALID_TAG,
-                                        true ->
-                                            match !is_canonical_once_custody(ev.custody) {
-                                                true -> ERR_INCONSISTENT_RESULT_CUSTODY,
-                                                false ->
-                                                    match ev.value_a == 0u64 || ev.value_b == 0u64 {
-                                                        true -> ERR_ZERO_IDENTITY,
-                                                        false ->
-                                                            match is_valid_memory_ordering(ev.ordering_a) && is_valid_memory_ordering(ev.ordering_b) {
-                                                                true -> OK,
-                                                                false -> ERR_INVALID_TAG
-                                                            }
-                                                    }
-                                            }
-                                    }
+                            match event.tag == TAG_EVENT_COMPARE_EXCHANGE || event.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
+                                true -> validate_compare_exchange_event(event),
+                                false -> ERR_INVALID_TAG
                             }
                     }
             }
     }
 }
 
+machine encode_rmw_payload(
+    buf: @mutable [u8],
+    offset: u64,
+    event: AtomicEventRecord
+) -> WireCursor {
+    let op_cursor: WireCursor = write_u8(buf, offset, event.rmw_op);
+    transition op_cursor.code == OK {
+        false -> op_cursor,
+        true -> {
+            let value_cursor: WireCursor = write_u64_le(buf, op_cursor.offset, event.value_a);
+            transition value_cursor.code == OK {
+                false -> value_cursor,
+                true -> write_u8(buf, value_cursor.offset, event.ordering_a)
+            }
+        }
+    }
+}
+
+machine encode_compare_exchange_payload(
+    buf: @mutable [u8],
+    offset: u64,
+    event: AtomicEventRecord
+) -> WireCursor {
+    let custody_cursor: WireCursor = match event.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
+        true -> encode_once_custody(buf, offset, event.custody),
+        false -> WireCursor { code: OK, offset: offset }
+    };
+    transition custody_cursor.code == OK {
+        false -> custody_cursor,
+        true -> {
+            let expected_cursor: WireCursor = write_u64_le(buf, custody_cursor.offset, event.value_a);
+            transition expected_cursor.code == OK {
+                false -> expected_cursor,
+                true -> {
+                    let desired_cursor: WireCursor = write_u64_le(buf, expected_cursor.offset, event.value_b);
+                    transition desired_cursor.code == OK {
+                        false -> desired_cursor,
+                        true -> {
+                            let success_ord_cursor: WireCursor = write_u8(buf, desired_cursor.offset, event.ordering_a);
+                            transition success_ord_cursor.code == OK {
+                                false -> success_ord_cursor,
+                                true -> write_u8(buf, success_ord_cursor.offset, event.ordering_b)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine encode_atomic_event(
     buf: @mutable [u8],
     offset: u64,
-    ev: AtomicEventRecord
+    event: AtomicEventRecord
 ) -> WireCursor {
-    let pre: u32 = validate_atomic_event_for_encode(ev);
-    match pre == OK {
-        false -> WireCursor { code: pre, offset: offset },
+    let validation_code: u32 = validate_atomic_event_for_encode(event);
+    transition validation_code == OK {
+        false -> WireCursor { code: validation_code, offset: offset },
         true -> {
-            let r0: WireCursor = write_u8(buf, offset, ev.tag);
-            match r0.code == OK {
-                false -> r0,
+            let tag_cursor: WireCursor = write_u8(buf, offset, event.tag);
+            transition tag_cursor.code == OK {
+                false -> tag_cursor,
                 true ->
-                    match ev.tag == TAG_EVENT_LOAD {
-                        true -> write_u8(buf, r0.offset, ev.ordering_a),
+                    match event.tag == TAG_EVENT_LOAD {
+                        true -> write_u8(buf, tag_cursor.offset, event.ordering_a),
                         false ->
-                            match ev.tag == TAG_EVENT_STORE || ev.tag == TAG_EVENT_SWAP {
+                            match event.tag == TAG_EVENT_STORE || event.tag == TAG_EVENT_SWAP {
                                 true -> {
-                                    let r1: WireCursor = write_u64_le(buf, r0.offset, ev.value_a);
-                                    match r1.code == OK {
-                                        false -> r1,
-                                        true -> write_u8(buf, r1.offset, ev.ordering_a)
+                                    let value_cursor: WireCursor = write_u64_le(buf, tag_cursor.offset, event.value_a);
+                                    match value_cursor.code == OK {
+                                        false -> value_cursor,
+                                        true -> write_u8(buf, value_cursor.offset, event.ordering_a)
                                     }
                                 },
                                 false ->
-                                    match ev.tag == TAG_EVENT_RMW {
-                                        true -> {
-                                            let r1: WireCursor = write_u8(buf, r0.offset, ev.rmw_op);
-                                            match r1.code == OK {
-                                                false -> r1,
-                                                true -> {
-                                                    let r2: WireCursor = write_u64_le(buf, r1.offset, ev.value_a);
-                                                    match r2.code == OK {
-                                                        false -> r2,
-                                                        true -> write_u8(buf, r2.offset, ev.ordering_a)
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            let r_c: WireCursor = match ev.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
-                                                true -> encode_once_custody(buf, r0.offset, ev.custody),
-                                                false -> r0
-                                            };
-                                            match r_c.code == OK {
-                                                false -> r_c,
-                                                true -> {
-                                                    let r1: WireCursor = write_u64_le(buf, r_c.offset, ev.value_a);
-                                                    match r1.code == OK {
-                                                        false -> r1,
-                                                        true -> {
-                                                            let r2: WireCursor = write_u64_le(buf, r1.offset, ev.value_b);
-                                                            match r2.code == OK {
-                                                                false -> r2,
-                                                                true -> {
-                                                                    let r3: WireCursor = write_u8(buf, r2.offset, ev.ordering_a);
-                                                                    match r3.code == OK {
-                                                                        false -> r3,
-                                                                        true -> write_u8(buf, r3.offset, ev.ordering_b)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    match event.tag == TAG_EVENT_RMW {
+                                        true -> encode_rmw_payload(buf, tag_cursor.offset, event),
+                                        false -> encode_compare_exchange_payload(buf, tag_cursor.offset, event)
                                     }
                             }
                     }
@@ -407,210 +437,229 @@ public machine encode_atomic_event(
     }
 }
 
-public machine decode_atomic_event(
+machine decode_load_event(
+    buf: @[u8],
+    start_offset: u64,
+    payload_offset: u64
+) -> DecodeAtomicEvent {
+    let ord_read: ReadU8 = read_u8(buf, payload_offset);
+    transition ord_read.code == OK {
+        false -> decode_atomic_event_err(ord_read.code, start_offset),
+        true ->
+            match is_valid_memory_ordering(ord_read.value) {
+                false -> decode_atomic_event_err(ERR_INVALID_TAG, start_offset),
+                true ->
+                    DecodeAtomicEvent {
+                        code: OK,
+                        offset: ord_read.offset,
+                        value: AtomicEventRecord {
+                            tag: TAG_EVENT_LOAD,
+                            rmw_op: 0u8,
+                            custody: empty_once_custody(),
+                            value_a: 0u64,
+                            value_b: 0u64,
+                            ordering_a: ord_read.value,
+                            ordering_b: 0u8
+                        }
+                    }
+            }
+    }
+}
+
+machine read_nonzero_u64_le(
     buf: @[u8],
     offset: u64
-) -> DecodeAtomicEvent {
-    let empty_c: OnceCustodyRecord = OnceCustodyRecord { attempt: 0u8, observation: 0u8, outcome_identity: 0u8 };
-    let fallback: AtomicEventRecord = AtomicEventRecord {
-        tag: 0u8,
-        rmw_op: 0u8,
-        custody: empty_c,
-        value_a: 0u64,
-        value_b: 0u64,
-        ordering_a: 0u8,
-        ordering_b: 0u8
-    };
-    let r0: ReadU8 = read_u8(buf, offset);
-    match r0.code == OK {
-        false -> DecodeAtomicEvent { code: r0.code, offset: offset, value: fallback },
+) -> ReadU64 {
+    let read_res: ReadU64 = read_u64_le(buf, offset);
+    transition read_res.code == OK {
+        false -> read_res,
         true ->
-            match r0.value == TAG_EVENT_LOAD {
+            match read_res.value == 0u64 {
+                true -> ReadU64 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u64 },
+                false -> read_res
+            }
+    }
+}
+
+machine read_memory_ordering(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    let read_res: ReadU8 = read_u8(buf, offset);
+    transition read_res.code == OK {
+        false -> read_res,
+        true ->
+            match is_valid_memory_ordering(read_res.value) {
+                false -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 },
+                true -> read_res
+            }
+    }
+}
+
+machine decode_store_or_swap_event(
+    buf: @[u8],
+    start_offset: u64,
+    payload_offset: u64,
+    tag: u8
+) -> DecodeAtomicEvent {
+    let value_read: ReadU64 = read_nonzero_u64_le(buf, payload_offset);
+    transition value_read.code == OK {
+        false -> decode_atomic_event_err(value_read.code, start_offset),
+        true -> {
+            let ord_read: ReadU8 = read_memory_ordering(buf, value_read.offset);
+            transition ord_read.code == OK {
+                false -> decode_atomic_event_err(ord_read.code, start_offset),
+                true ->
+                    DecodeAtomicEvent {
+                        code: OK,
+                        offset: ord_read.offset,
+                        value: AtomicEventRecord {
+                            tag: tag,
+                            rmw_op: 0u8,
+                            custody: empty_once_custody(),
+                            value_a: value_read.value,
+                            value_b: 0u64,
+                            ordering_a: ord_read.value,
+                            ordering_b: 0u8
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine decode_rmw_event(
+    buf: @[u8],
+    start_offset: u64,
+    payload_offset: u64
+) -> DecodeAtomicEvent {
+    let op_read: ReadU8 = read_u8(buf, payload_offset);
+    transition op_read.code == OK {
+        false -> decode_atomic_event_err(op_read.code, start_offset),
+        true ->
+            match is_valid_rmw_op(op_read.value) {
+                false -> decode_atomic_event_err(ERR_INVALID_TAG, start_offset),
                 true -> {
-                    let r1: ReadU8 = read_u8(buf, r0.offset);
-                    match r1.code == OK {
-                        false -> DecodeAtomicEvent { code: r1.code, offset: offset, value: fallback },
-                        true ->
-                            match is_valid_memory_ordering(r1.value) {
-                                false -> DecodeAtomicEvent { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                    let value_read: ReadU64 = read_nonzero_u64_le(buf, op_read.offset);
+                    transition value_read.code == OK {
+                        false -> decode_atomic_event_err(value_read.code, start_offset),
+                        true -> {
+                            let ord_read: ReadU8 = read_memory_ordering(buf, value_read.offset);
+                            transition ord_read.code == OK {
+                                false -> decode_atomic_event_err(ord_read.code, start_offset),
                                 true ->
                                     DecodeAtomicEvent {
                                         code: OK,
-                                        offset: r1.offset,
+                                        offset: ord_read.offset,
                                         value: AtomicEventRecord {
-                                            tag: TAG_EVENT_LOAD,
-                                            rmw_op: 0u8,
-                                            custody: empty_c,
-                                            value_a: 0u64,
+                                            tag: TAG_EVENT_RMW,
+                                            rmw_op: op_read.value,
+                                            custody: empty_once_custody(),
+                                            value_a: value_read.value,
                                             value_b: 0u64,
-                                            ordering_a: r1.value,
+                                            ordering_a: ord_read.value,
                                             ordering_b: 0u8
                                         }
                                     }
                             }
+                        }
                     }
-                },
-                false ->
-                    match r0.value == TAG_EVENT_STORE || r0.value == TAG_EVENT_SWAP {
-                        true -> {
-                            let r1: ReadU64 = read_u64_le(buf, r0.offset);
-                            match r1.code == OK {
-                                false -> DecodeAtomicEvent { code: r1.code, offset: offset, value: fallback },
+                }
+            }
+    }
+}
+
+machine decode_compare_exchange_tail(
+    buf: @[u8],
+    start_offset: u64,
+    values_offset: u64,
+    tag: u8,
+    custody: OnceCustodyRecord
+) -> DecodeAtomicEvent {
+    let expected_read: ReadU64 = read_nonzero_u64_le(buf, values_offset);
+    transition expected_read.code == OK {
+        false -> decode_atomic_event_err(expected_read.code, start_offset),
+        true -> {
+            let desired_read: ReadU64 = read_nonzero_u64_le(buf, expected_read.offset);
+            transition desired_read.code == OK {
+                false -> decode_atomic_event_err(desired_read.code, start_offset),
+                true -> {
+                    let success_ord_read: ReadU8 = read_u8(buf, desired_read.offset);
+                    let failure_ord_read: ReadU8 = match success_ord_read.code == OK {
+                        true -> read_u8(buf, success_ord_read.offset),
+                        false -> ReadU8 {
+                                code: success_ord_read.code,
+                                offset: start_offset,
+                                value: 0u8
+                            }
+                    };
+                    transition failure_ord_read.code == OK {
+                        false -> decode_atomic_event_err(failure_ord_read.code, start_offset),
+                        true ->
+                            match is_valid_memory_ordering(success_ord_read.value) && is_valid_memory_ordering(failure_ord_read.value) {
+                                false -> decode_atomic_event_err(ERR_INVALID_TAG, start_offset),
                                 true ->
-                                    match r1.value == 0u64 {
-                                        true -> DecodeAtomicEvent { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                        false -> {
-                                            let r2: ReadU8 = read_u8(buf, r1.offset);
-                                            match r2.code == OK {
-                                                false -> DecodeAtomicEvent { code: r2.code, offset: offset, value: fallback },
-                                                true ->
-                                                    match is_valid_memory_ordering(r2.value) {
-                                                        false -> DecodeAtomicEvent { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                                        true ->
-                                                            DecodeAtomicEvent {
-                                                                code: OK,
-                                                                offset: r2.offset,
-                                                                value: AtomicEventRecord {
-                                                                    tag: r0.value,
-                                                                    rmw_op: 0u8,
-                                                                    custody: empty_c,
-                                                                    value_a: r1.value,
-                                                                    value_b: 0u64,
-                                                                    ordering_a: r2.value,
-                                                                    ordering_b: 0u8
-                                                                }
-                                                            }
-                                                    }
-                                            }
+                                    DecodeAtomicEvent {
+                                        code: OK,
+                                        offset: failure_ord_read.offset,
+                                        value: AtomicEventRecord {
+                                            tag: tag,
+                                            rmw_op: 0u8,
+                                            custody: custody,
+                                            value_a: expected_read.value,
+                                            value_b: desired_read.value,
+                                            ordering_a: success_ord_read.value,
+                                            ordering_b: failure_ord_read.value
                                         }
                                     }
                             }
-                        },
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_compare_exchange_event(
+    buf: @[u8],
+    start_offset: u64,
+    payload_offset: u64,
+    tag: u8
+) -> DecodeAtomicEvent {
+    let custody_read: DecodeOnceCustody = match tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
+        true -> decode_once_custody(buf, payload_offset),
+        false -> DecodeOnceCustody {
+                code: OK,
+                offset: payload_offset,
+                value: empty_once_custody()
+            }
+    };
+    transition custody_read.code == OK {
+        false -> decode_atomic_event_err(custody_read.code, start_offset),
+        true -> decode_compare_exchange_tail(buf, start_offset, custody_read.offset, tag, custody_read.value)
+    }
+}
+
+public machine decode_atomic_event(
+    buf: @[u8],
+    offset: u64
+) -> DecodeAtomicEvent {
+    let tag_read: ReadU8 = read_u8(buf, offset);
+    transition tag_read.code == OK {
+        false -> decode_atomic_event_err(tag_read.code, offset),
+        true ->
+            match tag_read.value == TAG_EVENT_LOAD {
+                true -> decode_load_event(buf, offset, tag_read.offset),
+                false ->
+                    match tag_read.value == TAG_EVENT_STORE || tag_read.value == TAG_EVENT_SWAP {
+                        true -> decode_store_or_swap_event(buf, offset, tag_read.offset, tag_read.value),
                         false ->
-                            match r0.value == TAG_EVENT_RMW {
-                                true -> {
-                                    let r1: ReadU8 = read_u8(buf, r0.offset);
-                                    match r1.code == OK {
-                                        false -> DecodeAtomicEvent { code: r1.code, offset: offset, value: fallback },
-                                        true ->
-                                            match is_valid_rmw_op(r1.value) {
-                                                false -> DecodeAtomicEvent { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                                true -> {
-                                                    let r2: ReadU64 = read_u64_le(buf, r1.offset);
-                                                    match r2.code == OK {
-                                                        false -> DecodeAtomicEvent { code: r2.code, offset: offset, value: fallback },
-                                                        true ->
-                                                            match r2.value == 0u64 {
-                                                                true -> DecodeAtomicEvent { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                                false -> {
-                                                                    let r3: ReadU8 = read_u8(buf, r2.offset);
-                                                                    match r3.code == OK {
-                                                                        false -> DecodeAtomicEvent { code: r3.code, offset: offset, value: fallback },
-                                                                        true ->
-                                                                            match is_valid_memory_ordering(r3.value) {
-                                                                                false ->
-                                                                                    DecodeAtomicEvent { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                                                                true ->
-                                                                                    DecodeAtomicEvent {
-                                                                                        code: OK,
-                                                                                        offset: r3.offset,
-                                                                                        value: AtomicEventRecord {
-                                                                                            tag: TAG_EVENT_RMW,
-                                                                                            rmw_op: r1.value,
-                                                                                            custody: empty_c,
-                                                                                            value_a: r2.value,
-                                                                                            value_b: 0u64,
-                                                                                            ordering_a: r3.value,
-                                                                                            ordering_b: 0u8
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                },
+                            match tag_read.value == TAG_EVENT_RMW {
+                                true -> decode_rmw_event(buf, offset, tag_read.offset),
                                 false ->
-                                    match r0.value != TAG_EVENT_COMPARE_EXCHANGE && r0.value != TAG_EVENT_COMPARE_EXCHANGE_ONCE {
-                                        true -> DecodeAtomicEvent { code: ERR_INVALID_TAG, offset: offset, value: fallback },
-                                        false -> {
-                                            let r_c: DecodeOnceCustody = match r0.value == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
-                                                true -> decode_once_custody(buf, r0.offset),
-                                                false -> DecodeOnceCustody { code: OK, offset: r0.offset, value: empty_c }
-                                            };
-                                            match r_c.code == OK {
-                                                false -> DecodeAtomicEvent { code: r_c.code, offset: offset, value: fallback },
-                                                true -> {
-                                                    let r1: ReadU64 = read_u64_le(buf, r_c.offset);
-                                                    match r1.code == OK {
-                                                        false -> DecodeAtomicEvent { code: r1.code, offset: offset, value: fallback },
-                                                        true ->
-                                                            match r1.value == 0u64 {
-                                                                true -> DecodeAtomicEvent { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                                false -> {
-                                                                    let r2: ReadU64 = read_u64_le(buf, r1.offset);
-                                                                    match r2.code == OK {
-                                                                        false -> DecodeAtomicEvent { code: r2.code, offset: offset, value: fallback },
-                                                                        true ->
-                                                                            match r2.value == 0u64 {
-                                                                                true ->
-                                                                                    DecodeAtomicEvent {
-                                                                                        code: ERR_ZERO_IDENTITY,
-                                                                                        offset: offset,
-                                                                                        value: fallback
-                                                                                    },
-                                                                                false -> {
-                                                                                    let r3: ReadU8 = read_u8(buf, r2.offset);
-                                                                                    match r3.code == OK {
-                                                                                        false ->
-                                                                                            DecodeAtomicEvent { code: r3.code, offset: offset, value: fallback },
-                                                                                        true -> {
-                                                                                            let r4: ReadU8 = read_u8(buf, r3.offset);
-                                                                                            match r4.code == OK {
-                                                                                                false ->
-                                                                                                    DecodeAtomicEvent {
-                                                                                                        code: r4.code,
-                                                                                                        offset: offset,
-                                                                                                        value: fallback
-                                                                                                    },
-                                                                                                true ->
-                                                                                                    match is_valid_memory_ordering(r3.value) && is_valid_memory_ordering(r4.value) {
-                                                                                                        false ->
-                                                                                                            DecodeAtomicEvent {
-                                                                                                                code: ERR_INVALID_TAG,
-                                                                                                                offset: offset,
-                                                                                                                value: fallback
-                                                                                                            },
-                                                                                                        true ->
-                                                                                                            DecodeAtomicEvent {
-                                                                                                                code: OK,
-                                                                                                                offset: r4.offset,
-                                                                                                                value: AtomicEventRecord {
-                                                                                                                    tag: r0.value,
-                                                                                                                    rmw_op: 0u8,
-                                                                                                                    custody: r_c.value,
-                                                                                                                    value_a: r1.value,
-                                                                                                                    value_b: r2.value,
-                                                                                                                    ordering_a: r3.value,
-                                                                                                                    ordering_b: r4.value
-                                                                                                                }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    match tag_read.value == TAG_EVENT_COMPARE_EXCHANGE || tag_read.value == TAG_EVENT_COMPARE_EXCHANGE_ONCE {
+                                        true -> decode_compare_exchange_event(buf, offset, tag_read.offset, tag_read.value),
+                                        false -> decode_atomic_event_err(ERR_INVALID_TAG, offset)
                                     }
                             }
                     }
