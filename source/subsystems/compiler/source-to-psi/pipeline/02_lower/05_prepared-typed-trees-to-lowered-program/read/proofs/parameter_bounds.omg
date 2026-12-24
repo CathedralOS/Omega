@@ -3848,25 +3848,35 @@ machine retain_boolean_subject(
         Target::Machine { machine_index, postcondition } -> {
             transition {
                 machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length -> false,
-                tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Member -> {
-                    mutable bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
-                        owner: machine_index,
-                        lower: true,
-                        upper: true,
-                        endpoint: endpoint,
-                        ..
-                    };
-                    !postcondition && |data_bounds|::param_projection(
-                        tables,
-                        resolved,
-                        typed,
-                        prepared,
-                        slot,
-                        program.machines[machine_index],
-                        program,
-                        @mutable bound
-                    ) && |ir|::append_param_field_bound(program, bound)
-                },
+                tables.expressions.nodes[slot] in |exprs|::ExpressionNode::Member ->
+                    match postcondition {
+                        true ->
+                            retain_ensures_field_bound_const(
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                program.machines[machine_index],
+                                machine_index,
+                                slot,
+                                true,
+                                true,
+                                false,
+                                endpoint,
+                                program
+                            ),
+                        false -> {
+                            mutable bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                owner: machine_index,
+                                lower: true,
+                                upper: true,
+                                endpoint: endpoint,
+                                ..
+                            };
+                            |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, program.machines[machine_index], program, @mutable bound)
+                                && |ir|::append_param_field_bound(program, bound)
+                        }
+                    },
                 _ -> narrow_bool_subject(tables, resolved, typed, machine_index, postcondition, slot, expected, program)
             }
         },

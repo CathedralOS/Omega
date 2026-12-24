@@ -71,17 +71,168 @@ machine retain_cast_known_bits(
     };
 }
 
+machine narrow_cast_atom(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    src_local: u32,
+    src_val: u32,
+    op: u8,
+    left_val: u32,
+    right_val: u32,
+    want_true: bool8,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let l_local: u32 = |branch_bounds|::stable_local(program, left_val);
+    let r_local: u32 = |branch_bounds|::stable_local(program, right_val);
+    let match_l: bool8 = left_val == src_val || (src_local != 0u32 && l_local == src_local);
+    let match_r: bool8 = right_val == src_val || (src_local != 0u32 && r_local == src_local);
+    let l_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, left_val).range;
+    let r_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, right_val).range;
+    transition {
+        !prior.known || match_l == match_r -> prior,
+        match_l && r_iv.known ->
+            |branch_bounds|::narrow_operand(
+                |branch_bounds|::Branch {
+                    op: op,
+                    left: |branch_bounds|::Operand { range: prior, .. },
+                    right: |branch_bounds|::Operand { range: r_iv, .. },
+                    ..
+                },
+                want_true,
+                true,
+                false,
+                prior
+            ),
+        match_r && l_iv.known ->
+            |branch_bounds|::narrow_operand(
+                |branch_bounds|::Branch {
+                    op: op,
+                    left: |branch_bounds|::Operand { range: l_iv, .. },
+                    right: |branch_bounds|::Operand { range: prior, .. },
+                    ..
+                },
+                want_true,
+                false,
+                true,
+                prior
+            ),
+        _ -> prior
+    }
+}
+
+machine narrow_cast_worklist(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    src_local: u32,
+    src_val: u32,
+    ids: @mutable [u32; 16],
+    want_true: bool8,
+    count: u64,
+    prior: |cverdict|::Interval,
+    remaining: u64
+) -> |cverdict|::Interval
+    requires count <= 16u64
+    terminates by remaining {
+    transition count == 0u64 || remaining == 0u64 || !prior.known {
+        true -> prior,
+        false -> {
+            let next_count: u64 = count - 1u64;
+            let expr_id: u32 = ids[next_count];
+            let slot: u64 = (expr_id as u64) -| 1u64;
+            transition expr_id == 0u32 || slot >= program.insts.length {
+                true -> narrow_cast_worklist(program, facts, verdict, src_local, src_val, ids, want_true, next_count, prior, remaining - 1u64),
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[slot];
+                    let op: u8 = row.op;
+                    let split_op: u8 = match want_true {
+                        true -> |lpir|::OP_LOG_AND,
+                        false -> |lpir|::OP_LOG_OR
+                    };
+                    transition {
+                        op == split_op && next_count + 2u64 <= 16u64 -> {
+                            ids[next_count] = row.arg_a;
+                            ids[next_count + 1u64] = row.arg_b;
+                            narrow_cast_worklist(program, facts, verdict, src_local, src_val, ids, want_true, next_count + 2u64, prior, remaining - 1u64)
+                        },
+                        op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_EQ || op == |lpir|::OP_NE -> {
+                            let updated: |cverdict|::Interval = narrow_cast_atom(
+                                program,
+                                facts,
+                                verdict,
+                                src_local,
+                                src_val,
+                                op,
+                                row.arg_a,
+                                row.arg_b,
+                                want_true,
+                                prior
+                            );
+                            narrow_cast_worklist(program, facts, verdict, src_local, src_val, ids, want_true, next_count, updated, remaining - 1u64)
+                        },
+                        _ -> narrow_cast_worklist(program, facts, verdict, src_local, src_val, ids, want_true, next_count, prior, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refine_cast_input_with_branches(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    branches: @[|branch_bounds|::Branch],
+    positive: @|branch_bounds|::BlockSet,
+    negative: @|branch_bounds|::BlockSet,
+    src_local: u32,
+    src_val: u32,
+    slot: u64,
+    current: |cverdict|::Interval
+) -> |cverdict|::Interval
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) && current.known {
+        false -> current,
+        true -> {
+            let yes: bool8 = |branch_bounds|::has_block(positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(negative, slot);
+            let next: |cverdict|::Interval = match yes != no {
+                false -> current,
+                true -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let op: u8 = br.op;
+                    match {
+                        (op == |lpir|::OP_LOG_AND && yes) || (op == |lpir|::OP_LOG_OR && !yes) -> {
+                            mutable ids: [u32; 16];
+                            ids[0] = br.left_value;
+                            ids[1] = br.right_value;
+                            narrow_cast_worklist(program, facts, verdict, src_local, src_val, @mutable ids, yes, 2u64, current, 32u64)
+                        },
+                        op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_EQ || op == |lpir|::OP_NE ->
+                            narrow_cast_atom(program, facts, verdict, src_local, src_val, op, br.left_value, br.right_value, yes, current),
+                        _ -> current
+                    }
+                }
+            };
+            refine_cast_input_with_branches(program, facts, verdict, branches, positive, negative, src_local, src_val, slot + 1u64, next)
+        }
+    }
+}
+
 machine check_integer_cast(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     machine_idx: u32,
     block_idx: u32,
+    block_local_slot: u64,
     inst_slot: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires inst_slot < |lpir|::MAX_LOWERED_INSTS {
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS && block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
     let value: u32 = (inst_slot + 1) as u32;
     let source: u32 = inst.arg_a;
     let target_type: u32 = inst.type_id as u32;
@@ -134,7 +285,30 @@ machine check_integer_cast(
                     };
                 },
                 _ -> {
-                    let input: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, source).range;
+                    let raw_input: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, source).range;
+                    let seed_input: |cverdict|::Interval = match {
+                        raw_input.known -> raw_input,
+                        from_width == 128u32 && signed ->
+                            |cverdict|::Interval {
+                                known: true,
+                                minimum: -9223372036854775808i128 *% 18446744073709551616i128,
+                                maximum: 170141183460469231731687303715884105727i128
+                            },
+                        _ -> |branch_bounds|::carrier(from_width, signed)
+                    };
+                    let src_local: u32 = |branch_bounds|::stable_local(program, source);
+                    let input: |cverdict|::Interval = refine_cast_input_with_branches(
+                        program,
+                        facts,
+                        verdict,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative,
+                        src_local,
+                        source,
+                        0u64,
+                        seed_input
+                    );
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     let fits: bool8 = match {
                         target.known -> |integer_bounds|::within(input, target.minimum, target.maximum),
