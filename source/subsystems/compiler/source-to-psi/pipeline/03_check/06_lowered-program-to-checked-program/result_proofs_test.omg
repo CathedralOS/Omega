@@ -934,6 +934,110 @@ public machine test_linear_relation_entry_guards_and_range_tightening_twins()
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
 
+public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
+    satisfies LinearRelationGuardTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let u64_ty: u32 = |types|::TYPE_U64;
+
+    // Machine 1 (`finish`): requires start + len <= 65536
+    let f_start: u32 = |ir|::append_local(@mutable program, 201u32, u64_ty, true, false);
+    let f_len: u32 = |ir|::append_local(@mutable program, 202u32, u64_ty, true, false);
+    // Machine 2 (`step`): requires pos <= 65535 && start + len == pos, calls finish(start, len)
+    let s_start: u32 = |ir|::append_local(@mutable program, 203u32, u64_ty, true, false);
+    let s_pos: u32 = |ir|::append_local(@mutable program, 204u32, u64_ty, true, false);
+    let s_len: u32 = |ir|::append_local(@mutable program, 205u32, u64_ty, true, false);
+    require_ok(s_start == 3u32 && s_pos == 4u32 && s_len == 5u32);
+    program.locals[3].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65535i128 };
+
+    let b_f: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_f, |ir|::OP_PARAM, u64_ty, f_start, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_f, |ir|::OP_PARAM, u64_ty, f_len, 0u32, 0u64);
+    let f_zero: u32 = |ir|::append_inst(@mutable program, b_f, |ir|::OP_CONST_UINT, u64_ty, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(@mutable program, b_f, |ir|::TERM_RETURN, f_zero, 0u32, 0u32, 0u32);
+
+    let b_s: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, b_s, |ir|::OP_PARAM, u64_ty, s_start, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_s, |ir|::OP_PARAM, u64_ty, s_pos, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, b_s, |ir|::OP_PARAM, u64_ty, s_len, 0u32, 0u64);
+    let ld_start: u32 = |ir|::append_inst(@mutable program, b_s, |ir|::OP_LOAD_LOCAL, u64_ty, s_start, 0u32, 0u64);
+    let ld_len: u32 = |ir|::append_inst(@mutable program, b_s, |ir|::OP_LOAD_LOCAL, u64_ty, s_len, 0u32, 0u64);
+    let arg_start: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(@mutable program, ld_start) && |ir|::append_arg(@mutable program, ld_len));
+    let call_f: u32 = |ir|::append_inst(@mutable program, b_s, |ir|::OP_CALL, u64_ty, 211u32, arg_start, 2u64);
+    |ir|::set_block_terminator(@mutable program, b_s, |ir|::TERM_RETURN, call_f, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 211u32,
+        spec_id: 211u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        return_type: u64_ty,
+        entry_block: b_f,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 212u32,
+        spec_id: 212u32,
+        param_start: 2u32,
+        param_count: 3u32,
+        local_start: 2u32,
+        local_count: 3u32,
+        return_type: u64_ty,
+        entry_block: b_s,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    program.guards[0] = |ir|::EntryGuard {
+        machine_id: 1u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: f_start, .. },
+            left_b: |ir|::GuardSubject { local: f_len, .. },
+            right: |ir|::GuardSubject { .. },
+            right_const: 65536u64,
+            equal: false
+        }
+    };
+    program.guards[1] = |ir|::EntryGuard {
+        machine_id: 2u32,
+        carrier: u64_ty,
+        predicate: |ir|::ScalarGuard::LinearRelation {
+            left_a: |ir|::GuardSubject { local: s_len, .. },
+            left_b: |ir|::GuardSubject { local: s_start, .. },
+            right: |ir|::GuardSubject { local: s_pos, .. },
+            right_const: 0u64,
+            equal: true
+        }
+    };
+    program.guard_count = 2u64;
+
+    // Positive twin: pos <= 65535 && len + start == pos proves start + len <= 65536.
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: pos <= 65537 does not prove start + len <= 65536 -> refused!
+    program.locals[3].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65537i128 };
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: mutable pos cannot rely on its entry_range -> refused!
+    program.locals[3].entry_range = |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 65535i128 };
+    program.locals[3].is_mutable = true;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
+}
+
 public machine test_unique_store_in_owning_machine()
     satisfies ResultProofTests::run
     crashes? Trap {
