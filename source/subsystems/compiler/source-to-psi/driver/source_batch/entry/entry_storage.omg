@@ -8,7 +8,7 @@ use driver/source_batch/import_path.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
-use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
 use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;

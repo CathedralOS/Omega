@@ -1026,14 +1026,13 @@
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/custody/dependency_traversal_and_classification.omg
 100 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/initializers/initializer_destination_and_literals.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_uses_and_selections/constant_carriers_and_selections.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declaration_lookup.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/generic_data_substitution/lowering/const_fact_and_initializer_fold.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/generic_data_substitution/substitution/substitution_model.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/machine_equations/argument_closure_and_scan.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/machine_equations/argument_types_and_projections.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/type_equations/solver_and_classification.omg
 108 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/type_equations/type_structure_matching.omg
-60 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/imported_interface_loader.omg
+56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lookup/declaration_lookup.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lowering/body_lowering/guard_hoisting.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lowering/declaration_lowering/data_lowering.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/lowering/machine_lowering/machine_lowering.omg
@@ -1055,6 +1054,7 @@
 68 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/runtime_callables_and_predicates/type_predicates.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/tables/handle_map.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/names/top_level_declarations/declaration_child_matching.omg
+60 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/prelude/imported_interface_loader.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg
 84 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/authored_selection_ledger/selection_reconciliation_and_groups.omg
 116 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/selections/call_selection_and_inference/call_identity_and_retarget.omg

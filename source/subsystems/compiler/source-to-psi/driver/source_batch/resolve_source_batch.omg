@@ -26,7 +26,7 @@ use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {symbol_table}/boundary_primitives.omg as primitives;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
-use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/spelled_integers.omg;
 
 public machine resolve_parsed_file(
     source: @[u8],

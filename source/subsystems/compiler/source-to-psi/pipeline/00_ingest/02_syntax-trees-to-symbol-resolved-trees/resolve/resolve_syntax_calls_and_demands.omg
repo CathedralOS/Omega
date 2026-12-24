@@ -1,12 +1,12 @@
 // Static argument/type resolution, member/overload candidate lookup, and call/width
 // resolution for Stage 02 syntax resolution (`resolve_syntax.omg`).
 
-use resolve_syntax_table_primitives.omg as primitives;
-use resolve_syntax_declarations.omg as decl_index;
-use resolve_syntax_worklist_enqueue.omg as enqueue;
-use declaration_lookup.omg as declarations;
-use implementation_arguments.omg as implementations;
-use root_bindings.omg;
+use resolve/resolve_syntax_table_primitives.omg as primitives;
+use resolve/resolve_syntax_declarations.omg as decl_index;
+use resolve/resolve_syntax_worklist_enqueue.omg as enqueue;
+use lookup/declaration_lookup.omg as declarations;
+use lookup/implementation_arguments.omg as implementations;
+use prelude/root_bindings.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/declarations.omg as decl;

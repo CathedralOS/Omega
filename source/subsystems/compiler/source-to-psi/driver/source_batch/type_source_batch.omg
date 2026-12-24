@@ -8,7 +8,7 @@ use driver/source_batch/byte_domains.omg;
 use driver/source_batch/semantics/trait_arguments.omg;
 use driver/source_batch/semantics/declared_boundary_types.omg as declared;
 use driver/source_batch/imports/foundation_import.omg as installed;
-use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
+use {syntax_trees_to_symbol_resolved_trees}/lookup/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
