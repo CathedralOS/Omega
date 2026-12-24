@@ -622,23 +622,21 @@ public machine psi_mem_write_slice(
                 false -> {
                     match address < PSI_MEM_INLINE_CAPACITY {
                         true -> {
-                            let inline_end: u64 = match end <= PSI_MEM_INLINE_CAPACITY {
-                                true -> end,
-                                false -> PSI_MEM_INLINE_CAPACITY
-                            };
-                            let inline_len: u64 = inline_end - address;
-                            match inline_len <= bytes.length {
+                            let inline_avail: u64 = PSI_MEM_INLINE_CAPACITY - address;
+                            match inline_avail <= bytes.length {
                                 true -> {
-                                    copy_region_words(@mutable arena.inline_slab[..], address, bytes, 0u64, inline_len);
-                                    let spill_len: u64 = bytes.length - inline_len;
+                                    copy_region_words(@mutable arena.inline_slab[..], address, bytes, 0u64, inline_avail);
+                                    let spill_len: u64 = bytes.length - inline_avail;
                                     match spill_len > 0u64 && spill_len <= spill.length {
                                         true -> {
-                                            copy_region_words(spill, 0u64, bytes, inline_len, spill_len);
+                                            copy_region_words(spill, 0u64, bytes, inline_avail, spill_len);
                                         },
                                         false -> {}
                                     };
                                 },
-                                false -> {}
+                                false -> {
+                                    copy_region_words(@mutable arena.inline_slab[..], address, bytes, 0u64, bytes.length);
+                                }
                             };
                         },
                         false -> {
@@ -676,23 +674,21 @@ public machine psi_mem_read_slice(
                 false -> {
                     match address < PSI_MEM_INLINE_CAPACITY {
                         true -> {
-                            let inline_end: u64 = match end <= PSI_MEM_INLINE_CAPACITY {
-                                true -> end,
-                                false -> PSI_MEM_INLINE_CAPACITY
-                            };
-                            let inline_len: u64 = inline_end - address;
-                            match inline_len <= destination.length {
+                            let inline_avail: u64 = PSI_MEM_INLINE_CAPACITY - address;
+                            match inline_avail <= destination.length {
                                 true -> {
-                                    copy_region_words(destination, 0u64, @arena.inline_slab[..], address, inline_len);
-                                    let spill_len: u64 = destination.length - inline_len;
+                                    copy_region_words(destination, 0u64, @arena.inline_slab[..], address, inline_avail);
+                                    let spill_len: u64 = destination.length - inline_avail;
                                     match spill_len > 0u64 && spill_len <= spill.length {
                                         true -> {
-                                            copy_region_words(destination, inline_len, spill, 0u64, spill_len);
+                                            copy_region_words(destination, inline_avail, spill, 0u64, spill_len);
                                         },
                                         false -> {}
                                     };
                                 },
-                                false -> {}
+                                false -> {
+                                    copy_region_words(destination, 0u64, @arena.inline_slab[..], address, destination.length);
+                                }
                             };
                         },
                         false -> {

@@ -314,13 +314,8 @@ machine collect_bindings(
             let row: PackedBindingRow = rows[read];
             transition (row.live || row.cell_count >= funded || u64_slice_contains_step(retained, row.slot_id, 0u64)) {
                 true -> {
-                    transition (write < rows.length) {
-                        true -> {
-                            rows[write] = row;
-                            collect_bindings(rows, retained, read + 1u64, write + 1u64, funded)
-                        },
-                        false -> Retention { count: write, funded: funded }
-                    }
+                    rows[write] = row;
+                    collect_bindings(rows, retained, read + 1u64, write + 1u64, funded)
                 },
                 false -> collect_bindings(rows, retained, read + 1u64, write, funded - row.cell_count - 1u64)
             }
