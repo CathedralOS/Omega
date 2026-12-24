@@ -12,7 +12,6 @@ public const LR_OK: u8 = 0u8;
 public const LR_ERR_OVERFLOW: u8 = 1u8;
 
 public const LR_INVALID_SYM: u32 = 4294967295u32;
-public const LR_MAX_ITEMS: u64 = 64u64;
 
 public data ParentRow [copy] {
     symbol: u32;
@@ -50,34 +49,6 @@ public data TraitImplAppRow [copy] {
 public data AppliedRootRow [copy] {
     argument_owner: u32;
     app_sig: u64;
-}
-
-public data RetentionInput {
-    parents: [ParentRow; 64];
-    parents_len: u64;
-    removed_symbols: [u32; 64];
-    removed_len: u64;
-    live_machines: [u32; 64];
-    live_machines_len: u64;
-    capture_instances: [u32; 64];
-    capture_instances_len: u64;
-    captures: [CapturedSupplyRow; 64];
-    captures_len: u64;
-    data_apps: [DataImplAppRow; 64];
-    data_apps_len: u64;
-    trait_apps: [TraitImplAppRow; 64];
-    trait_apps_len: u64;
-    applied_roots: [AppliedRootRow; 64];
-    applied_roots_len: u64;
-}
-
-public data RetentionResult {
-    captured_supplies: [SupplyPair; 64];
-    captured_supplies_len: u64;
-    retained_data_ids: [u32; 64];
-    retained_data_len: u64;
-    retained_trait_ids: [u32; 64];
-    retained_trait_len: u64;
 }
 
 public data RetentionSliceCounts [copy] {
@@ -380,18 +351,6 @@ public machine lr_has_captured_supply_slice(
     lr_supply_contains_sorted(captured_supplies, 0u64, lim, SupplyPair { supplying_application: supply_app, conformance_app_sig: app_sig })
 }
 
-public machine lr_has_captured_supply(
-    res: @RetentionResult,
-    supply_app: u32,
-    app_sig: u64
-) -> bool8
-    reaches none {
-    match res.captured_supplies_len <= LR_MAX_ITEMS {
-        true -> lr_has_captured_supply_slice(@res.captured_supplies[..], res.captured_supplies_len, supply_app, app_sig),
-        false -> false
-    }
-}
-
 data PushSupplyResult [copy] {
     status: u8;
     len: u64;
@@ -690,46 +649,5 @@ public machine lr_retain_live_applications_into(
                 }
             }
         }
-    }
-}
-
-public machine lr_retain_live_applications(
-    input: @RetentionInput,
-    res: @mutable RetentionResult
-) -> u8
-    reaches none {
-    res.captured_supplies_len = 0u64;
-    res.retained_data_len = 0u64;
-    res.retained_trait_len = 0u64;
-    let p_len: u64 = input.parents_len;
-    let r_len: u64 = input.removed_len;
-    let l_len: u64 = input.live_machines_len;
-    let ci_len: u64 = input.capture_instances_len;
-    let c_len: u64 = input.captures_len;
-    let d_len: u64 = input.data_apps_len;
-    let t_len: u64 = input.trait_apps_len;
-    let rt_len: u64 = input.applied_roots_len;
-    transition p_len <= LR_MAX_ITEMS && r_len <= LR_MAX_ITEMS && l_len <= LR_MAX_ITEMS && ci_len <= LR_MAX_ITEMS && c_len <= LR_MAX_ITEMS && d_len <= LR_MAX_ITEMS
-            && t_len <= LR_MAX_ITEMS && rt_len <= LR_MAX_ITEMS {
-        true -> {
-            let counts: RetentionSliceCounts = lr_retain_live_applications_into(
-                @input.parents[..p_len],
-                @input.removed_symbols[..r_len],
-                @input.live_machines[..l_len],
-                @input.capture_instances[..ci_len],
-                @input.captures[..c_len],
-                @input.data_apps[..d_len],
-                @input.trait_apps[..t_len],
-                @input.applied_roots[..rt_len],
-                @mutable res.captured_supplies[..],
-                @mutable res.retained_data_ids[..],
-                @mutable res.retained_trait_ids[..]
-            );
-            res.captured_supplies_len = counts.captured_supplies_len;
-            res.retained_data_len = counts.retained_data_len;
-            res.retained_trait_len = counts.retained_trait_len;
-            counts.status
-        },
-        _ -> LR_ERR_OVERFLOW
     }
 }

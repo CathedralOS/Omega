@@ -13,9 +13,6 @@ public const TO_OK: u8 = 0u8;
 public const TO_ERR_OVERFLOW: u8 = 1u8;
 
 public const TO_INVALID_SYM: u32 = 4294967295u32;
-public const TO_MAX_SYMBOLS: u64 = 64u64;
-public const TO_MAX_COPIES: u64 = 64u64;
-public const TO_MAX_OCCURRENCES: u64 = 64u64;
 
 public const TO_KIND_OTHER: u8 = 0u8;
 public const TO_KIND_MACHINE: u8 = 1u8;
@@ -47,35 +44,9 @@ public data TypeOccurrenceRow [copy] {
     occurrence_id: u32;
 }
 
-public data OccurrenceGraph {
-    symbols: [SymbolRow; 64];
-    symbols_len: u64;
-    copies: [DeclarationCopyRow; 64];
-    copies_len: u64;
-}
-
-public data SortedSymbolSet [copy] {
-    items: [u32; 64];
-    len: u64;
-}
-
 public data HeaderLookup [copy] {
     status: u8;
     desc_id: u32;
-}
-
-public data OccurrencePlan {
-    requested: SortedSymbolSet;
-    ancestors: SortedSymbolSet;
-    description_owners: SortedSymbolSet;
-    descriptions: [u32; 64];
-    descriptions_len: u64;
-    scope_scratch: [u32; 64];
-}
-
-public data FilteredOccurrences {
-    occurrence_ids: [u32; 64];
-    len: u64;
 }
 
 public data ScopeDescriptionResult [copy] {
@@ -645,102 +616,6 @@ public machine to_filter_occurrences_for_requested_slices(
                         }
                 }
             }
-        }
-    }
-}
-
-public machine to_set_contains(
-    set: @SortedSymbolSet,
-    target: u32
-) -> bool8
-    reaches none {
-    to_set_contains_slice(@set.items[..], set.len, target)
-}
-
-// Returns 0 = already present, 1 = inserted, 2 = overflow.
-public machine to_set_insert(
-    set: @mutable SortedSymbolSet,
-    key: u32
-) -> u8
-    reaches none {
-    mutable n: u64 = set.len;
-    let res: u8 = to_set_insert_slice(@mutable set.items[..], @mutable n, key);
-    match res == 1u8 {
-        true -> {
-            set.len = n;
-            1u8
-        },
-        false -> res
-    }
-}
-
-public machine to_lexical_description(
-    graph: @OccurrenceGraph,
-    symbol: u32
-) -> HeaderLookup
-    reaches none {
-    let sym_len: u64 = graph.symbols_len;
-    let copy_len: u64 = graph.copies_len;
-    match sym_len <= TO_MAX_SYMBOLS && copy_len <= TO_MAX_COPIES {
-        false -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 },
-        true -> to_lexical_description_slices(@graph.symbols[0u64..sym_len], @graph.copies[0u64..copy_len], symbol)
-    }
-}
-
-public machine to_plan_authored_occurrences(
-    graph: @OccurrenceGraph,
-    owners: @[u32],
-    owners_len: u64,
-    plan: @mutable OccurrencePlan
-) -> u8
-    reaches none {
-    plan.requested.len = 0u64;
-    plan.ancestors.len = 0u64;
-    plan.description_owners.len = 0u64;
-    plan.descriptions_len = 0u64;
-    let sym_len: u64 = graph.symbols_len;
-    let copy_len: u64 = graph.copies_len;
-    match owners_len <= TO_MAX_SYMBOLS && owners_len <= owners.length && sym_len <= TO_MAX_SYMBOLS && copy_len <= TO_MAX_COPIES {
-        false -> TO_ERR_OVERFLOW,
-        true -> {
-            let counts: OccurrencePlanCounts = to_plan_authored_occurrences_slices(
-                @graph.symbols[0u64..sym_len],
-                @graph.copies[0u64..copy_len],
-                @owners[0u64..owners_len],
-                @mutable plan.requested.items[..],
-                @mutable plan.ancestors.items[..],
-                @mutable plan.description_owners.items[..],
-                @mutable plan.descriptions[..],
-                @mutable plan.scope_scratch[..]
-            );
-            plan.requested.len = counts.requested_len;
-            plan.ancestors.len = counts.ancestors_len;
-            plan.description_owners.len = counts.description_owners_len;
-            plan.descriptions_len = counts.descriptions_len;
-            counts.status
-        }
-    }
-}
-
-public machine to_filter_occurrences_for_requested(
-    requested: @SortedSymbolSet,
-    occurrences: @[TypeOccurrenceRow],
-    occ_len: u64,
-    out: @mutable FilteredOccurrences
-) -> u8
-    reaches none {
-    out.len = 0u64;
-    match occ_len <= TO_MAX_OCCURRENCES && occ_len <= occurrences.length {
-        false -> TO_ERR_OVERFLOW,
-        true -> {
-            let res: FilterOccurrencesOutcome = to_filter_occurrences_for_requested_slices(
-                @requested.items[..],
-                requested.len,
-                @occurrences[0u64..occ_len],
-                @mutable out.occurrence_ids[..]
-            );
-            out.len = res.len;
-            res.status
         }
     }
 }
