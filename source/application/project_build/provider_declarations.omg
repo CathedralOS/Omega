@@ -1,7 +1,7 @@
 // Resolve the Build's selected providers after loading the Product page.
 // Stage 06 uses the resulting requirement-to-machine edges for call progress.
 use project_build/build_sources.omg as sources;
-use project_build/page_slabs.omg;
+use project_build/slab_views.omg as page_slabs;
 use {compiler_source_to_psi}/driver/source_batch/provider_members.omg as members;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {build_entry}/activation/returned_providers.omg as providers;

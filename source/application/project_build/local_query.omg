@@ -27,6 +27,7 @@ use {omega_interpreter}/engine.omg;
 use {wire}/codec_bytes.omg as codec;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/virtual_memory.omg as vm;
+use project_build/slab_views.omg;
 
 public data Workspace {
     imports: |authored|::EntryImports;
@@ -50,7 +51,7 @@ machine prepare(
     subject: @|subject|::Subject,
     inventory: @|capture|::Inventory,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -96,7 +97,7 @@ machine answer(
     author: @|parser|::ParsedRootItems,
     joined: |pages|::Pages,
     scratch: @|sources|::Workspace,
-    scratch_slabs: @|page_slabs|::PageSlabs,
+    scratch_slabs: @|slab_views|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
@@ -201,10 +202,10 @@ machine drive_step(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
@@ -260,7 +261,7 @@ machine drive_step_with_additional(
     build_additional: @[|batch|::ParsedSource],
     subject: @mutable |subject|::Subject,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
@@ -351,10 +352,10 @@ machine drive_loop(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
@@ -417,10 +418,10 @@ machine drive_with_product(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
     slots: @mutable [|frontend|::Stage03Workspace],
     execution: @mutable |activation|::InterpreterWorkspace
@@ -462,10 +463,10 @@ public machine drive(
     publication: @|frontend|::ApplicationPublicationWorkspace,
     roots: @|parser|::ParsedRootItems,
     build: @|sources|::Workspace,
-    build_slabs: @|page_slabs|::PageSlabs,
+    build_slabs: @|slab_views|::PageSlabs,
     subject: @mutable |subject|::Subject,
     scratch: @mutable |sources|::Workspace,
-    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation

@@ -1,0 +1,7 @@
+public data Snapshot [copy] {
+    case Unavailable;
+    case RelativeRoot;
+    case MissingCore;
+    case InvalidDigest;
+    case Verified(count: u64, used: u64, identity: [u8; 32]);
+}

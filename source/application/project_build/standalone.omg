@@ -27,11 +27,11 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
-use project_build/bundled_query.omg as queries;
-use project_build/bundled_query_pages.omg as query_pages;
+use project_build/standalone_query.omg as queries;
+use project_build/query_pages.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
-use project_build/page_slabs.omg;
+use project_build/slab_views.omg as page_slabs;
 use project_build/project_build.omg as project;
 
 public data Result [copy] {

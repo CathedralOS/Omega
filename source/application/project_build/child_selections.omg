@@ -2,7 +2,7 @@ use {compiler_facade}/source_imports.omg as import_paths;
 // Retain target-matching child package provider selections and native bindings
 // across child VM reuse, then bind loaded Product symbols into LoweredProgram.
 use project_build/build_sources.omg as sources;
-use project_build/page_slabs.omg;
+use project_build/slab_views.omg as page_slabs;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;

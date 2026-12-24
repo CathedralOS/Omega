@@ -1,0 +1,41 @@
+// Pure borrowed slab views and capacity constants shared by both hosted
+// page-backed builds and standalone Alpha builds (which cannot allocate OS pages).
+use {symbol_table}/source_selection.omg as sources;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+
+public const DEFAULT_PAGE_CAPACITY: u64 = 64u64;
+public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
+public const PRODUCT_PAGE_CAPACITY: u64 = 2432u64;
+public const MAX_PAGE_CAPACITY: u64 = |sources|::SRC_MAX_FILES;
+
+// Work pages shared by every batch over one set of slabs. A single file or
+// saved snapshot occupies each at a time. No result survives here: parsing
+// and unpacking replace the previous file before a stage reads its rows.
+public data Scratch {
+    parsed: |syntax|::ParsedText;
+    types: |typing|::TypedPage;
+    facts: |preparation|::PreparedPage;
+    saved_types: |typing|::TypedPage;
+    saved_facts: |preparation|::PreparedPage;
+}
+
+// Stage code borrows only these tables. The owner keeps the backing
+// storage live until the final consumer returns.
+public data PageSlabs<'pages> {
+    additional: @'pages mutable [|batch|::ParsedSource];
+    additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
+    typed_pages: @'pages mutable [|typing|::TypedPage];
+    prepared_pages: @'pages mutable [|preparation|::PreparedPage];
+    // Exactly one element. An empty table makes the stages refuse.
+    scratch: @'pages mutable [Scratch];
+}
+
+public data ProjectSlabs<'pages> {
+    root: PageSlabs<'pages>;
+    child: PageSlabs<'pages>;
+    query: PageSlabs<'pages>;
+}
