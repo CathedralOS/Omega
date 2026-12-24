@@ -17,8 +17,8 @@
 // - same-region 64-bit/32-bit store-to-load forwarding.
 
 use crate::post_alloc_opt::aarch64::decode::{
-    MemAccess, MemLoc, SingleRegClass, decode_aarch64, encode_ldp_stp, gpr_or_sp, gpr_or_zr,
-    match_signed_offset_pair_op, match_single_mem_op,
+    MemAccess, MemLoc, PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, gpr_or_sp,
+    gpr_or_zr, match_signed_offset_pair_op, match_single_mem_op,
 };
 use crate::post_alloc_opt::aarch64::ldpstp::may_alias_loc;
 
@@ -96,6 +96,22 @@ fn fuse(producer: u32, consumer: u32, words: &[Option<u32>], after_consumer: usi
     };
     if destination != temporary && !is_gpr_dead_after(words, after_consumer, temporary) {
         return None;
+    }
+
+    // CSET Rd, cond is CSINC Rd, ZR, ZR, invert(cond). Fuse with plain ADD into
+    // CSINC Rd, Ra, Ra, invert(cond) (rejecting AL=14 and NV=15).
+    if operation == ADD && producer & 0x7fff_0fe0 == 0x1a9f_07e0 {
+        let inv_cond = (producer >> 12) & 0xf;
+        if inv_cond < 14 {
+            return Some(
+                (consumer & WIDTH)
+                    | 0x1a80_0400
+                    | (other << 16)
+                    | (inv_cond << 12)
+                    | (other << 5)
+                    | destination,
+            );
+        }
     }
 
     // MUL is MADD with Ra = ZR. MSUB computes Ra - Rn * Rm.
@@ -677,30 +693,83 @@ fn fold_address_anchors(words: &mut [Option<u32>]) -> bool {
 }
 
 /// Forward same-region 64-bit and 32-bit unsigned-offset stores to subsequent
-/// matching loads.
-/// - 64-bit same-reg (`str xA, [m]; ldr xA, [m]`): deletes the redundant load.
+/// matching loads from both single stores (`STR X/W`) and pair stores (`STP X/W`).
+/// - 64-bit same-reg (`str xA, [m]; ldr xA, [m]` or `stp xA, xC, [m]; ldr xA, [m]`): deletes the redundant load.
 /// - 64-bit diff-reg (`str xA, [m]; ldr xB, [m]`): rewrites load to `mov xB, xA`.
 /// - 32-bit (`str wA, [m]; ldr wB, [m]`): rewrites load to `mov wB, wA`
 ///   (preserves exact hardware zero-extension into bits 32..63 while eliminating
 ///   store-to-load forwarding latency).
 fn fold_store_to_load(words: &mut [Option<u32>]) -> bool {
+    #[derive(Clone, Copy)]
+    struct ForwardSlot {
+        class: SingleRegClass,
+        rn: u32,
+        offset: i64,
+        rt: u32,
+        loc: MemLoc,
+        watch_mask: u128,
+    }
+
     let mut changed = false;
     let len = words.len();
     for i in 0..len {
         let Some(store_word) = words[i] else { continue };
-        if !matches!(store_word & 0xffc0_0000, 0xf900_0000 | 0xb900_0000) {
+        let mut slots: [Option<ForwardSlot>; 2] = [None, None];
+        if matches!(store_word & 0xffc0_0000, 0xf900_0000 | 0xb900_0000)
+            && let Some(store) = match_single_mem_op(store_word)
+        {
+            slots[0] = Some(ForwardSlot {
+                class: store.class,
+                rn: store.rn,
+                offset: store.offset,
+                rt: store.rt,
+                loc: MemLoc::BaseOffset {
+                    base: store.rn as u8,
+                    offset: store.offset,
+                    size: store.class.size_bytes(),
+                },
+                watch_mask: gpr_or_sp(store.rn) | gpr_or_zr(store.rt),
+            });
+        } else if let Some(pair) = match_signed_offset_pair_op(store_word)
+            && !pair.is_load
+        {
+            let single_class = match pair.class {
+                PairRegClass::X => Some(SingleRegClass::X),
+                PairRegClass::W => Some(SingleRegClass::W),
+                PairRegClass::S | PairRegClass::D | PairRegClass::Q => None,
+            };
+            if let Some(class) = single_class {
+                let stride = pair.class.stride_bytes();
+                let base_mask = gpr_or_sp(pair.rn);
+                slots[0] = Some(ForwardSlot {
+                    class,
+                    rn: pair.rn,
+                    offset: pair.offset,
+                    rt: pair.rt1,
+                    loc: MemLoc::BaseOffset {
+                        base: pair.rn as u8,
+                        offset: pair.offset,
+                        size: class.size_bytes(),
+                    },
+                    watch_mask: base_mask | gpr_or_zr(pair.rt1),
+                });
+                slots[1] = Some(ForwardSlot {
+                    class,
+                    rn: pair.rn,
+                    offset: pair.offset + stride,
+                    rt: pair.rt2,
+                    loc: MemLoc::BaseOffset {
+                        base: pair.rn as u8,
+                        offset: pair.offset + stride,
+                        size: class.size_bytes(),
+                    },
+                    watch_mask: base_mask | gpr_or_zr(pair.rt2),
+                });
+            }
+        }
+        if slots[0].is_none() && slots[1].is_none() {
             continue;
         }
-        let Some(store) = match_single_mem_op(store_word) else {
-            continue;
-        };
-        let store_loc = MemLoc::BaseOffset {
-            base: store.rn as u8,
-            offset: store.offset,
-            size: store.class.size_bytes(),
-        };
-        let base_mask = gpr_or_sp(store.rn);
-        let rt_mask = gpr_or_zr(store.rt);
         let mut seen = 0usize;
         let mut j = i + 1;
         while j < len && seen < S2L_WINDOW {
@@ -715,42 +784,63 @@ fn fold_store_to_load(words: &mut [Option<u32>]) -> bool {
             }
             if matches!(word & 0xffc0_0000, 0xf940_0000 | 0xb940_0000)
                 && let Some(load) = match_single_mem_op(word)
-                && load.class == store.class
-                && load.rn == store.rn
-                && load.offset == store.offset
                 && load.rt != REGISTER
             {
-                match store.class {
-                    SingleRegClass::X => {
-                        if load.rt == store.rt {
-                            words[j] = None;
-                        } else {
-                            words[j] = Some(0xaa00_03e0 | (store.rt << 16) | load.rt);
+                let mut matched_slot = None;
+                for slot in slots.iter().flatten() {
+                    if load.class == slot.class && load.rn == slot.rn && load.offset == slot.offset
+                    {
+                        matched_slot = Some(*slot);
+                        break;
+                    }
+                }
+                if let Some(slot) = matched_slot {
+                    match slot.class {
+                        SingleRegClass::X => {
+                            if load.rt == slot.rt {
+                                words[j] = None;
+                            } else {
+                                words[j] = Some(0xaa00_03e0 | (slot.rt << 16) | load.rt);
+                            }
+                            changed = true;
                         }
-                        changed = true;
+                        SingleRegClass::W => {
+                            words[j] = Some(0x2a00_03e0 | (slot.rt << 16) | load.rt);
+                            changed = true;
+                        }
+                        SingleRegClass::B
+                        | SingleRegClass::H
+                        | SingleRegClass::S
+                        | SingleRegClass::D
+                        | SingleRegClass::Q => {}
                     }
-                    SingleRegClass::W => {
-                        words[j] = Some(0x2a00_03e0 | (store.rt << 16) | load.rt);
-                        changed = true;
+                    let load_mask = gpr_or_zr(load.rt);
+                    for active in &mut slots {
+                        if let Some(s) = active
+                            && (load_mask & s.watch_mask) != 0
+                        {
+                            *active = None;
+                        }
                     }
-                    SingleRegClass::B
-                    | SingleRegClass::H
-                    | SingleRegClass::S
-                    | SingleRegClass::D
-                    | SingleRegClass::Q => {}
+                    if slots[0].is_none() && slots[1].is_none() {
+                        break;
+                    }
+                    j += 1;
+                    continue;
                 }
-                if (gpr_or_zr(load.rt) & (base_mask | rt_mask)) != 0 {
-                    break;
+            }
+            for active in &mut slots {
+                if let Some(s) = active {
+                    if (decoded.writes & s.watch_mask) != 0 {
+                        *active = None;
+                    } else if let MemAccess::Store(other_loc) = decoded.mem
+                        && may_alias_loc(other_loc, s.loc)
+                    {
+                        *active = None;
+                    }
                 }
-                j += 1;
-                continue;
             }
-            if (decoded.writes & (base_mask | rt_mask)) != 0 {
-                break;
-            }
-            if let MemAccess::Store(other_loc) = decoded.mem
-                && may_alias_loc(other_loc, store_loc)
-            {
+            if slots[0].is_none() && slots[1].is_none() {
                 break;
             }
             j += 1;
@@ -1128,5 +1218,89 @@ mod tests {
             Some(0xb900_43ff), // str wzr, [sp, #0x40]
         ];
         assert!(!fold_register_operations(&mut clobbered_z));
+    }
+
+    #[test]
+    fn fuses_cset_and_add_into_csinc_and_rejects_negative_twins() {
+        // Positive 64-bit: cset x2, eq (csinc x2, xzr, xzr, ne); add x2, x1, x2 -> csinc x2, x1, x1, ne
+        let cset_x2_eq = 0x9a9f_17e2;
+        let add_x2_x1_x2 = 0x8b02_0022;
+        let csinc_x2_x1_ne = 0x9a81_1422;
+        let mut seq_x_right = [Some(cset_x2_eq), Some(add_x2_x1_x2)];
+        assert!(fold_register_operations(&mut seq_x_right));
+        assert_eq!(seq_x_right, [None, Some(csinc_x2_x1_ne)]);
+
+        // Positive 64-bit commuted: cset x2, eq; add x2, x2, x1 -> csinc x2, x1, x1, ne
+        let add_x2_x2_x1 = 0x8b01_0042;
+        let mut seq_x_left = [Some(cset_x2_eq), Some(add_x2_x2_x1)];
+        assert!(fold_register_operations(&mut seq_x_left));
+        assert_eq!(seq_x_left, [None, Some(csinc_x2_x1_ne)]);
+
+        // Positive 32-bit: cset w3, lo (inv=hs=2); add w3, w4, w3 -> csinc w3, w4, w4, hs
+        let cset_w3_lo = 0x1a9f_27e3;
+        let add_w3_w4_w3 = 0x0b03_0083;
+        let csinc_w3_w4_hs = 0x1a84_2483;
+        let mut seq_w = [Some(cset_w3_lo), Some(add_w3_w4_w3)];
+        assert!(fold_register_operations(&mut seq_w));
+        assert_eq!(seq_w, [None, Some(csinc_w3_w4_hs)]);
+
+        // Negative 1: SUB must not fuse into CSINC.
+        let mut neg_sub = [Some(cset_x2_eq), Some(0xcb02_0022)];
+        assert!(!fold_register_operations(&mut neg_sub));
+
+        // Negative 2: ADDS (sets flags) must not fuse.
+        let mut neg_adds = [Some(cset_x2_eq), Some(0xab02_0022)];
+        assert!(!fold_register_operations(&mut neg_adds));
+
+        // Negative 3: mixed W/X width must not fuse.
+        let mut neg_mixed = [Some(cset_w3_lo), Some(0x8b03_0083)];
+        assert!(!fold_register_operations(&mut neg_mixed));
+
+        // Negative 4: surviving temporary (dst != temp and temp still live).
+        let mut neg_live = [Some(cset_x2_eq), Some(0x8b02_0025)];
+        assert!(!fold_register_operations(&mut neg_live));
+
+        // Negative 5: dual temporary read (add x2, x2, x2).
+        let mut neg_dual = [Some(cset_x2_eq), Some(0x8b02_0042)];
+        assert!(!fold_register_operations(&mut neg_dual));
+
+        // Negative 6: AL (14) / NV (15) condition codes must not fuse.
+        let mut neg_al = [Some(0x9a9f_e7e2), Some(add_x2_x1_x2)];
+        assert!(!fold_register_operations(&mut neg_al));
+    }
+
+    #[test]
+    fn forwards_stp_store_to_load_and_rejects_clobbered_or_aliased_slots() {
+        // Positive: stp x0, x4, [sp]; ldr x0, [sp]; str x0, [sp, #0x10]
+        // -> deletes redundant ldr x0, [sp]!
+        let stp_x0_x4_sp = 0xa900_13e0;
+        let ldr_x0_sp = 0xf940_03e0;
+        let str_x0_sp10 = 0xf900_0be0;
+        let mut slice_spill = [Some(stp_x0_x4_sp), Some(ldr_x0_sp), Some(str_x0_sp10)];
+        assert!(fold_register_operations(&mut slice_spill));
+        assert_eq!(slice_spill, [Some(stp_x0_x4_sp), None, Some(str_x0_sp10)]);
+
+        // Positive: second slot of STP forwards into different register (`mov x9, x4`).
+        let ldr_x9_sp8 = 0xf940_07e9;
+        let mut second_slot = [Some(stp_x0_x4_sp), Some(ldr_x9_sp8)];
+        assert!(fold_register_operations(&mut second_slot));
+        assert_eq!(second_slot, [Some(stp_x0_x4_sp), Some(0xaa04_03e9)]);
+
+        // Positive: 32-bit STP forwards slot 2 into `mov w9, w4` (zero-extends!).
+        let stp_w0_w4_sp = 0x2900_13e0;
+        let ldr_w9_sp4 = 0xb940_07e9;
+        let mut pair_w = [Some(stp_w0_w4_sp), Some(ldr_w9_sp4)];
+        assert!(fold_register_operations(&mut pair_w));
+        assert_eq!(pair_w, [Some(stp_w0_w4_sp), Some(0x2a04_03e9)]);
+
+        // Negative: clobbering x0 kills slot 0 while slot 1 (x4) stays live.
+        let mov_x0_1 = 0xd280_0020;
+        let mut partial_clobber = [Some(stp_x0_x4_sp), Some(mov_x0_1), Some(ldr_x0_sp)];
+        assert!(!fold_register_operations(&mut partial_clobber));
+
+        // Negative: clobbering sp kills both slots.
+        let add_sp_16 = 0x9100_43ff;
+        let mut sp_clobber = [Some(stp_x0_x4_sp), Some(add_sp_16), Some(ldr_x9_sp8)];
+        assert!(!fold_register_operations(&mut sp_clobber));
     }
 }
