@@ -7123,3 +7123,36 @@ public machine test_borrow_propagates_expected_generic_struct_destination_twins(
     |typer|::type_const_declaration(@tables, @resolved, decl_node, const_sym, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
+
+public trait FixedBoolBuiltinTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_fixed_width_bool_builtin_dispatch_twins()
+    satisfies FixedBoolBuiltinTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let bool_id: u32 = |rside|::intern_name(@mutable resolved.names, "bool");
+    require_ok(bool_id != 0u32 && |type_declarations|::builtin_type_id_for_name(@resolved.names, bool_id, @mutable typed) == |tside|::TYPE_BOOL);
+    let bool8_id: u32 = |rside|::intern_name(@mutable resolved.names, "bool8");
+    let bool8_ty: u32 = |type_declarations|::builtin_type_id_for_name(@resolved.names, bool8_id, @mutable typed);
+    require_ok(bool8_ty != |tside|::TYPE_NONE && |tside|::type_kind(@typed.pool, bool8_ty) == |tside|::TY_KIND_BOOL && |tside|::type_data_b(
+        @typed.pool,
+        bool8_ty
+    ) == 8u32);
+    let bool16_id: u32 = |rside|::intern_name(@mutable resolved.names, "bool16");
+    let bool16_ty: u32 = |type_declarations|::builtin_type_id_for_name(@resolved.names, bool16_id, @mutable typed);
+    require_ok(bool16_ty != |tside|::TYPE_NONE && |tside|::type_kind(@typed.pool, bool16_ty) == |tside|::TY_KIND_BOOL && |tside|::type_data_b(
+        @typed.pool,
+        bool16_ty
+    ) == 16u32);
+    // Negative twins: invalid fixed boolean widths fail closed to TYPE_NONE.
+    let bool0_id: u32 = |rside|::intern_name(@mutable resolved.names, "bool0");
+    require_ok(bool0_id != 0u32 && |type_declarations|::builtin_type_id_for_name(@resolved.names, bool0_id, @mutable typed) == |tside|::TYPE_NONE);
+    let boolx_id: u32 = |rside|::intern_name(@mutable resolved.names, "boolx");
+    require_ok(boolx_id != 0u32 && |type_declarations|::builtin_type_id_for_name(@resolved.names, boolx_id, @mutable typed) == |tside|::TYPE_NONE);
+}
