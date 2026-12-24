@@ -275,7 +275,7 @@ machine upper_param_arg_range(
                 false -> {
                     let arg_slot: u64 = arg_val -| 1u64;
                     let iv: |cverdict|::Interval = match {
-                        is_length && arg_slot < workspace.collection_length_known.length -> |check_workspace|::collection_length_at(workspace, arg_slot),
+                        is_length && |check_workspace|::inst_slot_in_window(workspace, arg_slot) -> |check_workspace|::collection_length_at(workspace, arg_slot),
                         !is_length && arg_slot < verdict.ranges.length -> verdict.ranges[arg_slot],
                         _ -> |cverdict|::Interval { .. }
                     };
@@ -729,11 +729,11 @@ machine proves_result_lower_bound(
     ) -> bool8
         requires owner_slot < program.machines.length && limit <= |lpir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length {
         let pid: u64 = unwrapped as u64;
-        transition pid == 0u64 || pid > program.insts.length || pid > workspace.val_def_block.length || program.insts[pid - 1u64].op != |lpir|::OP_BLOCK_PARAM {
+        transition pid == 0u64 || pid > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, pid - 1u64) || program.insts[pid - 1u64].op != |lpir|::OP_BLOCK_PARAM {
             true -> false,
             false -> {
                 let owner: |lpir|::LoweredMachine = program.machines[owner_slot];
-                let def_block: u64 = workspace.val_def_block[pid - 1u64] as u64;
+                let def_block: u64 = |check_workspace|::val_def_block_at(workspace, pid - 1u64) as u64;
                 transition def_block == 0u64 || def_block >(owner.block_count as u64) || def_block >= workspace.pred_offsets.length {
                     true -> false,
                     false -> {

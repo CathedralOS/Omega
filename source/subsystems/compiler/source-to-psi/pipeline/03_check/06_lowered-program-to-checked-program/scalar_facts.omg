@@ -105,10 +105,10 @@ machine get_value_kb(
             let value_slot: u64 = (value_id - 1u32) as u64;
             transition value_slot < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
-                    let stored_width: u32 = workspace.val_kb_width[value_slot];
+                    let stored_width: u32 = |check_workspace|::val_kb_width_at(workspace, value_slot);
                     |s6_kb|::KnownBits {
-                        mask: workspace.val_kb_mask[value_slot],
-                        value: workspace.val_kb_value[value_slot],
+                        mask: |check_workspace|::val_kb_mask_at(workspace, value_slot),
+                        value: |check_workspace|::val_kb_value_at(workspace, value_slot),
                         width: match stored_width == 0u32 {
                             true -> 64u32,
                             false -> stored_width
@@ -197,9 +197,7 @@ machine store_value_kb(
             transition value_slot < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
                     |check_workspace|::mark_val_dirty(workspace, value_slot);
-                    workspace.val_kb_mask[value_slot] = known.mask;
-                    workspace.val_kb_value[value_slot] = known.value;
-                    workspace.val_kb_width[value_slot] = known.width;
+                    |check_workspace|::set_val_kb(workspace, value_slot, known.mask, known.value, known.width);
                     match derive_bounds && known.mask != 0u64 && known.width > 0u32 && known.width <= 64u32 {
                         true -> {
                             let all_bits: u64 = |s6_kb|::all_bits_u64(known.width);

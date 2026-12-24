@@ -439,12 +439,12 @@ machine expand_sub_phi(
     top_slot: u64
 ) -> u64
     requires top_slot <= stack.length {
-    transition init_id == 0u64 || init_id > program.insts.length || init_id > workspace.val_def_block.length || init_id >(program.inst_count as u64)
+    transition init_id == 0u64 || init_id > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, init_id - 1u64) || init_id >(program.inst_count as u64)
             || program.insts[init_id - 1u64].op != |ir|::OP_BLOCK_PARAM || program.insts[init_id - 1u64].type_id != carrier {
         true -> 0u64,
         false -> {
             let id_slot: u64 = init_id - 1u64;
-            let tag: u64 = workspace.val_def_block[id_slot] as u64;
+            let tag: u64 = |check_workspace|::val_def_block_at(workspace, id_slot) as u64;
             let join: u64 = (row.block_start as u64) +| tag;
             let join_slot: u64 = join -| 1u64;
             let previous: u64 = tag -| 1u64;
@@ -480,7 +480,8 @@ machine block_param_at_most_upper(
     let owner: u64 = (machine_idx as u64) -| 1u64;
     let id: u64 = param_val as u64;
     transition machine_idx == 0u32 || machine_idx > program.machine_count || owner >= program.machines.length || id == 0u64 || id > program.insts.length
-            || id > workspace.val_def_block.length || id >(program.inst_count as u64) || program.insts[id - 1u64].op != |ir|::OP_BLOCK_PARAM || program.insts[id - 1u64].type_id != carrier {
+            || !|check_workspace|::inst_slot_in_window(workspace, id - 1u64) || id >(program.inst_count as u64) || program.insts[id - 1u64].op != |ir|::OP_BLOCK_PARAM
+            || program.insts[id - 1u64].type_id != carrier {
         true -> false,
         false -> {
             mutable stack: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

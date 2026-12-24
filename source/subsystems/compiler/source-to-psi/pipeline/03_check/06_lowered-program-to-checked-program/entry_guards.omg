@@ -18,12 +18,13 @@ machine len_interval_at(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     one_based_slot: u64
 ) -> |checks|::Interval {
-    transition one_based_slot > 0u64 {
+    transition one_based_slot > inst_base {
         false -> |checks|::Interval { .. },
         true -> {
-            let idx: u64 = one_based_slot - 1u64;
+            let idx: u64 = (one_based_slot - 1u64) - inst_base;
             match idx < len_known.length && idx < len_min.length && idx < len_max.length && len_known[idx] {
                 true -> |checks|::unsigned_interval(len_min[idx], len_max[idx]),
                 false -> |checks|::Interval { .. }
@@ -106,11 +107,11 @@ machine matches_subject(
                 false -> |bounds|::loaded_local(program, root)
             };
             transition {
-                local == 0 || local != expected || prior == 0 || prior > history.previous.length -> false,
-                entry -> history.latest == 0 && history.previous[prior - 1] == 0,
-                borrowed && history.latest == passed && borrow > 0 && borrow <= history.previous.length ->
-                    history.previous[prior - 1] == history.previous[borrow - 1],
-                _ -> history.previous[prior - 1] == history.latest
+                local == 0 || local != expected || prior == 0 || prior > |ir|::MAX_LOWERED_INSTS -> false,
+                entry -> history.latest == 0 && |projections|::previous_at(history, prior) == 0,
+                borrowed && history.latest == passed && borrow > 0 && borrow <= |ir|::MAX_LOWERED_INSTS ->
+                    |projections|::previous_at(history, prior) == |projections|::previous_at(history, borrow),
+                _ -> |projections|::previous_at(history, prior) == history.latest
             }
         }
     }
@@ -498,11 +499,11 @@ machine entry_operand(
     match subject.field == 0 {
         true -> subject.local != 0 && |bounds|::stable_local(program, origin) == subject.local,
         false ->
-            origin != 0 && slot < history.previous.length && read.op == |ir|::OP_FIELD_READ && read.imm_u64 == 0 && read.arg_b == subject.field - 1
+            origin != 0 && slot < |ir|::MAX_LOWERED_INSTS && read.op == |ir|::OP_FIELD_READ && read.imm_u64 == 0 && read.arg_b == subject.field - 1
                 && subject.local != 0 && |bounds|::loaded_local(program, read.arg_a) == subject.local && |projections|::unchanged(
                 program,
                 history,
-                history.previous[slot],
+                |projections|::previous_at(history, origin as u64),
                 0,
                 subject.local,
                 subject.field as u64,
@@ -699,6 +700,7 @@ public machine admits(
                     @workspace.collection_length_known[..],
                     @workspace.collection_length_min[..],
                     @workspace.collection_length_max[..],
+                    workspace.inst_base,
                     caller_machine_idx,
                     guard.carrier,
                     v_arg,
@@ -1502,6 +1504,7 @@ machine difference_upper_at_most(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     carrier: u32,
     candidate: u32,
     upper: u32,
@@ -1516,7 +1519,7 @@ machine difference_upper_at_most(
         false -> |checks|::Interval { .. }
     };
     let upper_iv: |checks|::Interval = match upper_is_length {
-        true -> len_interval_at(len_known, len_min, len_max, upper_slot),
+        true -> len_interval_at(len_known, len_min, len_max, inst_base, upper_slot),
         false ->
             match upper_slot > 0u64 && upper_slot <= verdict.ranges.length {
                 true -> verdict.ranges[upper_slot - 1u64],
@@ -1535,6 +1538,7 @@ machine is_sub_of(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     value: u32,
     carrier: u32,
     upper: u32,
@@ -1553,6 +1557,7 @@ machine is_sub_of(
         len_known,
         len_min,
         len_max,
+        inst_base,
         carrier,
         row.arg_a,
         upper,
@@ -1567,6 +1572,7 @@ machine branch_proves_difference(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     carrier: u32,
     val_id: u32,
     val_is_length: bool8,
@@ -1595,6 +1601,7 @@ machine branch_proves_difference(
                         len_known,
                         len_min,
                         len_max,
+                        inst_base,
                         carrier,
                         val_id,
                         val_is_length,
@@ -1621,6 +1628,7 @@ machine branch_proves_difference(
                         len_known,
                         len_min,
                         len_max,
+                        inst_base,
                         edge.right_value,
                         carrier,
                         upper_id,
@@ -1636,6 +1644,7 @@ machine branch_proves_difference(
                         len_known,
                         len_min,
                         len_max,
+                        inst_base,
                         edge.left_value,
                         carrier,
                         upper_id,
@@ -1653,6 +1662,7 @@ machine branch_proves_difference(
                                 len_known,
                                 len_min,
                                 len_max,
+                                inst_base,
                                 carrier,
                                 val_id,
                                 val_is_length,
@@ -1826,13 +1836,14 @@ machine difference_operand(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     value_id: u32,
     is_length: bool8
 ) -> |bounds|::Operand {
     match is_length {
         true -> {
             let slot: u64 = value_id as u64;
-            let iv: |checks|::Interval = len_interval_at(len_known, len_min, len_max, slot);
+            let iv: |checks|::Interval = len_interval_at(len_known, len_min, len_max, inst_base, slot);
             |bounds|::Operand {
                 local: |bounds|::stable_collection_local(program, facts, value_id),
                 range: iv,
@@ -1877,6 +1888,7 @@ machine zero_lower_difference_proved(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     caller_machine_idx: u32,
     carrier: u32,
     v_arg: u32,
@@ -1896,8 +1908,8 @@ machine zero_lower_difference_proved(
     transition lower_is_zero {
         false -> false,
         true -> {
-            let v_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, v_arg, v_is_length);
-            let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, u_arg, u_is_length);
+            let v_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, inst_base, v_arg, v_is_length);
+            let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, inst_base, u_arg, u_is_length);
             let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, v_op, u_op);
             let by_branch: bool8 = !rel.greater && (rel.less || rel.equal);
             let by_range: bool8 = v_op.range.known && u_op.range.known && v_op.range.maximum <= u_op.range.minimum;
@@ -1922,6 +1934,7 @@ machine difference_bound_proved(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     caller_machine_idx: u32,
     carrier: u32,
     v_arg: u32,
@@ -1972,13 +1985,15 @@ machine difference_bound_proved(
         true -> positive.limit,
         false -> negative.limit
     };
-    (!eff_v_len && is_sub_of(program, facts, verdict, len_known, len_min, len_max, eff_v, carrier, eff_u, eff_u_len, eff_l, eff_l_len)) || zero_lower_difference_proved(
+    (!eff_v_len && is_sub_of(program, facts, verdict, len_known, len_min, len_max, inst_base, eff_v, carrier, eff_u, eff_u_len, eff_l, eff_l_len))
+        || zero_lower_difference_proved(
         program,
         facts,
         verdict,
         len_known,
         len_min,
         len_max,
+        inst_base,
         caller_machine_idx,
         carrier,
         eff_v,
@@ -1999,6 +2014,7 @@ machine difference_bound_proved(
         len_known,
         len_min,
         len_max,
+        inst_base,
         carrier,
         eff_v,
         eff_v_len,
@@ -2021,6 +2037,7 @@ public machine sum_bounded_by(
     len_known: @[bool8],
     len_min: @[u64],
     len_max: @[u64],
+    inst_base: u64,
     machine_idx: u32,
     carrier: u32,
     a_val: u32,
@@ -2052,6 +2069,7 @@ public machine sum_bounded_by(
         len_known,
         len_min,
         len_max,
+        inst_base,
         carrier,
         b_val,
         false,
@@ -2070,6 +2088,7 @@ public machine sum_bounded_by(
         len_known,
         len_min,
         len_max,
+        inst_base,
         carrier,
         a_val,
         false,

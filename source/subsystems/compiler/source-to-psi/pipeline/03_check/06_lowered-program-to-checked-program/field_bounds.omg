@@ -20,8 +20,11 @@ machine ctor_field_origin(
         true -> |branch_bounds|::unique_immutable_init(program, recv_val),
         false -> direct_blk
     };
-    let src: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct - 1u32) as u64] != |lpir|::VALUE_NONE {
-        true -> workspace.val_ctor_origin[(direct - 1u32) as u64],
+    let src: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && |check_workspace|::val_ctor_origin_at(
+            workspace,
+            (direct - 1u32) as u64
+        ) != |lpir|::VALUE_NONE {
+        true -> |check_workspace|::val_ctor_origin_at(workspace, (direct - 1u32) as u64),
         false -> direct
     };
     let resolved_blk: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, src);
@@ -408,7 +411,7 @@ machine param_field_bound_holds(
                 false -> false
             };
             let via_branch_guard: bool8 = match !via_ctor && !via_caller_param && !via_type_inv && bound.depth == 1u64 && !bound.has_index && caller_idx > 0u32
-                    && ((caller_idx as u64) -| 1u64) < program.machines.length && arg_val > 0u32 && arg_slot < workspace.val_origin_local.length {
+                    && ((caller_idx as u64) -| 1u64) < program.machines.length && arg_val > 0u32 && |check_workspace|::inst_slot_in_window(workspace, arg_slot) {
                 false -> false,
                 true -> param_field_via_branch_guard(program, facts, block_idx, caller_idx, arg_val, bound, workspace, verdict)
             };
@@ -432,7 +435,10 @@ machine param_field_bound_holds(
     ) -> bool8 {
         let caller_slot: u64 = (caller_idx as u64) -| 1u64;
         let arg_slot: u64 = (arg_val as u64) -| 1u64;
-        transition caller_idx == 0u32 || caller_slot >= program.machines.length || arg_val == 0u32 || arg_slot >= workspace.val_origin_local.length {
+        transition caller_idx == 0u32 || caller_slot >= program.machines.length || arg_val == 0u32 || !|check_workspace|::inst_slot_in_window(
+                workspace,
+                arg_slot
+            ) {
             true -> false,
             false -> param_field_via_branch_guard_checked(program, facts, block_idx, caller_idx, caller_slot, arg_val, arg_slot, bound, workspace, verdict)
         }
@@ -450,8 +456,8 @@ machine param_field_bound_holds(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool8
-        requires caller_idx > 0u32 && caller_slot < program.machines.length && arg_slot < workspace.val_origin_local.length {
-        let arg_local: u32 = workspace.val_origin_local[arg_slot];
+        requires caller_idx > 0u32 && caller_slot < program.machines.length {
+        let arg_local: u32 = |check_workspace|::val_origin_local_at(workspace, arg_slot);
         let block_start: u64 = program.machines[caller_slot].block_start as u64;
         let block_slot: u64 = ((block_idx as u64) -| 1u64) -| block_start;
         transition block_slot >= workspace.dominators.length {
@@ -464,7 +470,7 @@ machine param_field_bound_holds(
                     endpoint: bound.endpoint,
                     ..
                 };
-                match arg_local != |lpir|::LOCAL_NONE && !workspace.val_origin_has_field[arg_slot] {
+                match arg_local != |lpir|::LOCAL_NONE && !|check_workspace|::val_origin_has_field_at(workspace, arg_slot) {
                     true -> {
                         let r: |cverdict|::Interval = |projection_bounds|::narrow_local_field(
                             program,
@@ -490,7 +496,7 @@ machine param_field_bound_holds(
                             0u32,
                             arg_local,
                             (bound.offsets[0] as u64) + 1u64,
-                            workspace.history.previous.length
+                            |lpir|::MAX_LOWERED_INSTS
                         ) && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, arg_local, bound, program.param_field_bound_count);
                         via_branch || via_preserved_param
                     },

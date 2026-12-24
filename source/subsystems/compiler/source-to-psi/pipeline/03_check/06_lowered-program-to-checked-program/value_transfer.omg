@@ -227,9 +227,9 @@ machine transfer_value(
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id) as u64;
     let op: u8 = source.op;
-    let field: bool8 = op == |lpir|::OP_FIELD_READ && workspace.val_origin_has_field[slot];
+    let field: bool8 = op == |lpir|::OP_FIELD_READ && |check_workspace|::val_origin_has_field_at(workspace, slot);
     let root: u32 = match field {
-        true -> workspace.val_origin_local[slot],
+        true -> |check_workspace|::val_origin_local_at(workspace, slot),
         false -> source.arg_a
     };
     let resident: u64 = (root as u64) -| 1;
@@ -244,7 +244,7 @@ machine transfer_value(
                 _ -> {
                     verdict.moved_into_argument[slot] = position;
                     |check_workspace|::mark_val_dirty(workspace, slot);
-                    workspace.val_moved_block[slot] = (block_local + 1u64) as u32;
+                    |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
                 }
             }
         },
@@ -263,7 +263,7 @@ machine transfer_value(
                         program,
                         root,
                         field,
-                        workspace.val_origin_field_offset[slot],
+                        |check_workspace|::val_origin_field_offset_at(workspace, slot),
                         machine_idx,
                         block_idx,
                         inst_id,
@@ -282,7 +282,7 @@ machine transfer_value(
                                 }
                             };
                             |check_workspace|::mark_val_dirty(workspace, slot);
-                            workspace.val_moved_block[slot] = (block_local + 1u64) as u32;
+                            |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
                             match field || position == 0 {
                                 true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
                                 false -> {}
@@ -299,7 +299,7 @@ machine transfer_value(
                 false -> {
                     verdict.moved_into_argument[slot] = position;
                     |check_workspace|::mark_val_dirty(workspace, slot);
-                    workspace.val_moved_block[slot] = (block_local + 1u64) as u32;
+                    |check_workspace|::set_val_moved_block(workspace, slot, (block_local + 1u64) as u32);
                 }
             }
         },
@@ -377,11 +377,11 @@ machine transfer_value(
                         // before a successor can reuse the old storage.
                         match block != 0 && block <= program.blocks.length && program.blocks[block - 1].terminator_kind == |lpir|::TERM_RETURN {
                             true -> {
-                                workspace.val_retired_in[index] = block_id;
+                                |check_workspace|::set_val_retired_in(workspace, index, block_id);
                                 workspace.val_retired_dirty = true;
                             },
                             false -> {
-                                workspace.val_def_block[index] = 0;
+                                |check_workspace|::set_val_def_block(workspace, index, 0u32);
                             }
                         };
                     },

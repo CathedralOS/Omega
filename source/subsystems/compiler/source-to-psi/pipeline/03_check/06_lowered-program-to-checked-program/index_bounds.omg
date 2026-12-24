@@ -146,11 +146,15 @@ machine same_collection_source(
         _ -> {
             let left_slot: u64 = (left_val - 1u32) as u64;
             let right_slot: u64 = (right_val - 1u32) as u64;
-            let left_local: u32 = workspace.val_origin_local[left_slot];
-            let right_local: u32 = workspace.val_origin_local[right_slot];
-            left_local != |lpir|::LOCAL_NONE && left_local == right_local && workspace.val_origin_has_field[left_slot] == workspace.val_origin_has_field[right_slot]
-                && (!workspace.val_origin_has_field[left_slot] || workspace.val_origin_field_offset[left_slot] == workspace.val_origin_field_offset[right_slot])
-                && |projection_bounds|::unmodified(@workspace.history, left_val) && |projection_bounds|::unmodified(@workspace.history, right_val)
+            let left_local: u32 = |check_workspace|::val_origin_local_at(workspace, left_slot);
+            let right_local: u32 = |check_workspace|::val_origin_local_at(workspace, right_slot);
+            left_local != |lpir|::LOCAL_NONE && left_local == right_local && |check_workspace|::val_origin_has_field_at(workspace, left_slot) == |check_workspace|::val_origin_has_field_at(
+                workspace,
+                right_slot
+            ) && (!|check_workspace|::val_origin_has_field_at(workspace, left_slot) || |check_workspace|::val_origin_field_offset_at(workspace, left_slot) == |check_workspace|::val_origin_field_offset_at(
+                workspace,
+                right_slot
+            )) && |projection_bounds|::unmodified(@workspace.history, left_val) && |projection_bounds|::unmodified(@workspace.history, right_val)
         }
     }
 }
@@ -606,11 +610,12 @@ machine expand_index_phi(
     top_slot: u64
 ) -> u64
     requires top_slot <= stack.length {
-    transition rid == 0u64 || rid > program.insts.length || rid > workspace.val_def_block.length || rid >(program.inst_count as u64) || program.insts[rid - 1u64].op != |lpir|::OP_BLOCK_PARAM {
+    transition rid == 0u64 || rid > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, rid - 1u64) || rid >(program.inst_count as u64)
+            || program.insts[rid - 1u64].op != |lpir|::OP_BLOCK_PARAM {
         true -> 0u64,
         false -> {
             let id_slot: u64 = rid - 1u64;
-            let tag: u64 = workspace.val_def_block[id_slot] as u64;
+            let tag: u64 = |check_workspace|::val_def_block_at(workspace, id_slot) as u64;
             let join: u64 = (row.block_start as u64) +| tag;
             let join_slot: u64 = join -| 1u64;
             let previous: u64 = tag -| 1u64;
@@ -1093,8 +1098,11 @@ machine array_init_element_range(
     collection_val: u32
 ) -> |cverdict|::Interval {
     let direct_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, collection_val);
-    let ctor_val: u32 = match direct_val > 0u32 && ((direct_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct_val - 1u32) as u64] != |lpir|::VALUE_NONE {
-        true -> workspace.val_ctor_origin[(direct_val - 1u32) as u64],
+    let ctor_val: u32 = match direct_val > 0u32 && ((direct_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && |check_workspace|::val_ctor_origin_at(
+            workspace,
+            (direct_val - 1u32) as u64
+        ) != |lpir|::VALUE_NONE {
+        true -> |check_workspace|::val_ctor_origin_at(workspace, (direct_val - 1u32) as u64),
         false -> direct_val
     };
     let resolved_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, ctor_val);
