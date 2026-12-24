@@ -67,24 +67,38 @@ use typed_trees::side_table::{
 /// Shared by direct initializer checks and queries reached during Psi execution.
 pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
 
+#[path = "expressions/bodies.rs"]
 mod bodies;
+#[path = "declarations/build_prelude.rs"]
 mod build_prelude;
 pub use build_prelude::BuildTypeDeclarations;
 use build_prelude::{DeclarationNames, DeclarationTable};
+#[path = "expressions/calls.rs"]
 mod calls;
+#[path = "declarations/conformance_checks.rs"]
 mod conformance_checks;
+#[path = "expressions/const_eval.rs"]
 mod const_eval;
+#[path = "declarations/declarations.rs"]
 mod declarations;
+#[path = "expressions/expressions.rs"]
 mod expressions;
+#[path = "declarations/generics.rs"]
 mod generics;
+#[path = "queries/member_lookup.rs"]
 mod member_lookup;
+#[path = "queries/refusals.rs"]
 mod refusals;
+#[path = "queries/retained_custody.rs"]
 mod retained_custody;
+#[path = "expressions/statements.rs"]
 mod statements;
 use refusals::Destination;
 #[cfg(test)]
 mod tests;
+#[path = "declarations/type_references.rs"]
 mod type_references;
+#[path = "queries/visitors.rs"]
 mod visitors;
 
 /// Zero-copy typed syntax program pairing a frozen [`SyntaxTrees`], its [`DenseSyntaxIndex`],
