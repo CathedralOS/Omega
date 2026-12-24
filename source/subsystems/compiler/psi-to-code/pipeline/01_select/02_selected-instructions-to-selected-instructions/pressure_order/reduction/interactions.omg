@@ -1,11 +1,6 @@
 // Offline pairwise screening of already verified transformation alternatives.
 // Bit positions name transformations; keep a fixed application order per study.
 // Mirrors `pressure_order/interactions.rs` 1:1.
-
-public const MAX_INTERACTION_RULES: u64 = 8u64;
-public const MAX_INTERACTION_CELLS: u64 = 37u64;
-public const MAX_INTERACTION_PAIRS: u64 = 28u64;
-
 // Exact 128-bit signed integer (`magnitude_hi * 2^64 + magnitude_lo`, negated when `negative`).
 // Required so `(single[left] + single[right]) - (baseline + together)` never overflows even for `u64::MAX`.
 public data SignedDelta128 [copy] {
@@ -14,31 +9,9 @@ public data SignedDelta128 [copy] {
     magnitude_lo: u64;
 }
 
-public data InteractionRecord [copy] {
-    pair_mask: u64;
-    extra_savings: SignedDelta128;
-    // Strictly cheaper than the input and either transformation alone.
-    improves_on_both: bool8;
-    requires_both: bool8;
-}
-
-public data DiscoveryResult [copy] {
-    valid: bool8;
-    winner_mask: u64;
-    winner_cost: u64;
-    winner_rule_count: u64;
-    comparison_count: u64;
-}
-
 data Unsigned128 [copy] {
     hi: u64;
     lo: u64;
-}
-
-data BestCandidate [copy] {
-    cost: u64;
-    rule_count: u64;
-    mask: u64;
 }
 
 machine u128_add_u64_pair(
@@ -118,180 +91,6 @@ machine min_u64(
     match left <= right {
         true -> left,
         _ -> right
-    }
-}
-
-machine pick_better_candidate(
-    current: BestCandidate,
-    candidate: BestCandidate
-) -> BestCandidate {
-    let better: bool8 = match candidate.cost != current.cost {
-        true -> candidate.cost < current.cost,
-        _ ->
-            match candidate.rule_count != current.rule_count {
-                true -> candidate.rule_count < current.rule_count,
-                _ -> candidate.mask < current.mask
-            }
-    };
-    match better {
-        true -> candidate,
-        _ -> current
-    }
-}
-
-machine eval_singles_loop(
-    rule_count: u64,
-    has_cost: @[bool8],
-    costs: @[u64],
-    single_costs: @mutable [u64],
-    best: @mutable BestCandidate,
-    rule_index: u64
-) -> bool8
-    requires rule_count <= MAX_INTERACTION_RULES && single_costs.length == 8u64 && rule_index <= rule_count
-    terminates by rule_count - rule_index {
-    transition rule_index < rule_count {
-        true -> {
-            let mask: u64 = 1u64 << rule_index;
-            match mask < has_cost.length && mask < costs.length && has_cost[mask] {
-                true -> {
-                    let cost_val: u64 = costs[mask];
-                    single_costs[rule_index] = cost_val;
-                    $best = pick_better_candidate($best, BestCandidate { cost: cost_val, rule_count: 1u64, mask: mask });
-                    eval_singles_loop(rule_count, has_cost, costs, single_costs, best, rule_index + 1u64)
-                },
-                _ -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine eval_pairs_inner(
-    right_index: u64,
-    baseline: u64,
-    single_costs: @[u64],
-    has_cost: @[bool8],
-    costs: @[u64],
-    best: @mutable BestCandidate,
-    out_comparisons: @mutable [InteractionRecord],
-    comparison_len: @mutable u64,
-    left_index: u64
-) -> bool8
-    requires right_index < MAX_INTERACTION_RULES && single_costs.length == 8u64 && left_index <= right_index
-    terminates by right_index - left_index {
-    transition left_index < right_index {
-        true -> {
-            let pair_mask: u64 = (1u64 << left_index) | (1u64 << right_index);
-            match pair_mask < has_cost.length && pair_mask < costs.length && has_cost[pair_mask] && $comparison_len < out_comparisons.length {
-                true -> {
-                    let together: u64 = costs[pair_mask];
-                    $best = pick_better_candidate($best, BestCandidate { cost: together, rule_count: 2u64, mask: pair_mask });
-                    let left_cost: u64 = single_costs[left_index];
-                    let right_cost: u64 = single_costs[right_index];
-                    let cheaper_single: u64 = min_u64(left_cost, right_cost);
-                    let improves_on_both: bool8 = together < min_u64(baseline, cheaper_single);
-                    let extra: SignedDelta128 = compute_extra_savings(left_cost, right_cost, baseline, together);
-                    out_comparisons[$comparison_len] = InteractionRecord {
-                        pair_mask: pair_mask,
-                        extra_savings: extra,
-                        improves_on_both: improves_on_both,
-                        requires_both: improves_on_both && cheaper_single >= baseline
-                    };
-                    $comparison_len = $comparison_len + 1u64;
-                    eval_pairs_inner(right_index, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, left_index + 1u64)
-                },
-                _ -> false
-            }
-        },
-        false -> true
-    }
-}
-
-machine eval_pairs_outer(
-    rule_count: u64,
-    baseline: u64,
-    single_costs: @[u64],
-    has_cost: @[bool8],
-    costs: @[u64],
-    best: @mutable BestCandidate,
-    out_comparisons: @mutable [InteractionRecord],
-    comparison_len: @mutable u64,
-    right_index: u64
-) -> bool8
-    requires rule_count <= MAX_INTERACTION_RULES && single_costs.length == 8u64 && right_index <= rule_count
-    terminates by rule_count - right_index {
-    transition right_index < rule_count {
-        true -> {
-            let inner_ok: bool8 = eval_pairs_inner(right_index, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, 0u64);
-            match inner_ok {
-                true -> eval_pairs_outer(rule_count, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, right_index + 1u64),
-                _ -> false
-            }
-        },
-        false -> true
-    }
-}
-
-// Mirrors `pressure_order::interactions::screen` 1:1.
-// `has_cost` and `costs` are indexed by rule bitmask `0..(1 << rule_count)`.
-public machine screen_rule_interactions(
-    rule_count: u64,
-    budget: u64,
-    has_cost: @[bool8],
-    costs: @[u64],
-    out_comparisons: @mutable [InteractionRecord]
-) -> DiscoveryResult {
-    let invalid: DiscoveryResult = DiscoveryResult {
-        valid: false,
-        winner_mask: 0u64,
-        winner_cost: 0u64,
-        winner_rule_count: 0u64,
-        comparison_count: 0u64
-    };
-    match rule_count < 2u64 || rule_count > MAX_INTERACTION_RULES {
-        true -> invalid,
-        _ -> {
-            let pair_count: u64 = (rule_count * (rule_count - 1u64)) / 2u64;
-            let needed_cells: u64 = 1u64 + rule_count + pair_count;
-            let cap_budget: u64 = min_u64(budget, MAX_INTERACTION_CELLS);
-            match needed_cells > cap_budget || pair_count > out_comparisons.length || has_cost.length == 0u64 || costs.length == 0u64 || !has_cost[0u64] {
-                true -> invalid,
-                _ -> {
-                    let baseline: u64 = costs[0u64];
-                    mutable best: BestCandidate = BestCandidate { cost: baseline, rule_count: 0u64, mask: 0u64 };
-                    mutable single_costs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                    let singles_ok: bool8 = eval_singles_loop(rule_count, has_cost, costs, @mutable single_costs[..], @mutable best, 0u64);
-                    match !singles_ok {
-                        true -> invalid,
-                        _ -> {
-                            mutable comparison_len: u64 = 0u64;
-                            let pairs_ok: bool8 = eval_pairs_outer(
-                                rule_count,
-                                baseline,
-                                @single_costs[..],
-                                has_cost,
-                                costs,
-                                @mutable best,
-                                out_comparisons,
-                                @mutable comparison_len,
-                                1u64
-                            );
-                            match !pairs_ok {
-                                true -> invalid,
-                                _ ->
-                                    DiscoveryResult {
-                                        valid: true,
-                                        winner_mask: best.mask,
-                                        winner_cost: best.cost,
-                                        winner_rule_count: best.rule_count,
-                                        comparison_count: comparison_len
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
