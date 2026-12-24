@@ -17,7 +17,7 @@ use super::{
 
 // @Volatile: Bump the `.vN` suffix whenever `encode_unit` or any sub-encoder
 // changes field order, tags, or included inputs so cached receipts never collide.
-const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v66\0";
+const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v67\0";
 pub fn recompute_psi_optimization_unit_identity(
     unit: &PsiOptimizationUnit,
 ) -> OptimizationUnitIdentity {
@@ -100,8 +100,12 @@ fn encode_unit(bytes: &mut CanonicalBytes, unit: &PsiOptimizationUnit) {
 // optimization-unit content identity. Avoids per-field LE byte packing,
 // 8 KiB heap buffering, and cryptographic BLAKE3 compression overhead.
 pub(super) struct FastDigest256 {
-    lanes: [u64; 4],
-    step: usize,
+    lane0: u64,
+    lane1: u64,
+    lane2: u64,
+    lane3: u64,
+    buf: [u64; 4],
+    buffered: usize,
     words: u64,
 }
 
@@ -115,23 +119,20 @@ fn avalanche64(mut state: u64) -> u64 {
 }
 
 impl FastDigest256 {
-    const SEEDS: [u64; 4] = [
-        0x243f_6a88_85a3_08d3,
-        0x1319_8a2e_0370_7344,
-        0xa409_3822_299f_31d0,
-        0x082e_fa98_ec4e_6c89,
-    ];
-    const PRIMES: [u64; 4] = [
-        0x9e37_79b9_7f4a_7c15,
-        0xc2b2_ae3d_27d4_eb4f,
-        0x1656_67b1_9e37_79f9,
-        0x85eb_ca77_c2b2_ae63,
-    ];
+    const P0: u64 = 0x9e37_79b9_7f4a_7c15;
+    const P1: u64 = 0xc2b2_ae3d_27d4_eb4f;
+    const P2: u64 = 0x1656_67b1_9e37_79f9;
+    const P3: u64 = 0x85eb_ca77_c2b2_ae63;
 
+    #[inline(always)]
     fn new(domain: &[u8]) -> Self {
         let mut digest = Self {
-            lanes: Self::SEEDS,
-            step: 0,
+            lane0: 0x243f_6a88_85a3_08d3,
+            lane1: 0x1319_8a2e_0370_7344,
+            lane2: 0xa409_3822_299f_31d0,
+            lane3: 0x082e_fa98_ec4e_6c89,
+            buf: [0; 4],
+            buffered: 0,
             words: 0,
         };
         digest.absorb_bytes(domain);
@@ -139,24 +140,67 @@ impl FastDigest256 {
     }
 
     #[inline(always)]
-    fn absorb_word(&mut self, word: u64, salt: u64) {
-        let lane = self.step & 3;
-        let mixed = self.lanes[lane]
-            .wrapping_add(word.wrapping_mul(Self::PRIMES[lane]) ^ salt)
+    fn mix_four(&mut self, w0: u64, w1: u64, w2: u64, w3: u64) {
+        self.lane0 = self
+            .lane0
+            .wrapping_add(w0.wrapping_mul(Self::P0))
             .rotate_left(27)
-            .wrapping_mul(Self::PRIMES[(lane + 1) & 3]);
-        self.lanes[lane] = mixed ^ self.lanes[(lane + 2) & 3].rotate_right(19);
-        self.step = self.step.wrapping_add(1);
-        self.words = self.words.wrapping_add(1);
+            .wrapping_mul(Self::P1);
+        self.lane1 = self
+            .lane1
+            .wrapping_add(w1.wrapping_mul(Self::P1))
+            .rotate_left(27)
+            .wrapping_mul(Self::P2);
+        self.lane2 = self
+            .lane2
+            .wrapping_add(w2.wrapping_mul(Self::P2))
+            .rotate_left(27)
+            .wrapping_mul(Self::P3);
+        self.lane3 = self
+            .lane3
+            .wrapping_add(w3.wrapping_mul(Self::P3))
+            .rotate_left(27)
+            .wrapping_mul(Self::P0);
+        self.words = self.words.wrapping_add(4);
+    }
+
+    #[inline(always)]
+    pub(super) fn absorb_word(&mut self, word: u64, salt: u64) {
+        let slot = self.buffered;
+        self.buf[slot] = word ^ salt;
+        let next = slot + 1;
+        if next == 4 {
+            let [w0, w1, w2, w3] = self.buf;
+            self.buffered = 0;
+            self.mix_four(w0, w1, w2, w3);
+        } else {
+            self.buffered = next;
+        }
     }
 
     #[inline]
-    fn absorb_bytes(&mut self, bytes: &[u8]) {
+    pub(super) fn absorb_bytes(&mut self, bytes: &[u8]) {
+        const CHUNK_SALT: u64 = 0x94d0_49bb_1331_11eb;
         let len = bytes.len() as u64;
         self.absorb_word(len, 0x517c_c1b7_2722_0a95);
         let (chunks, remainder) = bytes.as_chunks::<8>();
-        for &chunk in chunks {
-            self.absorb_word(u64::from_le_bytes(chunk), 0x94d0_49bb_1331_11eb);
+        if self.buffered == 0 {
+            let (quads, leftover) = chunks.as_chunks::<4>();
+            for quad in quads {
+                self.mix_four(
+                    u64::from_le_bytes(quad[0]) ^ CHUNK_SALT,
+                    u64::from_le_bytes(quad[1]) ^ CHUNK_SALT,
+                    u64::from_le_bytes(quad[2]) ^ CHUNK_SALT,
+                    u64::from_le_bytes(quad[3]) ^ CHUNK_SALT,
+                );
+            }
+            for &chunk in leftover {
+                self.absorb_word(u64::from_le_bytes(chunk), CHUNK_SALT);
+            }
+        } else {
+            for &chunk in chunks {
+                self.absorb_word(u64::from_le_bytes(chunk), CHUNK_SALT);
+            }
         }
         if !remainder.is_empty() {
             let mut tail = [0u8; 8];
@@ -170,20 +214,49 @@ impl FastDigest256 {
     }
 
     fn finish(mut self) -> [u8; 32] {
-        let total = self.words;
+        let total = self.words.wrapping_add(self.buffered as u64);
+        let rem = self.buffered;
+        if rem > 0 {
+            self.lane0 = self
+                .lane0
+                .wrapping_add(self.buf[0].wrapping_mul(Self::P0))
+                .rotate_left(27)
+                .wrapping_mul(Self::P1);
+        }
+        if rem > 1 {
+            self.lane1 = self
+                .lane1
+                .wrapping_add(self.buf[1].wrapping_mul(Self::P1))
+                .rotate_left(27)
+                .wrapping_mul(Self::P2);
+        }
+        if rem > 2 {
+            self.lane2 = self
+                .lane2
+                .wrapping_add(self.buf[2].wrapping_mul(Self::P2))
+                .rotate_left(27)
+                .wrapping_mul(Self::P3);
+        }
+        let mut l0 = self.lane0;
+        let mut l1 = self.lane1;
+        let mut l2 = self.lane2;
+        let mut l3 = self.lane3 ^ (rem as u64).rotate_left(52);
         for round in 0..3u64 {
-            let salt = total.wrapping_add(round.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-            let lane0 = avalanche64(self.lanes[0] ^ self.lanes[1].rotate_left(13) ^ salt);
-            let lane1 = avalanche64(self.lanes[1] ^ self.lanes[2].rotate_left(29) ^ lane0);
-            let lane2 = avalanche64(self.lanes[2] ^ self.lanes[3].rotate_left(43) ^ lane1);
-            let lane3 = avalanche64(self.lanes[3] ^ lane0.rotate_left(17) ^ lane2);
-            self.lanes = [lane0, lane1, lane2, lane3];
+            let salt = total.wrapping_add(round.wrapping_mul(Self::P0));
+            let n0 = avalanche64(l0 ^ l1.rotate_left(13) ^ salt);
+            let n1 = avalanche64(l1 ^ l2.rotate_left(29) ^ n0);
+            let n2 = avalanche64(l2 ^ l3.rotate_left(43) ^ n1);
+            let n3 = avalanche64(l3 ^ n0.rotate_left(17) ^ n2);
+            l0 = n0;
+            l1 = n1;
+            l2 = n2;
+            l3 = n3;
         }
         let mut out = [0u8; 32];
-        out[0..8].copy_from_slice(&self.lanes[0].to_le_bytes());
-        out[8..16].copy_from_slice(&self.lanes[1].to_le_bytes());
-        out[16..24].copy_from_slice(&self.lanes[2].to_le_bytes());
-        out[24..32].copy_from_slice(&self.lanes[3].to_le_bytes());
+        out[0..8].copy_from_slice(&l0.to_le_bytes());
+        out[8..16].copy_from_slice(&l1.to_le_bytes());
+        out[16..24].copy_from_slice(&l2.to_le_bytes());
+        out[24..32].copy_from_slice(&l3.to_le_bytes());
         out
     }
 }
@@ -325,7 +398,7 @@ fn encode_accepted_fact(bytes: &mut CanonicalBytes, fact: &AcceptedObligationFac
 }
 
 pub(crate) fn function_row_digest(function: &abstract_operations::AbstractFunction) -> [u8; 32] {
-    CanonicalBytes::digest(b"omega.abstract-function-row.v2\0", |bytes| {
+    CanonicalBytes::digest(b"omega.abstract-function-row.v3\0", |bytes| {
         encode_function(bytes, function);
     })
 }

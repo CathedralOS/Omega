@@ -219,21 +219,14 @@ fn build_psi_optimization_unit_unhashed_taking(
             pair[1].machine,
         ));
     }
-    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> = plan
-        .functions
-        .iter_mut()
-        .map(|function| {
-            let digest = super::identity::unit_encoding::function_row_digest(function);
-            let row = reconstruct_psi_optimization_function_seed_taking_inner(
-                function,
-                include_structural_places,
-            )?;
-            Ok((row, digest))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut functions = Vec::with_capacity(pairs.len());
-    let mut row_digests = Vec::with_capacity(pairs.len());
-    for (row, digest) in pairs {
+    let mut functions = Vec::with_capacity(plan.functions.len());
+    let mut row_digests = Vec::with_capacity(plan.functions.len());
+    for function in &mut plan.functions {
+        let digest = super::identity::unit_encoding::function_row_digest(function);
+        let row = reconstruct_psi_optimization_function_seed_taking_inner(
+            function,
+            include_structural_places,
+        )?;
         functions.push(row);
         row_digests.push(digest);
     }
@@ -287,21 +280,12 @@ fn build_psi_optimization_unit_unhashed(
             pair[1].machine,
         ));
     }
-    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> = plan
-        .functions
-        .iter()
-        .map(|function| {
-            let row = reconstruct_psi_optimization_function_seed_inner(
-                function,
-                include_structural_places,
-            )?;
-            let digest = super::identity::unit_encoding::function_row_digest(function);
-            Ok((row, digest))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut functions = Vec::with_capacity(pairs.len());
-    let mut row_digests = Vec::with_capacity(pairs.len());
-    for (row, digest) in pairs {
+    let mut functions = Vec::with_capacity(plan.functions.len());
+    let mut row_digests = Vec::with_capacity(plan.functions.len());
+    for function in &plan.functions {
+        let row =
+            reconstruct_psi_optimization_function_seed_inner(function, include_structural_places)?;
+        let digest = super::identity::unit_encoding::function_row_digest(function);
         functions.push(row);
         row_digests.push(digest);
     }

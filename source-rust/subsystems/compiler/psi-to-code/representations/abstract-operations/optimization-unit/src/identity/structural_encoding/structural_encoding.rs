@@ -463,10 +463,26 @@ pub(super) fn encode_projected_qualification_roster(
     bytes: &mut CanonicalBytes,
     qualifications: &[terminal_psi::StructuralPathQualification],
 ) {
-    bytes.slice(qualifications, |bytes, qualification| {
-        bytes.slice(&qualification.path, encode_structural_path_segment);
-        bytes.id(qualification.domain);
-    });
+    match bytes {
+        CanonicalBytes::Digest(encoder) => {
+            encoder.absorb_word(qualifications.len() as u64, 0x1010_2020_3030_4048);
+            for qualification in qualifications {
+                encoder.absorb_word(qualification.path.len() as u64, 0x1010_2020_3030_4048);
+                for segment in &qualification.path {
+                    crate::identity::carrier_encoding::encode_structural_path_segment_digest(
+                        encoder, segment,
+                    );
+                }
+                encoder.absorb_word(qualification.domain.get(), 0x1010_2020_3030_4048);
+            }
+        }
+        CanonicalBytes::Collect(_) => {
+            bytes.slice(qualifications, |bytes, qualification| {
+                bytes.slice(&qualification.path, encode_structural_path_segment);
+                bytes.id(qualification.domain);
+            });
+        }
+    }
 }
 
 pub(super) fn encode_completion_claim_source(

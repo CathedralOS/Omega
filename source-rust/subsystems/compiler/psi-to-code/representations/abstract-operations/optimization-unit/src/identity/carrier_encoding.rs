@@ -30,9 +30,19 @@ pub(super) fn encode_optional<T>(
 }
 
 pub(super) fn encode_ids<T: NumericId>(bytes: &mut CanonicalBytes, ids: &[T]) {
-    bytes.len(ids.len());
-    for id in ids {
-        bytes.id(*id);
+    match bytes {
+        CanonicalBytes::Digest(encoder) => {
+            encoder.absorb_word(ids.len() as u64, 0x1010_2020_3030_4048);
+            for id in ids {
+                encoder.absorb_word(id.get(), 0x1010_2020_3030_4048);
+            }
+        }
+        CanonicalBytes::Collect(_) => {
+            bytes.len(ids.len());
+            for id in ids {
+                bytes.id(*id);
+            }
+        }
     }
 }
 
@@ -50,6 +60,30 @@ pub(super) fn encode_scalar_type(bytes: &mut CanonicalBytes, scalar_type: Scalar
         scalar_type,
         |bytes, tag| bytes.u8(tag),
         encode_integer_type,
+    )
+}
+
+fn encode_scalar_type_digest(
+    encoder: &mut super::unit_encoding::FastDigest256,
+    scalar_type: ScalarType,
+) {
+    crate::encode_scalar_type(
+        encoder,
+        scalar_type,
+        |encoder, tag| encoder.absorb_word(u64::from(tag), 0x1010_2020_3030_4041),
+        |encoder, integer_type| {
+            use semantic_vocabulary::IntegerCarrier;
+            let tag = match (integer_type.carrier(), integer_type.sign()) {
+                (IntegerCarrier::Fixed, IntegerSign::Unsigned) => 1u64,
+                (IntegerCarrier::Fixed, IntegerSign::Signed) => 2,
+                (IntegerCarrier::Address, IntegerSign::Unsigned) => 3,
+                (IntegerCarrier::Address, IntegerSign::Signed) => 4,
+                (IntegerCarrier::Unbounded, IntegerSign::Signed) => 5,
+                (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 6,
+            };
+            encoder.absorb_word(tag, 0x1010_2020_3030_4041);
+            integer_type.write_width_identity(|part| encoder.absorb_bytes(part));
+        },
     )
 }
 
@@ -79,7 +113,7 @@ pub(super) fn encode_integer_value(bytes: &mut CanonicalBytes, value: IntegerVal
         }
         IntegerValue::Signed(value) => {
             bytes.u8(2);
-            bytes.bytes(&value.to_le_bytes());
+            bytes.u128(value as u128);
         }
     }
 }
@@ -116,16 +150,74 @@ pub(super) fn encode_structural_argument(
     encode_access(bytes, argument.access);
 }
 
+#[inline(always)]
+pub(super) fn encode_structural_path_segment_digest(
+    encoder: &mut super::unit_encoding::FastDigest256,
+    segment: &StructuralPathSegment,
+) {
+    use semantic_vocabulary::structural_path_encoding::SegmentTag as Tag;
+    const SEG_SALT: u64 = 0x5f37_59df_243f_6a89;
+    const SEG_PAYLOAD_SALT: u64 = 0x94d0_49bb_1331_11eb;
+    match segment {
+        StructuralPathSegment::Field(field) => {
+            encoder.absorb_word(((Tag::Field as u64) << 32) | u64::from(field.0), SEG_SALT);
+        }
+        StructuralPathSegment::FixedIndex(index) => {
+            encoder.absorb_word(Tag::FixedIndex as u64, SEG_SALT);
+            encoder.absorb_word(*index, SEG_PAYLOAD_SALT);
+        }
+        StructuralPathSegment::Referent => {
+            encoder.absorb_word(Tag::Referent as u64, SEG_SALT);
+        }
+        StructuralPathSegment::FixedRange { start, end } => {
+            encoder.absorb_word(Tag::FixedRange as u64, SEG_SALT);
+            encoder.absorb_word(*start, SEG_PAYLOAD_SALT);
+            encoder.absorb_word(*end, SEG_PAYLOAD_SALT);
+        }
+        StructuralPathSegment::RuntimeIndex { index, obligation } => {
+            encoder.absorb_word(Tag::RuntimeIndex as u64, SEG_SALT);
+            encoder.absorb_word(index.get(), SEG_PAYLOAD_SALT);
+            encoder.absorb_word(obligation.get(), SEG_PAYLOAD_SALT);
+        }
+        StructuralPathSegment::Case(case) => {
+            encoder.absorb_word(Tag::Case as u64, SEG_SALT);
+            encoder.absorb_word(case.get(), SEG_PAYLOAD_SALT);
+        }
+        StructuralPathSegment::RepresentationView {
+            structural_type,
+            stored_scalar,
+        } => {
+            let has_scalar = u64::from(stored_scalar.is_some());
+            encoder.absorb_word(
+                (Tag::RepresentationView as u64) | (has_scalar << 8),
+                SEG_SALT,
+            );
+            encoder.absorb_word(structural_type.get(), SEG_PAYLOAD_SALT);
+            if let Some(scalar) = stored_scalar {
+                encode_scalar_type_digest(encoder, *scalar);
+            }
+        }
+        StructuralPathSegment::AllElements => {
+            encoder.absorb_word(Tag::AllElements as u64, SEG_SALT);
+        }
+    }
+}
+
 pub(super) fn encode_structural_path_segment(
     bytes: &mut CanonicalBytes,
     segment: &StructuralPathSegment,
 ) {
-    terminal_psi::structural_path_encoding::encode_structural_path_segment(
-        bytes,
-        segment,
-        CanonicalBytes::bytes,
-        encode_scalar_type,
-    );
+    match bytes {
+        CanonicalBytes::Digest(encoder) => encode_structural_path_segment_digest(encoder, segment),
+        CanonicalBytes::Collect(_) => {
+            terminal_psi::structural_path_encoding::encode_structural_path_segment(
+                bytes,
+                segment,
+                CanonicalBytes::bytes,
+                encode_scalar_type,
+            );
+        }
+    }
 }
 
 // @Volatile: `None` encodes as 0 while `Some(_)` uses `encode_access`'s 1..=4
