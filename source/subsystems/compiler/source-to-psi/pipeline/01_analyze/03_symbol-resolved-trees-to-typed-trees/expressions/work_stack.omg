@@ -69,7 +69,7 @@ public data LocalTypeContext {
     return_type: |rel|::PageHandle;
     table: |local_ty|::LocalTypeTable;
     rows: [|local_ty|::LocalTypeRow; LOCAL_TYPE_CAPACITY];
-    slots: [|local_ty|::LocalTypeSlot; LOCAL_TYPE_CAPACITY];
+    slots: [|local_ty|::LocalTypeSlot; LOCAL_TYPE_CAPACITY * 2u64];
 }
 
 machine init_local_type_context(
