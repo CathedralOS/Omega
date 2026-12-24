@@ -37,7 +37,7 @@ public machine verify_identity_and_execution_surface(
     machines: @[|execution_roots|::ModuleMachineEntry],
     nominal_target_hash: u64,
     root_request: |execution_roots|::TerminalRootRequest,
-    invocation: |callable_reach|::ReachableCallableInvocation,
+    invocation: |callable_reach|::ReachableInvocationSummary,
     services: @[|service_contracts|::ServiceDeclaration],
     required_service_id: u64
 ) -> |refusals|::AspectVerifyOutcome {
@@ -104,7 +104,7 @@ public machine verify_identity_and_execution_surface(
                                         reason: |refusals|::VerifyRefusal::RootResolutionFailed { status: retained.status }
                                     },
                                 false -> {
-                                    transition !|callable_reach|::invocation_targets_are_resolved(invocation) {
+                                    transition !|callable_reach|::invocation_summary_targets_are_resolved(invocation) {
                                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::CallableReachUnresolved },
                                         false -> {
                                             transition !|service_contracts|::service_has_unique_declaration(services, services.length, required_service_id) {

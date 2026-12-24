@@ -365,8 +365,8 @@ public machine unoptimized_behavior_and_task_activation_test()
 public machine test_wired_all_psi_execution_entrypoints()
     satisfies PsiExecutionRuntimeTests::run
     crashes? Trap {
-    let emp: |cr|::CallableValuePossibilities = |exec_ep|::exec_possibilities_empty();
-    expect(|cr|::possibilities_is_bottom(emp));
+    let emp: |cr|::PossibilitiesSpan = |exec_ep|::exec_possibilities_span_empty();
+    expect(|cr|::possibilities_span_is_bottom(emp));
     let empty_cv: [|cv|::TerminalCallableContract; 0] = [];
     expect(|exec_ep|::exec_catalog_contract_index(@empty_cv[..], 0u64, 1u32) == |cv|::CATALOG_NOT_FOUND);
     let empty_ct: [|ct|::DeclarationContractRow; 0] = [];

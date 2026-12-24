@@ -6,7 +6,7 @@ use execution.omg as entry;
 use reach/roots.omg as rt;
 
 public data TestBufs {
-    invocations: [|cr|::ReachableCallableInvocation; 8];
+    invocations: [|cr|::ReachableInvocationSummary; 8];
     contracts: [|cv|::TerminalCallableContract; 4];
     descriptors: [|cv|::TerminalMachineDescriptor; 4];
     indexed_envs: [|cv|::TerminalIndexedEnvelope; 4];
@@ -89,147 +89,232 @@ machine base_decl(
     }
 }
 
-// Test 1: CallableValuePossibilities join/resolved/bottom, targets_are_resolved, site & operation lookups.
+// Test 1: PossibilitiesSpan/possibilities_join_into, targets_are_resolved, site & operation lookups.
 public machine callable_reach_test(
     bufs: @mutable TestBufs
 )
     satisfies PsiExecutionTests::run
     crashes? Trap {
-    mutable p: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
-    require_true(|cr|::possibilities_is_bottom(p));
-    require_true(!|cr|::possibilities_is_resolved(p));
+    let empty_span: |cr|::PossibilitiesSpan = |cr|::possibilities_span_empty();
+    require_true(|cr|::possibilities_span_is_bottom(empty_span));
+    require_true(!|cr|::possibilities_span_is_resolved(empty_span));
+
+    let empty_u32: [u32; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    mutable out_desc: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable out_in: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_ceil: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // Joining bottom changes nothing.
-    let join0: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, |cr|::possibilities_empty());
-    require_true(join0.ok && !join0.changed);
+    let join0: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+        @empty_u32[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @mutable out_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(join0.ok && !join0.changed && join0.descriptors_len == 0u64);
 
-    // Join descriptors [2, 5].
-    mutable d1: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
-    d1.descriptors[0u64] = 2u32;
-    d1.descriptors[1u64] = 5u32;
-    d1.descriptors_len = 2u64;
-    let join1: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, d1);
-    require_true(join1.ok && join1.changed);
-    require_true(|cr|::possibilities_is_resolved(p));
-    require_true(!|cr|::possibilities_is_bottom(p));
+    // Join descriptors [2, 5] onto empty -> [2, 5], resolved.
+    let d1: [u32; 2] = [2u32, 5u32];
+    let join1: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+        @empty_u32[..],
+        0u64,
+        @d1[..],
+        2u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @mutable out_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(join1.ok && join1.changed && join1.descriptors_len == 2u64);
+    let d1_span: |cr|::PossibilitiesSpan = |cr|::PossibilitiesSpan {
+        descriptors_start: 0u32,
+        descriptors_len: 2u32,
+        inputs_start: 0u32,
+        inputs_len: 0u32,
+        ceilings_start: 0u32,
+        ceilings_len: 0u32
+    };
+    require_true(|cr|::possibilities_span_is_resolved(d1_span));
+    require_true(!|cr|::possibilities_span_is_bottom(d1_span));
 
     // Idempotent join returns ok && !changed.
-    let join2: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, d1);
-    require_true(join2.ok && !join2.changed);
+    let join2: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+        @d1[..],
+        2u64,
+        @d1[..],
+        2u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @mutable out_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(join2.ok && !join2.changed && join2.descriptors_len == 2u64);
 
-    // Join overlapping descriptors [1, 5, 8] -> [1, 2, 5, 8].
-    mutable d2: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
-    d2.descriptors[0u64] = 1u32;
-    d2.descriptors[1u64] = 5u32;
-    d2.descriptors[2u64] = 8u32;
-    d2.descriptors_len = 3u64;
-    let join3: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, d2);
-    require_true(join3.ok && join3.changed);
-    require_true(p.descriptors_len == 4u64);
-    require_true(p.descriptors[0u64] == 1u32 && p.descriptors[1u64] == 2u32);
-    require_true(p.descriptors[2u64] == 5u32 && p.descriptors[3u64] == 8u32);
+    // Join overlapping descriptors [2, 5] and [1, 5, 8] -> [1, 2, 5, 8].
+    let d2: [u32; 3] = [1u32, 5u32, 8u32];
+    let join3: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+        @d1[..],
+        2u64,
+        @d2[..],
+        3u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @mutable out_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(join3.ok && join3.changed && join3.descriptors_len == 4u64);
+    require_true(out_desc[0u64] == 1u32 && out_desc[1u64] == 2u32);
+    require_true(out_desc[2u64] == 5u32 && out_desc[3u64] == 8u32);
 
-    // Overflowing 16-element descriptor set fails closed without mutating dst.
-    mutable full_p: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
-    full_p.descriptors = [
-        2u32,
-        4u32,
-        6u32,
-        8u32,
-        10u32,
-        12u32,
-        14u32,
-        16u32,
-        18u32,
-        20u32,
-        22u32,
-        24u32,
-        26u32,
-        28u32,
-        30u32,
-        32u32
-    ];
-    full_p.descriptors_len = 16u64;
-    mutable extra_d: |cr|::CallableValuePossibilities = |cr|::possibilities_empty();
-    extra_d.descriptors[0u64] = 1u32;
-    extra_d.descriptors_len = 1u64;
-    let join_ovf: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable full_p, extra_d);
-    require_true(!join_ovf.ok && !join_ovf.changed && full_p.descriptors_len == 16u64 && full_p.descriptors[0u64] == 2u32 && full_p.descriptors[15u64] == 32u32);
-    full_p.descriptors_len = 17u64;
-    require_true(!|cr|::possibilities_is_resolved(full_p));
-    let join_bad_len: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable full_p, d1);
-    require_true(!join_bad_len.ok);
+    // Undersized output buffer fails closed.
+    mutable small_desc: [u32; 3] = [0u32, 0u32, 0u32];
+    let join_ovf: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+        @d1[..],
+        2u64,
+        @d2[..],
+        3u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @mutable small_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(!join_ovf.ok && !join_ovf.changed);
 
     // Joining an unresolved ceiling makes possibilities unresolved.
-    let join4: |cr|::PossibilitiesJoinResult = |cr|::possibilities_join(@mutable p, |cr|::possibilities_ceiling(9u32));
-    require_true(join4.ok && join4.changed);
-    require_true(!|cr|::possibilities_is_resolved(p));
+    let ceil9: [u32; 1] = [9u32];
+    let join4: |cr|::PossibilitiesJoinIntoResult = |cr|::possibilities_join_into(
+        @d1[..],
+        2u64,
+        @empty_u32[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u64[..],
+        0u64,
+        @empty_u32[..],
+        0u64,
+        @ceil9[..],
+        1u64,
+        @mutable out_desc[..],
+        @mutable out_in[..],
+        @mutable out_ceil[..]
+    );
+    require_true(join4.ok && join4.changed && join4.ceilings_len == 1u64 && out_ceil[0u64] == 9u32);
+    let unresolved_span: |cr|::PossibilitiesSpan = |cr|::PossibilitiesSpan {
+        descriptors_start: 0u32,
+        descriptors_len: 2u32,
+        inputs_start: 0u32,
+        inputs_len: 0u32,
+        ceilings_start: 0u32,
+        ceilings_len: 1u32
+    };
+    require_true(!|cr|::possibilities_span_is_resolved(unresolved_span));
 
     // Build sorted invocation table for site binary search & caller operation scan.
-    bufs.invocations[0u64] = |cr|::ReachableCallableInvocation {
+    bufs.invocations[0u64] = |cr|::ReachableInvocationSummary {
         caller: 1u32,
         site: 10u64,
         has_operation: true,
         operation: 100u32,
         target_kind: |cr|::TARGET_DECLARATION,
-        possibilities: |cr|::possibilities_empty(),
+        possibilities: empty_span,
         selected_count: 1u64
     };
-    bufs.invocations[1u64] = |cr|::ReachableCallableInvocation {
+    bufs.invocations[1u64] = |cr|::ReachableInvocationSummary {
         caller: 2u32,
         site: 20u64,
         has_operation: true,
         operation: 200u32,
         target_kind: |cr|::TARGET_CALLABLE,
-        possibilities: d1,
+        possibilities: d1_span,
         selected_count: 2u64
     };
-    bufs.invocations[2u64] = |cr|::ReachableCallableInvocation {
+    bufs.invocations[2u64] = |cr|::ReachableInvocationSummary {
         caller: 2u32,
         site: 30u64,
         has_operation: true,
         operation: 200u32,
         target_kind: |cr|::TARGET_OPAQUE,
-        possibilities: p,
+        possibilities: unresolved_span,
         selected_count: 1u64
     };
-    bufs.invocations[3u64] = |cr|::ReachableCallableInvocation {
+    bufs.invocations[3u64] = |cr|::ReachableInvocationSummary {
         caller: 3u32,
         site: 40u64,
         has_operation: true,
         operation: 300u32,
         target_kind: |cr|::TARGET_CALLABLE,
-        possibilities: p,
+        possibilities: unresolved_span,
         selected_count: 1u64
     };
 
-    require_true(|cr|::invocation_targets_are_resolved(bufs.invocations[0u64]));
-    require_true(|cr|::invocation_targets_are_resolved(bufs.invocations[1u64]));
-    require_true(!|cr|::invocation_targets_are_resolved(bufs.invocations[2u64]));
-    require_true(!|cr|::invocation_targets_are_resolved(bufs.invocations[3u64]));
+    require_true(|cr|::invocation_summary_targets_are_resolved(bufs.invocations[0u64]));
+    require_true(|cr|::invocation_summary_targets_are_resolved(bufs.invocations[1u64]));
+    require_true(!|cr|::invocation_summary_targets_are_resolved(bufs.invocations[2u64]));
+    require_true(!|cr|::invocation_summary_targets_are_resolved(bufs.invocations[3u64]));
 
-    let s_found: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 2u32, 30u64);
+    let s_found: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 2u32, 30u64);
     require_true(s_found.status == |cr|::LOOKUP_FOUND && s_found.index == 2u64);
-    let s_first: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 1u32, 10u64);
+    let s_first: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 1u32, 10u64);
     require_true(s_first.status == |cr|::LOOKUP_FOUND && s_first.index == 0u64);
-    let s_last: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 3u32, 40u64);
+    let s_last: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 3u32, 40u64);
     require_true(s_last.status == |cr|::LOOKUP_FOUND && s_last.index == 3u64);
-    let s_miss: |cr|::LookupResult = |cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 2u32, 25u64);
+    let s_miss: |cr|::LookupResult = |cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 2u32, 25u64);
     require_true(s_miss.status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 0u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_site_lookup(@bufs.invocations[..], 4u64, 9u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_site_lookup(@bufs.invocations[..], 0u64, 1u32, 10u64).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 0u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_summary_site_lookup(@bufs.invocations[..], 4u64, 9u32, 1u64).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_summary_site_lookup(@bufs.invocations[..], 0u64, 1u32, 10u64).status == |cr|::LOOKUP_NOT_FOUND);
 
     // Operation lookup: unique for caller 1 op 100, ambiguous for caller 2 op 200, missing for caller 3 op 999 / out-of-range callers.
-    let op_ok: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 1u32, 100u32);
+    let op_ok: |cr|::LookupResult = |cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 1u32, 100u32);
     require_true(op_ok.status == |cr|::LOOKUP_FOUND && op_ok.index == 0u64);
-    let op_amb: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 2u32, 200u32);
+    let op_amb: |cr|::LookupResult = |cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 2u32, 200u32);
     require_true(op_amb.status == |cr|::LOOKUP_AMBIGUOUS);
-    let op_miss: |cr|::LookupResult = |cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 3u32, 999u32);
+    let op_miss: |cr|::LookupResult = |cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 3u32, 999u32);
     require_true(op_miss.status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 0u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_operation_lookup(@bufs.invocations[..], 4u64, 9u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
-    require_true(|cr|::reachable_operation_lookup(@bufs.invocations[..], 0u64, 1u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 0u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 4u64, 9u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
+    require_true(|cr|::reachable_summary_operation_lookup(@bufs.invocations[..], 0u64, 1u32, 100u32).status == |cr|::LOOKUP_NOT_FOUND);
 }
 
 // Test 2: Catalog 1-based lookups, unique declaration_envelope lookup, and structural_widens_from.

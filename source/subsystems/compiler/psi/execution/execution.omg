@@ -17,9 +17,9 @@ use reach/static_reach_and_activation.omg as sra;
 use semantics/suspension.omg as susp;
 use semantics/unoptimized_behavior.omg as unob;
 
-public machine exec_possibilities_empty(
-) -> |cr|::CallableValuePossibilities {
-    |cr|::possibilities_empty()
+public machine exec_possibilities_span_empty(
+) -> |cr|::PossibilitiesSpan {
+    |cr|::possibilities_span_empty()
 }
 
 public machine exec_possibilities_join_into(
