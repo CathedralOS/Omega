@@ -2249,3 +2249,72 @@ public machine test_embed_mul_twice_missing_premise_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 }
+
+machine build_named_bool_comparison_branch_program(
+    program: @mutable |ir|::LoweredProgram,
+    mutable_flag: bool8
+)
+    crashes? Trap {
+    // Models darwin/arm64/arguments.omg::start_token:
+    //   let can_quote: bool8 = avail >= overhead;
+    //   match can_quote { true -> avail - overhead, false -> 0 }
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(program);
+    let p_avail: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
+    let p_overhead: u32 = |ir|::append_local(program, 2u32, |types|::TYPE_U64, true, false);
+    let l_flag: u32 = |ir|::append_local(program, 3u32, |types|::TYPE_BOOL, false, mutable_flag);
+
+    let b_entry: u32 = |ir|::append_block(program);
+    let a0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, p_avail, 0u32, 0u64);
+    let o0: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_PARAM, |types|::TYPE_U64, p_overhead, 0u32, 0u64);
+    let cmp_ge: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_GE, |types|::TYPE_BOOL, a0, o0, 0u64);
+    _ = |ir|::append_inst(program, b_entry, |ir|::OP_STORE_LOCAL, |types|::TYPE_BOOL, l_flag, cmp_ge, 0u64);
+    let flag_val: u32 = |ir|::append_inst(program, b_entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_BOOL, l_flag, 0u32, 0u64);
+
+    let b_true: u32 = |ir|::append_block(program);
+    let a1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_avail, 0u32, 0u64);
+    let o1: u32 = |ir|::append_inst(program, b_true, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, p_overhead, 0u32, 0u64);
+    let diff: u32 = |ir|::append_inst(program, b_true, |ir|::OP_SUB, |types|::TYPE_U64, a1, o1, 0u64);
+    |ir|::set_block_terminator(program, b_true, |ir|::TERM_RETURN, diff, 0u32, 0u32, 0u32);
+
+    let b_false: u32 = |ir|::append_block(program);
+    let zero: u32 = |ir|::append_inst(program, b_false, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |ir|::set_block_terminator(program, b_false, |ir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+
+    |ir|::set_block_terminator(program, b_entry, |ir|::TERM_BRANCH, flag_val, 0u32, b_true, b_false);
+
+    program.machines[0u64] = |ir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 3u32,
+        return_type: |types|::TYPE_U64,
+        entry_block: b_entry,
+        block_start: 0u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+}
+
+public machine test_immutable_bool_local_comparison_proves_unsigned_subtraction()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_named_bool_comparison_branch_program(@mutable program, false);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_mutable_bool_local_comparison_refuses_unsigned_subtraction()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_named_bool_comparison_branch_program(@mutable program, true);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
