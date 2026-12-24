@@ -727,7 +727,6 @@
 64 source/subsystems/compiler/psi/artifact/wire/codecs/providers/installed_interrupts.omg
 92 source/subsystems/compiler/psi/artifact/wire/codecs/providers/service_schema_wire/service_schema_wire.omg
 88 source/subsystems/compiler/psi/artifact/wire/codecs/scalars/condition_wire/scalar_condition_wire.omg
-116 source/subsystems/compiler/psi/artifact/wire/codecs/scalars/predicate_wire/scalar_predicate_wire.omg
 88 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/access_and_calling_catalog.omg
 88 source/subsystems/compiler/psi/artifact/wire/codecs/sections/calling/callable_and_contract_catalog.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/sections/contracts/proof_and_crash_catalog.omg
