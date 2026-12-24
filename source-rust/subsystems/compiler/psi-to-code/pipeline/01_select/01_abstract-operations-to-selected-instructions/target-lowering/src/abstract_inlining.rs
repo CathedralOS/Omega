@@ -243,6 +243,28 @@ pub(crate) fn inline_acyclic_calls(
         if lowering_facts.assembly_call_plan(caller_machine).is_some() {
             return None;
         }
+        let has_eligible_callee = edges[caller_idx].iter().any(|&callee_idx| {
+            callee_idx != caller_idx
+                && !is_cyclic[callee_idx]
+                && read_slots[callee_idx].as_ref().is_some_and(|callee| {
+                    let facts = read_facts[callee_idx];
+                    if facts.sound == Some(false) {
+                        return false;
+                    }
+                    if facts
+                        .local_frame_bytes
+                        .is_some_and(|bytes| bytes > MAX_INLINED_CALLEE_FRAME_BYTES)
+                    {
+                        return false;
+                    }
+                    let ops = facts.op_count.unwrap_or(0);
+                    let blocks = callee.blocks.len();
+                    ops <= SINGLE_SITE_CALLEE_MAX_OPS && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS
+                })
+        });
+        if !has_eligible_callee {
+            return None;
+        }
         let mut caller_ops = function_op_count(caller);
         if caller_ops > CALLER_MAX_OPS {
             return None;
@@ -252,6 +274,7 @@ pub(crate) fn inline_acyclic_calls(
         let mut cursor_block = 0usize;
         let mut cursor_op = 0usize;
         let mut id_allocator: Option<IdAllocator> = None;
+        let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
         let caller_has_probe = function_has_cpu_feature_probe(caller);
         loop {
             guard_rounds += 1;
@@ -274,27 +297,31 @@ pub(crate) fn inline_acyclic_calls(
                 caller_ops,
                 cursor_block,
                 cursor_op,
+                &mut caller_roots,
             );
-            let Some((block_idx, op_idx, callee_idx, caller_roots)) = next_site else {
+            let Some((block_idx, op_idx, callee_idx)) = next_site else {
                 break;
             };
             let Some(callee_ref) = read_slots[callee_idx].as_ref() else {
                 break;
             };
             let alloc = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
-            if inline_call_site(
+            let roots_ref = caller_roots
+                .as_mut()
+                .expect("caller roots initialized before inline_call_site");
+            if let Some(op_delta) = inline_call_site(
                 caller,
                 block_idx,
                 op_idx,
                 callee_ref,
-                &caller_roots,
+                roots_ref,
                 structural_types,
                 alloc,
             ) {
                 changed = true;
                 cursor_block = block_idx;
                 cursor_op = op_idx;
-                caller_ops = function_op_count(caller);
+                caller_ops = (caller_ops as isize + op_delta).max(0) as usize;
             } else {
                 break;
             }
@@ -334,6 +361,7 @@ pub(crate) fn inline_acyclic_calls(
                     continue;
                 }
                 if callee_facts[callee_idx].op_count.is_some()
+                    && callee_facts[callee_idx].local_frame_bytes.is_some()
                     && callee_facts[callee_idx].is_simd_or_bitop.is_some()
                     && callee_facts[callee_idx].sound.is_some()
                 {
@@ -348,31 +376,32 @@ pub(crate) fn inline_acyclic_calls(
                 let eligible_size =
                     ops <= SINGLE_SITE_CALLEE_MAX_OPS && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS;
                 if eligible_size {
-                    facts.is_simd_or_bitop(callee);
-                    facts.is_sound(callee, lowering_facts, &excluded_machines);
+                    let frame_bytes = facts.local_frame_bytes(callee);
+                    if frame_bytes <= MAX_INLINED_CALLEE_FRAME_BYTES {
+                        facts.is_simd_or_bitop(callee);
+                        facts.is_sound(callee, lowering_facts, &excluded_machines);
+                    }
                 }
             }
         }
-        let mut wave_items: Vec<(usize, AbstractFunction, usize)> =
-            Vec::with_capacity(wave_indices.len());
+        let mut wave_items: Vec<(usize, AbstractFunction)> = Vec::with_capacity(wave_indices.len());
         for caller_idx in wave_indices {
             let caller = slots[caller_idx]
                 .take()
                 .expect("each function exists in exactly one SCC wave");
-            let weight = function_op_count(&caller);
-            wave_items.push((caller_idx, caller, weight));
+            wave_items.push((caller_idx, caller));
         }
         let read_slots = &slots[..];
         let read_facts = &callee_facts[..];
         let wave_results: Vec<(usize, Option<CalleeInlineFacts>)> = wave_items
             .iter_mut()
-            .map(|(caller_idx, caller, _)| {
+            .map(|(caller_idx, caller)| {
                 let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
                 (*caller_idx, updated)
             })
             .collect();
         let mut wave_modified: Vec<MachineId> = Vec::new();
-        for ((caller_idx, caller, _), (_, updated)) in wave_items.into_iter().zip(wave_results) {
+        for ((caller_idx, caller), (_, updated)) in wave_items.into_iter().zip(wave_results) {
             if let Some(facts) = updated {
                 callee_facts[caller_idx] = facts;
                 wave_modified.push(caller.machine);
@@ -999,13 +1028,8 @@ fn find_next_inline_site(
     caller_ops: usize,
     start_block: usize,
     start_op: usize,
-) -> Option<(
-    usize,
-    usize,
-    usize,
-    DenseIdMap<PlaceId, StructuralWindowRoot>,
-)> {
-    let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
+    caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
+) -> Option<(usize, usize, usize)> {
     for (block_idx, block) in caller.blocks.iter().enumerate().skip(start_block) {
         let first_op = if block_idx == start_block {
             start_op
@@ -1085,8 +1109,7 @@ fn find_next_inline_site(
             ) {
                 continue;
             }
-            let roots = caller_roots.expect("caller roots initialized before return");
-            return Some((block_idx, op_idx, callee_idx, roots));
+            return Some((block_idx, op_idx, callee_idx));
         }
     }
     None
@@ -3988,10 +4011,10 @@ fn inline_call_site(
     block_idx: usize,
     op_idx: usize,
     callee: &AbstractFunction,
-    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    caller_roots: &mut DenseIdMap<PlaceId, StructuralWindowRoot>,
     structural_types: &[StructuralTypeDeclaration],
     alloc: &mut IdAllocator,
-) -> bool {
+) -> Option<isize> {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only Call and StructuralCall operations can be spliced as inlined calls"
@@ -4033,7 +4056,7 @@ fn inline_call_site(
             };
             (arguments.clone(), structural_arguments.clone(), outcome)
         }
-        _ => return false,
+        _ => return None,
     };
 
     let scalar_result_pinned = matches!(
@@ -4366,20 +4389,35 @@ fn inline_call_site(
                     });
                 }
             }
-            _ => return false,
+            _ => return None,
         }
 
+        let spliced_len = spliced_ops.len();
         caller.blocks[block_idx]
             .operations
             .splice(op_idx..=op_idx, spliced_ops);
 
+        for operation in &caller.blocks[block_idx].operations[op_idx..op_idx + spliced_len] {
+            if let Some((op_id, result)) = operation_structural_result(operation) {
+                caller_roots.insert(
+                    result.place,
+                    StructuralWindowRoot::OwnedResult {
+                        producer: op_id,
+                        result: result.clone(),
+                    },
+                );
+            }
+        }
         if let Some((old_val, new_val)) = scalar_subst {
             substitute_caller_value(caller, old_val, new_val);
         }
         if let Some((old_producer, new_root)) = producer_subst {
+            if let CallOutcome::Structural { result, .. } = &outcome {
+                caller_roots.insert(result.place, new_root.clone());
+            }
             substitute_caller_producer(caller, old_producer, &new_root);
         }
-        return true;
+        return Some(spliced_len as isize - 1);
     }
 
     let cont_block_id = alloc.alloc_block();
@@ -4570,12 +4608,43 @@ fn inline_call_site(
         operations: tail_ops,
     });
 
+    let prev_blocks = caller.blocks.len();
+    let new_ops: usize = new_blocks.iter().map(|b| b.operations.len()).sum();
+    let prev_tail_len = new_blocks.last().map_or(0, |b| b.operations.len());
+    let op_delta = new_ops as isize - prev_tail_len as isize;
     caller.blocks.extend(new_blocks);
 
+    for block in &caller.blocks[prev_blocks..] {
+        for param in &block.structural_parameters {
+            let root = if param.access == StructuralAccess::Owned {
+                StructuralWindowRoot::OwnedBlockParameter {
+                    block: block.block,
+                    parameter: param.clone(),
+                }
+            } else {
+                StructuralWindowRoot::Parameter(param.clone())
+            };
+            caller_roots.insert(param.place, root);
+        }
+        for operation in &block.operations {
+            if let Some((op_id, result)) = operation_structural_result(operation) {
+                caller_roots.insert(
+                    result.place,
+                    StructuralWindowRoot::OwnedResult {
+                        producer: op_id,
+                        result: result.clone(),
+                    },
+                );
+            }
+        }
+    }
     if let Some((old_producer, new_root)) = producer_subst {
+        if let CallOutcome::Structural { result, .. } = &outcome {
+            caller_roots.insert(result.place, new_root.clone());
+        }
         substitute_caller_producer(caller, old_producer, &new_root);
     }
-    true
+    Some(op_delta)
 }
 
 fn substitute_caller_producer(
