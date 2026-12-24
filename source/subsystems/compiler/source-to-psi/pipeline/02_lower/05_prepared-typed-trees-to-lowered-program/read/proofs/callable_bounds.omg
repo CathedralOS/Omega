@@ -35,7 +35,7 @@ public machine retain(
         reference == 0 || reference > tables.type_references.count || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length -> {},
         _ ->
             match tables.type_references.nodes[reference - 1] {
-                |references|::TypeReferenceNode::Callable { signature } -> {
+    |references|::TypeReferenceNode::Callable { signature } -> {
                     let scope: u64 = resolved.type_syms[reference - 1] as u64;
                     let scope_slot: u64 = scope -| 1;
                     let index: u64 = signature.arena_index as u64;
@@ -54,8 +54,18 @@ public machine retain(
                         false -> {}
                     };
                 },
-                _ -> {}
-            }
+    |references|::TypeReferenceNode::Unit -> {},
+    |references|::TypeReferenceNode::Constrained { .. } -> {},
+    |references|::TypeReferenceNode::Named { .. } -> {},
+    |references|::TypeReferenceNode::StaticSelection { .. } -> {},
+    |references|::TypeReferenceNode::ConstructorCarrier { .. } -> {},
+    |references|::TypeReferenceNode::SomeOpening { .. } -> {},
+    |references|::TypeReferenceNode::Generic { .. } -> {},
+    |references|::TypeReferenceNode::Reference { .. } -> {},
+    |references|::TypeReferenceNode::Slice { .. } -> {},
+    |references|::TypeReferenceNode::ConstExpression { .. } -> {},
+    |references|::TypeReferenceNode::FixedArray { .. } -> {}
+}
     }
 }
 

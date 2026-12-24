@@ -89,15 +89,16 @@ machine check_requirement_ceilings(
                     };
                     let provider: |check_workspace|::CrashContract = workspace.contracts[slot];
                     let machine_id: u32 = (slot + 1u64) as u32;
-                    match {
-                        provider.trap.may_crash && (allowed & |lowered_types|::BOUNDARY_CRASH_TRAP) == 0u8 ->
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, |lpir|::CRASH_TRAP),
-                        provider.abort.may_crash && (allowed & |lowered_types|::BOUNDARY_CRASH_ABORT) == 0u8 ->
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, |lpir|::CRASH_ABORT),
-                        boundary && !|call_progress|::permits_provider(program, req_sym, slot) ->
-                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_id, 0, 0, req_sym),
-                        _ -> {}
-                    };
+                    match (provider.trap.may_crash && (allowed & |lowered_types|::BOUNDARY_CRASH_TRAP) == 0u8) {
+    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, |lpir|::CRASH_TRAP),
+    false -> match (provider.abort.may_crash && (allowed & |lowered_types|::BOUNDARY_CRASH_ABORT) == 0u8) {
+    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, |lpir|::CRASH_ABORT),
+    false -> match (boundary && !|call_progress|::permits_provider(program, req_sym, slot)) {
+    true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_id, 0, 0, req_sym),
+    false -> {}
+}
+}
+};
                 },
                 false -> {}
             };

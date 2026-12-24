@@ -283,13 +283,7 @@ public machine compare_conditions(
 public machine needs_call_argument_formation(
     term_kind: u64
 ) -> bool8 {
-    match term_kind {
-        0u64 -> false,
-        1u64 -> false,
-        2u64 -> false,
-        3u64 -> false,
-        _ -> true
-    }
+    term_kind > 3u64
 }
 
 // Mirrors contracts.rs::require_result_owner.

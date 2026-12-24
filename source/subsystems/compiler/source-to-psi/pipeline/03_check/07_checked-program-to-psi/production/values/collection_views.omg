@@ -84,11 +84,13 @@ public machine declared_element(
 ) -> u64 {
     let slice: u32 = |types|::type_data_a(pool, ty);
     let access_kind: u32 = |types|::type_data_b(pool, ty);
-    let expected_access: u8 = match {
-        access_kind == |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
-        access_kind == |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
-        _ -> 0u8
-    };
+    let expected_access: u8 = match (access_kind == |types|::REF_ACCESS_SHARED) {
+    true -> |tags|::ACCESS_SHARED_BORROW,
+    false -> match (access_kind == |types|::REF_ACCESS_MUTABLE) {
+    true -> |tags|::ACCESS_MUTABLE_BORROW,
+    false -> 0u8
+}
+};
     let element: u32 = |types|::type_data_a(pool, slice);
     let storage: u64 = source.storage;
     transition {

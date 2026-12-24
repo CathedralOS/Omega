@@ -184,19 +184,22 @@ machine check_instruction(
         inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
         op == |lpir|::OP_CONST_UINT || (op == |lpir|::OP_CONST_INT && is_signed) -> {
-            match {
-                is_signed && inst.op == |lpir|::OP_CONST_INT && carrier.known -> {
+            match (is_signed && inst.op == |lpir|::OP_CONST_INT && carrier.known) {
+    true -> {
                     let word: u64 = inst.imm_u64 & |s6_kb|::all_bits_u64(effective_width);
                     |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(word, effective_width));
                 },
-                is_signed && inst.op == |lpir|::OP_CONST_INT && !carrier.known && bit_width == 128u32 ->
-                    |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(inst.imm_u64, 64u32)),
-                carrier.known && inst.imm_u64 <= carrier.maximum ->
-                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
-                !carrier.known && bit_width == 128u32 ->
-                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
-                _ -> {}
-            };
+    false -> match (is_signed && inst.op == |lpir|::OP_CONST_INT && !carrier.known && bit_width == 128u32) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(inst.imm_u64, 64u32)),
+    false -> match (carrier.known && inst.imm_u64 <= carrier.maximum) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
+    false -> match (!carrier.known && bit_width == 128u32) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64)),
+    false -> {}
+}
+}
+}
+};
             match effective_width <= 64u32 {
                 true -> {
                     let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
@@ -808,8 +811,8 @@ machine check_instruction(
                                 },
                                 false -> independent
                             };
-                            match {
-                                result.known -> {
+                            match (result.known) {
+    true -> {
                                     match !|cverdict|::range_known_at(verdict, lhs_slot) && a.known {
                                         true -> |cverdict|::set_value_range(verdict, inst.arg_a, a),
                                         false -> {}
@@ -851,8 +854,8 @@ machine check_instruction(
                                     verdict.exact_arithmetic_proved[inst_slot] = true;
                                     |check_workspace|::record_discharged_obligation(verdict);
                                 },
-                                (|cverdict|::range_known_at(verdict, lhs_slot) && |cverdict|::range_known_at(verdict, rhs_slot)) || (!is_signed && bit_width > 0 && bit_width <= 64) ->
-                                    |cverdict|::record_refusal(
+    false -> match ((|cverdict|::range_known_at(verdict, lhs_slot) && |cverdict|::range_known_at(verdict, rhs_slot)) || (!is_signed && bit_width > 0 && bit_width <= 64)) {
+    true -> |cverdict|::record_refusal(
                                         verdict,
                                         |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
                                         machine_idx,
@@ -860,8 +863,9 @@ machine check_instruction(
                                         inst_id,
                                         inst.arg_b
                                     ),
-                                _ -> {}
-                            };
+    false -> {}
+}
+};
                         },
                         false -> {
                             match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 1u64 || inst.imm_u64 == 2u64 || (trapping && covered)) && inst.arg_a > 0u32
@@ -1164,8 +1168,8 @@ machine check_instruction(
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    match {
-                        op == |lpir|::OP_CAST -> {
+                    match (op == |lpir|::OP_CAST) {
+    true -> {
                             match {
                                 inst.arg_b != 0 && !|domain_checks|::establishes_domain(program, block_idx, inst_id, inst, verdict) ->
                                     |cverdict|::record_refusal(
@@ -1220,17 +1224,19 @@ machine check_instruction(
                                     )
                             }
                         },
-                        op == |lpir|::OP_LOG_NOT && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
+    false -> match (op == |lpir|::OP_LOG_NOT && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES) {
+    true -> {
                             let source_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, (inst.arg_a - 1u32) as u64);
-                            match {
-                                source_range.known && source_range.minimum == 0i128 && source_range.maximum == 0i128 ->
-                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
-                                source_range.known && source_range.minimum == 1i128 && source_range.maximum == 1i128 ->
-                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }),
-                                _ -> {}
-                            };
+                            match (source_range.known && source_range.minimum == 0i128 && source_range.maximum == 0i128) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
+    false -> match (source_range.known && source_range.minimum == 1i128 && source_range.maximum == 1i128) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }),
+    false -> {}
+}
+};
                         },
-                        op == |lpir|::OP_DEREF && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS -> {
+    false -> match (op == |lpir|::OP_DEREF && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS) {
+    true -> {
                             let source_slot: u64 = (inst.arg_a - 1u32) as u64;
                             |check_workspace|::copy_collection_length(workspace, inst_slot, source_slot);
                             let reference: u32 = program.insts[source_slot].type_id;
@@ -1248,8 +1254,10 @@ machine check_instruction(
                                 false -> {}
                             };
                         },
-                        _ -> {}
-                    };
+    false -> {}
+}
+}
+};
                 },
                 false -> {}
             };
@@ -1683,13 +1691,13 @@ machine check_instruction(
                         true -> {
                             let scrutinee_ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[subject_slot].type_id);
                             let case_sym: u32 = inst.imm_u64 as u32;
-                            match {
-                                !|instruction_shapes|::case_type_equations_satisfied(program, facts, scrutinee_ty, case_sym) ->
-                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }),
-                                |instruction_shapes|::only_feasible_case(program, facts, scrutinee_ty, case_sym) ->
-                                    |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
-                                _ -> {}
-                            };
+                            match (!|instruction_shapes|::case_type_equations_satisfied(program, facts, scrutinee_ty, case_sym)) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }),
+    false -> match (|instruction_shapes|::only_feasible_case(program, facts, scrutinee_ty, case_sym)) {
+    true -> |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
+    false -> {}
+}
+};
                         },
                         false -> {}
                     };
@@ -1821,7 +1829,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                     match promise.range {
-                                        |lpir|::EntryRange::Bounded { minimum, maximum } ->
+    |lpir|::EntryRange::Bounded { minimum, maximum } ->
                                             match minimum <= maximum && minimum >= carrier.minimum && maximum <= carrier.maximum {
                                                 true ->
                                                     |cverdict|::set_value_range(
@@ -1831,8 +1839,8 @@ machine check_instruction(
                                                     ),
                                                 false -> {}
                                             },
-                                        _ -> {}
-                                    };
+    |lpir|::EntryRange::Unrestricted -> {}
+};
                                 },
                                 false -> {}
                             };
@@ -2031,14 +2039,14 @@ machine check_instruction(
                                                     match |cverdict|::is_ok(verdict) && stored_id > 0 && (stored_id as u64) <= program.result_ranges.length {
                                                         true ->
                                                             match program.result_ranges[(stored_id - 1) as u64] {
-                                                                |lpir|::EntryRange::Bounded { minimum, maximum } ->
+    |lpir|::EntryRange::Bounded { minimum, maximum } ->
                                                                     |cverdict|::set_value_range(
                                                                         verdict,
                                                                         inst_id,
                                                                         |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
                                                                     ),
-                                                                _ -> {}
-                                                            },
+    |lpir|::EntryRange::Unrestricted -> {}
+},
                                                         false -> {}
                                                     };
                                                 }
@@ -2212,10 +2220,10 @@ machine check_instruction(
                                     let called: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, callee_id);
                                     let callback: u32 = |crash_conditions|::forwarded_callback(program, callee_slot);
                                     let selected: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, callback);
-                                    match {
-                                        !workspace.normal_path -> {},
-                                        called.trap.may_crash && (callback == 0 || called.guaranteed || selected.trap.may_crash) && !caller.trap.unconditional && !|crash_conditions|::covers_site(program, facts, machine_idx, |lpir|::CRASH_TRAP, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_TRAP, block_idx, program.crash_route_count, false) ->
-                                            |cverdict|::record_refusal(
+                                    match (!workspace.normal_path) {
+    true -> {},
+    false -> match (called.trap.may_crash && (callback == 0 || called.guaranteed || selected.trap.may_crash) && !caller.trap.unconditional && !|crash_conditions|::covers_site(program, facts, machine_idx, |lpir|::CRASH_TRAP, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_TRAP, block_idx, program.crash_route_count, false)) {
+    true -> |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
                                                 machine_idx,
@@ -2223,8 +2231,8 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_TRAP
                                             ),
-                                        called.abort.may_crash && (callback == 0 || called.guaranteed || selected.abort.may_crash) && !caller.abort.unconditional && !|crash_conditions|::covers_site(program, facts, machine_idx, |lpir|::CRASH_ABORT, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_ABORT, block_idx, program.crash_route_count, false) ->
-                                            |cverdict|::record_refusal(
+    false -> match (called.abort.may_crash && (callback == 0 || called.guaranteed || selected.abort.may_crash) && !caller.abort.unconditional && !|crash_conditions|::covers_site(program, facts, machine_idx, |lpir|::CRASH_ABORT, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_ABORT, block_idx, program.crash_route_count, false)) {
+    true -> |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
                                                 machine_idx,
@@ -2232,11 +2240,15 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_ABORT
                                             ),
-                                        called.guaranteed || program.impossible_return[callee_slot] || inst.type_id == |lowered_types|::TYPE_NEVER || |boundary_checks|::is_empty_record_type(program, facts, inst.type_id) -> {
+    false -> match (called.guaranteed || program.impossible_return[callee_slot] || inst.type_id == |lowered_types|::TYPE_NEVER || |boundary_checks|::is_empty_record_type(program, facts, inst.type_id)) {
+    true -> {
                                             workspace.normal_path = false;
                                         },
-                                        _ -> {}
-                                    };
+    false -> {}
+}
+}
+}
+};
                                 }
                             };
                         }

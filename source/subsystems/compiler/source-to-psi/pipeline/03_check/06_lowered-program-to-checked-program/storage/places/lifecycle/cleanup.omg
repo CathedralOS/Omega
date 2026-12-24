@@ -1065,7 +1065,7 @@ public machine build_recast_use_csr(
                 scatter_one(recast_count, pairs[i], write, points);
                 scatter_pass(recast_count, pairs, pair_count, write, points, i + 1u64)
             },
-            _ -> {}
+            false -> {}
         }
     }
 

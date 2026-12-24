@@ -691,14 +691,19 @@ machine check_callable(
 ) -> u8 {
     let id: u64 = machine_id as u64;
     let symbol: u64 = machine_symbol as u64;
-    transition {
-        !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count -> CANONICAL_PUB_NOT_ADMITTED,
-        !|lowered_ir|::is_ok(program) -> CANONICAL_PUB_LOWERING_REFUSED,
-        id == 0 || machine_id > program.machine_count || id > program.machines.length -> CANONICAL_PUB_INVALID_ENTRY,
-        symbol == 0 || machine_symbol > resolved.symbol_count || symbol > resolved.symbol_kind.length -> CANONICAL_PUB_INVALID_ENTRY,
-        resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE || program.machines[id - 1].sym_id != machine_symbol || program.machines[id - 1].block_count == 0 ->
-            CANONICAL_PUB_INVALID_ENTRY,
-        _ -> CANONICAL_PUB_OK
+    match !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count {
+        true -> CANONICAL_PUB_NOT_ADMITTED,
+        false ->
+            match !|lowered_ir|::is_ok(program) {
+                true -> CANONICAL_PUB_LOWERING_REFUSED,
+                false ->
+                    match id == 0 || machine_id > program.machine_count || id > program.machines.length || symbol == 0 || machine_symbol > resolved.symbol_count
+                            || symbol > resolved.symbol_kind.length || resolved.symbol_kind[symbol - 1] != |resolved_table|::KIND_MACHINE
+                            || program.machines[id - 1].sym_id != machine_symbol || program.machines[id - 1].block_count == 0 {
+                        true -> CANONICAL_PUB_INVALID_ENTRY,
+                        false -> CANONICAL_PUB_OK
+                    }
+            }
     }
 }
 

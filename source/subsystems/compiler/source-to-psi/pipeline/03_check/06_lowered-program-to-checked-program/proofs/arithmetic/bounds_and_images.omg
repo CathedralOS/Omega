@@ -2579,7 +2579,7 @@ machine zero_bool_prefix(
             buf[slot_index] = false;
             zero_bool_prefix(buf, limit, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -3332,7 +3332,7 @@ machine clear_intervals_prefix(
             buf[slot_index] = interval_empty();
             clear_intervals_prefix(buf, limit, slot_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

@@ -262,7 +262,7 @@ machine begin_clause(
     program: @mutable |ir|::LoweredProgram
 ) {
     transition target {
-        Target::Machine { machine_index, postcondition } -> {
+    Target::Machine { machine_index, postcondition } -> {
             transition machine_index < program.guarantees.length {
                 true -> {
                     let prior: |ir|::ScalarGuarantee = program.guarantees[machine_index];
@@ -285,8 +285,10 @@ machine begin_clause(
                 false -> {}
             }
         },
-        _ -> {}
-    }
+    Target::Record { .. } -> {},
+    Target::Domain { .. } -> {},
+    Target::Boundary { .. } -> {}
+}
 }
 
 machine visit(
@@ -313,9 +315,11 @@ machine visit(
                     match term.arena_index == value.arena_index && term.generation == value.generation {
                         true -> {
                             match owner {
-                                Target::Record { symbol, subject } -> retain_case_type_equations(tables, resolved, typed, symbol, subject, term, program),
-                                _ -> {}
-                            };
+    Target::Record { symbol, subject } -> retain_case_type_equations(tables, resolved, typed, symbol, subject, term, program),
+    Target::Machine { .. } -> {},
+    Target::Domain { .. } -> {},
+    Target::Boundary { .. } -> {}
+};
                             read_term(source, tables, resolved, typed, prepared, owner, term, program)
                         },
                         false -> {
@@ -2498,7 +2502,7 @@ machine mark_conjunction(
     program: @mutable |ir|::LoweredProgram
 ) {
     transition target {
-        Target::Machine { machine_index, postcondition } -> {
+    Target::Machine { machine_index, postcondition } -> {
             transition postcondition && machine_index < program.guarantees.length {
                 true -> {
                     program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
@@ -2506,8 +2510,10 @@ machine mark_conjunction(
                 false -> {}
             }
         },
-        _ -> {}
-    }
+    Target::Record { .. } -> {},
+    Target::Domain { .. } -> {},
+    Target::Boundary { .. } -> {}
+}
 }
 
 // A closed type equation is a property of this specialization. Both
@@ -5545,7 +5551,7 @@ machine narrow(
             _ -> |ir|::OP_NONE
         };
         match bound {
-            ParameterBound::Comparison { lower, upper, strict, endpoint } if integer_parameter -> {
+    ParameterBound::Comparison { lower, upper, strict, endpoint } -> match (integer_parameter) { true -> {
                 let step: i128 = match strict {
                     true -> 1,
                     false -> 0
@@ -5569,9 +5575,10 @@ machine narrow(
                     },
                     false -> {}
                 };
-            },
-            _ -> {}
-        };
+            }, false -> {} },
+    ParameterBound::Membership { .. } -> {},
+    ParameterBound::Exclusion { .. } -> {}
+};
     }
 }
 
@@ -6498,9 +6505,11 @@ machine retain_guard(
         !|ir|::append_guard(program, |ir|::EntryGuard { machine_id: owner, carrier: carrier, predicate: predicate }, owner) -> false,
         _ -> {
             match target {
-                Target::Record { symbol,.. } -> |data_bounds|::retain(program, |ir|::FieldBound { owner: symbol, alternative: (slot + 1) as u32,.. }),
-                _ -> {}
-            };
+    Target::Record { symbol,.. } -> |data_bounds|::retain(program, |ir|::FieldBound { owner: symbol, alternative: (slot + 1) as u32,.. }),
+    Target::Machine { .. } -> {},
+    Target::Domain { .. } -> {},
+    Target::Boundary { .. } -> {}
+};
             true
         }
     }
@@ -7028,13 +7037,13 @@ machine retain_case_type_equations(
                 let right_ty: u32 = typed.expr_types[right_slot];
                 let left_kind: u8 = |tside|::type_kind(@typed.pool, left_ty);
                 let right_kind: u8 = |tside|::type_kind(@typed.pool, right_ty);
-                match {
-                    left_kind == |tside|::TY_KIND_GENERIC_PARAM && right_ty != |tside|::TYPE_NONE && right_kind != |tside|::TY_KIND_GENERIC_PARAM ->
-                        record_param_eq(resolved, owner, case_symbol, |tside|::type_data_a(@typed.pool, left_ty), right_ty, program),
-                    right_kind == |tside|::TY_KIND_GENERIC_PARAM && left_ty != |tside|::TYPE_NONE && left_kind != |tside|::TY_KIND_GENERIC_PARAM ->
-                        record_param_eq(resolved, owner, case_symbol, |tside|::type_data_a(@typed.pool, right_ty), left_ty, program),
-                    _ -> {}
-                }
+                match (left_kind == |tside|::TY_KIND_GENERIC_PARAM && right_ty != |tside|::TYPE_NONE && right_kind != |tside|::TY_KIND_GENERIC_PARAM) {
+    true -> record_param_eq(resolved, owner, case_symbol, |tside|::type_data_a(@typed.pool, left_ty), right_ty, program),
+    false -> match (right_kind == |tside|::TY_KIND_GENERIC_PARAM && left_ty != |tside|::TYPE_NONE && left_kind != |tside|::TY_KIND_GENERIC_PARAM) {
+    true -> record_param_eq(resolved, owner, case_symbol, |tside|::type_data_a(@typed.pool, right_ty), left_ty, program),
+    false -> {}
+}
+}
             }
         }
     }

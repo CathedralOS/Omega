@@ -305,11 +305,13 @@ public machine optimization_recheck_becomes_defect(
     has_exceeded_provision: bool8,
     kind: u8
 ) -> bool8 {
-    transition {
-        !is_error || has_exceeded_provision -> false,
-        kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF -> false,
-        _ -> true
-    }
+    transition (!is_error || has_exceeded_provision) {
+    true -> false,
+    false -> { transition (kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF) {
+    true -> false,
+    false -> true
+} }
+}
 }
 
 // --- Advisories (`advisories.rs`) ---
@@ -347,7 +349,7 @@ machine advisory_window_eq(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -493,7 +495,7 @@ machine carriers_sorted_loop(
                 _ -> carriers_sorted_loop(rows, limit, idx + 1u64)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -610,7 +612,7 @@ machine find_carrier_status(
                 _ -> find_carrier_status(rows, count, candidate, idx + 1u64)
             }
         },
-        _ -> 0u8
+        false -> 0u8
     }
 }
 

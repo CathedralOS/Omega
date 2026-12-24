@@ -74,13 +74,32 @@ machine boolean_pattern(
                 true -> {
                     let pattern_node: |exprs|::ExpressionNode = table.nodes[expr_slot];
                     match pattern_node {
-                        |exprs|::ExpressionNode::Boolean { value } ->
+    |exprs|::ExpressionNode::Boolean { value } ->
                             match value {
                                 true -> 2u8,
                                 false -> 1u8
                             },
-                        _ -> 0u8
-                    }
+    |exprs|::ExpressionNode::ZeroValue { .. } -> 0u8,
+    |exprs|::ExpressionNode::TypeExpression { .. } -> 0u8,
+    |exprs|::ExpressionNode::Match { .. } -> 0u8,
+    |exprs|::ExpressionNode::SavedSubject { .. } -> 0u8,
+    |exprs|::ExpressionNode::Block { .. } -> 0u8,
+    |exprs|::ExpressionNode::Float { .. } -> 0u8,
+    |exprs|::ExpressionNode::Integer { .. } -> 0u8,
+    |exprs|::ExpressionNode::String { .. } -> 0u8,
+    |exprs|::ExpressionNode::Name { .. } -> 0u8,
+    |exprs|::ExpressionNode::Call { .. } -> 0u8,
+    |exprs|::ExpressionNode::StructLiteral { .. } -> 0u8,
+    |exprs|::ExpressionNode::Member { .. } -> 0u8,
+    |exprs|::ExpressionNode::ArrayLiteral { .. } -> 0u8,
+    |exprs|::ExpressionNode::Indexed { .. } -> 0u8,
+    |exprs|::ExpressionNode::Range { .. } -> 0u8,
+    |exprs|::ExpressionNode::Membership { .. } -> 0u8,
+    |exprs|::ExpressionNode::Cast { .. } -> 0u8,
+    |exprs|::ExpressionNode::Borrow { .. } -> 0u8,
+    |exprs|::ExpressionNode::Unary { .. } -> 0u8,
+    |exprs|::ExpressionNode::Binary { .. } -> 0u8
+}
                 }
             }
         }
@@ -181,17 +200,18 @@ machine append_in(
             selectors[at] = selector;
             state.count = at + 1;
             match selector {
-                Selector::Predicate { .. } -> {
+    Selector::Predicate { .. } -> {
                     state.finite = state.guard.expected != 0;
                 },
-                Selector::Compare { .. } -> {
+    Selector::Compare { .. } -> {
                     state.finite = false;
                 },
-                Selector::Domain { .. } -> {
+    Selector::Domain { .. } -> {
                     state.finite = false;
                 },
-                _ -> {}
-            };
+    Selector::Boolean { .. } -> {},
+    Selector::Variant { .. } -> {}
+};
         }
     };
 }

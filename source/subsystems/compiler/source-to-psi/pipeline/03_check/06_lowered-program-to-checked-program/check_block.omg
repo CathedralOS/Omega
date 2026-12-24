@@ -240,9 +240,10 @@ machine check_block(
         false -> {},
         true -> {
             let first: u64 = block_slot - block_local_slot;
-            match {
-                blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
-                blk.terminator_kind == |lpir|::TERM_BRANCH -> {
+            match (blk.terminator_kind == |lpir|::TERM_JUMP) {
+    true -> mark_successor(workspace, first, blk.term_target_true),
+    false -> match (blk.terminator_kind == |lpir|::TERM_BRANCH) {
+    true -> {
                     let taken: u32 = known_successor(program, facts, verdict, blk);
                     workspace.known_taken[block_local_slot] = match taken > 0u32 && (taken as u64) > first {
                         true -> ((taken as u64) - first) as u32,
@@ -258,8 +259,9 @@ machine check_block(
                         }
                     };
                 },
-                _ -> {}
-            };
+    false -> {}
+}
+};
         }
     };
 

@@ -173,29 +173,105 @@ machine args_contain_ssa(
     }
 }
 
+data SsaUseShape [copy] {
+    case None;
+    case ArgB;
+    case ArgA;
+    case ArgAOrB;
+    case ArgAOrBOrImm;
+    case CallArgsBImm;
+    case IndirectCall;
+    case AggregateInitAB;
+    case Unknown;
+}
+
+machine classify_ssa_use_shape(
+    op: u8
+) -> SsaUseShape {
+    match op {
+        |lpir|::OP_CONST_UINT -> SsaUseShape::None,
+        |lpir|::OP_CONST_INT -> SsaUseShape::None,
+        |lpir|::OP_CONST_INTEGER128 -> SsaUseShape::None,
+        |lpir|::OP_CONST_BOOL -> SsaUseShape::None,
+        |lpir|::OP_CONST_FLOAT -> SsaUseShape::None,
+        |lpir|::OP_CONST_BYTES -> SsaUseShape::None,
+        |lpir|::OP_BLOCK_PARAM -> SsaUseShape::None,
+        |lpir|::OP_PARAM -> SsaUseShape::None,
+        |lpir|::OP_LOAD_LOCAL -> SsaUseShape::None,
+        |lpir|::OP_MACHINE_VALUE -> SsaUseShape::None,
+        |lpir|::OP_SIZE_OF -> SsaUseShape::None,
+        |lpir|::OP_ALIGN_OF -> SsaUseShape::None,
+        |lpir|::OP_CPU_SUPPORTS -> SsaUseShape::None,
+        |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> SsaUseShape::None,
+        |lpir|::OP_STORE_LOCAL -> SsaUseShape::ArgB,
+        |lpir|::OP_BIT_NOT -> SsaUseShape::ArgA,
+        |lpir|::OP_LOG_NOT -> SsaUseShape::ArgA,
+        |lpir|::OP_DEREF -> SsaUseShape::ArgA,
+        |lpir|::OP_CAST -> SsaUseShape::ArgA,
+        |lpir|::OP_BORROW -> SsaUseShape::ArgA,
+        |lpir|::OP_COLLECTION_LENGTH -> SsaUseShape::ArgA,
+        |lpir|::OP_STORAGE_ALIGNMENT -> SsaUseShape::ArgA,
+        |lpir|::OP_STORAGE_ADDRESS -> SsaUseShape::ArgA,
+        |lpir|::OP_BYTE_PREDICATE -> SsaUseShape::ArgA,
+        |lpir|::OP_FIELD_READ -> SsaUseShape::ArgA,
+        |lpir|::OP_CASE_TEST -> SsaUseShape::ArgA,
+        |lpir|::OP_SCALAR_BIT -> SsaUseShape::ArgA,
+        |lpir|::OP_ADD -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_SUB -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_MUL -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_DIV -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_MOD -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_BIT_AND -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_BIT_OR -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_BIT_XOR -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_SHL -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_SHR -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_EQ -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_NE -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_LT -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_LE -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_GT -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_GE -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_LOG_AND -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_LOG_OR -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_FIELD_WRITE -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_INDEX_READ -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_BYTE_WORD_READ -> SsaUseShape::ArgAOrB,
+        |lpir|::OP_INDEX_WRITE -> SsaUseShape::ArgAOrBOrImm,
+        |lpir|::OP_BYTE_WORD_WRITE -> SsaUseShape::ArgAOrBOrImm,
+        |lpir|::OP_COLLECTION_WINDOW -> SsaUseShape::ArgAOrBOrImm,
+        |lpir|::OP_CALL -> SsaUseShape::CallArgsBImm,
+        |lpir|::OP_BOUNDARY_CALL -> SsaUseShape::CallArgsBImm,
+        |lpir|::OP_AUTHORED_ASSEMBLY -> SsaUseShape::CallArgsBImm,
+        |lpir|::OP_ATOMIC_OP -> SsaUseShape::CallArgsBImm,
+        |lpir|::OP_FLOAT_OPERATION -> SsaUseShape::CallArgsBImm,
+        |lpir|::OP_INDIRECT_CALL -> SsaUseShape::IndirectCall,
+        |lpir|::OP_STRUCT_INIT -> SsaUseShape::AggregateInitAB,
+        |lpir|::OP_ARRAY_INIT -> SsaUseShape::AggregateInitAB,
+        |lpir|::OP_CASE_INIT -> SsaUseShape::AggregateInitAB,
+        _ -> SsaUseShape::Unknown
+    }
+}
+
 machine inst_uses_ssa_target(
     program: @|lpir|::LoweredProgram,
     inst: |lpir|::LoweredInst,
     target: u32
 ) -> bool8 {
-    let op: u8 = inst.op;
-    transition {
-        target == 0u32 -> false,
-        op == |lpir|::OP_CONST_UINT || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_INTEGER128 || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BYTES || op == |lpir|::OP_BLOCK_PARAM || op == |lpir|::OP_PARAM || op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_MACHINE_VALUE || op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF || op == |lpir|::OP_CPU_SUPPORTS || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
-            false,
-        op == |lpir|::OP_STORE_LOCAL -> inst.arg_b == target,
-        op == |lpir|::OP_BIT_NOT || op == |lpir|::OP_LOG_NOT || op == |lpir|::OP_DEREF || op == |lpir|::OP_CAST || op == |lpir|::OP_BORROW || op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_BYTE_PREDICATE || op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_CASE_TEST || op == |lpir|::OP_SCALAR_BIT ->
-            inst.arg_a == target,
-        op == |lpir|::OP_ADD || op == |lpir|::OP_SUB || op == |lpir|::OP_MUL || op == |lpir|::OP_DIV || op == |lpir|::OP_MOD || op == |lpir|::OP_BIT_AND || op == |lpir|::OP_BIT_OR || op == |lpir|::OP_BIT_XOR || op == |lpir|::OP_SHL || op == |lpir|::OP_SHR || op == |lpir|::OP_EQ || op == |lpir|::OP_NE || op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR || op == |lpir|::OP_FIELD_WRITE || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_BYTE_WORD_READ ->
-            inst.arg_a == target || inst.arg_b == target,
-        op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE || op == |lpir|::OP_COLLECTION_WINDOW ->
-            inst.arg_a == target || inst.arg_b == target || inst.imm_u64 == (target as u64),
-        op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_AUTHORED_ASSEMBLY || op == |lpir|::OP_ATOMIC_OP || op == |lpir|::OP_FLOAT_OPERATION ->
-            args_contain_ssa(program, inst.arg_b as u64, 0u64, inst.imm_u64, target),
-        op == |lpir|::OP_INDIRECT_CALL -> inst.arg_a == target || args_contain_ssa(program, inst.arg_b as u64, 0u64, inst.imm_u64, target),
-        op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_ARRAY_INIT || op == |lpir|::OP_CASE_INIT ->
-            args_contain_ssa(program, inst.arg_a as u64, 0u64, inst.arg_b as u64, target),
-        _ -> true
+    match target == 0u32 {
+        true -> false,
+        false ->
+            match classify_ssa_use_shape(inst.op) {
+                SsaUseShape::None -> false,
+                SsaUseShape::ArgB -> inst.arg_b == target,
+                SsaUseShape::ArgA -> inst.arg_a == target,
+                SsaUseShape::ArgAOrB -> inst.arg_a == target || inst.arg_b == target,
+                SsaUseShape::ArgAOrBOrImm -> inst.arg_a == target || inst.arg_b == target || inst.imm_u64 == (target as u64),
+                SsaUseShape::CallArgsBImm -> args_contain_ssa(program, inst.arg_b as u64, 0u64, inst.imm_u64, target),
+                SsaUseShape::IndirectCall -> inst.arg_a == target || args_contain_ssa(program, inst.arg_b as u64, 0u64, inst.imm_u64, target),
+                SsaUseShape::AggregateInitAB -> args_contain_ssa(program, inst.arg_a as u64, 0u64, inst.arg_b as u64, target),
+                SsaUseShape::Unknown -> true
+            }
     }
 }
 

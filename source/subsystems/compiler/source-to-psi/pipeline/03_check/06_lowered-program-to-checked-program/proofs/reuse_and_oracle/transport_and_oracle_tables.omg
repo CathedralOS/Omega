@@ -81,7 +81,7 @@ machine clear_table_buckets_loop(
             buckets[bucket_index] = EMPTY_TABLE_BUCKET;
             clear_table_buckets_loop(buckets, bucket_index + 1u64)
         },
-        _ -> {}
+        false -> {}
     }
 }
 

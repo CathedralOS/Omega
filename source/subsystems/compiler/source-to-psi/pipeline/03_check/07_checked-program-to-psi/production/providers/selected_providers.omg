@@ -88,21 +88,25 @@ machine append_bytes_buf(
     )
         requires dst_slice.length == text.length && index <= text.length
         terminates by text.length - index {
-        transition {
-            text.length - index >= 8u64 -> {
+        transition (text.length - index >= 8u64) {
+    true -> {
                 |byte_obs|::store_u64_le(dst_slice, index, |byte_obs|::load_u64_le(text, index));
                 copy_slice(dst_slice, text, index + 8u64)
             },
-            text.length - index >= 4u64 -> {
+    false -> { transition (text.length - index >= 4u64) {
+    true -> {
                 |byte_obs|::store_u32_le(dst_slice, index, |byte_obs|::load_u32_le(text, index));
                 copy_slice(dst_slice, text, index + 4u64)
             },
-            index < text.length -> {
+    false -> { transition (index < text.length) {
+    true -> {
                 dst_slice[index] = text[index];
                 copy_slice(dst_slice, text, index + 1u64)
             },
-            _ -> {}
-        }
+    false -> {}
+} }
+} }
+}
     }
 }
 
