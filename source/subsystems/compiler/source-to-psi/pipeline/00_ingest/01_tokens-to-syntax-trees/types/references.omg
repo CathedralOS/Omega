@@ -112,12 +112,14 @@ machine static_operand(
     }
 }
 
+// Large cold frame payloads (Probe, StaticTarget, TypeFallback) live in
+// depth-indexed side arrays on `Stack` so `TypeFrame` stays compact.
 public data TypeFrame [copy] {
-    case Constant(probe: Probe, request: Embedded);
-    case TypePrimary(probe: Probe, level: u64, fallback: |expressions|::TypeFallback);
+    case Constant(request: Embedded);
+    case TypePrimary(level: u64);
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
-    case StaticType(base: u64, target: StaticTarget, fallback: CallFallback);
+    case StaticType(base: u64, has_bracket_probe: bool8);
     case ZeroValue(base: u64, level: u64);
     case AppliedRequirement(base: u64, level: u64, separator: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool8);
@@ -924,9 +926,11 @@ machine unwind(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     frame: TypeFrame,
+    frame_slot: u64,
     stack: @mutable Stack,
     current: |spans|::PageHandle
-) -> Step {
+) -> Step
+    requires frame_slot < 128u64 {
     transition frame {
         TypeFrame::Constant { .. } -> Step::Stop { result: TypeResult::Incomplete },
         TypeFrame::SelectedReceiver { post_check } -> {
@@ -940,13 +944,15 @@ machine unwind(
                 }
             }
         },
-        TypeFrame::StaticType { base, target,.. } -> {
+        TypeFrame::StaticType { base,.. } -> {
+            let target: StaticTarget = stack.static_targets[frame_slot];
             stack.expressions.base = base;
             let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::TypeReference { type_reference: current };
             resume_operand(source, stream, tables, stack, target, argument, current.generation, cursor)
         },
-        TypeFrame::TypePrimary { probe, level, fallback as selected_fallback } -> {
-            let fallback: |expressions|::TypeFallback = selected_fallback;
+        TypeFrame::TypePrimary { level } -> {
+            let probe: Probe = stack.probes[frame_slot];
+            let fallback: |expressions|::TypeFallback = stack.type_fallbacks[frame_slot];
             stack.expressions.base = probe.base;
             let accepted: bool8 = match fallback {
                 |expressions|::TypeFallback::Required -> true,
@@ -1111,6 +1117,9 @@ public data Stack {
     without_domain_suffix: bool8;
     pending_arguments: |args|::HandleList;
     frames: [TypeFrame; 128];
+    probes: [Probe; 128];
+    static_targets: [StaticTarget; 128];
+    type_fallbacks: [|expressions|::TypeFallback; 128];
     depth: u64;
     pending_static: StaticTarget;
     pending_frame: SmallFrame;
@@ -2141,7 +2150,8 @@ machine evaluate(
         false -> Step::Stop { result: TypeResult::Incomplete },
         true -> {
             let probe: Probe = begin_probe(stack, tables, cursor);
-            stack.frames[slot] = TypeFrame::Constant { probe: probe, request: request };
+            stack.probes[slot] = probe;
+            stack.frames[slot] = TypeFrame::Constant { request: request };
             stack.depth = slot + 1;
             stack.expressions.goal = match request {
                 Embedded::CallValue -> |expressions|::Goal::ConstInteger,
@@ -2180,7 +2190,8 @@ machine finish_call_value(
                         |values|::ExpressionNode::Integer { value, digits,.. } -> {
                             let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits };
                             transition stack.frames[depth - 1] {
-                                TypeFrame::StaticType { base, target,.. } -> {
+                                TypeFrame::StaticType { base,.. } -> {
+                                    let target: StaticTarget = stack.static_targets[depth - 1];
                                     mutable after: |input|::ParserCursor = rest;
                                     after.constant_position = probe.cursor.constant_position;
                                     rewind_probe(stack, tables, probe);
@@ -2223,8 +2234,8 @@ machine finish_expression(
         },
         depth <= stack.frames.length -> {
             transition stack.frames[depth - 1] {
-                TypeFrame::Constant { probe as selected_probe, request as selected_request } -> {
-                    let probe: Probe = selected_probe;
+                TypeFrame::Constant { request as selected_request } -> {
+                    let probe: Probe = stack.probes[depth - 1];
                     let request: Embedded = selected_request;
                     stack.depth = depth - 1;
                     stack.expressions.goal = probe.goal;
@@ -2495,7 +2506,9 @@ machine advance_type(
                             transition depth < stack.frames.length {
                                 false -> Step::Stop { result: TypeResult::Incomplete },
                                 true -> {
-                                    stack.frames[depth] = TypeFrame::TypePrimary { probe: probe, level: level, fallback: fallback };
+                                    stack.probes[depth] = probe;
+                                    stack.type_fallbacks[depth] = fallback;
+                                    stack.frames[depth] = TypeFrame::TypePrimary { level: level };
                                     stack.depth = depth + 1;
                                     enter_type(source, stream, cursor, generation, tables, stack, stack.pending_arguments.argument_count, false)
                                 }
@@ -2579,11 +2592,15 @@ machine advance_type(
                 false -> Step::Stop { result: TypeResult::Incomplete },
                 true -> {
                     stack.expressions.base = level + 1;
-                    let fallback: CallFallback = match |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET {
-                        true -> CallFallback::Bracket { probe: begin_probe(stack, tables, operand.cursor) },
-                        false -> CallFallback::None
+                    let has_bracket_probe: bool8 = |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET;
+                    match has_bracket_probe {
+                        true -> {
+                            stack.probes[depth] = begin_probe(stack, tables, operand.cursor);
+                        },
+                        false -> {}
                     };
-                    stack.frames[depth] = TypeFrame::StaticType { base: base, target: target, fallback: fallback };
+                    stack.static_targets[depth] = target;
+                    stack.frames[depth] = TypeFrame::StaticType { base: base, has_bracket_probe: has_bracket_probe };
                     stack.depth = depth + 1;
                     let start: u64 = stack.pending_arguments.argument_count;
                     transition operand.as_value {
@@ -2629,8 +2646,8 @@ machine advance_type(
                         },
                         TypeFrame::SelectedReceiver { .. } ->
                             begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, stack, start),
-                        TypeFrame::StaticType { target,.. } -> {
-                            let operand: |generic|::TypeOperand = static_operand(target);
+                        TypeFrame::StaticType { .. } -> {
+                            let operand: |generic|::TypeOperand = static_operand(stack.static_targets[depth]);
                             transition operand.as_value {
                                 true -> Step::Evaluate { request: Embedded::CallValue, cursor: rest },
                                 false -> enter_type(source, stream, rest, generation, tables, stack, start, false)
@@ -2674,7 +2691,7 @@ machine advance_type(
                                 true -> expected(rest, GREATER),
                                 false -> {
                                     stack.depth = depth - 1;
-                                    unwind(source, tables, stream, rest, frame, stack, current)
+                                    unwind(source, tables, stream, rest, frame, depth - 1, stack, current)
                                 }
                             }
                         },
@@ -2722,8 +2739,9 @@ machine run(
                 true -> {
                     let pending: TypeFrame = stack.frames[depth - 1];
                     let next: Step = match pending {
-                        TypeFrame::TypePrimary { probe, level, fallback as selected_fallback } -> {
-                            let fallback: |expressions|::TypeFallback = selected_fallback;
+                        TypeFrame::TypePrimary { level } -> {
+                            let probe: Probe = stack.probes[depth - 1];
+                            let fallback: |expressions|::TypeFallback = stack.type_fallbacks[depth - 1];
                             stack.depth = depth - 1;
                             match fallback {
                                 |expressions|::TypeFallback::Required -> step,
@@ -2732,20 +2750,19 @@ machine run(
                                 }
                             }
                         },
-                        TypeFrame::StaticType { base, target as selected_target, fallback as selected_fallback } -> {
-                            let target: StaticTarget = selected_target;
-                            let fallback: CallFallback = selected_fallback;
-                            match fallback {
-                                CallFallback::Bracket { probe } -> {
+                        TypeFrame::StaticType { base, has_bracket_probe } -> {
+                            match has_bracket_probe {
+                                true -> {
                                     // Retry once. Keep the enclosing call beneath the
                                     // expression probe so a value resumes the same list.
-                                    let parent: TypeFrame = TypeFrame::StaticType { base: base, target: target, fallback: CallFallback::None };
+                                    let probe: Probe = stack.probes[depth - 1];
                                     let start: |input|::ParserCursor = probe.cursor;
                                     rewind_probe(stack, tables, probe);
-                                    stack.frames[depth - 1] = parent;
+                                    stack.frames[depth - 1] = TypeFrame::StaticType { base: base, has_bracket_probe: false };
                                     Step::Evaluate { request: Embedded::CallValue, cursor: start }
                                 },
-                                CallFallback::None -> {
+                                false -> {
+                                    let target: StaticTarget = stack.static_targets[depth - 1];
                                     // The explicit list is a probe. Report a rejected operand
                                     // at the original separator, as for an invalid name list.
                                     stack.depth = depth - 1;
