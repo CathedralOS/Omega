@@ -2,14 +2,17 @@
 // receipt, and error taxonomy.
 
 use register_model::RegisterConstraintKey;
+#[cfg(feature = "test-support")]
 use selected_instructions::SelectedInstructionPlan;
 
+#[cfg(feature = "test-support")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedSelectedInstructions {
     pub(crate) plan: std::sync::Arc<SelectedInstructionPlan>, // Shared immutable selected instruction plan.
     pub(crate) receipt: SelectedInstructionValidationReceipt, // Proof token tying `plan` to its unit and schedule.
 }
 
+#[cfg(feature = "test-support")]
 impl ValidatedSelectedInstructions {
     pub fn shared_plan(&self) -> std::sync::Arc<SelectedInstructionPlan> {
         std::sync::Arc::clone(&self.plan)

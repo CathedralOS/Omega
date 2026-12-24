@@ -34,6 +34,12 @@ pub(crate) struct StructuralTypeLookup<'a> {
             Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>,
         >,
     >, // Worker-local prepared direct-call signatures.
+    published_scalar_signatures: RefCell<
+        DenseIdMap<
+            MachineId,
+            Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>,
+        >,
+    >, // Worker-local validated published-scalar call signatures.
     pub(crate) projections: legalized_operations::native_geometry::NativeGeometry<'a>,
     borrowed_layouts: &'a [runtime_abi::NativeBorrowedStorageLayout],
     borrowed_layouts_sorted: bool, // True when `borrowed_layouts` is sorted by `structural_type`, enabling binary search.
@@ -193,6 +199,7 @@ impl<'a> StructuralTypeLookup<'a> {
             reference_bearing_types,
             home_layouts,
             machine_signatures: RefCell::new(DenseIdMap::new()),
+            published_scalar_signatures: RefCell::new(DenseIdMap::new()),
             projections:
                 legalized_operations::native_geometry::NativeGeometry::with_storage_inputs(
                     source,
@@ -282,6 +289,34 @@ impl<'a> StructuralTypeLookup<'a> {
         self.machine_signatures
             .borrow_mut()
             .insert(machine, signature);
+    }
+
+    #[inline]
+    pub(crate) fn published_scalar_signature(
+        &self,
+        machine: MachineId,
+    ) -> Option<Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>>
+    {
+        self.published_scalar_signatures
+            .borrow()
+            .get(&machine)
+            .cloned()
+    }
+
+    #[inline]
+    pub(crate) fn record_published_scalar_signature(
+        &self,
+        machine: MachineId,
+        signature: Rc<crate::target_lowering::control_flow::call_signature::PreparedCallSignature>,
+    ) {
+        self.published_scalar_signatures
+            .borrow_mut()
+            .insert(machine, signature);
+    }
+
+    #[inline]
+    pub(crate) fn leaf_types(&self) -> &[&'a StructuralTypeDeclaration] {
+        &self.leaf_types
     }
 
     pub(crate) fn declarations(&self) -> LayoutsDeclarations<'a, '_> {

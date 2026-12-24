@@ -20,7 +20,14 @@ impl<'p> CallableValueView<'p> {
         })
     }
 
-    pub(super) fn sources(&self, query: &CallableValueQuery) -> CallableValueResult<Vec<Source>> {
+    pub(super) fn sources_with_analysis<'a>(
+        &self,
+        query: &CallableValueQuery,
+        analysis: &mut DescriptorAnalysis<'a>,
+    ) -> CallableValueResult<Vec<Source>>
+    where
+        'p: 'a,
+    {
         self.catalog
             .contract(query.contract())
             .ok_or("callable provenance contract is absent or stale")?;
@@ -74,7 +81,8 @@ impl<'p> CallableValueView<'p> {
                 position,
                 location,
                 contract,
-            } => self.stored_sources(*machine, *position, location, *contract),
+            } => self
+                .stored_sources_with_analysis(*machine, *position, location, *contract, analysis),
         }
     }
 
@@ -187,25 +195,32 @@ impl<'p> CallableValueView<'p> {
         ))
     }
 
-    fn stored_sources(
-        &self,
-        machine: MachineId,
-        position: DescriptorPosition,
-        observed: &DescriptorLocation,
-        contract: CallableContractId,
-    ) -> CallableValueResult<Vec<Source>> {
-        let flow = self.flow(machine)?;
-        if !flow.flow.contains_key(&position) {
-            return Err("callable storage query has a stale observation cut");
-        }
-        let mut analysis = match self.type_index {
+    pub(super) fn new_reference_analysis(&self) -> DescriptorAnalysis<'p> {
+        match self.type_index {
             Some(index) => DescriptorAnalysis::with_reference_slots_indexed(
                 self.structural_types,
                 index,
                 self.graph,
             ),
             None => DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph),
-        };
+        }
+    }
+
+    fn stored_sources_with_analysis<'a>(
+        &self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        observed: &DescriptorLocation,
+        contract: CallableContractId,
+        analysis: &mut DescriptorAnalysis<'a>,
+    ) -> CallableValueResult<Vec<Source>>
+    where
+        'p: 'a,
+    {
+        let flow = self.flow(machine)?;
+        if !flow.flow.contains_key(&position) {
+            return Err("callable storage query has a stale observation cut");
+        }
         let (location, unresolved_address) = match analysis
             .location(machine, position, observed)
             .or_else(|| analysis.projected_storage_location(machine, position, observed))
@@ -409,7 +424,7 @@ impl<'p> CallableValueView<'p> {
             && let Some(sources) = crate::descriptor_results::unchanged_stored_projection_sources_in(
                 self.structural_types,
                 self.graph,
-                &mut analysis,
+                &mut *analysis,
                 machine,
                 position,
                 &location,
@@ -577,7 +592,7 @@ impl<'p> CallableValueView<'p> {
                     if unresolved_address {
                         Source::Ceiling
                     } else {
-                        self.written_argument(&mut analysis, machine, *producer, &arrival)
+                        self.written_argument(&mut *analysis, machine, *producer, &arrival)
                             .unwrap_or(Source::Ceiling)
                     }
                 } else {

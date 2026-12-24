@@ -144,12 +144,14 @@ pub(crate) fn invocation_argument(
             .try_into()
             .map_err(|_| SelectedInstructionError::custody())?,
     };
-    builder.transport.slots.push(SelectedOutgoingArgumentSlot {
-        id: slot,
-        byte_size: u32::from(byte_size),
-        alignment,
-        abi_stack_byte_offset,
-    });
+    builder
+        .transport
+        .push_outgoing_slot(SelectedOutgoingArgumentSlot {
+            id: slot,
+            byte_size: u32::from(byte_size),
+            alignment,
+            abi_stack_byte_offset,
+        });
     let provenance = SelectedInstructionProvenance::from_data(
         selected_instructions::SelectedInstructionProvenanceData {
             operations: invocation_site.operation().into_iter().collect(),

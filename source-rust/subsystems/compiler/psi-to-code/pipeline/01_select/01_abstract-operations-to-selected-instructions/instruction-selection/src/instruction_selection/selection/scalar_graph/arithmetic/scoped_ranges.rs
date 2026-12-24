@@ -87,10 +87,21 @@ pub(crate) struct ScopedValueRanges {
 }
 
 impl ScopedValueRanges {
+    #[cfg(test)]
     pub(crate) fn analyze(
         source: &LegalizedScalarFunction,
         machine_ranges: Option<&MachineValueRanges>,
         all_proved_ranges: Option<&ProvedValueRanges>,
+    ) -> Self {
+        let mut scratch = ScopedRangesScratch::default();
+        Self::analyze_with_scratch(source, machine_ranges, all_proved_ranges, &mut scratch)
+    }
+
+    pub(crate) fn analyze_with_scratch(
+        source: &LegalizedScalarFunction,
+        machine_ranges: Option<&MachineValueRanges>,
+        all_proved_ranges: Option<&ProvedValueRanges>,
+        scratch: &mut ScopedRangesScratch,
     ) -> Self {
         let num_blocks = source.blocks.len();
         if num_blocks == 0 || num_blocks >= u32::MAX as usize {
@@ -104,20 +115,42 @@ impl ScopedValueRanges {
         let boolean_guards = BooleanGuards::analyze(source);
 
         // Compute RPO, reachability, and loop headers via zero-alloc indexed DFS from `entry_idx`.
-        let (rpo, reachable, is_loop_header) = compute_cfg_order(source, entry_idx);
+        compute_cfg_order_into(source, entry_idx, scratch);
+        let rpo = &scratch.rpo;
+        let reachable = &scratch.reachable;
+        let is_loop_header = &scratch.is_loop_header;
         let any_loop_header = is_loop_header.iter().any(|&h| h);
 
-        // Collect all reachable condition definitions (`Compare`, `BooleanNot`,
-        // Boolean `And`/`Or`) for branch-guard edge refinement.
+        // Single fused pass over RPO collecting condition definitions, sealed
+        // comparisons, and ranged SSA value carriers.
         let sealed_orders = all_proved_ranges
             .map(|ranges| ranges.sealed_index_orders(source.machine))
             .unwrap_or_default();
         let mut analysis = Self::default();
-        let mut cond_defs: Vec<(ValueId, ConditionDef)> = Vec::new();
-        for &b_u32 in &rpo {
+        scratch.cond_defs.clear();
+        let cond_defs = &mut scratch.cond_defs;
+        let mut value_carriers = std::mem::take(&mut scratch.value_carriers);
+        value_carriers.clear();
+        for param in &source.parameters {
+            if let Some(carrier) = carrier_range(param.scalar_type) {
+                value_carriers.push((param.value, carrier));
+            }
+        }
+        if let Some(ranges) = machine_ranges {
+            for &(value, range) in &ranges.parameters {
+                value_carriers.push((value, range));
+            }
+        }
+        for &b_u32 in rpo.iter() {
             let b_idx = b_u32 as usize;
+            let block = &source.blocks[b_idx];
+            for param in &block.parameters {
+                if let Some(carrier) = carrier_range(param.scalar_type) {
+                    value_carriers.push((param.value, carrier));
+                }
+            }
             let mut access = relations::CheckedAccess::default();
-            let instructions = &source.blocks[b_idx].instructions;
+            let instructions = &block.instructions;
             for (position, inst) in instructions.iter().enumerate() {
                 if !sealed_orders.is_empty()
                     && let Some(decision) = access.observe(
@@ -132,6 +165,9 @@ impl ScopedValueRanges {
                 let Some(result) = inst.result else {
                     continue;
                 };
+                if let Some(carrier) = carrier_range(result.scalar_type) {
+                    value_carriers.push((result.value, carrier));
+                }
                 if result.scalar_type != ClosedScalarType::Boolean {
                     continue;
                 }
@@ -173,6 +209,15 @@ impl ScopedValueRanges {
                     _ => {}
                 }
             }
+            if let LegalizedScalarTerminator::StructuralCase { cases, .. } = &block.terminator {
+                for case in cases {
+                    for payload in &case.payloads {
+                        if let Some(carrier) = carrier_range(payload.parameter.scalar_type) {
+                            value_carriers.push((payload.parameter.value, carrier));
+                        }
+                    }
+                }
+            }
         }
         if !cond_defs.is_sorted_by_key(|(id, _)| *id) {
             cond_defs.sort_unstable_by_key(|(id, _)| *id);
@@ -185,43 +230,6 @@ impl ScopedValueRanges {
                 .sealed_comparisons
                 .sort_unstable_by_key(|entry| entry.0);
         }
-
-        // Build flat sorted table of all ranged SSA values and their carrier ranges.
-        let mut value_carriers: Vec<(ValueId, ValueRange)> = Vec::new();
-        for param in &source.parameters {
-            if let Some(carrier) = carrier_range(param.scalar_type) {
-                value_carriers.push((param.value, carrier));
-            }
-        }
-        if let Some(ranges) = machine_ranges {
-            for &(value, range) in &ranges.parameters {
-                value_carriers.push((value, range));
-            }
-        }
-        for &b_u32 in &rpo {
-            let block = &source.blocks[b_u32 as usize];
-            for param in &block.parameters {
-                if let Some(carrier) = carrier_range(param.scalar_type) {
-                    value_carriers.push((param.value, carrier));
-                }
-            }
-            for inst in &block.instructions {
-                if let Some(res) = inst.result
-                    && let Some(carrier) = carrier_range(res.scalar_type)
-                {
-                    value_carriers.push((res.value, carrier));
-                }
-            }
-            if let LegalizedScalarTerminator::StructuralCase { cases, .. } = &block.terminator {
-                for case in cases {
-                    for payload in &case.payloads {
-                        if let Some(carrier) = carrier_range(payload.parameter.scalar_type) {
-                            value_carriers.push((payload.parameter.value, carrier));
-                        }
-                    }
-                }
-            }
-        }
         if !value_carriers.is_sorted_by_key(|(id, _)| *id) {
             value_carriers.sort_unstable_by_key(|(id, _)| *id);
         }
@@ -233,7 +241,9 @@ impl ScopedValueRanges {
 
         // `def_slots[slot]` holds `Option<ValueRange>` (None = bottom / not yet
         // visited, Some = current sound interval).
-        let mut def_slots: Vec<Option<ValueRange>> = vec![None; value_slots.len()];
+        scratch.def_slots.clear();
+        scratch.def_slots.resize(value_slots.len(), None);
+        let def_slots = &mut scratch.def_slots;
 
         // Seed entry parameters from Stage 03 `MachineValueRanges` intersected with carrier.
         for param in &source.parameters {
@@ -261,7 +271,7 @@ impl ScopedValueRanges {
                 def_slots[slot] = Some(value_slots.carrier(slot));
             }
         }
-        for &b_u32 in &rpo {
+        for &b_u32 in rpo.iter() {
             if let LegalizedScalarTerminator::StructuralCase { cases, .. } =
                 &source.blocks[b_u32 as usize].terminator
             {
@@ -286,26 +296,28 @@ impl ScopedValueRanges {
                 incoming_edges: &[],
                 outgoing_edges: &[],
                 edge_bindings: &[],
-                loop_headers: &is_loop_header,
+                loop_headers: is_loop_header,
                 entry: entry_u32,
             }
-            .decisions(&analysis, cond_defs);
+            .decisions(&analysis, std::mem::take(cond_defs));
             for inst in &source.blocks[entry_idx].instructions {
                 transfer_instruction(
                     inst,
                     &[],
                     &value_slots,
-                    &mut def_slots,
+                    def_slots,
                     all_proved_ranges,
                     &order_decisions,
                 );
             }
-            let def_ranges = value_slots
-                .into_carriers()
-                .into_iter()
-                .zip(def_slots)
-                .filter_map(|((id, _), range)| range.map(|r| (id, r)))
+            let mut carriers = value_slots.into_carriers();
+            let def_ranges = carriers
+                .iter()
+                .zip(def_slots.iter())
+                .filter_map(|(&(id, _), &range)| range.map(|r| (id, r)))
                 .collect();
+            carriers.clear();
+            scratch.value_carriers = carriers;
             return Self {
                 boolean_guards,
                 def_ranges,
@@ -369,7 +381,7 @@ impl ScopedValueRanges {
                                 let Ok(binding_end) = u32::try_from(edge_bindings.len()) else {
                                     return Self::default();
                                 };
-                                let guard = guards.record(*condition, expected, &cond_defs);
+                                let guard = guards.record(*condition, expected, cond_defs);
                                 if !guards.outcomes(&guard).is_empty()
                                     || !guards.get(&guard).is_empty()
                                 {
@@ -436,7 +448,7 @@ impl ScopedValueRanges {
         // Scatter incoming edges `(pred_block, flat_edge_index)` in RPO predecessor order
         // using `incoming_offsets[target_idx]` as write cursors, then shift right to restore bounds.
         let mut incoming_edges: Vec<(u32, u32)> = vec![(0, 0); total_edges];
-        for &b_u32 in &rpo {
+        for &b_u32 in rpo.iter() {
             let b_idx = b_u32 as usize;
             let edge_start = outgoing_offsets[b_idx] as usize;
             let edge_end = outgoing_offsets[b_idx + 1] as usize;
@@ -459,10 +471,10 @@ impl ScopedValueRanges {
             incoming_edges: &incoming_edges,
             outgoing_edges: &outgoing_edges,
             edge_bindings: &edge_bindings,
-            loop_headers: &is_loop_header,
+            loop_headers: is_loop_header,
             entry: entry_u32,
         }
-        .decisions(&analysis, cond_defs);
+        .decisions(&analysis, std::mem::take(cond_defs));
 
         let mut edge_refinements: Vec<InlineRefinements> = if any_edge_guard {
             vec![InlineRefinements::Empty; total_edges]
@@ -497,7 +509,7 @@ impl ScopedValueRanges {
         let mut changed_targets: Vec<u32> = Vec::new();
 
         if !any_loop_header {
-            for &b_u32 in &rpo {
+            for &b_u32 in rpo.iter() {
                 let b_idx = b_u32 as usize;
                 let block = &source.blocks[b_idx];
                 if b_idx != entry_idx {
@@ -518,7 +530,7 @@ impl ScopedValueRanges {
                         &edge_refinements,
                         &edge_binding_ranges,
                         &value_slots,
-                        &mut def_slots,
+                        def_slots,
                         current_refinements,
                         &mut next_refinements_scratch,
                         false,
@@ -537,7 +549,7 @@ impl ScopedValueRanges {
                         inst,
                         block_ref_slice,
                         &value_slots,
-                        &mut def_slots,
+                        def_slots,
                         all_proved_ranges,
                         &order_decisions,
                     );
@@ -552,7 +564,7 @@ impl ScopedValueRanges {
                         block_ref_slice,
                         &guards,
                         &value_slots,
-                        &def_slots,
+                        def_slots,
                         if any_edge_guard {
                             &mut edge_refinements[edge_start..edge_end]
                         } else {
@@ -574,7 +586,7 @@ impl ScopedValueRanges {
             }
             slot_user_blocks = SlotUserBlocks::build(
                 source,
-                &rpo,
+                rpo,
                 &outgoing_offsets,
                 &outgoing_edges,
                 &edge_bindings,
@@ -582,7 +594,7 @@ impl ScopedValueRanges {
                 &value_slots,
             );
             worklist = RpoPassWorklist::new(rpo.len());
-            touched_after_init = is_loop_header.clone();
+            touched_after_init = is_loop_header.to_vec();
 
             // Iteration 0: full RPO sweep; schedule back-edge / earlier-RPO
             // dependents into `next_pass` for iteration 1.
@@ -610,7 +622,7 @@ impl ScopedValueRanges {
                         &edge_refinements,
                         &edge_binding_ranges,
                         &value_slots,
-                        &mut def_slots,
+                        def_slots,
                         current_refinements,
                         &mut next_refinements_scratch,
                         false,
@@ -629,7 +641,7 @@ impl ScopedValueRanges {
                         inst,
                         block_ref_slice,
                         &value_slots,
-                        &mut def_slots,
+                        def_slots,
                         all_proved_ranges,
                         &order_decisions,
                     ) {
@@ -646,7 +658,7 @@ impl ScopedValueRanges {
                         block_ref_slice,
                         &guards,
                         &value_slots,
-                        &def_slots,
+                        def_slots,
                         if any_edge_guard {
                             &mut edge_refinements[edge_start..edge_end]
                         } else {
@@ -702,7 +714,7 @@ impl ScopedValueRanges {
                                 &edge_refinements,
                                 &edge_binding_ranges,
                                 &value_slots,
-                                &mut def_slots,
+                                def_slots,
                                 current_refinements,
                                 &mut next_refinements_scratch,
                                 widen_here,
@@ -721,7 +733,7 @@ impl ScopedValueRanges {
                                 inst,
                                 block_ref_slice,
                                 &value_slots,
-                                &mut def_slots,
+                                def_slots,
                                 all_proved_ranges,
                                 &order_decisions,
                             ) {
@@ -738,7 +750,7 @@ impl ScopedValueRanges {
                                 block_ref_slice,
                                 &guards,
                                 &value_slots,
-                                &def_slots,
+                                def_slots,
                                 if any_edge_guard {
                                     &mut edge_refinements[edge_start..edge_end]
                                 } else {
@@ -778,7 +790,7 @@ impl ScopedValueRanges {
         // `MAX_WIDEN_ITERS`: widen all loop-header parameters to full carrier
         // and clear loop-header refinements, then do one final sound pass.
         if !converged {
-            for &b_u32 in &rpo {
+            for &b_u32 in rpo.iter() {
                 let b_idx = b_u32 as usize;
                 if is_loop_header[b_idx] {
                     if any_edge_guard {
@@ -791,7 +803,7 @@ impl ScopedValueRanges {
                     }
                 }
             }
-            for &b_u32 in &rpo {
+            for &b_u32 in rpo.iter() {
                 let b_idx = b_u32 as usize;
                 let block = &source.blocks[b_idx];
                 if b_idx != entry_idx && !is_loop_header[b_idx] {
@@ -812,7 +824,7 @@ impl ScopedValueRanges {
                         &edge_refinements,
                         &edge_binding_ranges,
                         &value_slots,
-                        &mut def_slots,
+                        def_slots,
                         current_refinements,
                         &mut next_refinements_scratch,
                         false,
@@ -830,7 +842,7 @@ impl ScopedValueRanges {
                         inst,
                         block_ref_slice,
                         &value_slots,
-                        &mut def_slots,
+                        def_slots,
                         all_proved_ranges,
                         &order_decisions,
                     );
@@ -847,7 +859,7 @@ impl ScopedValueRanges {
                         block_ref_slice,
                         &guards,
                         &value_slots,
-                        &def_slots,
+                        def_slots,
                         if any_edge_guard {
                             &mut edge_refinements[edge_start..edge_end]
                         } else {
@@ -899,7 +911,7 @@ impl ScopedValueRanges {
                             &edge_refinements,
                             &edge_binding_ranges,
                             &value_slots,
-                            &mut def_slots,
+                            def_slots,
                             current_refinements,
                             &mut next_refinements_scratch,
                             false,
@@ -917,7 +929,7 @@ impl ScopedValueRanges {
                             inst,
                             block_ref_slice,
                             &value_slots,
-                            &mut def_slots,
+                            def_slots,
                             all_proved_ranges,
                             &order_decisions,
                         ) {
@@ -933,7 +945,7 @@ impl ScopedValueRanges {
                             block_ref_slice,
                             &guards,
                             &value_slots,
-                            &def_slots,
+                            def_slots,
                             if any_edge_guard {
                                 &mut edge_refinements[edge_start..edge_end]
                             } else {
@@ -975,7 +987,7 @@ impl ScopedValueRanges {
                     if any_loop_header {
                         refined_scratch.clear();
                         for &(val, range) in block_refinements[b_idx].as_slice() {
-                            if lookup_def(&value_slots, &def_slots, val)
+                            if lookup_def(&value_slots, def_slots, val)
                                 .is_none_or(|base| range.min > base.min || range.max < base.max)
                             {
                                 refined_scratch.push((val, range));
@@ -1015,12 +1027,14 @@ impl ScopedValueRanges {
                 (Vec::new(), Vec::new(), Vec::new())
             };
 
-        let def_ranges = value_slots
-            .into_carriers()
-            .into_iter()
-            .zip(def_slots)
-            .filter_map(|((id, _), range)| range.map(|r| (id, r)))
+        let mut carriers = value_slots.into_carriers();
+        let def_ranges = carriers
+            .iter()
+            .zip(def_slots.iter())
+            .filter_map(|(&(id, _), &range)| range.map(|r| (id, r)))
             .collect();
+        carriers.clear();
+        scratch.value_carriers = carriers;
 
         Self {
             boolean_guards,
@@ -1550,12 +1564,28 @@ fn next_successor_block(
     }
 }
 
-fn compute_cfg_order(
+#[derive(Default)]
+pub(crate) struct ScopedRangesScratch {
+    rpo: Vec<u32>,
+    reachable: Vec<bool>,
+    is_loop_header: Vec<bool>,
+    dfs_state: Vec<u8>,
+    dfs_stack: Vec<(u32, u32)>,
+    cond_defs: Vec<(ValueId, ConditionDef)>,
+    value_carriers: Vec<(ValueId, ValueRange)>,
+    def_slots: Vec<Option<ValueRange>>,
+}
+
+fn compute_cfg_order_into(
     source: &LegalizedScalarFunction,
     entry_idx: usize,
-) -> (Vec<u32>, Vec<bool>, Vec<bool>) {
+    scratch: &mut ScopedRangesScratch,
+) {
     let block_count = source.blocks.len();
     let entry_u32 = entry_idx as u32;
+    scratch.rpo.clear();
+    scratch.reachable.clear();
+    scratch.is_loop_header.clear();
     if block_count == 1 {
         let mut cursor = 0u32;
         let mut self_loop = false;
@@ -1565,39 +1595,43 @@ fn compute_cfg_order(
                 break;
             }
         }
-        return (vec![entry_u32], vec![true], vec![self_loop]);
+        scratch.rpo.push(entry_u32);
+        scratch.reachable.push(true);
+        scratch.is_loop_header.push(self_loop);
+        return;
     }
-    let mut state = vec![0u8; block_count]; // 0 = unvisited, 1 = on stack, 2 = finished
-    let mut postorder: Vec<u32> = Vec::with_capacity(block_count);
-    let mut is_loop_header = vec![false; block_count];
-    let mut stack: Vec<(u32, u32)> = Vec::with_capacity(block_count);
+    scratch.dfs_state.clear();
+    scratch.dfs_state.resize(block_count, 0);
+    scratch.is_loop_header.resize(block_count, false);
+    scratch.dfs_stack.clear();
 
-    state[entry_idx] = 1;
-    stack.push((entry_u32, 0));
-    while let Some((node, edge_cursor)) = stack.last_mut() {
+    scratch.dfs_state[entry_idx] = 1;
+    scratch.dfs_stack.push((entry_u32, 0));
+    while let Some((node, edge_cursor)) = scratch.dfs_stack.last_mut() {
         let current_u32 = *node;
         let current_node = current_u32 as usize;
         if let Some(target) = next_successor_block(source, current_node, edge_cursor) {
-            match state[target] {
+            match scratch.dfs_state[target] {
                 0 => {
-                    state[target] = 1;
-                    stack.push((target as u32, 0));
+                    scratch.dfs_state[target] = 1;
+                    scratch.dfs_stack.push((target as u32, 0));
                 }
                 1 => {
-                    is_loop_header[target] = true;
+                    scratch.is_loop_header[target] = true;
                 }
                 _ => {}
             }
         } else {
-            state[current_node] = 2;
-            postorder.push(current_u32);
-            stack.pop();
+            scratch.dfs_state[current_node] = 2;
+            scratch.rpo.push(current_u32);
+            scratch.dfs_stack.pop();
         }
     }
 
-    let reachable = state.into_iter().map(|s| s != 0).collect();
-    postorder.reverse();
-    (postorder, reachable, is_loop_header)
+    scratch
+        .reachable
+        .extend(scratch.dfs_state.iter().map(|&s| s != 0));
+    scratch.rpo.reverse();
 }
 
 fn join_block_entry(

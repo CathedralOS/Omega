@@ -121,6 +121,7 @@ pub(crate) struct Transport {
     pub(crate) escaped_address_places: Vec<PlaceId>,
     // Frame slots, call contracts, and provenance logs emitted for downstream stages.
     pub slots: Vec<SelectedOutgoingArgumentSlot>,
+    pub(crate) slot_index: Vec<u32>, // Open-addressed linear-probing index into `slots` (`u32::MAX` = empty).
     pub local_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
     pub calls: Vec<SelectedCallContract>,
     pub normalized_foreign_calls: Vec<selected_instructions::SelectedNormalizedForeignCall>,
@@ -144,7 +145,85 @@ pub(crate) struct OwnedCopy {
     pub(crate) instructions: std::ops::Range<u32>,
 }
 
+fn hash_outgoing_slot_id(slot: selected_instructions::OutgoingArgumentSlotId) -> u64 {
+    let (kind_tag, site_id, ordinal) = match slot.invocation_site {
+        semantic_vocabulary::InvocationSite::Operation(operation) => (0u64, operation.get(), 0u32),
+        semantic_vocabulary::InvocationSite::ExternalCompletion(edge) => (1u64, edge.get(), 0u32),
+        semantic_vocabulary::InvocationSite::InvokeNoNormal(edge) => (2u64, edge.get(), 0u32),
+        semantic_vocabulary::InvocationSite::Cleanup {
+            edge,
+            action_ordinal,
+        } => (3u64, edge.get(), action_ordinal),
+    };
+    let role_tag = match slot.role {
+        selected_instructions::OutgoingArgumentSlotRole::Argument => 0u64,
+        selected_instructions::OutgoingArgumentSlotRole::ValueCopy => 1u64,
+    };
+    let mut hash = site_id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    hash ^= (u64::from(slot.argument_index) << 32) | u64::from(ordinal);
+    hash = hash.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    hash ^= (kind_tag << 1) | role_tag;
+    hash ^= hash >> 30;
+    hash = hash.wrapping_mul(0x94d0_49bb_1331_11eb);
+    hash ^ (hash >> 31)
+}
+
 impl Transport {
+    pub(crate) fn contains_outgoing_slot(
+        &self,
+        id: selected_instructions::OutgoingArgumentSlotId,
+    ) -> bool {
+        if self.slot_index.is_empty() {
+            return self.slots.iter().any(|existing| existing.id == id);
+        }
+        let mask = self.slot_index.len() - 1;
+        let mut bucket = (hash_outgoing_slot_id(id) as usize) & mask;
+        loop {
+            let entry = self.slot_index[bucket];
+            if entry == u32::MAX {
+                return false;
+            }
+            if self.slots[entry as usize].id == id {
+                return true;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
+    pub(crate) fn push_outgoing_slot(&mut self, slot: SelectedOutgoingArgumentSlot) {
+        let index = u32::try_from(self.slots.len()).expect("outgoing slot count fits in u32");
+        let id = slot.id;
+        self.slots.push(slot);
+        if self.slots.len() <= 4 && self.slot_index.is_empty() {
+            return;
+        }
+        if self.slot_index.is_empty()
+            || self.slots.len().saturating_mul(4) >= self.slot_index.len().saturating_mul(3)
+        {
+            let new_len = (self.slots.len().saturating_mul(2))
+                .next_power_of_two()
+                .max(16);
+            self.slot_index.clear();
+            self.slot_index.resize(new_len, u32::MAX);
+            let mask = new_len - 1;
+            for (pos, existing) in self.slots.iter().enumerate() {
+                let mut bucket = (hash_outgoing_slot_id(existing.id) as usize) & mask;
+                while self.slot_index[bucket] != u32::MAX {
+                    bucket = (bucket + 1) & mask;
+                }
+                self.slot_index[bucket] =
+                    u32::try_from(pos).expect("outgoing slot index fits in u32");
+            }
+            return;
+        }
+        let mask = self.slot_index.len() - 1;
+        let mut bucket = (hash_outgoing_slot_id(id) as usize) & mask;
+        while self.slot_index[bucket] != u32::MAX {
+            bucket = (bucket + 1) & mask;
+        }
+        self.slot_index[bucket] = index;
+    }
+
     pub(crate) fn packed_vector_chunk(
         &self,
         place: PlaceId,

@@ -299,6 +299,7 @@ fn caller_site_key(site: CallableInvocationSite) -> (u8, u64, u32) {
 
 struct ReachedSolver<'a, 'program> {
     program: CallableValueView<'program>,
+    analysis: DescriptorAnalysis<'program>,
     dense_bodies: bool,
     invocations: Vec<ReachableCallableInvocation>,
     /// Reusable open-addressed `(site_key -> invocation_index)` map for the
@@ -460,8 +461,12 @@ impl ReachedSolver<'_, '_> {
             dependency_ids.extend_from_slice(recorded_dependencies);
             return Ok((existing.clone(), false));
         }
-        let (mut value, requested_inputs) =
-            resolve_reached_value(self.program, query.clone(), &self.inputs)?;
+        let (mut value, requested_inputs) = resolve_reached_value(
+            self.program,
+            &mut self.analysis,
+            query.clone(),
+            &self.inputs,
+        )?;
         let mut query_dependencies = Vec::with_capacity(requested_inputs.len());
         let mut saw_fresh_non_bottom = false;
         for requested_input in requested_inputs {
@@ -1020,8 +1025,10 @@ pub fn reachable_callable_invocations_with_roots<'p>(
         }
     }
     let body_count = program.bodies.len();
+    let analysis = program.new_reference_analysis();
     let mut solver = ReachedSolver {
         program,
+        analysis,
         dense_bodies,
         invocations: Vec::new(),
         current_caller_sites: FlatQueryMap::new(),

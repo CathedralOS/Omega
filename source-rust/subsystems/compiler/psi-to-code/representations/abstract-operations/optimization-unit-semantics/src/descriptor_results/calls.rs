@@ -155,14 +155,16 @@ where
                     .map(|actual| self.graph.place_types.get(&actual.place).copied()),
             )?;
             self.bind_address_arguments(position, result, &mut call, callee, scalar_actuals)?;
-            call.scalar_arguments = kernel::descriptor_scalar_arguments(
-                callee
-                    .parameters
-                    .iter()
-                    .map(|formal| (formal.value, formal.scalar_type)),
-                scalar_actuals,
-                |value| self.selector(value),
-            );
+            if !scalar_actuals.is_empty() {
+                call.scalar_arguments = kernel::descriptor_scalar_arguments(
+                    callee
+                        .parameters
+                        .iter()
+                        .map(|formal| (formal.value, formal.scalar_type)),
+                    scalar_actuals,
+                    |value| self.selector(value),
+                );
+            }
             self.graph.capture_indexed_arguments(
                 self.type_index,
                 position,

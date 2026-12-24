@@ -167,18 +167,27 @@ pub(crate) fn emit(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![operation.operation],
                 values: {
-                    let mut values = Vec::with_capacity(
-                        call.arguments.len() + usize::from(call.target.selector().is_some()),
-                    );
-                    for argument in &call.arguments {
-                        if let Some(value) = argument.scalar_source() {
-                            values.push(value);
+                    let has_selector = call.target.selector().is_some();
+                    let scalar_count = call
+                        .arguments
+                        .iter()
+                        .filter(|argument| argument.scalar_source().is_some())
+                        .count()
+                        + usize::from(has_selector);
+                    if scalar_count == 0 {
+                        Vec::new()
+                    } else {
+                        let mut values = Vec::with_capacity(scalar_count);
+                        for argument in &call.arguments {
+                            if let Some(value) = argument.scalar_source() {
+                                values.push(value);
+                            }
                         }
+                        if let Some(selector) = call.target.selector() {
+                            values.push(selector);
+                        }
+                        values
                     }
-                    if let Some(selector) = call.target.selector() {
-                        values.push(selector);
-                    }
-                    values
                 },
                 obligations: call.requirement_obligations.clone(),
                 work: operation.work.clone(),

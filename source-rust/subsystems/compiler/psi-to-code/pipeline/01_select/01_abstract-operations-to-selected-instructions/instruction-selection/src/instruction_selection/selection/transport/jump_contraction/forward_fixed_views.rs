@@ -106,17 +106,33 @@ impl SingleFixedUse {
     }
 }
 
-struct VregFixedViewTable {
-    first: Vec<Option<RegisterViewId>>, // Fast inline slot for the first fixed view seen per vreg.
-    extra: Vec<(u32, RegisterViewId)>, // Overflow `(vreg_id, view)` pairs, sorted and deduped in `finish`.
+#[derive(Default)]
+pub(crate) struct ForwardFixedViewsScratch {
+    total_defs: Vec<u32>,
+    total_uses: Vec<u32>,
+    use_block: Vec<u32>,
+    max_non_term_use_idx: Vec<u32>,
+    flags: Vec<u8>,
+    single_fixed_use: Vec<SingleFixedUse>,
+    fixed_views_first: Vec<Option<RegisterViewId>>,
+    fixed_views_extra: Vec<(u32, RegisterViewId)>,
 }
 
-impl VregFixedViewTable {
-    fn new(vreg_count: usize) -> Self {
-        Self {
-            first: vec![None; vreg_count],
-            extra: Vec::new(),
-        }
+struct VregFixedViewTable<'a> {
+    first: &'a mut Vec<Option<RegisterViewId>>, // Fast inline slot for the first fixed view seen per vreg.
+    extra: &'a mut Vec<(u32, RegisterViewId)>, // Overflow `(vreg_id, view)` pairs, sorted and deduped in `finish`.
+}
+
+impl<'a> VregFixedViewTable<'a> {
+    fn reset(
+        first: &'a mut Vec<Option<RegisterViewId>>,
+        extra: &'a mut Vec<(u32, RegisterViewId)>,
+        vreg_count: usize,
+    ) -> Self {
+        first.clear();
+        first.resize(vreg_count, None);
+        extra.clear();
+        Self { first, extra }
     }
 
     fn record(&mut self, flags: &mut [u8], reg: VirtualRegisterId, view: RegisterViewId) {
@@ -199,21 +215,34 @@ pub(crate) fn forward_fixed_views(
     function: &mut SelectedFunction,
     physical: &ValidatedPhysicalRegisterModel,
 ) {
-    forward_fixed_views_inner(function, physical, None);
+    let mut scratch = ForwardFixedViewsScratch::default();
+    forward_fixed_views_inner(function, physical, None, &mut scratch);
 }
 
+#[allow(dead_code)]
 pub(crate) fn forward_fixed_views_with_register_flags(
     function: &mut SelectedFunction,
     physical: &ValidatedPhysicalRegisterModel,
     register_flags: &mut Vec<bool>,
 ) {
-    forward_fixed_views_inner(function, physical, Some(register_flags));
+    let mut scratch = ForwardFixedViewsScratch::default();
+    forward_fixed_views_inner(function, physical, Some(register_flags), &mut scratch);
+}
+
+pub(crate) fn forward_fixed_views_with_scratch(
+    function: &mut SelectedFunction,
+    physical: &ValidatedPhysicalRegisterModel,
+    register_flags: &mut Vec<bool>,
+    scratch: &mut ForwardFixedViewsScratch,
+) {
+    forward_fixed_views_inner(function, physical, Some(register_flags), scratch);
 }
 
 fn forward_fixed_views_inner(
     function: &mut SelectedFunction,
     physical: &ValidatedPhysicalRegisterModel,
     register_flags: Option<&mut Vec<bool>>,
+    scratch: &mut ForwardFixedViewsScratch,
 ) {
     let vreg_count = function.virtual_registers.len();
     if function.blocks.is_empty() || vreg_count == 0 {
@@ -239,18 +268,6 @@ fn forward_fixed_views_inner(
         return;
     }
 
-    let entry_idx = function
-        .blocks
-        .iter()
-        .position(|block| block.id == function.entry_block);
-    let entry_has_no_preds = entry_idx.is_some() && !function.blocks.iter().any(|block| {
-        crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
-            &block.terminator,
-        )
-        .iter()
-        .any(|succ| succ.block == function.entry_block)
-    });
-
     if function.blocks.len() >= NONE_INDEX as usize
         || function
             .blocks
@@ -260,17 +277,37 @@ fn forward_fixed_views_inner(
         return;
     }
 
-    let mut total_defs = vec![0u32; vreg_count];
-    let mut total_uses = vec![0u32; vreg_count];
-    let mut use_block: Vec<u32> = vec![NONE_INDEX; vreg_count];
-    let mut max_non_term_use_idx: Vec<u32> = vec![NONE_INDEX; vreg_count];
-    let mut flags = vec![0u8; vreg_count];
-    let mut single_fixed_use: Vec<SingleFixedUse> = vec![SingleFixedUse::NONE; vreg_count];
-    let mut vreg_fixed_views = VregFixedViewTable::new(vreg_count);
+    scratch.total_defs.clear();
+    scratch.total_defs.resize(vreg_count, 0);
+    scratch.total_uses.clear();
+    scratch.total_uses.resize(vreg_count, 0);
+    scratch.use_block.clear();
+    scratch.use_block.resize(vreg_count, NONE_INDEX);
+    scratch.max_non_term_use_idx.clear();
+    scratch.max_non_term_use_idx.resize(vreg_count, NONE_INDEX);
+    scratch.flags.clear();
+    scratch.flags.resize(vreg_count, 0);
+    scratch.single_fixed_use.clear();
+    scratch
+        .single_fixed_use
+        .resize(vreg_count, SingleFixedUse::NONE);
+    let total_defs = &mut scratch.total_defs;
+    let total_uses = &mut scratch.total_uses;
+    let use_block = &mut scratch.use_block;
+    let max_non_term_use_idx = &mut scratch.max_non_term_use_idx;
+    let flags = &mut scratch.flags;
+    let single_fixed_use = &mut scratch.single_fixed_use;
+    let mut vreg_fixed_views = VregFixedViewTable::reset(
+        &mut scratch.fixed_views_first,
+        &mut scratch.fixed_views_extra,
+        vreg_count,
+    );
 
+    let mut has_entry_fixed_view = false;
     for vreg in &function.virtual_registers {
         if let Some(view) = vreg.entry_fixed_view {
-            vreg_fixed_views.record(&mut flags, vreg.id, view);
+            has_entry_fixed_view = true;
+            vreg_fixed_views.record(flags, vreg.id, view);
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
             for target in [register, vreg.id] {
@@ -283,11 +320,24 @@ fn forward_fixed_views_inner(
         }
     }
 
-    let mut has_any_fixed_source = entry_has_no_preds
-        && function
-            .virtual_registers
+    let (entry_idx, entry_has_no_preds) = if has_entry_fixed_view {
+        let idx = function
+            .blocks
             .iter()
-            .any(|vreg| vreg.entry_fixed_view.is_some());
+            .position(|block| block.id == function.entry_block);
+        let no_preds = idx.is_some()
+            && !function.blocks.iter().any(|block| {
+                crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(
+                    &block.terminator,
+                )
+                .iter()
+                .any(|succ| succ.block == function.entry_block)
+            });
+        (idx, no_preds)
+    } else {
+        (None, false)
+    };
+    let mut has_any_fixed_source = has_entry_fixed_view && entry_has_no_preds;
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         let b_idx_u32 = b_idx as u32;
@@ -308,7 +358,7 @@ fn forward_fixed_views_inner(
                     continue;
                 }
                 if let Some(view) = op.fixed_view {
-                    vreg_fixed_views.record(&mut flags, op.virtual_register, view);
+                    vreg_fixed_views.record(flags, op.virtual_register, view);
                     if op.access == RegisterOperandAccess::Def
                         && op.tied_to.is_none()
                         && !op.early_clobber
@@ -593,7 +643,7 @@ fn forward_fixed_views_inner(
                                             ) || !vreg_fixed_views
                                                 .overlaps_view(
                                                     physical,
-                                                    &flags,
+                                                    flags,
                                                     op.virtual_register,
                                                     alias.fixed_view,
                                                 );
@@ -666,7 +716,7 @@ fn forward_fixed_views_inner(
                                 }
                             }
                             if !aliases.is_empty() || !fixed_sources.is_empty() {
-                                vreg_fixed_views.for_each_view(&flags, def_reg, |fv| {
+                                vreg_fixed_views.for_each_view(flags, def_reg, |fv| {
                                     if forwarded_view != Some(fv) {
                                         if !aliases.is_empty() {
                                             aliases.retain(|a| {

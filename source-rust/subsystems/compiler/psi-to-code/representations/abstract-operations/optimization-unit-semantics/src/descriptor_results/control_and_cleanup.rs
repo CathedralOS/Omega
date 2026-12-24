@@ -58,7 +58,10 @@ where
         // Terminators with outgoing edges attach cleanup actions to each edge;
         // normal exits have no successors so their cleanups live on the operation itself.
         if node.successors.is_empty() {
-            if self.graph.normal_exits.contains(&position) {
+            if matches!(
+                operation,
+                O::Return { .. } | O::ReturnUnit { .. } | O::ReturnStructural { .. }
+            ) {
                 for (edge, actions) in operation.cleanup_rosters() {
                     self.adapt_cleanup_roster(position, edge, actions, step)?;
                 }

@@ -96,8 +96,8 @@ pub(crate) fn establish_trusted<'a>(
                             live.view_result(function, source.place)
                                 .map(|result| result.multiplicity)
                         })?;
-                    terminal_semantics::descriptor_results::descriptor_value_access(
-                        types.values().copied(),
+                    terminal_semantics::descriptor_results::descriptor_value_access_in(
+                        types.declarations(),
                         selected,
                         multiplicity,
                     )

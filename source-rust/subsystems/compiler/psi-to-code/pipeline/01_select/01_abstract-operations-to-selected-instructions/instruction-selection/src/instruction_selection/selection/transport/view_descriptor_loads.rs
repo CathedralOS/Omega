@@ -61,18 +61,51 @@ pub(crate) fn collect_foreign_call_operations(
     ops
 }
 
+#[cfg(test)]
 fn collect_sorted_foreign_call_operations(
     function: &SelectedFunction,
 ) -> Vec<semantic_vocabulary::OperationId> {
+    let mut ops = Vec::new();
+    fill_sorted_foreign_call_operations(function, &mut ops);
+    ops
+}
+
+fn fill_sorted_foreign_call_operations(
+    function: &SelectedFunction,
+    ops: &mut Vec<semantic_vocabulary::OperationId>,
+) {
+    ops.clear();
     if function.normalized_foreign_calls.is_empty() {
-        return Vec::new();
+        return;
     }
-    let mut ops = collect_foreign_call_operations(function);
+    use target_vocabulary::TargetUnitScalarArgumentSource as Src;
+    for record in &function.normalized_foreign_calls {
+        if let Some(op) = record.invocation_site.operation() {
+            ops.push(op);
+        }
+        for arg in &record.call.scalar_arguments {
+            let op = match arg.source {
+                Src::Home(home) => Some(home.defining_operation),
+                Src::IntegerImmediate {
+                    defining_operation, ..
+                }
+                | Src::BooleanImmediate {
+                    defining_operation, ..
+                }
+                | Src::IeeeFloatImmediate {
+                    defining_operation, ..
+                } => Some(defining_operation),
+                Src::BlockParameter(_) | Src::Parameter { .. } => None,
+            };
+            if let Some(op) = op {
+                ops.push(op);
+            }
+        }
+    }
     if !ops.is_sorted() {
         ops.sort_unstable();
     }
     ops.dedup();
-    ops
 }
 
 fn inst_in_sorted_foreign_call_ops(
@@ -105,7 +138,7 @@ fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
 
 #[cfg(test)]
 pub(crate) fn cleanup(function: &mut SelectedFunction) {
-    cleanup_inner(function, 0, false, None, None);
+    cleanup_inner(function, 0, false, None, None, None);
 }
 
 fn effective_callee_saved_fp_registers(
@@ -127,7 +160,7 @@ fn effective_callee_saved_fp_registers(
 #[cfg(test)]
 pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target::NativeTarget) {
     let callee_saved_fp = effective_callee_saved_fp_registers(function, target);
-    cleanup_inner(function, callee_saved_fp, true, None, None);
+    cleanup_inner(function, callee_saved_fp, true, None, None, None);
 }
 
 /// Worker-local reusable backing allocations for `cleanup_for_target_with_scratch`
@@ -135,6 +168,16 @@ pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target
 #[derive(Default)]
 pub(crate) struct CleanupScratch {
     shared_indexes: Option<SharedCleanupIndexes>,
+    view_places: Vec<PlaceId>,
+    borrowed_descriptor_types: Vec<semantic_vocabulary::StructuralTypeId>,
+    foreign_call_ops: Vec<semantic_vocabulary::OperationId>,
+    pub(crate) forward_fixed_views:
+        crate::instruction_selection::selection::jump_contraction::ForwardFixedViewsScratch,
+    pub(crate) jump_contraction:
+        crate::instruction_selection::selection::jump_contraction::JumpContractionScratch,
+    pub(crate) scoped_ranges:
+        crate::instruction_selection::selection::scalar_graph::arithmetic::scoped_ranges::ScopedRangesScratch,
+    desc_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)>,
 }
 
 impl CleanupScratch {
@@ -143,11 +186,22 @@ impl CleanupScratch {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn cleanup_for_target_with_scratch(
     function: &mut SelectedFunction,
     target: target::NativeTarget,
     register_flags: &mut Vec<bool>,
     scratch: &mut CleanupScratch,
+) {
+    cleanup_for_target_with_scratch_and_structural(function, target, register_flags, scratch, None);
+}
+
+pub(crate) fn cleanup_for_target_with_scratch_and_structural(
+    function: &mut SelectedFunction,
+    target: target::NativeTarget,
+    register_flags: &mut Vec<bool>,
+    scratch: &mut CleanupScratch,
+    structural_override: Option<&legalized_operations::LegalizedStructuralContract>,
 ) {
     let callee_saved_fp_regs = effective_callee_saved_fp_registers(function, target);
     let enable_loop_float_hoist = target.architecture == target::Architecture::X86_64;
@@ -157,6 +211,7 @@ pub(crate) fn cleanup_for_target_with_scratch(
         enable_loop_float_hoist,
         Some(register_flags),
         Some(scratch),
+        structural_override,
     );
 }
 
@@ -296,14 +351,42 @@ fn cleanup_inner(
     enable_loop_float_hoist: bool,
     register_flags: Option<&mut Vec<bool>>,
     mut scratch: Option<&mut CleanupScratch>,
+    structural_override: Option<&legalized_operations::LegalizedStructuralContract>,
 ) {
     if function.blocks.is_empty()
         || (function.blocks.len() == 1 && function.blocks[0].instructions.len() < 2)
     {
         return;
     }
-    let view_places = collect_borrowed_view_places(function);
-    let has_descriptor_load_or_copy = !view_places.is_empty()
+    let mut shared_cfg: Option<CfgDominators> = None;
+    let mut index_pool = CleanupIndexPool::from_reusable(
+        scratch
+            .as_deref_mut()
+            .and_then(|entry| entry.shared_indexes.take()),
+    );
+    let mut local_view_places = Vec::new();
+    let mut local_borrowed_types = Vec::new();
+    let mut local_foreign_ops = Vec::new();
+    let mut local_settlement_rows: Vec<(selected_instructions::SelectedBlockId, usize)> =
+        Vec::new();
+    let (view_places, borrowed_descriptor_types, foreign_call_ops, settlement_rows) =
+        if let Some(entry) = scratch.as_deref_mut() {
+            (
+                &mut entry.view_places,
+                &mut entry.borrowed_descriptor_types,
+                &mut entry.foreign_call_ops,
+                &mut entry.desc_settlement_rows,
+            )
+        } else {
+            (
+                &mut local_view_places,
+                &mut local_borrowed_types,
+                &mut local_foreign_ops,
+                &mut local_settlement_rows,
+            )
+        };
+    let structural = structural_override.or(function.structural.as_ref());
+    let has_load_or_copy_inst = structural.is_some()
         && function.blocks.iter().any(|block| {
             block.instructions.iter().any(|inst| {
                 matches!(
@@ -313,13 +396,13 @@ fn cleanup_inner(
                 )
             })
         });
-    let foreign_call_ops = collect_sorted_foreign_call_operations(function);
-    let mut shared_cfg: Option<CfgDominators> = None;
-    let mut index_pool = CleanupIndexPool::from_reusable(
-        scratch
-            .as_deref_mut()
-            .and_then(|entry| entry.shared_indexes.take()),
-    );
+    if has_load_or_copy_inst {
+        fill_borrowed_view_places(function, structural, view_places, borrowed_descriptor_types);
+    } else {
+        view_places.clear();
+    }
+    let has_descriptor_load_or_copy = has_load_or_copy_inst && !view_places.is_empty();
+    fill_sorted_foreign_call_operations(function, foreign_call_ops);
     let mut any_changed = false;
 
     if has_descriptor_load_or_copy {
@@ -328,11 +411,11 @@ fn cleanup_inner(
             function,
             &indexes.inst_accesses,
             &indexes.usage,
-            &view_places,
+            view_places,
         );
         let cfg = shared_cfg.get_or_insert_with(|| CfgDominators::compute(function));
         let view_aliases =
-            collect_view_aliases(function, &indexes.inst_accesses, &base_view, &view_places);
+            collect_view_aliases(function, &indexes.inst_accesses, &base_view, view_places);
         let mutability =
             DescriptorMutability::analyze(function, &indexes.inst_accesses, view_aliases);
 
@@ -341,7 +424,7 @@ fn cleanup_inner(
             &indexes.inst_accesses,
             &indexes.usage,
             &base_view,
-            &view_places,
+            view_places,
             cfg,
             &mutability,
         );
@@ -353,7 +436,7 @@ fn cleanup_inner(
                 function,
                 &indexes.inst_accesses,
                 &indexes.usage,
-                &view_places,
+                view_places,
             );
         }
 
@@ -385,10 +468,10 @@ fn cleanup_inner(
                 &indexes.inst_accesses,
                 &indexes.usage,
                 &base_view,
-                &view_places,
+                view_places,
                 cfg,
                 &mutability,
-                &foreign_call_ops,
+                foreign_call_ops,
                 &is_hoisted_vreg,
                 exact_arithmetic_operands,
                 &mut available_words,
@@ -408,9 +491,9 @@ fn cleanup_inner(
                 &indexes.inst_accesses,
                 &indexes.usage,
                 &base_view,
-                &view_places,
+                view_places,
                 &mutability,
-                &foreign_call_ops,
+                foreign_call_ops,
                 &is_hoisted_vreg,
                 exact_arithmetic_operands,
                 &mut available_words,
@@ -430,24 +513,35 @@ fn cleanup_inner(
         //    dead pure `CopyI64` (such as unused subslice length copies or copies
         //    freed when a view-descriptor load is deleted).
         let has_settlements = !function.boundary_settlements.is_empty();
-        let mut block_settlement_indices: Vec<usize> = Vec::new();
         let mut deleted: Vec<bool> = Vec::new();
         let mut merged_term_prov: Vec<Option<SelectedInstructionProvenance>> = Vec::new();
         let mut any_deleted = false;
 
+        if has_settlements {
+            settlement_rows.clear();
+            settlement_rows.extend(
+                function
+                    .boundary_settlements
+                    .iter()
+                    .map(|settlement| (settlement.block, settlement.instruction_index as usize)),
+            );
+            if settlement_rows.len() > 1 && !settlement_rows.is_sorted() {
+                settlement_rows.sort_unstable();
+            }
+        }
+        let mut block_settlement_indices: Vec<usize> = Vec::new();
         for (block_idx, block) in function.blocks.iter().enumerate() {
             let term_accepts_prov = terminator_accepts_merged_provenance(&block.terminator);
             let mut saw_barrier_after = false;
             let mut saw_settlement_after = false;
             if has_settlements {
                 block_settlement_indices.clear();
-                for settlement in &function.boundary_settlements {
-                    if settlement.block == block.id {
-                        block_settlement_indices.push(settlement.instruction_index as usize);
+                let start = settlement_rows.partition_point(|&(bid, _)| bid < block.id);
+                for &(bid, idx) in &settlement_rows[start..] {
+                    if bid != block.id {
+                        break;
                     }
-                }
-                if block_settlement_indices.len() > 1 && !block_settlement_indices.is_sorted() {
-                    block_settlement_indices.sort_unstable();
+                    block_settlement_indices.push(idx);
                 }
                 saw_settlement_after = block_settlement_indices
                     .binary_search(&block.instructions.len())
@@ -501,13 +595,13 @@ fn cleanup_inner(
                         is_any_view_descriptor_read(
                             &function.memory_accesses,
                             indexes.inst_accesses.of(inst.id),
-                            &view_places,
+                            view_places,
                             offset,
-                        ) && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
+                        ) && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                     }
                     SelectedInstructionKind::CopyI64 => {
                         indexes.inst_accesses.of(inst.id).is_empty()
-                            && !inst_in_sorted_foreign_call_ops(&foreign_call_ops, inst)
+                            && !inst_in_sorted_foreign_call_ops(foreign_call_ops, inst)
                     }
                     _ => false,
                 };
@@ -557,7 +651,7 @@ fn cleanup_inner(
         function,
         &mut shared_cfg,
         &mut index_pool,
-        &foreign_call_ops,
+        foreign_call_ops,
     ) {
         any_changed = true;
     }
@@ -565,32 +659,36 @@ fn cleanup_inner(
         function,
         shared_cfg.as_ref(),
         &mut index_pool,
-        &foreign_call_ops,
+        foreign_call_ops,
     ) {
         any_changed = true;
     }
-
     if reuse_pure_expressions(
         function,
         callee_saved_fp_regs,
         &mut shared_cfg,
         &mut index_pool,
-        &foreign_call_ops,
+        foreign_call_ops,
     ) {
         any_changed = true;
     }
-
     if enable_loop_float_hoist
         && hoist_loop_float_constants(
             function,
             callee_saved_fp_regs,
             &mut shared_cfg,
-            &foreign_call_ops,
+            foreign_call_ops,
         )
     {
         any_changed = true;
     }
 
+    let _ = (
+        view_places,
+        borrowed_descriptor_types,
+        foreign_call_ops,
+        settlement_rows,
+    );
     if let Some(scratch) = scratch {
         scratch.shared_indexes = index_pool.into_reusable();
     }
@@ -1944,15 +2042,20 @@ impl<'a> terminal_semantics::StructuralDeclarations<'a> for StructuralTypeDeclar
     }
 }
 
-fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
-    let mut places = Vec::new();
-    let Some(structural) = function.structural.as_ref() else {
-        return places;
+fn fill_borrowed_view_places(
+    function: &SelectedFunction,
+    structural: Option<&legalized_operations::LegalizedStructuralContract>,
+    places: &mut Vec<PlaceId>,
+    borrowed_descriptor_types: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+) {
+    places.clear();
+    borrowed_descriptor_types.clear();
+    let Some(structural) = structural else {
+        return;
     };
     let types = &structural.structural_types;
     let type_table = StructuralTypeDeclarationTable::new(types);
     let type_lookup = type_table.as_lookup();
-    let mut borrowed_descriptor_types: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
     for decl in types {
         if matches!(
             decl.shape,
@@ -2009,7 +2112,6 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
         places.sort_unstable();
     }
     places.dedup();
-    places
 }
 
 pub(super) struct InstructionAccessIndex {

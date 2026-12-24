@@ -29,12 +29,14 @@ pub fn summarize<'operation>(
     slots: &[DescriptorResultSlot],
     formation: impl Fn(MachineId, OperationId) -> Option<&'operation AbstractOperation>,
 ) -> Option<Vec<ResultSlot>> {
+    let type_index =
+        terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(types.as_slice());
     slots
         .iter()
         .map(|slot| {
             let path = descriptor_path(types, result_type, &slot.path)?;
             let StructuralTypeShape::Reference { referent, access } =
-                terminal_semantics::runtime_structural_path_tip(types.iter(), result_type, &path)?
+                terminal_semantics::runtime_structural_path_tip(&type_index, result_type, &path)?
                     .shape
             else {
                 return None;
@@ -124,7 +126,7 @@ pub fn summarize<'operation>(
                             referent: incoming,
                             access: ceiling,
                         } = terminal_semantics::runtime_structural_path_tip(
-                            types.iter(),
+                            &type_index,
                             parameter.structural_type,
                             &path,
                         )?
