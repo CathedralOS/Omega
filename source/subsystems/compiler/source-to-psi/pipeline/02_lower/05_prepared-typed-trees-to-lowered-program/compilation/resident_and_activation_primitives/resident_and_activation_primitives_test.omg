@@ -1,7 +1,7 @@
 use resident_index.omg as ridx;
 use resident_storage.omg as rstor;
 use activation_claims.omg as act;
-use resident_and_activation_primitives_entrypoints.omg as entry;
+use resident_and_activation_primitives.omg as entry;
 
 public trait Stage05ResidentAndActivationPrimitivesTests {
     machine run()

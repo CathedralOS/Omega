@@ -1,6 +1,6 @@
 use const_scope.omg as cs;
 use conformers.omg as cf;
-use machine_conformers_entrypoints.omg as entry;
+use machine_conformers.omg as entry;
 
 public data Trap {}
 

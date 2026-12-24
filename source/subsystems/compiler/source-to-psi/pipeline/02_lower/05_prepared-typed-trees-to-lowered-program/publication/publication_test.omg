@@ -2,7 +2,7 @@
 use reach.omg as rch;
 use claims.omg as clm;
 use proof_scope.omg as psc;
-use publication_entrypoints.omg as pub_ep;
+use publication.omg as pub_ep;
 
 public data Trap {}
 

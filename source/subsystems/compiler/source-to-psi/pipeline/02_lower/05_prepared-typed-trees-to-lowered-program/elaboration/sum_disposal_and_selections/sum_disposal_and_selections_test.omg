@@ -1,6 +1,6 @@
 use sum_disposal_reachability.omg;
 use provider_selection_validation.omg;
-use sum_disposal_and_selections_entrypoints.omg as entry;
+use sum_disposal_and_selections.omg as entry;
 
 public trait Stage05SumDisposalAndSelectionsTests {
     machine run()

@@ -1,5 +1,5 @@
 use authority.omg as auth;
-use authority_and_boundaries_entrypoints.omg as ep;
+use authority_and_boundaries.omg as ep;
 use boundaries.omg as bnd;
 
 public trait Stage05SupplyAuthorityAndBoundariesTests {

@@ -1,6 +1,6 @@
 use source_records.omg as sr;
 use realization.omg as rl;
-use source_record_realization_entrypoints.omg as entry;
+use source_record_realization.omg as entry;
 
 public data Trap {}
 

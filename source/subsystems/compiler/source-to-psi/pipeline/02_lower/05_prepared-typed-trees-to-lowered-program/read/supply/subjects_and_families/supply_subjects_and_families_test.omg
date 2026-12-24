@@ -1,7 +1,7 @@
 use domain_declarations.omg as dom;
 use families.omg as fam;
 use selected_declarations.omg as sel;
-use subjects_and_families_entrypoints.omg as entrypoints;
+use subjects_and_families.omg as entrypoints;
 
 public trait Stage05SupplySubjectsAndFamiliesTests {
     machine run()

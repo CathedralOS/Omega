@@ -1,6 +1,6 @@
 use services.omg as svc;
 use shapes.omg as shp;
-use shapes_and_witness_stubs_entrypoints.omg as entrypoints;
+use shapes_and_witness_stubs.omg as entrypoints;
 use witness_stubs.omg as stub;
 
 public trait Stage05StorageShapesAndWitnessStubsTests {

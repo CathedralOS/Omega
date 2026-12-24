@@ -1,7 +1,7 @@
 use references.omg as dref;
 use installed_interrupts.omg as intr;
 use specializations.omg as spec;
-use declare_entrypoints.omg as decl_ep;
+use declare.omg as decl_ep;
 
 public data Trap {}
 

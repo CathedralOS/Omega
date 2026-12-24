@@ -1,6 +1,6 @@
 use frame_type_mapping.omg;
 use join_read_eligibility.omg;
-use frame_types_and_join_reads_entrypoints.omg as entry;
+use frame_types_and_join_reads.omg as entry;
 
 public trait Stage05FrameTypesAndJoinReadsTests {
     machine run()

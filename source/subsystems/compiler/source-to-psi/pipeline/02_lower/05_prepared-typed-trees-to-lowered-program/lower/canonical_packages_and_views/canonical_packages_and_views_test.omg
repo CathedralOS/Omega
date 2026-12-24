@@ -1,5 +1,5 @@
 use canonical.omg as can;
-use canonical_packages_and_views_entrypoints.omg as entrypoints;
+use canonical_packages_and_views.omg as entrypoints;
 use packages.omg as pkg;
 use source_views.omg as sv;
 

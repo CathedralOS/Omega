@@ -1,6 +1,6 @@
 use declare.omg as d;
 use logical.omg as l;
-use logical_clauses_and_declarations_entrypoints.omg as entry;
+use logical_clauses_and_declarations.omg as entry;
 
 public trait Stage05LogicalClausesAndDeclarationsTests {
     machine run()

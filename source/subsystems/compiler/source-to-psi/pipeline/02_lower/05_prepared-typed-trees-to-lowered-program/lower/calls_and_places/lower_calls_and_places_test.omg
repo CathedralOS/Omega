@@ -2,7 +2,7 @@ use erased_fields.omg;
 use element_demands.omg;
 use calls.omg as c;
 use reads.omg as r;
-use calls_and_places_entrypoints.omg as entry;
+use calls_and_places.omg as entry;
 
 public trait Stage05LowerCallsAndPlacesTests {
     machine run()

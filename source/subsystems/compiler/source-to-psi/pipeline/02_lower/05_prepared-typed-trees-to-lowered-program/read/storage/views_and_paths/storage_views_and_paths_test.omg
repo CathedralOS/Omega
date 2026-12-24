@@ -1,6 +1,6 @@
 use field_openings_and_views.omg;
 use storage_metadata_and_paths.omg;
-use views_and_paths_entrypoints.omg as ep;
+use views_and_paths.omg as ep;
 
 public trait Stage05StorageViewsAndPathsTests {
     machine run()

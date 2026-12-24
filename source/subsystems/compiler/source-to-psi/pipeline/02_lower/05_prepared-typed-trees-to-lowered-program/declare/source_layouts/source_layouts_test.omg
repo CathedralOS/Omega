@@ -1,6 +1,6 @@
 use correspondence.omg as cor;
 use layouts.omg as lay;
-use source_layouts_entrypoints.omg as entry;
+use source_layouts.omg as entry;
 
 public data Trap {}
 

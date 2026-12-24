@@ -2,7 +2,7 @@
 // questions: completed_operators and capture validation.
 use capture.omg as cap;
 use completed_operators.omg as ops;
-use selection_questions_entrypoints.omg as entry;
+use selection_questions.omg as entry;
 
 public data Trap {}
 
