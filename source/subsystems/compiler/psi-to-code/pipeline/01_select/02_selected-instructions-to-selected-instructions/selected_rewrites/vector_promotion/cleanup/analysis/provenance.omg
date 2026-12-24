@@ -1,4 +1,4 @@
-// 1:1 Omega port of `selected_rewrites/vector_promotion/cleanup/provenance.rs` (`#18416`).
+// 1:1 Omega port of `selected_rewrites/vector_promotion/cleanup/analysis/provenance.rs` (`#18416`).
 // Groups provenance transfers to a surviving instruction in reverse transfer order,
 // preserving the newest non-empty source verbatim (including duplicate claims visible
 // to validation), coalescing older operations and work settlements in O(n log n)
