@@ -595,7 +595,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             ),
             streaming_copy: Some(crate::AARCH64_STREAMING_COPY),
             copy_bytes: Some(crate::AARCH64_COPY_BYTES),
-            vector_copy_bytes: None,
+            vector_copy_bytes: Some(crate::AARCH64_VECTOR_COPY_BYTES),
             zero_bytes: Some(crate::AARCH64_ZERO_BYTES),
             vector_zero_bytes: None,
             scan_byte_sequence: Some(crate::AARCH64_SCAN_BYTE_SEQUENCE),

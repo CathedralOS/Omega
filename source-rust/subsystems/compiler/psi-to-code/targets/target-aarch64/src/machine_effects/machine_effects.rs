@@ -222,7 +222,9 @@ fn declaration(
             }
         } else if matches!(
             semantic,
-            MachineSemanticKind::CopyBytes | MachineSemanticKind::StreamingCopy
+            MachineSemanticKind::CopyBytes
+                | MachineSemanticKind::VectorCopyBytes
+                | MachineSemanticKind::StreamingCopy
         ) {
             MachineMemoryEffect::CopyBytesV1
         } else if semantic == MachineSemanticKind::ZeroBytes {
@@ -475,6 +477,7 @@ fn declaration(
             semantic,
             MachineSemanticKind::AccessorScalarAccess(_)
                 | MachineSemanticKind::CopyBytes
+                | MachineSemanticKind::VectorCopyBytes
                 | MachineSemanticKind::StreamingCopy
                 | MachineSemanticKind::ZeroBytes
                 | MachineSemanticKind::Load8
@@ -880,6 +883,25 @@ fn encoded_effects(
                 count_operand: 2,
             },
         )?,
+        S::VectorCopyBytes => {
+            let mut effects = bulk(
+                vec![0, 1, 2],
+                vec![3, 4],
+                MachineEncodedMemoryEffect::CopyBytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                    count_operand: 2,
+                },
+            )?;
+            for name in ["q0", "q1", "q2", "q3"] {
+                effects.implicit_unit_clobbers.extend(units(name)?);
+            }
+            if !effects.implicit_unit_clobbers.is_sorted() {
+                effects.implicit_unit_clobbers.sort_unstable();
+            }
+            effects.implicit_unit_clobbers.dedup();
+            effects
+        }
         S::ZeroBytes => bulk(
             vec![0, 1],
             vec![2],
@@ -2216,7 +2238,6 @@ fn encoded_effects(
         | S::CompareMemByteImmediate
         | S::CompareMemI64Immediate
         | S::AddMemI64
-        | S::VectorCopyBytes
         | S::ExactMultiplyI64Immediate
         | S::WrappingMultiplyI64Immediate
         | S::VectorZeroBytes => {
@@ -2300,6 +2321,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
             }
         }
         MachineSemanticKind::CopyBytes => MachineSizeKnowledge::ExactBytes(68),
+        MachineSemanticKind::VectorCopyBytes => MachineSizeKnowledge::ExactBytes(176),
         MachineSemanticKind::StreamingCopy => MachineSizeKnowledge::ExactBytes(104),
         MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
         MachineSemanticKind::PackedLoad128Pair | MachineSemanticKind::PackedStore128Pair => {

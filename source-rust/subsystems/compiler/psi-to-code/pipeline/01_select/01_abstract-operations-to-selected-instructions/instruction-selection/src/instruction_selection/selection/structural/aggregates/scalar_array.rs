@@ -532,18 +532,33 @@ pub(crate) fn establish(
     if let Some(vec_spec) = builder.transport.vector_ssa.spec(established.place)
         && shape.byte_size == vec_spec.total_bytes
         && !elements.is_empty()
-        && elements.iter().all(|&e| e == elements[0])
-        && let Some((_, lane_width)) = storage.element_offset(0)
-        && super::super::vector_ssa::emit_splat_into_packed_vectors(
-            builder,
-            row,
-            established.place,
-            vec_spec,
-            elements[0],
-            lane_width,
-        )?
     {
-        return Ok(());
+        if elements.iter().all(|&e| e == elements[0])
+            && let Some((_, lane_width)) = storage.element_offset(0)
+            && super::super::vector_ssa::emit_splat_into_packed_vectors(
+                builder,
+                row,
+                established.place,
+                vec_spec,
+                elements[0],
+                lane_width,
+            )?
+        {
+            return Ok(());
+        }
+        if vec_spec.chunk_bytes == 16
+            && let Some((_, 8)) = storage.element_offset(0)
+            && elements.len() == vec_spec.chunk_count() * 2
+            && super::super::vector_ssa::emit_gpr64_pair_into_packed_vectors(
+                builder,
+                row,
+                established.place,
+                vec_spec,
+                elements,
+            )?
+        {
+            return Ok(());
+        }
     }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,

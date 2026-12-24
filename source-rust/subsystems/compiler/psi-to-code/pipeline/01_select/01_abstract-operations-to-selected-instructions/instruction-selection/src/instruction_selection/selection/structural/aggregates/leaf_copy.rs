@@ -155,7 +155,12 @@ pub(crate) fn copy(
     if let Some(vec_spec) = builder.transport.vector_ssa.spec(result.place)
         && *byte_offset == 0
         && indices.is_empty()
-        && shape.byte_size == vec_spec.total_bytes
+        && (shape.byte_size == vec_spec.total_bytes
+            || builder
+                .transport
+                .vector_ssa
+                .view_length(result.place)
+                .is_some())
     {
         if builder
             .transport
@@ -1172,7 +1177,12 @@ pub(crate) fn project_operand<'indices>(
             "aggregate operand lost its readable projection or selectors",
         ));
     }
-    if geometry.pointer_slots.is_empty()
+    if (geometry.pointer_slots.is_empty()
+        || (matches!(
+            argument.path.as_slice(),
+            [terminal_psi::StructuralPathSegment::Referent]
+        ) && geometry.pointer_slots.len() == 1
+            && geometry.byte_offset == 0))
         && indices.is_empty()
         && builder.transport.has_packed_vector(argument.place)
     {

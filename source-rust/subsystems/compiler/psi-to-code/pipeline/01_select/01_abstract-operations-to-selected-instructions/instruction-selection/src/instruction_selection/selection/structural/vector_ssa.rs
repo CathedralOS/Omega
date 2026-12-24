@@ -96,6 +96,10 @@ enum CandidateKind {
         def_op: OperationId,
         lane_bytes: u8,
     },
+    Gpr64Pair {
+        def_block: usize,
+        def_op: OperationId,
+    },
     ZeroedVector {
         def_block: usize,
         def_op: OperationId,
@@ -116,6 +120,7 @@ enum CandidateKind {
 pub(crate) struct VectorSsaPlan {
     places: Vec<(PlaceId, VectorSsaSpec)>,
     block_parameters: Vec<VectorSsaBlockParameter>,
+    view_lengths: Vec<(PlaceId, u64)>,
 }
 
 impl VectorSsaPlan {
@@ -124,6 +129,13 @@ impl VectorSsaPlan {
             .binary_search_by_key(&place, |&(candidate, _)| candidate)
             .ok()
             .map(|idx| self.places[idx].1)
+    }
+
+    pub(crate) fn view_length(&self, place: PlaceId) -> Option<u64> {
+        self.view_lengths
+            .binary_search_by_key(&place, |&(candidate, _)| candidate)
+            .ok()
+            .map(|idx| self.view_lengths[idx].1)
     }
 
     pub(crate) fn is_promoted_block_parameter(&self, block: BlockId, place: PlaceId) -> bool {
@@ -327,6 +339,11 @@ impl VectorSsaPlan {
         };
         let mut simd_places: Vec<PlaceId> = Vec::new();
         let mut simd_edges: Vec<(PlaceId, PlaceId)> = Vec::new();
+        let mut const_u64_values: Vec<(ValueId, u64)> = Vec::new();
+        let mut add_u64_ops: Vec<(ValueId, ValueId, ValueId)> = Vec::new();
+        let mut element_view_bytes: Vec<(PlaceId, u32)> = Vec::new();
+        let mut candidate_view_lengths: Vec<(PlaceId, u64)> = Vec::new();
+        let mut subslice_parents: Vec<(PlaceId, PlaceId)> = Vec::new();
         for fact in place_facts {
             if !fact.escapes_address
                 && matches!(
@@ -400,11 +417,25 @@ impl VectorSsaPlan {
                     LegalizedScalarInstructionKind::StructuralLeafCopy {
                         result,
                         source: src,
+                        byte_offset,
                         shape,
+                        indices,
+                        path,
                         ..
                     } if matches!(shape.byte_size, 16 | 32 | 64) => {
                         simd_edges.push((result.place, *src));
                         simd_edges.push((*src, result.place));
+                        if *byte_offset == 0
+                            && indices.is_empty()
+                            && matches!(
+                                path,
+                                operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
+                                    if p.is_empty()
+                            )
+                            && place_aliasing::is_view_descriptor(source, result.structural_type)
+                        {
+                            subslice_parents.push((result.place, *src));
+                        }
                     }
                     LegalizedScalarInstructionKind::StoreStructuralField {
                         destination,
@@ -426,6 +457,101 @@ impl VectorSsaPlan {
                         {
                             simd_edges.push((result.place, addr.place));
                             simd_edges.push((addr.place, result.place));
+                        }
+                    }
+                    LegalizedScalarInstructionKind::EstablishElementView {
+                        result,
+                        destination,
+                        source: src,
+                        element,
+                        region: terminal_psi::ElementViewRegion::WholeCollection,
+                        indices,
+                        ..
+                    } if result.place == *destination
+                        && src.access == StructuralAccess::SharedBorrow
+                        && indices.is_empty() =>
+                    {
+                        if let Some(root_ty) =
+                            crate::instruction_selection::selection::reference_input::root_type(
+                                source, src.place,
+                            )
+                            && let Ok(root_shape) = source.geometry().shape(root_ty)
+                            && matches!(root_shape.byte_size, 16 | 32 | 64)
+                            && argument_projects_whole_zero(source, src, root_shape.byte_size)
+                        {
+                            simd_edges.push((result.place, src.place));
+                            simd_edges.push((src.place, result.place));
+                            element_view_bytes.push((result.place, root_shape.byte_size));
+                            if let Ok(elem_shape) = source.geometry().shape(*element)
+                                && let Some(stride) = crate::instruction_selection::structural_inputs::structural_reference_input::align(
+                                    elem_shape.byte_size,
+                                    elem_shape.alignment,
+                                )
+                                && stride > 0
+                                && root_shape.byte_size.is_multiple_of(stride)
+                            {
+                                candidate_view_lengths.push((
+                                    result.place,
+                                    u64::from(root_shape.byte_size / stride),
+                                ));
+                            }
+                        }
+                    }
+                    LegalizedScalarInstructionKind::ElementViewSubslice {
+                        result,
+                        source: src,
+                        indices,
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::ByteSequenceSubslice {
+                        result,
+                        source: src,
+                        indices,
+                        ..
+                    } if src.access == StructuralAccess::SharedBorrow
+                        && src.path.is_empty()
+                        && indices.is_empty() =>
+                    {
+                        simd_edges.push((result.place, src.place));
+                        simd_edges.push((src.place, result.place));
+                        subslice_parents.push((result.place, src.place));
+                    }
+                    LegalizedScalarInstructionKind::ElementViewFixedArray {
+                        result,
+                        source: src,
+                        indices,
+                        ..
+                    } if src.access == StructuralAccess::SharedBorrow
+                        && src.path.is_empty()
+                        && indices.is_empty() =>
+                    {
+                        simd_edges.push((result.place, src.place));
+                        simd_edges.push((src.place, result.place));
+                    }
+                    LegalizedScalarInstructionKind::Constant(constant) => {
+                        if let Some(def) = row.result {
+                            let val = match constant {
+                                semantic_vocabulary::IntegerValue::Unsigned(v) => {
+                                    u64::try_from(*v).ok()
+                                }
+                                semantic_vocabulary::IntegerValue::Signed(v) => {
+                                    u64::try_from(*v).ok()
+                                }
+                            };
+                            if let Some(v) = val {
+                                const_u64_values.push((def.value, v));
+                            }
+                        }
+                    }
+                    LegalizedScalarInstructionKind::ExactBinary {
+                        operator: legalized_operations::LegalizedExactIntegerOperator::Add,
+                        left,
+                        right,
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::WrappingAdd { left, right } => {
+                        if let Some(def) = row.result {
+                            add_u64_ops.push((def.value, *left, *right));
                         }
                     }
                     LegalizedScalarInstructionKind::StoreStructuralField { .. }
@@ -508,7 +634,6 @@ impl VectorSsaPlan {
                     | LegalizedScalarInstructionKind::ElementViewSubslice { .. }
                     | LegalizedScalarInstructionKind::ElementViewRead { .. }
                     | LegalizedScalarInstructionKind::ElementViewLength { .. }
-                    | LegalizedScalarInstructionKind::Constant(..)
                     | LegalizedScalarInstructionKind::BooleanNot { .. }
                     | LegalizedScalarInstructionKind::IntegerWiden { .. }
                     | LegalizedScalarInstructionKind::ScalarRepresentationView { .. }
@@ -521,7 +646,6 @@ impl VectorSsaPlan {
                     | LegalizedScalarInstructionKind::TrappingConvert { .. }
                     | LegalizedScalarInstructionKind::WrappingRemainder { .. }
                     | LegalizedScalarInstructionKind::WrappingDivide { .. }
-                    | LegalizedScalarInstructionKind::WrappingAdd { .. }
                     | LegalizedScalarInstructionKind::WrappingSubtract { .. }
                     | LegalizedScalarInstructionKind::WrappingMultiply { .. }
                     | LegalizedScalarInstructionKind::WrappingShiftLeft { .. }
@@ -567,6 +691,64 @@ impl VectorSsaPlan {
             }
         }
         let is_simd_place = |place: PlaceId| simd_places.binary_search(&place).is_ok();
+        const_u64_values.sort_unstable_by_key(|&(v, _)| v);
+        if !const_u64_values.is_empty() && !add_u64_ops.is_empty() {
+            for _ in 0..4 {
+                let mut added = false;
+                for &(dst, lhs, rhs) in &add_u64_ops {
+                    if const_u64_values
+                        .binary_search_by_key(&dst, |&(v, _)| v)
+                        .is_err()
+                        && let Ok(lp) = const_u64_values.binary_search_by_key(&lhs, |&(v, _)| v)
+                        && let Ok(rp) = const_u64_values.binary_search_by_key(&rhs, |&(v, _)| v)
+                        && let Some(sum) =
+                            const_u64_values[lp].1.checked_add(const_u64_values[rp].1)
+                    {
+                        let ins = const_u64_values.partition_point(|&(v, _)| v < dst);
+                        const_u64_values.insert(ins, (dst, sum));
+                        added = true;
+                    }
+                }
+                if !added {
+                    break;
+                }
+            }
+        }
+        let lookup_const_u64 = |value: ValueId| -> Option<u64> {
+            const_u64_values
+                .binary_search_by_key(&value, |&(v, _)| v)
+                .ok()
+                .map(|pos| const_u64_values[pos].1)
+        };
+        let is_zero_value = |value: ValueId| lookup_const_u64(value) == Some(0);
+        element_view_bytes.sort_unstable_by_key(|&(place, _)| place);
+        if !element_view_bytes.is_empty() && !subslice_parents.is_empty() {
+            loop {
+                let mut added = false;
+                for &(child, parent) in &subslice_parents {
+                    if element_view_bytes
+                        .binary_search_by_key(&child, |&(p, _)| p)
+                        .is_err()
+                        && let Ok(pos) =
+                            element_view_bytes.binary_search_by_key(&parent, |&(p, _)| p)
+                    {
+                        let bytes = element_view_bytes[pos].1;
+                        let ins = element_view_bytes.partition_point(|&(p, _)| p < child);
+                        element_view_bytes.insert(ins, (child, bytes));
+                        added = true;
+                    }
+                }
+                if !added {
+                    break;
+                }
+            }
+        }
+        let lookup_view_bytes = |place: PlaceId| -> Option<u32> {
+            element_view_bytes
+                .binary_search_by_key(&place, |&(p, _)| p)
+                .ok()
+                .map(|pos| element_view_bytes[pos].1)
+        };
 
         // 2. Seed candidate vector-SSA places from SIMD-participating definitions.
         let mut candidates: Vec<(PlaceId, VectorSsaSpec, CandidateKind)> = Vec::new();
@@ -580,6 +762,10 @@ impl VectorSsaPlan {
                     32 if block_admits_chunk(b_idx, 32) => Some(VectorSsaSpec {
                         total_bytes: 32,
                         chunk_bytes: 32,
+                    }),
+                    32 if block_admits_chunk(b_idx, 16) => Some(VectorSsaSpec {
+                        total_bytes: 32,
+                        chunk_bytes: 16,
                     }),
                     64 if prefer_64_zmm && block_admits_chunk(b_idx, 64) => Some(VectorSsaSpec {
                         total_bytes: 64,
@@ -690,26 +876,38 @@ impl VectorSsaPlan {
                         if !matches!(shape.byte_size, 16 | 32 | 64) {
                             continue;
                         }
-                        if shape.byte_size == 16
-                            && constraints.packed_load_256.is_none()
-                            && matches!(
+                        if constraints.packed_load_256.is_none()
+                            && (matches!(
                                 row.kind,
                                 LegalizedScalarInstructionKind::PackedFloatUnary {
                                     operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
                                     ..
+                                } | LegalizedScalarInstructionKind::PackedIntegerBinary {
+                                    operation: semantic_vocabulary::PackedIntegerBinaryOperation::PermuteVarI32x8,
+                                    ..
                                 }
-                            )
+                            ) || (matches!(
+                                row.kind,
+                                LegalizedScalarInstructionKind::PackedFloatUnary {
+                                    operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8,
+                                    ..
+                                }
+                            ) && constraints
+                                .for_semantic(MachineSemanticKind::PackedBroadcastGpr)
+                                .is_none()))
                         {
                             continue;
                         }
-                        if shape.byte_size == 16
-                            && !is_int256_op(&row.kind)
-                            && !is_f32x8_op(&row.kind)
-                        {
-                            // 128-bit ops require register path support on this target.
-                            if !super::scalars::packed_primitive_map::packed_register_path_supported(
-                                target_env, &row.kind,
-                            ) {
+                        if !is_int256_op(&row.kind) && !is_f32x8_op(&row.kind) {
+                            // `packed_integer.rs` only supports register-path
+                            // vector results for 16-byte ops (32/64-byte ops
+                            // like Deinterleave4U8x16/Interleave4U8x8 use the
+                            // memory-backed fallback).
+                            if shape.byte_size != 16
+                                || !super::scalars::packed_primitive_map::packed_register_path_supported(
+                                    target_env, &row.kind,
+                                )
+                            {
                                 continue;
                             }
                         }
@@ -792,17 +990,41 @@ impl VectorSsaPlan {
                         && matches!(shape.byte_size, 16 | 32 | 64)
                         && *byte_offset == 0
                         && indices.is_empty()
-                        && matches!(
+                        && result.claims.is_empty()
+                        && result.qualification_establishments.is_empty() =>
+                    {
+                        if place_aliasing::is_view_descriptor(source, result.structural_type) {
+                            if matches!(
+                                path,
+                                operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
+                                    if p.is_empty()
+                            ) && let Some(view_bytes) = lookup_view_bytes(result.place)
+                                && let Some(spec) = choose_spec(view_bytes, b_idx, true)
+                            {
+                                if let Some(&(_, parent_len)) = candidate_view_lengths
+                                    .iter()
+                                    .find(|&&(p, _)| p == *src_place)
+                                {
+                                    candidate_view_lengths.push((result.place, parent_len));
+                                }
+                                candidates.push((
+                                    result.place,
+                                    spec,
+                                    CandidateKind::SharedRefAlias {
+                                        def_block: b_idx,
+                                        def_op: row.operation,
+                                        source_place: *src_place,
+                                    },
+                                ));
+                            }
+                        } else if matches!(
                             path,
                             operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
                                 if p.is_empty()
                                     || matches!(p.as_slice(), [terminal_psi::StructuralPathSegment::Referent])
-                        )
-                        && result.claims.is_empty()
-                        && result.qualification_establishments.is_empty()
-                        && !place_aliasing::is_view_descriptor(source, result.structural_type) =>
-                    {
-                        if let Some(spec) = choose_spec(shape.byte_size, b_idx, true) {
+                                    || p.iter().all(|seg| matches!(seg, terminal_psi::StructuralPathSegment::Field(_)))
+                        ) && let Some(spec) = choose_spec(shape.byte_size, b_idx, true)
+                        {
                             candidates.push((
                                 result.place,
                                 spec,
@@ -848,6 +1070,21 @@ impl VectorSsaPlan {
                                         def_block: b_idx,
                                         def_op: row.operation,
                                         lane_bytes: lane_width,
+                                    },
+                                ));
+                            } else if matches!(shape.byte_size, 16 | 32)
+                                && elements.len() == (shape.byte_size / 8) as usize
+                                && let Some((_, 8)) = storage.element_offset(0)
+                                && let Some(spec) = choose_spec(shape.byte_size, b_idx, true)
+                                && spec.chunk_bytes == 16
+                                && constraints.packed_from_gpr64_pair.is_some()
+                            {
+                                candidates.push((
+                                    established.place,
+                                    spec,
+                                    CandidateKind::Gpr64Pair {
+                                        def_block: b_idx,
+                                        def_op: row.operation,
                                     },
                                 ));
                             }
@@ -951,6 +1188,110 @@ impl VectorSsaPlan {
                             ));
                         }
                     }
+                    LegalizedScalarInstructionKind::EstablishElementView {
+                        result,
+                        destination,
+                        source: src,
+                        region: terminal_psi::ElementViewRegion::WholeCollection,
+                        indices,
+                        ..
+                    } if is_simd_place(result.place)
+                        && result.place == *destination
+                        && result.claims.is_empty()
+                        && result.qualification_establishments.is_empty()
+                        && result.qualifications.is_empty()
+                        && src.access == StructuralAccess::SharedBorrow
+                        && indices.is_empty() =>
+                    {
+                        if let Some(view_bytes) = lookup_view_bytes(result.place)
+                            && let Some(spec) = choose_spec(view_bytes, b_idx, true)
+                        {
+                            candidates.push((
+                                result.place,
+                                spec,
+                                CandidateKind::SharedRefAlias {
+                                    def_block: b_idx,
+                                    def_op: row.operation,
+                                    source_place: src.place,
+                                },
+                            ));
+                        }
+                    }
+                    LegalizedScalarInstructionKind::ElementViewSubslice {
+                        result,
+                        source: src,
+                        indices,
+                        start,
+                        end,
+                        ..
+                    }
+                    | LegalizedScalarInstructionKind::ByteSequenceSubslice {
+                        result,
+                        source: src,
+                        indices,
+                        start,
+                        end,
+                        ..
+                    } if is_simd_place(result.place)
+                        && result.claims.is_empty()
+                        && result.qualification_establishments.is_empty()
+                        && result.qualifications.is_empty()
+                        && src.access == StructuralAccess::SharedBorrow
+                        && src.path.is_empty()
+                        && indices.is_empty()
+                        && is_zero_value(*start) =>
+                    {
+                        if let Some(view_bytes) = lookup_view_bytes(result.place)
+                            && let Some(spec) = choose_spec(view_bytes, b_idx, true)
+                        {
+                            if let Some(end_len) = lookup_const_u64(*end) {
+                                candidate_view_lengths.push((result.place, end_len));
+                            }
+                            candidates.push((
+                                result.place,
+                                spec,
+                                CandidateKind::SharedRefAlias {
+                                    def_block: b_idx,
+                                    def_op: row.operation,
+                                    source_place: src.place,
+                                },
+                            ));
+                        }
+                    }
+                    LegalizedScalarInstructionKind::ElementViewFixedArray {
+                        result,
+                        source: src,
+                        indices,
+                        ..
+                    } if is_simd_place(result.place)
+                        && result.claims.is_empty()
+                        && result.qualification_establishments.is_empty()
+                        && result.qualifications.is_empty()
+                        && src.access == StructuralAccess::SharedBorrow
+                        && src.path.is_empty()
+                        && indices.is_empty() =>
+                    {
+                        if let Ok(decl) = source.geometry().declaration(result.structural_type)
+                            && let terminal_psi::StructuralTypeShape::Reference {
+                                referent,
+                                access: StructuralAccess::SharedBorrow,
+                                ..
+                            } = decl.shape
+                            && let Ok(ref_shape) = source.geometry().shape(referent)
+                            && matches!(ref_shape.byte_size, 16 | 32 | 64)
+                            && let Some(spec) = choose_spec(ref_shape.byte_size, b_idx, true)
+                        {
+                            candidates.push((
+                                result.place,
+                                spec,
+                                CandidateKind::SharedRefAlias {
+                                    def_block: b_idx,
+                                    def_op: row.operation,
+                                    source_place: src.place,
+                                },
+                            ));
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -984,6 +1325,14 @@ impl VectorSsaPlan {
                 active[pos].then(|| (pos, deduped[pos].1, deduped[pos].2))
             };
 
+        candidate_view_lengths.sort_unstable_by_key(|&(p, _)| p);
+        candidate_view_lengths.dedup_by_key(|entry| entry.0);
+        let has_view_length = |place: PlaceId| {
+            candidate_view_lengths
+                .binary_search_by_key(&place, |&(p, _)| p)
+                .is_ok()
+        };
+
         // 3. Fixed-point fail-closed pruning of candidates against every mention,
         //    incoming edge, and feature availability requirement.
         loop {
@@ -1016,6 +1365,7 @@ impl VectorSsaPlan {
                     }
                     CandidateKind::PackedOp { .. }
                     | CandidateKind::HomogeneousSplat { .. }
+                    | CandidateKind::Gpr64Pair { .. }
                     | CandidateKind::ZeroedVector { .. }
                     | CandidateKind::BlockParameter { .. }
                     | CandidateKind::EntryVector128 => {}
@@ -1108,6 +1458,7 @@ impl VectorSsaPlan {
                             block_features[b_idx],
                             constraints,
                             place_aliasing,
+                            &has_view_length,
                             |p| lookup_active(&active, p).map(|(_, s, k)| (s, k)),
                         ) {
                             ok = false;
@@ -1152,9 +1503,12 @@ impl VectorSsaPlan {
         }
         places.sort_unstable_by_key(|&(place, _)| place);
         block_parameters.sort_unstable_by_key(|entry| (entry.source_block, entry.place));
+        candidate_view_lengths
+            .retain(|&(place, _)| places.binary_search_by_key(&place, |&(p, _)| p).is_ok());
         Self {
             places,
             block_parameters,
+            view_lengths: candidate_view_lengths,
         }
     }
 }
@@ -1170,6 +1524,7 @@ fn is_defining_mention(
         | CandidateKind::WrapperRecord { def_op, .. }
         | CandidateKind::WholeLeafCopy { def_op, .. }
         | CandidateKind::HomogeneousSplat { def_op, .. }
+        | CandidateKind::Gpr64Pair { def_op, .. }
         | CandidateKind::ZeroedVector { def_op, .. }
         | CandidateKind::SharedRefAlias { def_op, .. } => op == def_op,
         CandidateKind::DeferredLocal { source_place, .. } => {
@@ -1275,6 +1630,35 @@ fn supports_broadcast_gpr(
         }
         _ => false,
     }
+}
+
+pub(super) fn argument_projects_vector_whole_zero(
+    source: &NativeFunction<'_>,
+    arg: &terminal_psi::StructuralArgument,
+    expected_bytes: u32,
+) -> bool {
+    if argument_projects_whole_zero(source, arg, expected_bytes) {
+        return true;
+    }
+    if matches!(
+        arg.path.as_slice(),
+        [terminal_psi::StructuralPathSegment::Referent]
+    ) && let Some(root) =
+        crate::instruction_selection::selection::reference_input::root_type(source, arg.place)
+        && let Ok(decl) = source.geometry().declaration(root)
+        && let terminal_psi::StructuralTypeShape::Reference {
+            referent,
+            access: StructuralAccess::SharedBorrow,
+            ..
+        } = decl.shape
+        && source
+            .geometry()
+            .shape(referent)
+            .is_ok_and(|s| s.byte_size == expected_bytes)
+    {
+        return true;
+    }
+    false
 }
 
 pub(super) fn argument_projects_whole_zero(
@@ -1416,6 +1800,7 @@ fn instruction_admits_vector_place(
     block_features: X86FeatureSet,
     constraints: &SelectedConstraintKeys,
     place_aliasing: &PlaceAliasingFacts,
+    has_view_length: &impl Fn(PlaceId) -> bool,
     lookup: impl Fn(PlaceId) -> Option<(VectorSsaSpec, CandidateKind)>,
 ) -> bool {
     #[allow(
@@ -1426,7 +1811,27 @@ fn instruction_admits_vector_place(
         LegalizedScalarInstructionKind::ReleaseReference { .. }
         | LegalizedScalarInstructionKind::DecomposeStructuralValue { .. } => true,
 
-        LegalizedScalarInstructionKind::EstablishReference { result, .. } => {
+        LegalizedScalarInstructionKind::ElementViewLength {
+            source: src,
+            length_byte_offset,
+            ..
+        }
+        | LegalizedScalarInstructionKind::ByteSequenceLength {
+            source: src,
+            length_byte_offset,
+            ..
+        } => {
+            *length_byte_offset == 8
+                && src.path.is_empty()
+                && src.place == place
+                && has_view_length(place)
+        }
+
+        LegalizedScalarInstructionKind::EstablishReference { result, .. }
+        | LegalizedScalarInstructionKind::EstablishElementView { result, .. }
+        | LegalizedScalarInstructionKind::ElementViewSubslice { result, .. }
+        | LegalizedScalarInstructionKind::ByteSequenceSubslice { result, .. }
+        | LegalizedScalarInstructionKind::ElementViewFixedArray { result, .. } => {
             if let Some((res_spec, CandidateKind::SharedRefAlias { source_place, .. })) =
                 lookup(result.place)
             {
@@ -1481,13 +1886,22 @@ fn instruction_admits_vector_place(
             result.place != place
                 && *src == place
                 && *byte_offset == 0
-                && shape.byte_size == spec.total_bytes
                 && indices.is_empty()
-                && lookup(result.place).is_some_and(|(res_spec, _)| res_spec == spec)
+                && lookup(result.place).is_some_and(|(res_spec, res_kind)| {
+                    res_spec == spec
+                        && (shape.byte_size == spec.total_bytes
+                            || matches!(
+                                res_kind,
+                                CandidateKind::SharedRefAlias { source_place, .. }
+                                    if source_place == place
+                            ))
+                })
                 && matches!(
                     path,
                     operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
                         if p.is_empty()
+                            || p.iter()
+                                .all(|seg| matches!(seg, terminal_psi::StructuralPathSegment::Field(_)))
                 )
         }
 
@@ -1502,11 +1916,12 @@ fn instruction_admits_vector_place(
             if *streaming || *value != place || destination.place() == place {
                 return false;
             }
-            if shape.byte_size != spec.total_bytes || !indices.is_empty() {
+            if shape.byte_size != spec.total_bytes {
                 return false;
             }
             if place_aliasing.is_deferred_store(inst.operation, destination.place(), place) {
-                return lookup(destination.place()).is_some_and(|(dst_spec, _)| dst_spec == spec);
+                return indices.is_empty()
+                    && lookup(destination.place()).is_some_and(|(dst_spec, _)| dst_spec == spec);
             }
             // Non-deferred store into a memory-backed place / slice (`store_slice` / `store`):
             // allowed as long as `destination` is NOT itself a promoted vector SSA place.
@@ -1699,7 +2114,7 @@ fn packed_op_admits_vector_input(
     if arg.place != place || arg.access != StructuralAccess::SharedBorrow {
         return false;
     }
-    if !argument_projects_whole_zero(source, arg, spec.total_bytes) {
+    if !argument_projects_vector_whole_zero(source, arg, spec.total_bytes) {
         return false;
     }
     if is_int256_op(&inst.kind) {
@@ -1711,21 +2126,38 @@ fn packed_op_admits_vector_input(
         if constraints.packed_load_256.is_some() {
             return matches!(spec.chunk_bytes, 16 | 32);
         }
+        let has_widen_high_u8x16 = constraints
+            .for_semantic(MachineSemanticKind::PackedWidenHighU8x16ToI16x8Reg)
+            .is_some();
         if matches!(
             inst.kind,
             LegalizedScalarInstructionKind::PackedIntegerUnary {
-                operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x16ToI16x16,
+                operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x8ToI32x8,
+                ..
+            } | LegalizedScalarInstructionKind::PackedIntegerBinary {
+                operation: semantic_vocabulary::PackedIntegerBinaryOperation::PermuteVarI32x8
+                    | semantic_vocabulary::PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16,
                 ..
             }
-        ) || (matches!(
-            inst.kind,
-            LegalizedScalarInstructionKind::PackedFloatUnary {
-                operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8,
-                ..
-            }
-        ) && constraints
-            .for_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
-            .is_none())
+        ) || (!has_widen_high_u8x16
+            && matches!(
+                inst.kind,
+                LegalizedScalarInstructionKind::PackedIntegerUnary {
+                    operation: semantic_vocabulary::PackedIntegerUnaryOperation::WidenU8x16ToI16x16
+                        | semantic_vocabulary::PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
+                        | semantic_vocabulary::PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16,
+                    ..
+                }
+            ))
+            || (matches!(
+                inst.kind,
+                LegalizedScalarInstructionKind::PackedFloatUnary {
+                    operation: semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8,
+                    ..
+                }
+            ) && constraints
+                .for_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
+                .is_none())
         {
             return false;
         }
@@ -1747,11 +2179,11 @@ fn packed_op_admits_vector_input(
                 );
         }
         return spec.chunk_bytes == 16
-            && matches!(
+            && !matches!(
                 inst.kind,
-                LegalizedScalarInstructionKind::PackedFloatBinary {
-                    operation:
-                        semantic_vocabulary::PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8,
+                LegalizedScalarInstructionKind::PackedFloatUnary {
+                    operation: semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
+                        | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8,
                     ..
                 }
             );
@@ -2024,6 +2456,92 @@ pub(crate) fn emit_splat_into_packed_vectors(
         builder
             .transport
             .push_packed_vector(dest_place, cursor, spec.chunk_bytes, value);
+    }
+    Ok(true)
+}
+
+pub(crate) fn emit_gpr64_pair_into_packed_vectors(
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    dest_place: PlaceId,
+    spec: VectorSsaSpec,
+    elements: &[ValueId],
+) -> Result<bool, SelectedInstructionError> {
+    let chunk_count = spec.chunk_count();
+    if spec.chunk_bytes != 16 || elements.len() != chunk_count * 2 {
+        return Ok(false);
+    }
+    let Some(pair_key) = builder.constraints.packed_from_gpr64_pair else {
+        return Ok(false);
+    };
+    let zext_key = builder.constraints.packed_from_gpr64_zero_extend;
+    let mut gpr_pairs = [(VirtualRegisterId(0), VirtualRegisterId(0)); MAX_VECTOR_CHUNKS];
+    for (chunk_idx, pair) in gpr_pairs.iter_mut().take(chunk_count).enumerate() {
+        let Some((_, lo_vreg, _, _)) =
+            builder.resolve_or_materialize_gpr(elements[chunk_idx * 2])?
+        else {
+            return Ok(false);
+        };
+        let Some((_, hi_vreg, _, _)) =
+            builder.resolve_or_materialize_gpr(elements[chunk_idx * 2 + 1])?
+        else {
+            return Ok(false);
+        };
+        *pair = (lo_vreg, hi_vreg);
+    }
+    for (chunk_idx, &(lo_vreg, hi_vreg)) in gpr_pairs.iter().take(chunk_count).enumerate() {
+        let prov = if chunk_idx == 0 {
+            provenance(row)
+        } else {
+            SelectedInstructionProvenance::default()
+        };
+        let hi_is_const_zero = zext_key.is_some()
+            && builder
+                .registers
+                .get(hi_vreg.0 as usize)
+                .is_some_and(|reg| {
+                    !reg.origin.is_entry_defined()
+                        && !matches!(
+                            reg.origin,
+                            selected_instructions::VirtualRegisterOrigin::BlockParameter { .. }
+                        )
+                })
+            && builder.instructions.iter().rev().any(|inst| {
+                inst.operands.len() == 1
+                    && inst.operands[0].virtual_register == hi_vreg
+                    && matches!(
+                        inst.kind,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(0)
+                                | semantic_vocabulary::IntegerValue::Signed(0),
+                        }
+                    )
+            });
+        let value = if let Some(zkey) = zext_key
+            && hi_is_const_zero
+        {
+            let dst = alloc_vector_register(builder, zkey, 1, 128)?;
+            builder.emit(
+                SelectedInstructionKind::PackedFromGpr64ZeroExtend,
+                zkey,
+                &[lo_vreg, dst],
+                prov,
+            )?;
+            dst
+        } else {
+            let dst = alloc_vector_register(builder, pair_key, 2, 128)?;
+            builder.emit(
+                SelectedInstructionKind::PackedFromGpr64Pair,
+                pair_key,
+                &[lo_vreg, hi_vreg, dst],
+                prov,
+            )?;
+            dst
+        };
+        let cursor = (chunk_idx as u32) * 16;
+        builder
+            .transport
+            .push_packed_vector(dest_place, cursor, 16, value);
     }
     Ok(true)
 }

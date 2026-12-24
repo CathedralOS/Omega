@@ -3,7 +3,7 @@
 // LegalizedOperations, and Stage 01 instruction selection.
 
 use semantic_vocabulary::{
-    BlockId, EdgeId, MachineId, OperationId, PlaceId, ScalarType, StructuralTypeId,
+    BlockId, EdgeId, MachineId, ObligationId, OperationId, PlaceId, ScalarType, StructuralTypeId,
 };
 
 /// Register-class classification for a structural place derived directly from
@@ -61,6 +61,15 @@ pub struct InlinedBlockOrigin {
     pub origin_block: BlockId,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct InlinedObligationOrigin {
+    pub operation: OperationId,
+    pub obligation: ObligationId,
+    pub origin_machine: MachineId,
+    pub origin_operation: OperationId,
+    pub origin_obligation: ObligationId,
+}
+
 /// Sorted origin tables mapping caller-local IDs created by target-neutral
 /// acyclic call inlining back to their source `(MachineId, origin_id)` so
 /// `AcceptedObligationFact` lookup and provenance verification remain exact
@@ -70,11 +79,15 @@ pub struct InlinedProvenanceOrigins {
     pub operations: Vec<InlinedOperationOrigin>,
     pub edges: Vec<InlinedEdgeOrigin>,
     pub blocks: Vec<InlinedBlockOrigin>,
+    pub obligations: Vec<InlinedObligationOrigin>,
 }
 
 impl InlinedProvenanceOrigins {
     pub fn is_empty(&self) -> bool {
-        self.operations.is_empty() && self.edges.is_empty() && self.blocks.is_empty()
+        self.operations.is_empty()
+            && self.edges.is_empty()
+            && self.blocks.is_empty()
+            && self.obligations.is_empty()
     }
 
     pub fn sort_and_dedup(&mut self) {
@@ -87,6 +100,65 @@ impl InlinedProvenanceOrigins {
         if self.blocks.len() > 1 && !self.blocks.is_sorted_by_key(|row| row.block) {
             self.blocks.sort_unstable_by_key(|row| row.block);
         }
+        if self.obligations.len() > 1
+            && !self
+                .obligations
+                .is_sorted_by_key(|row| (row.operation, row.obligation))
+        {
+            self.obligations
+                .sort_unstable_by_key(|row| (row.operation, row.obligation));
+        }
+    }
+
+    pub fn resolve_obligation(
+        &self,
+        owner_machine: MachineId,
+        operation: OperationId,
+        obligation: ObligationId,
+    ) -> (MachineId, OperationId, ObligationId) {
+        if !self.obligations.is_empty()
+            && let Ok(index) = self
+                .obligations
+                .binary_search_by_key(&(operation, obligation), |row| {
+                    (row.operation, row.obligation)
+                })
+        {
+            let row = self.obligations[index];
+            return (
+                row.origin_machine,
+                row.origin_operation,
+                row.origin_obligation,
+            );
+        }
+        let (origin_machine, origin_operation) = self.resolve_operation(owner_machine, operation);
+        (origin_machine, origin_operation, obligation)
+    }
+
+    pub fn resolve_obligation_unsorted(
+        &self,
+        owner_machine: MachineId,
+        operation: OperationId,
+        obligation: ObligationId,
+    ) -> (MachineId, OperationId, ObligationId) {
+        if let Some(row) = self
+            .obligations
+            .iter()
+            .find(|row| row.operation == operation && row.obligation == obligation)
+        {
+            return (
+                row.origin_machine,
+                row.origin_operation,
+                row.origin_obligation,
+            );
+        }
+        if let Some(row) = self
+            .operations
+            .iter()
+            .find(|row| row.operation == operation)
+        {
+            return (row.origin_machine, row.origin_operation, obligation);
+        }
+        (owner_machine, operation, obligation)
     }
 
     pub fn resolve_operation(

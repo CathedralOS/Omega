@@ -642,7 +642,9 @@ pub(super) fn packed_reg_equivalent(
             Some((kind, keys.packed_convert_f32x4_to_i32x4_saturating_reg?))
         }
         K::PackedReduceIntReg { .. } => Some((kind, keys.packed_reduce_int_reg?)),
-        K::PackedCopy128Reg => Some((K::PackedCopy128Reg, keys.packed_copy_128_reg?)),
+        K::PackedCopy128Reg | K::PackedLoadI16x4ZeroExtend => {
+            Some((K::PackedCopy128Reg, keys.packed_copy_128_reg?))
+        }
         K::PackedMulHighI16x8 => Some((K::PackedMulHighI16x8Reg, keys.packed_mul_high_i16x8_reg?)),
         K::PackedMulHighRoundScaleI16x8 => Some((
             K::PackedMulHighRoundScaleI16x8Reg,
@@ -892,7 +894,7 @@ pub(crate) fn packed_consumer_admits_vector(
         arg.access == StructuralAccess::SharedBorrow
             && expected_bytes == target_bytes
             && (arg.path.is_empty()
-                || super::super::vector_ssa::argument_projects_whole_zero(
+                || super::super::vector_ssa::argument_projects_vector_whole_zero(
                     source,
                     arg,
                     expected_bytes,

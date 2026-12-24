@@ -263,6 +263,114 @@ pub(in crate::selected_form_encoding) fn try_encode(
                 },
             )
         }
+        Kind::VectorCopyBytes => {
+            let [src, dst, count, cur, byte] = match request_registers::<5>(
+                physical,
+                alternative,
+                Fam::VectorCopyBytes,
+                operands,
+                3,
+            ) {
+                Ok(r) => r,
+                Err(e) => return Some(Err(e)),
+            };
+            let ldp_q = |rt1: u8, rt2: u8, rn: u8, imm7: u32| -> u32 {
+                0xad40_0000
+                    | ((imm7 & 0x7f) << 15)
+                    | (u32::from(rt2) << 10)
+                    | (u32::from(rn) << 5)
+                    | u32::from(rt1)
+            };
+            let stp_q = |rt1: u8, rt2: u8, rn: u8, imm7: u32| -> u32 {
+                0xad00_0000
+                    | ((imm7 & 0x7f) << 15)
+                    | (u32::from(rt2) << 10)
+                    | (u32::from(rn) << 5)
+                    | u32::from(rt1)
+            };
+            let ldur_q0_neg16 = 0x3cc0_0000 | (0x1f0_u32 << 12) | (u32::from(byte) << 5);
+            let stur_q0_neg16 = 0x3c80_0000 | (0x1f0_u32 << 12) | (u32::from(byte) << 5);
+            // 64-byte NEON pair loop (2x ldp/stp q) followed by 32-byte, 16-byte,
+            // 8-byte, and 1-byte tails. Preserves src, dst, count; clobbers nzcv and q0..q3.
+            let words = [
+                enc::movz(cur, 64, 0),    //  0: cur = 64
+                enc::cmp_reg(cur, count), //  1: cur vs count
+                enc::b_cond(enc::HI, 11), //  2: if cur > count -> check32 (13)
+                // loop64 (3):
+                enc::rrr(0x8b00_0000, byte, src, cur), //  3: add byte, src, cur
+                ldp_q(0, 1, byte, 0x7c),               //  4: ldp q0, q1, [byte, #-64]
+                ldp_q(2, 3, byte, 0x7e),               //  5: ldp q2, q3, [byte, #-32]
+                enc::rrr(0x8b00_0000, byte, dst, cur), //  6: add byte, dst, cur
+                stp_q(0, 1, byte, 0x7c),               //  7: stp q0, q1, [byte, #-64]
+                stp_q(2, 3, byte, 0x7e),               //  8: stp q2, q3, [byte, #-32]
+                enc::rri12(0xb100_0000, cur, cur, 64), //  9: adds cur, cur, #64
+                enc::b_cond(enc::HS, 3),               // 10: b.cs check32 (13) on u64 wrap
+                enc::cmp_reg(cur, count),              // 11: cur vs count
+                enc::b_cond(enc::LS, -9),              // 12: if cur <= count -> loop64 (3)
+                // check32 (13): cur == off + 64
+                enc::rri12(0xd100_0000, cur, cur, 32), // 13: cur = off + 32
+                enc::cmp_reg(cur, count),              // 14: cur vs count
+                enc::b_cond(enc::HI, 6),               // 15: if cur > count -> check16 (21)
+                enc::rrr(0x8b00_0000, byte, src, cur), // 16: add byte, src, cur
+                ldp_q(0, 1, byte, 0x7e),               // 17: ldp q0, q1, [byte, #-32]
+                enc::rrr(0x8b00_0000, byte, dst, cur), // 18: add byte, dst, cur
+                stp_q(0, 1, byte, 0x7e),               // 19: stp q0, q1, [byte, #-32]
+                enc::rri12(0x9100_0000, cur, cur, 32), // 20: cur = (off + 32) + 32
+                // check16 (21): cur == off + 32
+                enc::rri12(0xd100_0000, cur, cur, 16), // 21: cur = off + 16
+                enc::cmp_reg(cur, count),              // 22: cur vs count
+                enc::b_cond(enc::HI, 6),               // 23: if cur > count -> check8 (29)
+                enc::rrr(0x8b00_0000, byte, src, cur), // 24: add byte, src, cur
+                ldur_q0_neg16,                         // 25: ldur q0, [byte, #-16]
+                enc::rrr(0x8b00_0000, byte, dst, cur), // 26: add byte, dst, cur
+                stur_q0_neg16,                         // 27: stur q0, [byte, #-16]
+                enc::rri12(0x9100_0000, cur, cur, 16), // 28: cur = (off + 16) + 16
+                // check8 (29): cur == off + 16
+                enc::rri12(0xd100_0000, cur, cur, 8), // 29: cur = off + 8
+                enc::cmp_reg(cur, count),             // 30: cur vs count
+                enc::b_cond(enc::HI, 5),              // 31: if cur > count -> check1 (36)
+                enc::rri12(0xd100_0000, cur, cur, 8), // 32: cur = off
+                enc::rrr(0xf860_6800, byte, src, cur), // 33: ldr byte, [src, cur]
+                enc::rrr(0xf820_6800, byte, dst, cur), // 34: str byte, [dst, cur]
+                enc::rri12(0x9100_0000, cur, cur, 16), // 35: cur = (off + 8) + 8
+                // check1 (36): cur == off + 8
+                enc::rri12(0xd100_0000, cur, cur, 8), // 36: cur = off
+                enc::cmp_reg(cur, count),             // 37: cur vs count
+                enc::b_cond(enc::EQ, 6),              // 38: if cur == count -> done (44)
+                // byte_loop (39):
+                enc::rrr(0x3860_6800, byte, src, cur), // 39: ldrb byte, [src, cur]
+                enc::rrr(0x3820_6800, byte, dst, cur), // 40: strb byte, [dst, cur]
+                enc::rri12(0x9100_0000, cur, cur, 1),  // 41: cur += 1
+                enc::cmp_reg(cur, count),              // 42: cur vs count
+                enc::b_cond(enc::NE, -4),              // 43: if cur != count -> byte_loop (39)
+            ];
+            let mut encoded = match nzcv_effects_encoding(
+                physical,
+                operands,
+                enc::to_bytes(&words),
+                3,
+                MemEff::CopyBytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                    count_operand: 2,
+                },
+            ) {
+                Ok(encoded) => encoded,
+                Err(error) => return Some(Err(error)),
+            };
+            let clobbers = &mut encoded.footprint.encoded.implicit_unit_clobbers;
+            for name in ["q0", "q1", "q2", "q3"] {
+                let Some(view) = physical.model().view_named(name) else {
+                    return Some(Err(Error::EncodedFormMismatch));
+                };
+                clobbers.extend(view.units.iter().copied());
+            }
+            if !clobbers.is_sorted() {
+                clobbers.sort_unstable();
+            }
+            clobbers.dedup();
+            return Some(Ok(encoded));
+        }
         Kind::ZeroBytes => {
             let [dst, count, cur] =
                 match request_registers::<3>(physical, alternative, Fam::ZeroBytes, operands, 2) {

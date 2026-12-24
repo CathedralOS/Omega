@@ -794,6 +794,31 @@ fn byte_sequences_and_encoded_scalar_match_golden_bytes_and_reject_mutations() {
         .is_err()
     );
 
+    let vec_copy = encode_aarch64_selected_form(
+        p,
+        Kind::VectorCopyBytes,
+        key(Fam::VectorCopyBytes),
+        &copy_ops,
+    )
+    .unwrap();
+    assert_eq!(vec_copy.bytes().len(), 176);
+    rejects_every_bit_flip(
+        p,
+        Kind::VectorCopyBytes,
+        key(Fam::VectorCopyBytes),
+        &copy_ops,
+        vec_copy.bytes(),
+    );
+    assert!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::VectorCopyBytes,
+            key(Fam::VectorCopyBytes),
+            &vs(p, &["x0", "x1", "x2", "x0", "x4"])
+        )
+        .is_err()
+    );
+
     let cmp_ops = vs(p, &["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"]);
     let cmp = encode_aarch64_selected_form(
         p,

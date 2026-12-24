@@ -15,15 +15,16 @@ use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractOperationPlan,
     AbstractParameter, AbstractResult, AbstractStructuralBinding, AbstractStructuralCallResult,
     AbstractStructuralCaseSuccessor, AbstractSuccessor, AtomicResidencyEdge, AtomicResidencySource,
-    InlinedBlockOrigin, InlinedEdgeOrigin, InlinedOperationOrigin, StructuralCopyPath,
-    StructuralWindowRoot, ValueBinding, compute_function_place_facts,
+    InlinedBlockOrigin, InlinedEdgeOrigin, InlinedObligationOrigin, InlinedOperationOrigin,
+    StructuralCopyPath, StructuralWindowRoot, ValueBinding, compute_function_place_facts,
 };
 use optimization_core::{Optimization, OptimizationSelections};
 use optimization_unit::PsiOptimizationUnit;
 use semantic_vocabulary::{
-    BlockId, CanonicalStructuralPathSegment, EdgeId, MachineId, OperationId, PlaceId, ScalarType,
-    StructuralTypeId, ValueId,
+    BlockId, CanonicalStructuralPathSegment, EdgeId, MachineId, ObligationId, OperationId, PlaceId,
+    ScalarType, StructuralTypeId, ValueId,
 };
+use std::cell::{Cell, RefCell};
 use terminal_psi::control_flow::ByteSequenceOperand;
 use terminal_psi::{
     ElementViewRegion, RecordFieldInitializer, RecordFieldValue, RegisterAccessEvent,
@@ -33,17 +34,23 @@ use terminal_psi::{
 };
 use verified_optimization_input::AdmittedLoweringFacts;
 
-const SIMD_LEAF_MAX_OPS: usize = 48;
-const SIMD_LEAF_MAX_BLOCKS: usize = 4;
+const SIMD_LEAF_MAX_OPS: usize = 256;
+const SIMD_LEAF_MAX_BLOCKS: usize = 20;
 const TINY_WRAPPER_MAX_OPS: usize = 16;
-const GENERAL_CALLEE_MAX_OPS: usize = 80;
-const GENERAL_CALLEE_MAX_BLOCKS: usize = 16;
-const SINGLE_SITE_CALLEE_MAX_OPS: usize = 200;
-const SINGLE_SITE_CALLEE_MAX_BLOCKS: usize = 32;
-const CALLER_MAX_OPS: usize = 4096;
+const LOOP_CALLEE_MAX_OPS: usize = 160;
+const LOOP_CALLEE_MAX_BLOCKS: usize = 24;
+const GENERAL_CALLEE_MAX_OPS: usize = 180;
+const GENERAL_CALLEE_MAX_BLOCKS: usize = 32;
+const SINGLE_SITE_CALLEE_MAX_OPS: usize = 480;
+const SINGLE_SITE_CALLEE_MAX_BLOCKS: usize = 64;
+const CALLER_MAX_OPS: usize = 8192;
+const SMALL_LEAF_CALLER_MAX_OPS: usize = 32768;
 /// Refuse to inline any callee whose non-parameter local places total more than
 /// 4 KiB so cold fallback buffers never hoist giant stack probes into hot callers.
 const MAX_INLINED_CALLEE_FRAME_BYTES: u64 = 4096;
+const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 4096;
+const MAX_REPEATED_INLINE_LOCAL_BYTES: u64 = 512;
+const MAX_CALLER_LOCAL_BYTES: u64 = 8192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InlineMode {
@@ -57,6 +64,8 @@ struct CalleeInlineFacts {
     op_count: Option<usize>,
     local_frame_bytes: Option<u64>,
     is_simd_or_bitop: Option<bool>,
+    has_cfg_loop: Option<bool>,
+    local_bytes: Option<u64>,
     sound: Option<bool>,
 }
 
@@ -79,16 +88,29 @@ impl CalleeInlineFacts {
             .get_or_insert_with(|| is_simd_or_bitop_function(callee))
     }
 
+    fn has_cfg_loop(&mut self, callee: &AbstractFunction) -> bool {
+        *self
+            .has_cfg_loop
+            .get_or_insert_with(|| function_has_cfg_loop(callee))
+    }
+
+    fn local_bytes(&mut self, callee: &AbstractFunction) -> u64 {
+        *self
+            .local_bytes
+            .get_or_insert_with(|| callee_non_vector_local_bytes(callee))
+    }
+
     fn within_budget(
         &mut self,
         callee: &AbstractFunction,
         call_sites: usize,
         mode: InlineMode,
         caller_ops: usize,
+        caller_local_bytes: u64,
     ) -> bool {
         let ops = self.op_count(callee);
         let blocks = callee.blocks.len();
-        if caller_ops + ops > CALLER_MAX_OPS {
+        if caller_ops + ops > SMALL_LEAF_CALLER_MAX_OPS {
             return false;
         }
         if mode == InlineMode::Off {
@@ -97,22 +119,43 @@ impl CalleeInlineFacts {
         if self.local_frame_bytes(callee) > MAX_INLINED_CALLEE_FRAME_BYTES {
             return false;
         }
+        let local_bytes = self.local_bytes(callee);
+        let max_local_bytes = if call_sites <= 1 {
+            MAX_INLINED_CALLEE_LOCAL_BYTES
+        } else {
+            MAX_REPEATED_INLINE_LOCAL_BYTES
+        };
+        if local_bytes > max_local_bytes {
+            return false;
+        }
+        if local_bytes > 0
+            && caller_local_bytes.saturating_add(local_bytes) > MAX_CALLER_LOCAL_BYTES
+        {
+            return false;
+        }
+        let is_small_simd_leaf = ops <= SIMD_LEAF_MAX_OPS
+            && blocks <= SIMD_LEAF_MAX_BLOCKS
+            && local_bytes <= 256
+            && !self.has_cfg_loop(callee)
+            && self.is_simd_or_bitop(callee);
+        let is_tiny_wrapper = blocks <= 4
+            && ops <= TINY_WRAPPER_MAX_OPS
+            && local_bytes == 0
+            && !self.has_cfg_loop(callee);
         match mode {
             InlineMode::Off => false,
-            InlineMode::SimdLeavesOnly => {
-                ops <= SIMD_LEAF_MAX_OPS
-                    && blocks <= SIMD_LEAF_MAX_BLOCKS
-                    && self.is_simd_or_bitop(callee)
-            }
+            InlineMode::SimdLeavesOnly => is_small_simd_leaf,
             InlineMode::FullAcyclic => {
-                if ops <= SIMD_LEAF_MAX_OPS
-                    && blocks <= SIMD_LEAF_MAX_BLOCKS
-                    && self.is_simd_or_bitop(callee)
-                {
+                if is_small_simd_leaf || is_tiny_wrapper {
                     return true;
                 }
-                if blocks == 1 && ops <= TINY_WRAPPER_MAX_OPS {
-                    return true;
+                if caller_ops + ops > CALLER_MAX_OPS {
+                    return false;
+                }
+                if self.has_cfg_loop(callee) {
+                    return ops <= LOOP_CALLEE_MAX_OPS
+                        && blocks <= LOOP_CALLEE_MAX_BLOCKS
+                        && local_bytes <= 256;
                 }
                 if call_sites <= 1
                     && ops <= SINGLE_SITE_CALLEE_MAX_OPS
@@ -142,6 +185,7 @@ pub(crate) fn inline_acyclic_calls(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
     lowering_facts: &AdmittedLoweringFacts,
+    target: target::NativeTarget,
     selections: &OptimizationSelections,
     take_blocks: bool,
 ) -> Result<Vec<MachineId>, optimization_unit::OptimizationUnitBuildError> {
@@ -180,6 +224,26 @@ pub(crate) fn inline_acyclic_calls(
     }
     for entry in lowering_facts.installed_interrupts().entries() {
         excluded_machines.insert(entry.machine, ());
+    }
+
+    // Fold target-impossible CPU feature probes (e.g. x86-64 AVX2 probes when
+    // targeting AArch64) and prune the resulting dead branches before computing
+    // call graphs, callee op counts, and inlining budgets.
+    let mut modified_machines: Vec<MachineId> = Vec::new();
+    {
+        let structural_types = plan.structural_types.as_slice();
+        for function in &mut plan.functions {
+            if lowering_facts
+                .assembly_call_plan(function.machine)
+                .is_some()
+                || excluded_machines.contains_key(&function.machine)
+            {
+                continue;
+            }
+            if fold_impossible_cpu_feature_probes(function, target, structural_types) {
+                modified_machines.push(function.machine);
+            }
+        }
     }
 
     // Build direct call graph and per-callee call-site counts.
@@ -235,7 +299,6 @@ pub(crate) fn inline_acyclic_calls(
     let structural_types = plan.structural_types.as_slice();
     let mut callee_facts: Vec<CalleeInlineFacts> =
         vec![CalleeInlineFacts::default(); machine_count];
-    let mut modified_machines: Vec<MachineId> = Vec::new();
     let mut slots: Vec<Option<AbstractFunction>> = plan.functions.drain(..).map(Some).collect();
 
     let inline_one_caller = |caller_idx: usize,
@@ -270,26 +333,25 @@ pub(crate) fn inline_acyclic_calls(
             return None;
         }
         let mut caller_ops = function_op_count(caller);
-        if caller_ops > CALLER_MAX_OPS {
+        if caller_ops > SMALL_LEAF_CALLER_MAX_OPS {
             return None;
         }
+        let mut caller_local_bytes = callee_non_vector_local_bytes(caller);
         let mut changed = false;
         let mut guard_rounds = 0usize;
         let mut cursor_block = 0usize;
         let mut cursor_op = 0usize;
         let mut id_allocator: Option<IdAllocator> = None;
         let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
-        let caller_has_probe = function_has_cpu_feature_probe(caller);
         loop {
             guard_rounds += 1;
-            if guard_rounds > 256 || caller_ops > CALLER_MAX_OPS {
+            if guard_rounds > 2048 || caller_ops > SMALL_LEAF_CALLER_MAX_OPS {
                 break;
             }
             let next_site = find_next_inline_site(
                 caller,
                 read_slots,
                 caller_idx,
-                caller_has_probe,
                 &machine_index,
                 &is_cyclic,
                 &call_site_counts,
@@ -299,6 +361,7 @@ pub(crate) fn inline_acyclic_calls(
                 structural_types,
                 mode,
                 caller_ops,
+                caller_local_bytes,
                 cursor_block,
                 cursor_op,
                 &mut caller_roots,
@@ -309,6 +372,9 @@ pub(crate) fn inline_acyclic_calls(
             let Some(callee_ref) = read_slots[callee_idx].as_ref() else {
                 break;
             };
+            let callee_local_bytes = read_facts[callee_idx]
+                .local_bytes
+                .unwrap_or_else(|| callee_non_vector_local_bytes(callee_ref));
             let alloc = id_allocator.get_or_insert_with(|| IdAllocator::from_function(caller));
             let roots_ref = caller_roots
                 .as_mut()
@@ -326,6 +392,7 @@ pub(crate) fn inline_acyclic_calls(
                 cursor_block = block_idx;
                 cursor_op = op_idx;
                 caller_ops = (caller_ops as isize + op_delta).max(0) as usize;
+                caller_local_bytes = caller_local_bytes.saturating_add(callee_local_bytes);
             } else {
                 break;
             }
@@ -333,6 +400,7 @@ pub(crate) fn inline_acyclic_calls(
         if !changed {
             return None;
         }
+        fold_impossible_cpu_feature_probes(caller, target, structural_types);
         merge_trivial_jump_blocks(caller);
         if caller.blocks.len() > 1 && !caller.blocks.is_sorted_by_key(|block| block.block) {
             caller.blocks.sort_by_key(|block| block.block);
@@ -341,6 +409,8 @@ pub(crate) fn inline_acyclic_calls(
         caller.place_facts = compute_function_place_facts(caller, structural_types);
         let ops = function_op_count(caller);
         let is_simd = is_simd_or_bitop_function(caller);
+        let has_loop = function_has_cfg_loop(caller);
+        let local_bytes = callee_non_vector_local_bytes(caller);
         let sound = !excluded_machines.contains_key(&caller.machine)
             && callee_is_sound_to_inline(caller, lowering_facts);
         let frame_bytes = callee_local_frame_bytes(caller);
@@ -348,6 +418,8 @@ pub(crate) fn inline_acyclic_calls(
             op_count: Some(ops),
             local_frame_bytes: Some(frame_bytes),
             is_simd_or_bitop: Some(is_simd),
+            has_cfg_loop: Some(has_loop),
+            local_bytes: Some(local_bytes),
             sound: Some(sound),
         })
     };
@@ -367,6 +439,8 @@ pub(crate) fn inline_acyclic_calls(
                 if callee_facts[callee_idx].op_count.is_some()
                     && callee_facts[callee_idx].local_frame_bytes.is_some()
                     && callee_facts[callee_idx].is_simd_or_bitop.is_some()
+                    && callee_facts[callee_idx].has_cfg_loop.is_some()
+                    && callee_facts[callee_idx].local_bytes.is_some()
                     && callee_facts[callee_idx].sound.is_some()
                 {
                     continue;
@@ -383,6 +457,8 @@ pub(crate) fn inline_acyclic_calls(
                     let frame_bytes = facts.local_frame_bytes(callee);
                     if frame_bytes <= MAX_INLINED_CALLEE_FRAME_BYTES {
                         facts.is_simd_or_bitop(callee);
+                        facts.has_cfg_loop(callee);
+                        facts.local_bytes(callee);
                         facts.is_sound(callee, lowering_facts, &excluded_machines);
                     }
                 }
@@ -635,18 +711,33 @@ fn tarjan_sccs(node_count: usize, edges: &[Vec<usize>]) -> (Vec<Vec<usize>>, Vec
     (state.sccs, is_cyclic)
 }
 
-fn function_has_cpu_feature_probe(function: &AbstractFunction) -> bool {
-    function.blocks.iter().any(|block| {
-        block.operations.iter().any(|operation| {
-            matches!(
-                operation,
-                AbstractOperation::RegisterAccess {
-                    event: terminal_psi::RegisterAccessEvent::CpuFeatureProbe(_),
-                    ..
+fn callee_non_vector_local_bytes(function: &AbstractFunction) -> u64 {
+    let mut total = 0u64;
+    for block in &function.blocks {
+        for operation in &block.operations {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "only local storage establishment ops allocate caller stack frames when inlined"
+            )]
+            let place = match operation {
+                AbstractOperation::EstablishStructuralLocal { result, .. }
+                | AbstractOperation::EstablishZeroedStructural { result, .. }
+                | AbstractOperation::EstablishScalarArray { result, .. }
+                | AbstractOperation::EstablishStructuralArray { result, .. } => result.place,
+                _ => continue,
+            };
+            if let Ok(idx) = function
+                .place_facts
+                .binary_search_by_key(&place, |fact| fact.place)
+            {
+                let fact = function.place_facts[idx];
+                if !fact.reg_class.is_vector() && fact.byte_size > 32 {
+                    total = total.saturating_add(u64::from(fact.byte_size));
                 }
-            )
-        })
-    })
+            }
+        }
+    }
+    total
 }
 
 fn function_op_count(function: &AbstractFunction) -> usize {
@@ -792,7 +883,12 @@ fn callee_is_sound_to_inline(
     callee: &AbstractFunction,
     lowering_facts: &AdmittedLoweringFacts,
 ) -> bool {
-    if function_has_cfg_loop(callee) {
+    if !callee
+        .blocks
+        .iter()
+        .find(|block| block.block == callee.entry)
+        .is_some_and(|entry| entry.parameters.is_empty() && entry.structural_parameters.is_empty())
+    {
         return false;
     }
     if lowering_facts.assembly_call_plan(callee.machine).is_some() {
@@ -802,9 +898,6 @@ fn callee_is_sound_to_inline(
         return false;
     }
     if callee.blocks.is_empty() || !callee_has_normal_return(callee) {
-        return false;
-    }
-    if function_has_cpu_feature_probe(callee) {
         return false;
     }
     for block in &callee.blocks {
@@ -1035,7 +1128,6 @@ fn find_next_inline_site(
     caller: &AbstractFunction,
     read_slots: &[Option<AbstractFunction>],
     caller_idx: usize,
-    caller_has_probe: bool,
     machine_index: &DenseIdMap<MachineId, usize>,
     is_cyclic: &[bool],
     call_site_counts: &[usize],
@@ -1045,6 +1137,7 @@ fn find_next_inline_site(
     structural_types: &[StructuralTypeDeclaration],
     mode: InlineMode,
     caller_ops: usize,
+    caller_local_bytes: u64,
     start_block: usize,
     start_op: usize,
     caller_roots: &mut Option<DenseIdMap<PlaceId, StructuralWindowRoot>>,
@@ -1109,10 +1202,13 @@ fn find_next_inline_site(
             {
                 continue;
             }
-            if !facts.within_budget(callee, call_site_counts[callee_idx], mode, caller_ops) {
-                continue;
-            }
-            if caller_has_probe && !facts.is_simd_or_bitop(callee) {
+            if !facts.within_budget(
+                callee,
+                call_site_counts[callee_idx],
+                mode,
+                caller_ops,
+                caller_local_bytes,
+            ) {
                 continue;
             }
             if !facts.is_sound(callee, lowering_facts, excluded_machines) {
@@ -1286,28 +1382,14 @@ fn call_site_arguments_compatible(
         (&StructuralParameterDeclaration, &StructuralArgument),
     > = DenseIdMap::new();
     for (param, arg) in callee.structural_parameters.iter().zip(structural_args) {
-        // `RuntimeIndex { obligation }` in a caller structural argument is
-        // owned by `(caller_machine, call_op)`. `InlinedProvenanceOrigins` maps
-        // each spliced operation to `(callee_machine, callee_op)`, so splicing
-        // `arg.path` into callee operations breaks `obligations::retained_fact`
-        // with `SourceCustodyMismatch`.
-        if arg
-            .path
-            .iter()
-            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
-        {
-            return false;
-        }
         if let Some(param_decl) = find_structural_type(structural_types, param.structural_type)
             && param_decl.shape.is_view_descriptor()
         {
             // View-descriptor parameters may cross a call boundary with a
             // different descriptor `StructuralTypeId` or occurrence access
-            // (see `structural_actual_matches`). Inlining substitutes `param`
-            // directly into operations whose lowering re-reads the enclosing
-            // function's `StructuralTypeId` and occurrence access, so only
-            // inline when the caller argument preserves the exact descriptor
-            // type (and occurrence access whenever the descriptor omits one).
+            // (see `structural_actual_matches`). Allow substitution whenever
+            // the caller argument preserves descriptor geometry without
+            // widening access (exact access match or `MutableBorrow` -> `SharedBorrow`).
             let descriptor_has_access = matches!(
                 param_decl.shape,
                 StructuralTypeShape::ElementView {
@@ -1321,13 +1403,31 @@ fn call_site_arguments_compatible(
                         }
                 )
             );
-            let same_descriptor = arg.path.is_empty()
+            let compatible_descriptor = arg.path.is_empty()
                 && caller_roots.get(&arg.place).is_some_and(|root| {
-                    root.structural_type() == param.structural_type
+                    if root.structural_type() == param.structural_type
                         && (descriptor_has_access
                             || root_access(root, structural_types) == Some(param.access))
+                    {
+                        return true;
+                    }
+                    let Some(root_decl) =
+                        find_structural_type(structural_types, root.structural_type())
+                    else {
+                        return false;
+                    };
+                    if !terminal_semantics::descriptor_geometry_matches(
+                        &root_decl.shape,
+                        &param_decl.shape,
+                    ) {
+                        return false;
+                    }
+                    let root_eff = root_access(root, structural_types);
+                    root_eff == Some(param.access)
+                        || (root_eff == Some(StructuralAccess::MutableBorrow)
+                            && param.access == StructuralAccess::SharedBorrow)
                 });
-            if !same_descriptor {
+            if !compatible_descriptor {
                 return false;
             }
         }
@@ -1455,8 +1555,11 @@ fn call_site_arguments_compatible(
                     }
                 }
                 AbstractOperation::ReturnStructural { source, .. } => {
-                    if let Some((_, arg)) = param_arg_by_place.get(source)
-                        && !arg.path.is_empty()
+                    if let Some((param, arg)) = param_arg_by_place.get(source)
+                        && (!arg.path.is_empty()
+                            || caller_roots
+                                .get(&arg.place)
+                                .is_none_or(|root| root.structural_type() != param.structural_type))
                     {
                         return false;
                     }
@@ -1471,10 +1574,13 @@ fn call_site_arguments_compatible(
                     cleanup_actions,
                     ..
                 } => {
-                    if structural_bindings.iter().any(|binding| {
-                        param_arg_by_place
-                            .get(&binding.argument.place)
-                            .is_some_and(|(_, arg)| !arg.path.is_empty())
+                    if !structural_bindings.iter().all(|binding| {
+                        structural_binding_compatible(
+                            binding,
+                            &param_arg_by_place,
+                            caller_roots,
+                            structural_types,
+                        )
                     }) || !cleanup_actions_compatible(cleanup_actions, &param_arg_by_place)
                     {
                         return false;
@@ -1495,14 +1601,17 @@ fn call_site_arguments_compatible(
                     when_false,
                     ..
                 } => {
-                    if when_true
+                    if !when_true
                         .structural_bindings
                         .iter()
                         .chain(&when_false.structural_bindings)
-                        .any(|binding| {
-                            param_arg_by_place
-                                .get(&binding.argument.place)
-                                .is_some_and(|(_, arg)| !arg.path.is_empty())
+                        .all(|binding| {
+                            structural_binding_compatible(
+                                binding,
+                                &param_arg_by_place,
+                                caller_roots,
+                                structural_types,
+                            )
                         })
                         || !cleanup_actions_compatible(
                             &when_true.cleanup_actions,
@@ -1528,10 +1637,13 @@ fn call_site_arguments_compatible(
                         }
                     }
                     if cases.iter().any(|case| {
-                        case.structural_bindings.iter().any(|binding| {
-                            param_arg_by_place
-                                .get(&binding.argument.place)
-                                .is_some_and(|(_, arg)| !arg.path.is_empty())
+                        !case.structural_bindings.iter().all(|binding| {
+                            structural_binding_compatible(
+                                binding,
+                                &param_arg_by_place,
+                                caller_roots,
+                                structural_types,
+                            )
                         }) || !cleanup_actions_compatible(
                             &case.cleanup_actions,
                             &param_arg_by_place,
@@ -1556,21 +1668,83 @@ fn call_site_arguments_compatible(
                 AbstractOperation::PrimitiveScalarRead { source, .. } => {
                     if let Some((_, arg)) = param_arg_by_place.get(source)
                         && !arg.path.is_empty()
-                        && caller_roots.get(&arg.place).is_none_or(|root| {
-                            arg_path_crosses_canonical_view(
-                                structural_types,
-                                root.structural_type(),
-                                &arg.path,
-                            )
-                        })
+                        && (arg
+                            .path
+                            .iter()
+                            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+                            || caller_roots.get(&arg.place).is_none_or(|root| {
+                                arg_path_crosses_canonical_view(
+                                    structural_types,
+                                    root.structural_type(),
+                                    &arg.path,
+                                )
+                            }))
                     {
                         return false;
                     }
                 }
+                AbstractOperation::EstablishRecord { fields, .. }
+                | AbstractOperation::EstablishCase { fields, .. } => {
+                    for field in fields {
+                        if let RecordFieldValue::Structural(src) = &field.value
+                            && let Some((_, arg)) = param_arg_by_place.get(&src.place)
+                            && arg.path.iter().any(|seg| {
+                                matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
+                            })
+                        {
+                            return false;
+                        }
+                    }
+                }
+                AbstractOperation::EstablishStructuralArray { elements, .. } => {
+                    for src in elements {
+                        if let Some((_, arg)) = param_arg_by_place.get(&src.place)
+                            && arg.path.iter().any(|seg| {
+                                matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
+                            })
+                        {
+                            return false;
+                        }
+                    }
+                }
+                AbstractOperation::MoveStructuralValue { source, .. }
+                | AbstractOperation::DecomposeStructuralValue {
+                    subject: source, ..
+                }
+                | AbstractOperation::TransformContent { source, .. } => {
+                    if let Some((_, arg)) = param_arg_by_place.get(&source.place)
+                        && arg
+                            .path
+                            .iter()
+                            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+                    {
+                        return false;
+                    }
+                }
+                AbstractOperation::StructuralCaseMembership { source, .. }
+                | AbstractOperation::ReleaseReference { source, .. } => {
+                    if let Some((_, arg)) = param_arg_by_place.get(source)
+                        && arg
+                            .path
+                            .iter()
+                            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+                    {
+                        return false;
+                    }
+                }
+                AbstractOperation::AtomicEvent { .. }
+                | AbstractOperation::BoundaryCall { .. }
+                | AbstractOperation::ExternalCompletion { .. } => {
+                    if structural_args.iter().any(|arg| {
+                        arg.path
+                            .iter()
+                            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+                    }) {
+                        return false;
+                    }
+                }
                 AbstractOperation::EstablishScalarArray { .. }
-                | AbstractOperation::EstablishStructuralArray { .. }
                 | AbstractOperation::EstablishPrimitiveLocal { .. }
-                | AbstractOperation::StructuralCaseMembership { .. }
                 | AbstractOperation::ByteSequenceSubslice { .. }
                 | AbstractOperation::ByteSequenceRead { .. }
                 | AbstractOperation::ByteSequencePredicate { .. }
@@ -1585,20 +1759,13 @@ fn call_site_arguments_compatible(
                 | AbstractOperation::ElementViewWrite { .. }
                 | AbstractOperation::ElementViewSubslice { .. }
                 | AbstractOperation::ElementViewFixedArray { .. }
-                | AbstractOperation::MoveStructuralValue { .. }
-                | AbstractOperation::DecomposeStructuralValue { .. }
-                | AbstractOperation::TransformContent { .. }
-                | AbstractOperation::AtomicEvent { .. }
-                | AbstractOperation::EstablishCase { .. }
                 | AbstractOperation::EstablishByteSequenceConcatenation { .. }
                 | AbstractOperation::EstablishByteSequenceLiteral { .. }
                 | AbstractOperation::EstablishTrivialAffineLocal { .. }
                 | AbstractOperation::EstablishZeroedStructural { .. }
                 | AbstractOperation::EstablishStructuralLocal { .. }
-                | AbstractOperation::EstablishRecord { .. }
                 | AbstractOperation::CallStructural { .. }
                 | AbstractOperation::SelectMachine { .. }
-                | AbstractOperation::BoundaryCall { .. }
                 | AbstractOperation::PortWrite { .. }
                 | AbstractOperation::RegisterAccess { .. }
                 | AbstractOperation::Call { .. }
@@ -1628,22 +1795,17 @@ fn call_site_arguments_compatible(
                 | AbstractOperation::BorrowAt { .. }
                 | AbstractOperation::UpgradeMutability { .. }
                 | AbstractOperation::EstablishReference { .. }
-                | AbstractOperation::ReleaseReference { .. }
                 | AbstractOperation::EliminateEmpty { .. }
                 | AbstractOperation::InvokeNoNormal { .. }
-                | AbstractOperation::ExternalCompletion { .. }
                 | AbstractOperation::Crash { .. }
                 | AbstractOperation::PrivilegeExit { .. } => {}
                 AbstractOperation::PackedIntegerUnary { source, .. }
                 | AbstractOperation::PackedFloatUnary { source, .. } => {
                     if let Some((_, arg)) = param_arg_by_place.get(&source.place)
-                        && arg.path.iter().any(|seg| {
-                            matches!(
-                                seg,
-                                StructuralPathSegment::Referent
-                                    | StructuralPathSegment::RuntimeIndex { .. }
-                            )
-                        })
+                        && arg
+                            .path
+                            .iter()
+                            .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
                     {
                         return false;
                     }
@@ -1653,11 +1815,7 @@ fn call_site_arguments_compatible(
                     for source in [left, right] {
                         if let Some((_, arg)) = param_arg_by_place.get(&source.place)
                             && arg.path.iter().any(|seg| {
-                                matches!(
-                                    seg,
-                                    StructuralPathSegment::Referent
-                                        | StructuralPathSegment::RuntimeIndex { .. }
-                                )
+                                matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
                         {
                             return false;
@@ -1669,16 +1827,92 @@ fn call_site_arguments_compatible(
                     for source in [a, b, c] {
                         if let Some((_, arg)) = param_arg_by_place.get(&source.place)
                             && arg.path.iter().any(|seg| {
-                                matches!(
-                                    seg,
-                                    StructuralPathSegment::Referent
-                                        | StructuralPathSegment::RuntimeIndex { .. }
-                                )
+                                matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
                         {
                             return false;
                         }
                     }
+                }
+            }
+        }
+    }
+    true
+}
+
+fn structural_binding_compatible(
+    binding: &AbstractStructuralBinding,
+    param_arg_by_place: &DenseIdMap<
+        PlaceId,
+        (&StructuralParameterDeclaration, &StructuralArgument),
+    >,
+    caller_roots: &DenseIdMap<PlaceId, StructuralWindowRoot>,
+    structural_types: &[StructuralTypeDeclaration],
+) -> bool {
+    let Some((param, arg)) = param_arg_by_place.get(&binding.argument.place) else {
+        return true;
+    };
+    if arg
+        .path
+        .iter()
+        .any(|seg| matches!(seg, StructuralPathSegment::RuntimeIndex { .. }))
+    {
+        return false;
+    }
+    let Some(root) = caller_roots.get(&arg.place) else {
+        return false;
+    };
+    if arg.path.is_empty() && root.structural_type() != param.structural_type {
+        return false;
+    }
+    if matches!(
+        binding.argument.access,
+        StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+    ) {
+        match root {
+            StructuralWindowRoot::OwnedResult { result, .. } => {
+                if !matches!(
+                    result.multiplicity,
+                    terminal_psi::StructuralMultiplicity::Affine
+                        | terminal_psi::StructuralMultiplicity::Unrestricted
+                ) {
+                    return false;
+                }
+                let Some(decl) = find_structural_type(structural_types, result.structural_type)
+                else {
+                    return false;
+                };
+                if decl.shape.is_view_descriptor()
+                    || matches!(
+                        decl.shape,
+                        StructuralTypeShape::Reference { .. }
+                            | StructuralTypeShape::PrimitiveScalar(_)
+                    )
+                {
+                    return false;
+                }
+            }
+            StructuralWindowRoot::OwnedBlockParameter { parameter, .. } => {
+                if !matches!(
+                    parameter.multiplicity,
+                    terminal_psi::StructuralMultiplicity::Affine
+                        | terminal_psi::StructuralMultiplicity::Unrestricted
+                ) {
+                    return false;
+                }
+            }
+            StructuralWindowRoot::Parameter(caller_param) => {
+                if caller_param.access == StructuralAccess::SharedBorrow {
+                    return false;
+                }
+                if caller_param.access == StructuralAccess::Owned
+                    && !matches!(
+                        caller_param.multiplicity,
+                        terminal_psi::StructuralMultiplicity::Affine
+                            | terminal_psi::StructuralMultiplicity::Unrestricted
+                    )
+                {
+                    return false;
                 }
             }
         }
@@ -2002,6 +2236,7 @@ struct IdAllocator {
     next_place: u64,
     next_op: u64,
     next_edge: u64,
+    next_obligation: u64,
 }
 
 impl IdAllocator {
@@ -2041,12 +2276,21 @@ impl IdAllocator {
                 );
             }
         }
+        let max_obligation = function
+            .inlined_origins
+            .obligations
+            .iter()
+            .map(|row| row.obligation.get())
+            .max()
+            .unwrap_or(0)
+            .max(1_000_000_000);
         Self {
             next_block: max_block.saturating_add(1),
             next_value: max_value.saturating_add(1),
             next_place: max_place.saturating_add(1),
             next_op: max_op.saturating_add(1),
             next_edge: max_edge.saturating_add(1),
+            next_obligation: max_obligation.saturating_add(1),
         }
     }
 
@@ -2247,6 +2491,10 @@ struct Remapper<'a> {
     edge_map: DenseIdMap<EdgeId, EdgeId>,
     block_map: DenseIdMap<BlockId, BlockId>,
     new_window_roots: DenseIdMap<PlaceId, StructuralWindowRoot>,
+    caller_obligation_origins: Vec<(ObligationId, (MachineId, OperationId, ObligationId))>,
+    current_op: Cell<Option<OperationId>>,
+    next_obligation: Cell<u64>,
+    emitted_obligation_origins: RefCell<Vec<InlinedObligationOrigin>>,
 }
 
 impl<'a> Remapper<'a> {
@@ -2308,12 +2556,54 @@ impl<'a> Remapper<'a> {
             .collect()
     }
 
+    fn push_caller_arg_path(
+        &self,
+        out: &mut Vec<StructuralPathSegment>,
+        caller_path: &[StructuralPathSegment],
+    ) {
+        if self.caller_obligation_origins.is_empty() {
+            out.extend_from_slice(caller_path);
+            return;
+        }
+        for seg in caller_path {
+            if let StructuralPathSegment::RuntimeIndex { index, obligation } = seg {
+                let current_op = self
+                    .current_op
+                    .get()
+                    .expect("splicing RuntimeIndex into operation with psi_operation");
+                let &(_, (origin_machine, origin_operation, origin_obligation)) = self
+                    .caller_obligation_origins
+                    .iter()
+                    .find(|(obl, _)| obl == obligation)
+                    .expect("pre-resolved caller RuntimeIndex obligation origin");
+                let raw = self.next_obligation.get();
+                self.next_obligation.set(raw + 1);
+                let fresh_obligation = ObligationId::new(raw).expect("obligation id overflow");
+                self.emitted_obligation_origins
+                    .borrow_mut()
+                    .push(InlinedObligationOrigin {
+                        operation: current_op,
+                        obligation: fresh_obligation,
+                        origin_machine,
+                        origin_operation,
+                        origin_obligation,
+                    });
+                out.push(StructuralPathSegment::RuntimeIndex {
+                    index: *index,
+                    obligation: fresh_obligation,
+                });
+            } else {
+                out.push(seg.clone());
+            }
+        }
+    }
+
     fn map_structural_arg(&self, formal: &StructuralArgument) -> StructuralArgument {
         let mapped_tail = self.map_path_segments(&formal.path);
         match self.place_map.get(&formal.place) {
             Some(PlaceSubst::CallerArg { arg, .. }) => {
                 let mut path = Vec::with_capacity(arg.path.len() + mapped_tail.len());
-                path.extend_from_slice(&arg.path);
+                self.push_caller_arg_path(&mut path, &arg.path);
                 path.extend(mapped_tail);
                 StructuralArgument {
                     place: arg.place,
@@ -2343,7 +2633,7 @@ impl<'a> Remapper<'a> {
         match self.place_map.get(&place) {
             Some(PlaceSubst::CallerArg { arg, .. }) => {
                 let mut out = Vec::with_capacity(arg.path.len() + mapped_tail.len());
-                out.extend_from_slice(&arg.path);
+                self.push_caller_arg_path(&mut out, &arg.path);
                 out.extend(mapped_tail);
                 (arg.place, out)
             }
@@ -2391,7 +2681,7 @@ impl<'a> Remapper<'a> {
                     .expect("prechecked caller StructuralWindowRoot")
                     .clone();
                 let mut out = Vec::with_capacity(arg.path.len() + mapped_tail.len());
-                out.extend_from_slice(&arg.path);
+                self.push_caller_arg_path(&mut out, &arg.path);
                 out.extend(mapped_tail);
                 (caller_root, out)
             }
@@ -2565,6 +2855,8 @@ impl<'a> Remapper<'a> {
     }
 
     fn map_operation(&self, op: &AbstractOperation) -> AbstractOperation {
+        self.current_op
+            .set(op.psi_operation().map(|id| self.map_op(id)));
         match op {
             AbstractOperation::MachineAddress {
                 psi_operation,
@@ -4339,6 +4631,42 @@ fn inline_call_site(
         }
     }
 
+    let call_site_op = caller.blocks[block_idx].operations[op_idx].psi_operation();
+    let mut caller_obligation_origins = Vec::new();
+    if let Some(call_op) = call_site_op {
+        for arg in &structural_args {
+            for seg in &arg.path {
+                if let StructuralPathSegment::RuntimeIndex { obligation, .. } = seg
+                    && !caller_obligation_origins
+                        .iter()
+                        .any(|(obl, _)| obl == obligation)
+                {
+                    let resolved = caller.inlined_origins.resolve_obligation_unsorted(
+                        caller.machine,
+                        call_op,
+                        *obligation,
+                    );
+                    caller_obligation_origins.push((*obligation, resolved));
+                }
+            }
+        }
+    }
+
+    for row in &callee.inlined_origins.obligations {
+        if let Some(&fresh_op) = op_map.get(&row.operation) {
+            caller
+                .inlined_origins
+                .obligations
+                .push(InlinedObligationOrigin {
+                    operation: fresh_op,
+                    obligation: row.obligation,
+                    origin_machine: row.origin_machine,
+                    origin_operation: row.origin_operation,
+                    origin_obligation: row.origin_obligation,
+                });
+        }
+    }
+
     let remapper = Remapper {
         structural_types,
         value_map,
@@ -4347,6 +4675,10 @@ fn inline_call_site(
         edge_map,
         block_map,
         new_window_roots,
+        caller_obligation_origins,
+        current_op: Cell::new(None),
+        next_obligation: Cell::new(alloc.next_obligation),
+        emitted_obligation_origins: RefCell::new(Vec::new()),
     };
 
     if single_block_splice {
@@ -4412,6 +4744,11 @@ fn inline_call_site(
         }
 
         let spliced_len = spliced_ops.len();
+        alloc.next_obligation = remapper.next_obligation.get();
+        caller
+            .inlined_origins
+            .obligations
+            .extend(remapper.emitted_obligation_origins.into_inner());
         caller.blocks[block_idx]
             .operations
             .splice(op_idx..=op_idx, spliced_ops);
@@ -4657,6 +4994,11 @@ fn inline_call_site(
             }
         }
     }
+    alloc.next_obligation = remapper.next_obligation.get();
+    caller
+        .inlined_origins
+        .obligations
+        .extend(remapper.emitted_obligation_origins.into_inner());
     if let Some((old_producer, new_root)) = producer_subst {
         if let CallOutcome::Structural { result, .. } = &outcome {
             caller_roots.insert(result.place, new_root.clone());
@@ -5238,6 +5580,172 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
     }
 }
 
+fn cpu_feature_impossible_on_target(
+    feature: target::CpuFeature,
+    target: target::NativeTarget,
+) -> bool {
+    match feature {
+        target::CpuFeature::X86_64(_) => target.architecture != target::Architecture::X86_64,
+        target::CpuFeature::Aarch64(_) => target.architecture != target::Architecture::Aarch64,
+    }
+}
+
+fn fold_impossible_cpu_feature_probes(
+    function: &mut AbstractFunction,
+    target: target::NativeTarget,
+    structural_types: &[StructuralTypeDeclaration],
+) -> bool {
+    if !function.block_entry_claims.is_empty() {
+        return false;
+    }
+    let mut folded_probe = false;
+    let mut const_bools: DenseIdMap<ValueId, bool> = DenseIdMap::new();
+    for block in &mut function.blocks {
+        for operation in &mut block.operations {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "only CpuFeatureProbe and BooleanConstant feed target-impossible probe folding"
+            )]
+            match operation {
+                AbstractOperation::RegisterAccess {
+                    psi_operation,
+                    event: RegisterAccessEvent::CpuFeatureProbe(feature),
+                    result: Some(res),
+                    ..
+                } if cpu_feature_impossible_on_target(*feature, target) => {
+                    let psi_op = *psi_operation;
+                    let result_val = res.value;
+                    let result_type = res.scalar_type;
+                    *operation = AbstractOperation::BooleanConstant {
+                        psi_operation: psi_op,
+                        result: result_val,
+                        result_type,
+                        value: false,
+                    };
+                    const_bools.insert(result_val, false);
+                    folded_probe = true;
+                }
+                AbstractOperation::BooleanConstant { result, value, .. } => {
+                    const_bools.insert(*result, *value);
+                }
+                _ => {}
+            }
+        }
+    }
+    if const_bools.is_empty() {
+        return false;
+    }
+    for _ in 0..4 {
+        let mut progressed = false;
+        for block in &function.blocks {
+            for operation in &block.operations {
+                #[allow(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "only BooleanNot and BooleanEqual propagate constant boolean probes"
+                )]
+                match operation {
+                    AbstractOperation::BooleanNot {
+                        result, operand, ..
+                    } => {
+                        if !const_bools.contains_key(result)
+                            && let Some(&val) = const_bools.get(operand)
+                        {
+                            const_bools.insert(*result, !val);
+                            progressed = true;
+                        }
+                    }
+                    AbstractOperation::BooleanEqual {
+                        result,
+                        left,
+                        right,
+                        ..
+                    } => {
+                        if !const_bools.contains_key(result)
+                            && let (Some(&l), Some(&r)) =
+                                (const_bools.get(left), const_bools.get(right))
+                        {
+                            const_bools.insert(*result, l == r);
+                            progressed = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    let mut folded_branch = false;
+    for block in &mut function.blocks {
+        let constant_cond = match block.operations.last() {
+            Some(AbstractOperation::Conditional { condition, .. }) => {
+                const_bools.get(condition).copied()
+            }
+            _ => None,
+        };
+        if let Some(cond) = constant_cond
+            && let Some(AbstractOperation::Conditional {
+                when_true,
+                when_false,
+                ..
+            }) = block.operations.pop()
+        {
+            let chosen = if cond { when_true } else { when_false };
+            block.operations.push(AbstractOperation::Jump {
+                psi_edge: chosen.psi_edge,
+                target: chosen.target,
+                bindings: chosen.bindings,
+                structural_bindings: chosen.structural_bindings,
+                cleanup_actions: chosen.cleanup_actions,
+            });
+            folded_branch = true;
+        }
+    }
+    if !folded_probe && !folded_branch {
+        return false;
+    }
+    if folded_branch {
+        let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+        for (idx, block) in function.blocks.iter().enumerate() {
+            block_pos.insert(block.block, idx);
+        }
+        let mut reachable = vec![false; function.blocks.len()];
+        let mut worklist = Vec::new();
+        if let Some(&entry_idx) = block_pos.get(&function.entry) {
+            reachable[entry_idx] = true;
+            worklist.push(entry_idx);
+        }
+        let mut targets = Vec::new();
+        while let Some(idx) = worklist.pop() {
+            targets.clear();
+            block_successor_targets(&function.blocks[idx], &mut targets);
+            for target_block in &targets {
+                if let Some(&next_idx) = block_pos.get(target_block)
+                    && !reachable[next_idx]
+                {
+                    reachable[next_idx] = true;
+                    worklist.push(next_idx);
+                }
+            }
+        }
+        if reachable.iter().any(|&keep| !keep) {
+            let mut cursor = 0usize;
+            function.blocks.retain(|_| {
+                let keep = reachable[cursor];
+                cursor += 1;
+                keep
+            });
+        }
+        merge_trivial_jump_blocks(function);
+        if function.blocks.len() > 1 && !function.blocks.is_sorted_by_key(|block| block.block) {
+            function.blocks.sort_by_key(|block| block.block);
+        }
+    }
+    function.place_facts = compute_function_place_facts(function, structural_types);
+    true
+}
+
 /// Collapse `A -> Jump(target: B)` when `B` is not the entry block, has
 /// exactly one predecessor (`A`), has no block parameters, and the jump carries
 /// no bindings or cleanup actions. Preserves `StructuralCase.psi_block` and
@@ -5474,8 +5982,8 @@ mod tests {
             &types,
         ));
 
-        // Negative 1: mutable `ElementView { access: None }` passed to shared view parameter.
-        assert!(!call_site_arguments_compatible(
+        // Positive 2: mutable `ElementView { access: None }` reborrowed as shared view parameter.
+        assert!(call_site_arguments_compatible(
             &shared_callee,
             std::slice::from_ref(&arg),
             None,
@@ -5483,8 +5991,8 @@ mod tests {
             &types,
         ));
 
-        // Negative 2: `ElementView { access: Some(MutableBorrow) }` passed to shared view parameter.
-        assert!(!call_site_arguments_compatible(
+        // Positive 3: `ElementView { access: Some(MutableBorrow) }` reborrowed as shared view parameter.
+        assert!(call_site_arguments_compatible(
             &shared_callee,
             std::slice::from_ref(&arg),
             None,
@@ -5492,14 +6000,68 @@ mod tests {
             &types,
         ));
 
-        // Negative 3: canonical `ElementView { access: None }` with mismatched occurrence access.
+        // Positive 4: canonical `ElementView { access: None }` reborrowed from mutable to shared.
         let canonical_callee = make_callee(canonical_view_ty, StructuralAccess::SharedBorrow);
-        assert!(!call_site_arguments_compatible(
+        assert!(call_site_arguments_compatible(
             &canonical_callee,
             std::slice::from_ref(&arg),
             None,
             &make_roots(canonical_view_ty, StructuralAccess::MutableBorrow),
             &types,
+        ));
+
+        // Negative 1: shared view must NEVER be passed to a mutable view parameter.
+        let mutable_callee = make_callee(mutable_view_ty, StructuralAccess::MutableBorrow);
+        let mut_arg = StructuralArgument {
+            place: test_support::place(10),
+            path: Vec::new(),
+            access: StructuralAccess::MutableBorrow,
+        };
+        assert!(!call_site_arguments_compatible(
+            &mutable_callee,
+            std::slice::from_ref(&mut_arg),
+            None,
+            &make_roots(shared_view_ty, StructuralAccess::SharedBorrow),
+            &types,
+        ));
+
+        // Negative 2: canonical `ElementView { access: None }` with shared caller must not satisfy mutable formal.
+        let canonical_mut_callee = make_callee(canonical_view_ty, StructuralAccess::MutableBorrow);
+        assert!(!call_site_arguments_compatible(
+            &canonical_mut_callee,
+            std::slice::from_ref(&mut_arg),
+            None,
+            &make_roots(canonical_view_ty, StructuralAccess::SharedBorrow),
+            &types,
+        ));
+
+        // Negative 3: view descriptor with a mismatched element type must still be rejected.
+        let other_elem_ty = test_support::ty(5);
+        let other_view_ty = test_support::ty(6);
+        let mut types_with_other = types.clone();
+        types_with_other.push(primitive_decl(
+            &mut names,
+            other_elem_ty,
+            semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    8,
+                )
+                .unwrap(),
+            ),
+        ));
+        types_with_other.push(element_view_decl(
+            &mut names,
+            other_view_ty,
+            other_elem_ty,
+            Some(StructuralAccess::SharedBorrow),
+        ));
+        assert!(!call_site_arguments_compatible(
+            &shared_callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(other_view_ty, StructuralAccess::SharedBorrow),
+            &types_with_other,
         ));
     }
 
@@ -5632,8 +6194,8 @@ mod tests {
             true,
         );
         let mut facts = CalleeInlineFacts::default();
-        assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::FullAcyclic, 4));
-        assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::SimdLeavesOnly, 4));
+        assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::FullAcyclic, 4, 0));
+        assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::SimdLeavesOnly, 4, 0));
         assert_eq!(facts.local_frame_bytes(&fallback_64k), 65_536);
 
         // Boundary: 4096 B passes, 4097 B fails.
@@ -5646,7 +6208,8 @@ mod tests {
             &at_limit,
             1,
             InlineMode::FullAcyclic,
-            4
+            4,
+            0
         ));
         let over_limit = make_callee(
             Vec::new(),
@@ -5657,7 +6220,8 @@ mod tests {
             &over_limit,
             1,
             InlineMode::FullAcyclic,
-            4
+            4,
+            0
         ));
 
         // Positive: a 64 KiB borrowed parameter does NOT count as callee local frame growth.
@@ -5673,6 +6237,115 @@ mod tests {
         );
         let mut borrow_facts = CalleeInlineFacts::default();
         assert_eq!(borrow_facts.local_frame_bytes(&borrows_large), 64);
-        assert!(borrow_facts.within_budget(&borrows_large, 1, InlineMode::FullAcyclic, 4));
+        assert!(borrow_facts.within_budget(&borrows_large, 1, InlineMode::FullAcyclic, 4, 0));
+    }
+
+    #[test]
+    fn call_site_rejects_linear_local_substituted_into_mutable_block_parameter_binding() {
+        let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+        let u32_ty = test_support::ty(1);
+        let record_ty = test_support::ty(2);
+        let types = vec![
+            primitive_decl(
+                &mut names,
+                u32_ty,
+                semantic_vocabulary::ScalarType::Integer(test_support::u32_type()),
+            ),
+            StructuralTypeDeclaration {
+                id: record_ty,
+                declaration_identity: Default::default(),
+                identity: names.intern("Buffer"),
+                shape: StructuralTypeShape::FixedArray {
+                    element: u32_ty,
+                    length: terminal_psi::ArrayExtent::Literal(4),
+                },
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+
+        let mut param = test_support::parameter_at(1, record_ty);
+        param.access = StructuralAccess::MutableBorrow;
+        let mut loop_param = test_support::parameter_at(2, record_ty);
+        loop_param.access = StructuralAccess::MutableBorrow;
+        let callee = test_support::function_with_body(
+            vec![param],
+            vec![
+                test_support::entry(
+                    1,
+                    vec![AbstractOperation::Jump {
+                        psi_edge: test_support::edge(1),
+                        target: test_support::block_id(2),
+                        bindings: Vec::new(),
+                        structural_bindings: vec![AbstractStructuralBinding {
+                            parameter: loop_param.place,
+                            argument: StructuralArgument {
+                                place: test_support::place(1),
+                                path: Vec::new(),
+                                access: StructuralAccess::MutableBorrow,
+                            },
+                        }],
+                        cleanup_actions: Vec::new(),
+                    }],
+                ),
+                AbstractBlock {
+                    block: test_support::block_id(2),
+                    structural_parameters: vec![loop_param],
+                    parameters: Vec::new(),
+                    operations: vec![AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(2),
+                        cleanup_actions: Vec::new(),
+                    }],
+                },
+            ],
+        );
+
+        let arg = StructuralArgument {
+            place: test_support::place(50),
+            path: Vec::new(),
+            access: StructuralAccess::MutableBorrow,
+        };
+        let make_roots = |multiplicity: terminal_psi::StructuralMultiplicity| {
+            let mut roots = DenseIdMap::new();
+            roots.insert(
+                arg.place,
+                StructuralWindowRoot::OwnedResult {
+                    producer: test_support::op(55),
+                    result: StructuralOperationResult {
+                        place: arg.place,
+                        structural_type: record_ty,
+                        multiplicity,
+                        claims: Vec::new(),
+                        qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                    },
+                },
+            );
+            roots
+        };
+
+        assert!(!call_site_arguments_compatible(
+            &callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(terminal_psi::StructuralMultiplicity::Linear),
+            &types,
+        ));
+        assert!(call_site_arguments_compatible(
+            &callee,
+            std::slice::from_ref(&arg),
+            None,
+            &make_roots(terminal_psi::StructuralMultiplicity::Unrestricted),
+            &types,
+        ));
     }
 }

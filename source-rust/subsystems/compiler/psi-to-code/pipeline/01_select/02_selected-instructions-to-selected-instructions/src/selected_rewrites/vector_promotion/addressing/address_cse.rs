@@ -6,11 +6,11 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
 use selected_instructions::{
-    LocalStorageSlotId, SelectedFunction, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
-    terminator_successors,
+    LocalStorageSlotId, SelectedFunction, SelectedImageAddressReference, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_successors,
 };
-use semantic_vocabulary::{IntegerValue, ScalarType};
+use semantic_vocabulary::{IntegerValue, MachineId, OperationId, PlaceId, ScalarType};
 
 use super::cleanup::{collect_settled_blocks, merge_provenance_into};
 use super::is_call_like_inst;
@@ -459,6 +459,13 @@ enum PureKey {
         class: RegisterClassId,
         scalar_type: ScalarType,
     },
+    ImageAddress {
+        owner: Option<MachineId>,
+        operation: OperationId,
+        place: PlaceId,
+        class: RegisterClassId,
+        scalar_type: ScalarType,
+    },
 }
 
 /// Deduplicates identical pure `AddressOffset` and `MaterializeI64` definitions
@@ -479,6 +486,10 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                 inst.kind,
                 SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::MaterializeI64 { .. }
+                    | SelectedInstructionKind::ImageAddress {
+                        reference: SelectedImageAddressReference::ByteLiteral { .. }
+                            | SelectedImageAddressReference::InlinedByteLiteral { .. },
+                    }
             ) {
                 pure_count += 1;
                 if pure_count >= 2 {
@@ -734,6 +745,45 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
                                 }),
                                 Some(dst),
                                 MAX_MAT_CSE_DISTANCE,
+                            )
+                        } else {
+                            (None, None, 0)
+                        }
+                    }
+                    SelectedInstructionKind::ImageAddress { reference }
+                        if inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def =>
+                    {
+                        let key_parts = match reference {
+                            SelectedImageAddressReference::ByteLiteral { operation, place } => {
+                                Some((None, operation, place))
+                            }
+                            SelectedImageAddressReference::InlinedByteLiteral {
+                                owner,
+                                operation,
+                                place,
+                            } => Some((Some(owner), operation, place)),
+                            SelectedImageAddressReference::PrivateFunction { .. }
+                            | SelectedImageAddressReference::NativeCodeLayout { .. }
+                            | SelectedImageAddressReference::RetainedEntryStorageStart
+                            | SelectedImageAddressReference::MachineDescriptor { .. } => None,
+                        };
+                        let dst = inst.operands[0].virtual_register;
+                        if let Some((owner, operation, place)) = key_parts
+                            && !protected.is_multi_def(dst)
+                            && let Some((class, scalar_type)) =
+                                vreg_meta.get(dst.0 as usize).copied().flatten()
+                        {
+                            (
+                                Some(PureKey::ImageAddress {
+                                    owner,
+                                    operation,
+                                    place,
+                                    class,
+                                    scalar_type,
+                                }),
+                                Some(dst),
+                                MAX_ADDR_CSE_DISTANCE,
                             )
                         } else {
                             (None, None, 0)

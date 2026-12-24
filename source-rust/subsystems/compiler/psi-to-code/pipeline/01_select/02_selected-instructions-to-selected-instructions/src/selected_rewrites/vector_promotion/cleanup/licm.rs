@@ -1124,14 +1124,17 @@ fn lookup_block_pos(
     None
 }
 
-/// Computes the peak number of simultaneously live `class_vregs` virtual registers
-/// across all instructions in `ordered` using flat dense bitsets.
+/// Computes the exact peak number of simultaneously live `class_vregs` virtual
+/// registers across all instructions in `ordered` using flat dense bitsets.
+/// Backward liveness is solved over `ordered` together with all blocks
+/// reachable from loop exits so each exit edge carries only the registers
+/// actually live along that exit path (never unioning disjoint exits).
 fn compute_loop_peak_class_live(
     function: &SelectedFunction,
-    header: usize,
+    _header: usize,
     in_loop: &[bool],
     ordered: &[usize],
-    doms: &Dominators,
+    _doms: &Dominators,
     succs: &FlatBlockGraph,
     blocks_sorted: bool,
     block_index_by_id: &StampMap<usize>,
@@ -1143,64 +1146,20 @@ fn compute_loop_peak_class_live(
     }
 
     let num_blocks = function.blocks.len();
-    let local_count = ordered.len();
+    let loop_count = ordered.len();
     let words = num_class_vregs.div_ceil(64);
-    let mut block_to_local = vec![usize::MAX; num_blocks];
-    for (loc, &b) in ordered.iter().enumerate() {
-        block_to_local[b] = loc;
-    }
 
-    // Track whether each vreg in `class_vreg_ordinal` has any explicit definition, and
-    // whether any definition is inside the loop or dominates `header`. Outside-loop
-    // temporaries defined only in exit/tail blocks are excluded from live-out.
-    let mut has_any_def = vec![false; num_class_vregs];
-    let mut has_loop_or_dom_def = vec![false; num_class_vregs];
-    for r in &function.virtual_registers {
-        let Some(&ord) = class_vreg_ordinal.get(r.id.0) else {
-            continue;
-        };
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin
-            && let Some(b_idx) =
-                lookup_block_pos(&function.blocks, blocks_sorted, block_index_by_id, block)
-        {
-            has_any_def[ord] = true;
-            if in_loop[b_idx] || doms.dominates(b_idx, header) {
-                has_loop_or_dom_def[ord] = true;
-            }
-        }
-    }
-    for (b_idx, block) in function.blocks.iter().enumerate() {
-        let block_dom_or_in_loop = in_loop[b_idx] || doms.dominates(b_idx, header);
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
-                {
-                    has_any_def[ord] = true;
-                    if block_dom_or_in_loop {
-                        has_loop_or_dom_def[ord] = true;
-                    }
-                }
-            }
-        }
-    }
-    let may_be_live_out = |ord: usize| -> bool {
-        // Entry/structural parameters with no explicit block def are live from entry.
-        !has_any_def[ord] || has_loop_or_dom_def[ord]
-    };
-
-    // Only blocks reachable after exiting the loop can keep values live-out of the loop.
-    // Scanning preheader/entry blocks would falsely mark preheader-only values live-out.
+    // Collect every outside-loop block reachable from loop exits, then solve
+    // backward liveness over `active_blocks = ordered ++ exit_reachable`.
     let mut exit_seen = vec![false; num_blocks];
-    let mut exit_reachable: Vec<usize> = Vec::new();
+    let mut active_blocks: Vec<usize> = Vec::with_capacity(loop_count + 8);
+    active_blocks.extend_from_slice(ordered);
     let mut worklist: Vec<usize> = Vec::new();
     for &b in ordered {
         for &s in succs.neighbors(b) {
             if !in_loop[s] && !exit_seen[s] {
                 exit_seen[s] = true;
-                exit_reachable.push(s);
+                active_blocks.push(s);
                 worklist.push(s);
             }
         }
@@ -1209,54 +1168,19 @@ fn compute_loop_peak_class_live(
         for &v in succs.neighbors(u) {
             if !in_loop[v] && !exit_seen[v] {
                 exit_seen[v] = true;
-                exit_reachable.push(v);
+                active_blocks.push(v);
                 worklist.push(v);
             }
         }
     }
 
-    // Any vreg defined in or dominating the loop and used in an exit-reachable block
-    // is treated as live-out at exit blocks.
-    let mut used_outside_loop = vec![0u64; words];
-    let mut any_used_outside = false;
-    for &b_idx in &exit_reachable {
-        let block = &function.blocks[b_idx];
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
-                    && may_be_live_out(ord)
-                {
-                    bit_set(&mut used_outside_loop, ord);
-                    any_used_outside = true;
-                }
-            }
-        }
-        for op in &terminator_instruction(&block.terminator).operands {
-            if !matches!(op.access, RegisterOperandAccess::Def)
-                && let Some(&ord) = class_vreg_ordinal.get(op.virtual_register.0)
-                && may_be_live_out(ord)
-            {
-                bit_set(&mut used_outside_loop, ord);
-                any_used_outside = true;
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, reg| {
-                if matches!(
-                    role,
-                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) && let Some(&ord) = class_vreg_ordinal.get(reg.0)
-                    && may_be_live_out(ord)
-                {
-                    bit_set(&mut used_outside_loop, ord);
-                    any_used_outside = true;
-                }
-            });
-        }
+    let active_count = active_blocks.len();
+    let mut block_to_local = vec![usize::MAX; num_blocks];
+    for (loc, &b) in active_blocks.iter().enumerate() {
+        block_to_local[b] = loc;
     }
 
-    let table_words = local_count * words;
+    let table_words = active_count * words;
     let mut block_params = vec![0u64; table_words];
     for r in &function.virtual_registers {
         if let Some(&ord) = class_vreg_ordinal.get(r.id.0)
@@ -1272,10 +1196,9 @@ fn compute_loop_peak_class_live(
 
     let mut use_sets = vec![0u64; table_words];
     let mut def_sets = vec![0u64; table_words];
-    let mut has_exit_live = vec![false; local_count];
     let mut edge_out_uses = vec![0u64; table_words];
 
-    for (loc, &b) in ordered.iter().enumerate() {
+    for (loc, &b) in active_blocks.iter().enumerate() {
         let block = &function.blocks[b];
         let range = loc * words..(loc + 1) * words;
         def_sets[range.clone()].copy_from_slice(&block_params[range.clone()]);
@@ -1309,17 +1232,7 @@ fn compute_loop_peak_class_live(
                 bit_set(use_row, ord);
             }
         }
-        let mut has_outside_succ = false;
         for succ in terminator_successors(&block.terminator) {
-            if let Some(s_idx) = lookup_block_pos(
-                &function.blocks,
-                blocks_sorted,
-                block_index_by_id,
-                succ.block,
-            ) && !in_loop[s_idx]
-            {
-                has_outside_succ = true;
-            }
             successor_registers(succ, |role, reg| {
                 if matches!(
                     role,
@@ -1333,21 +1246,16 @@ fn compute_loop_peak_class_live(
                 }
             });
         }
-        if has_outside_succ && any_used_outside {
-            has_exit_live[loc] = true;
-        }
     }
 
     let mut live_in = vec![0u64; table_words];
     let mut live_out = vec![0u64; table_words];
     solve_loop_pressure_liveness_worklist(
-        local_count,
+        active_count,
         words,
-        ordered,
+        &active_blocks,
         &block_to_local,
         succs,
-        &has_exit_live,
-        &used_outside_loop,
         &block_params,
         &edge_out_uses,
         &use_sets,
@@ -2360,7 +2268,14 @@ fn hoist_invariants_outcome(
         let gpr_pressure_budget = allocatable_gprs
             .saturating_sub(gpr_pressure_reserve(allocatable_gprs))
             .saturating_sub(peak_live_gprs);
-        let gpr_headroom = gpr_pressure_budget.min(if allocatable_gprs >= 24 {
+        let expensive_gpr_pressure_budget = allocatable_gprs
+            .saturating_sub(if allocatable_gprs >= 24 {
+                4
+            } else {
+                gpr_pressure_reserve(allocatable_gprs)
+            })
+            .saturating_sub(peak_live_gprs);
+        let gpr_headroom = expensive_gpr_pressure_budget.min(if allocatable_gprs >= 24 {
             MAX_HOISTED_SCALAR_LOADS_AARCH64
         } else {
             MAX_HOISTED_SCALAR_LOADS_X86_64
@@ -2372,6 +2287,7 @@ fn hoist_invariants_outcome(
         let mut hoisted_scalar_load_count = 0usize;
         let mut hoisted_address_offsets: SmallMap<(VirtualRegisterId, u32), VirtualRegisterId> =
             SmallMap::new();
+        let mut hoisted_constants: SmallMap<u64, VirtualRegisterId> = SmallMap::new();
         let mut hoisted_vec_loads: SmallMap<PackedLoadKey, VirtualRegisterId> = SmallMap::new();
         let mut hoisted_scalar_loads: SmallMap<(LicmPtrRoot, u32, u32), VirtualRegisterId> =
             SmallMap::new();
@@ -2695,6 +2611,11 @@ fn hoist_invariants_outcome(
                             if byte_offset < 4096
                     ) || matches!(
                         inst.kind,
+                        SelectedInstructionKind::MaterializeI64 { value }
+                            if integer_value_to_u64(value)
+                                .is_some_and(|imm| imm <= 0xffff || (!imm) <= 0xffff)
+                    ) || matches!(
+                        inst.kind,
                         SelectedInstructionKind::ExactAddI64Immediate { .. }
                             | SelectedInstructionKind::WrappingAddI64Immediate { .. }
                             | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
@@ -2706,6 +2627,15 @@ fn hoist_invariants_outcome(
                         // A 1-cycle immediate op cannot be rematerialized if spilled;
                         // only hoist it when comfortable GPR headroom remains.
                         hoisted_gpr_count + CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE < gpr_pressure_budget
+                    } else if matches!(inst.kind, SelectedInstructionKind::ImageAddress { .. })
+                        || matches!(
+                            inst.kind,
+                            SelectedInstructionKind::MaterializeI64 { value }
+                                if integer_value_to_u64(value)
+                                    .is_none_or(|imm| imm > 0xffff && (!imm) > 0xffff)
+                        )
+                    {
+                        hoisted_gpr_count < expensive_gpr_pressure_budget
                     } else {
                         hoisted_gpr_count < gpr_pressure_budget
                     };
@@ -2724,6 +2654,30 @@ fn hoist_invariants_outcome(
                         let dst_vreg = inst.operands[1].virtual_register;
                         if let Some(&existing) =
                             hoisted_address_offsets.get(&(base_vreg, byte_offset))
+                            && !term_used_vregs.contains(dst_vreg.0)
+                            && !origin_index.has_other(inst.id, dst_vreg)
+                            && reg_class_map.get(existing.0) == reg_class_map.get(dst_vreg.0)
+                        {
+                            loop_defs.remove(dst_vreg.0);
+                            if !is_pure_provenance(&inst.provenance) {
+                                left_provs.push(std::mem::take(&mut inst.provenance));
+                            }
+                            cse_remap.insert(dst_vreg.0, existing);
+                            any_cse_remap = true;
+                            hoisted_any = true;
+                            total_changed = true;
+                            continue;
+                        }
+                    }
+
+                    if common_ok
+                        && let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                        && inst.operands.len() == 1
+                        && inst.operands[0].access == RegisterOperandAccess::Def
+                        && let Some(imm) = integer_value_to_u64(value)
+                    {
+                        let dst_vreg = inst.operands[0].virtual_register;
+                        if let Some(&existing) = hoisted_constants.get(&imm)
                             && !term_used_vregs.contains(dst_vreg.0)
                             && !origin_index.has_other(inst.id, dst_vreg)
                             && reg_class_map.get(existing.0) == reg_class_map.get(dst_vreg.0)
@@ -2764,6 +2718,13 @@ fn hoist_invariants_outcome(
                                 (inst.operands[0].virtual_register, byte_offset),
                                 inst.operands[1].virtual_register,
                             );
+                        } else if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
+                            && inst.operands.len() == 1
+                            && inst.operands[0].access == RegisterOperandAccess::Def
+                            && let Some(imm) = integer_value_to_u64(value)
+                        {
+                            hoisted_constants
+                                .insert_if_absent(imm, inst.operands[0].virtual_register);
                         }
                         let inlined_literal_op = matches!(
                             inst.kind,
@@ -3071,7 +3032,7 @@ fn hoist_invariants_outcome(
                                     continue;
                                 }
                                 if hoisted_scalar_load_count < gpr_headroom
-                                    && hoisted_gpr_count < gpr_pressure_budget
+                                    && hoisted_gpr_count < expensive_gpr_pressure_budget
                                 {
                                     inst.operands[0].virtual_register = effective_ptr;
                                     loop_defs.remove(dst_vreg.0);
@@ -3161,8 +3122,6 @@ fn solve_loop_pressure_liveness_worklist(
     ordered: &[usize],
     block_to_local: &[usize],
     succs: &FlatBlockGraph,
-    has_exit_live: &[bool],
-    used_outside_loop: &[u64],
     block_params: &[u64],
     edge_out_uses: &[u64],
     use_sets: &[u64],
@@ -3213,11 +3172,7 @@ fn solve_loop_pressure_liveness_worklist(
     let mut in_worklist = vec![true; local_count];
     while let Some(local_block) = worklist.pop() {
         in_worklist[local_block] = false;
-        if has_exit_live[local_block] {
-            scratch_out.copy_from_slice(used_outside_loop);
-        } else {
-            scratch_out.fill(0);
-        }
+        scratch_out.fill(0);
         for &succ_local in &local_succ_targets
             [local_succ_offsets[local_block]..local_succ_offsets[local_block + 1]]
         {
@@ -4077,34 +4032,30 @@ mod tests {
 
     #[test]
     fn loop_pressure_liveness_worklist_handles_backedge_params_and_exit_live() {
-        // Loop blocks ordered = [1, 2, 3] inside a 5-block function (0=preheader, 4=exit).
+        // Loop blocks [1, 2, 3] plus exit block [4] inside a 5-block function (0=preheader).
         // Edges: 0 -> 1, 1 -> {2, 4}, 2 -> {3, 1}, 3 -> 1.
         let succs = FlatBlockGraph {
             offsets: vec![0, 1, 3, 5, 6, 6],
             targets: vec![1, 2, 4, 3, 1, 1],
         };
-        let ordered = [1usize, 2, 3];
-        let block_to_local = [usize::MAX, 0, 1, 2, usize::MAX];
-        // Local 0 (block 1): exit block (has_exit_live=true), block param bit 0, defs bit 0|2.
+        let ordered = [1usize, 2, 3, 4];
+        let block_to_local = [usize::MAX, 0, 1, 2, 3];
+        // Local 0 (block 1): exits to block 4, block param bit 0, defs bit 0|2.
         // Local 1 (block 2): uses bit 0|1, edge_out_uses bit 4.
         // Local 2 (block 3): uses bit 3, defs bit 1.
-        // used_outside_loop = bit 5 (0b100000).
-        let has_exit_live = [true, false, false];
-        let used_outside_loop = [0b100000u64];
-        let block_params = [0b000001u64, 0, 0];
-        let edge_out_uses = [0u64, 0b010000, 0];
-        let use_sets = [0u64, 0b000011, 0b001000];
-        let def_sets = [0b000101u64, 0, 0b000010];
-        let mut live_in = vec![0u64; 3];
-        let mut live_out = vec![0u64; 3];
+        // Local 3 (block 4, exit): uses bit 5 (0b100000).
+        let block_params = [0b000001u64, 0, 0, 0];
+        let edge_out_uses = [0u64, 0b010000, 0, 0];
+        let use_sets = [0u64, 0b000011, 0b001000, 0b100000];
+        let def_sets = [0b000101u64, 0, 0b000010, 0];
+        let mut live_in = vec![0u64; 4];
+        let mut live_out = vec![0u64; 4];
         solve_loop_pressure_liveness_worklist(
-            3,
+            4,
             1,
             &ordered,
             &block_to_local,
             &succs,
-            &has_exit_live,
-            &used_outside_loop,
             &block_params,
             &edge_out_uses,
             &use_sets,
@@ -4112,12 +4063,57 @@ mod tests {
             &mut live_in,
             &mut live_out,
         );
-        // Local 0: out = 0b100000 | in[1] = 0b111011, in = out & !0b101 = 0b111010.
+        // Local 3 (exit): out = 0, in = 0b100000.
+        // Local 0: out = in[3] | in[1] = 0b111011, in = out & !0b101 = 0b111010.
         // Incoming across backedges into local 0 masks param bit 0 -> 0b111010.
         // Local 2: out = 0b111010, in = 0b001000 | (0b111010 & !0b10) = 0b111000.
         // Local 1: out = in[2] | 0b111010 | edge(0b010000) = 0b111010, in = 0b000011 | 0b111010 = 0b111011.
-        assert_eq!(live_out, vec![0b111011, 0b111010, 0b111010]);
-        assert_eq!(live_in, vec![0b111010, 0b111011, 0b111000]);
+        assert_eq!(&live_out[..3], &[0b111011, 0b111010, 0b111010]);
+        assert_eq!(&live_in[..3], &[0b111010, 0b111011, 0b111000]);
+    }
+
+    #[test]
+    fn loop_pressure_liveness_keeps_disjoint_exit_blocks_separate() {
+        // Loop blocks [1, 2] with two disjoint exits: block 1 -> exit 3 (uses bit 0),
+        // block 2 -> exit 4 (uses bit 1), block 2 -> backedge 1.
+        // Bit 0 is defined only in block 1 and used only in exit 3; bit 1 is defined only in
+        // block 2 and used only in exit 4. Exact liveness must NOT leak bit 1 into block 1
+        // or bit 0 into block 2.
+        let succs = FlatBlockGraph {
+            offsets: vec![0, 1, 3, 5, 5, 5],
+            targets: vec![1, 2, 3, 1, 4],
+        };
+        let ordered = [1usize, 2, 3, 4];
+        let block_to_local = [usize::MAX, 0, 1, 2, 3];
+        let block_params = [0u64; 4];
+        let edge_out_uses = [0u64; 4];
+        let use_sets = [0u64, 0, 0b01, 0b10];
+        let def_sets = [0b01u64, 0b10, 0, 0];
+        let mut live_in = vec![0u64; 4];
+        let mut live_out = vec![0u64; 4];
+        solve_loop_pressure_liveness_worklist(
+            4,
+            1,
+            &ordered,
+            &block_to_local,
+            &succs,
+            &block_params,
+            &edge_out_uses,
+            &use_sets,
+            &def_sets,
+            &mut live_in,
+            &mut live_out,
+        );
+        assert_eq!(live_out[0], 0b01, "block 1 exit must only carry bit 0");
+        assert_eq!(live_out[1], 0b10, "block 2 exit must only carry bit 1");
+        assert_eq!(
+            live_in[0], 0,
+            "neither exit-local bit should leak into loop entry"
+        );
+        assert_eq!(
+            live_in[1], 0,
+            "block 1's exit bit must not leak into block 2"
+        );
     }
 
     #[test]

@@ -35,6 +35,22 @@ pub(crate) fn element_observation(
             ..
         } => {
             if source.path.is_empty()
+                && *length_byte_offset == 8
+                && let Some(const_len) = builder.transport.vector_ssa.view_length(source.place)
+            {
+                let definition = row.result.ok_or_else(invalid)?;
+                let output = builder.register(
+                    definition.value,
+                    definition.definition_site,
+                    definition.scalar_type,
+                )?;
+                builder.emit_materialize_i64(
+                    semantic_vocabulary::IntegerValue::Unsigned(u128::from(const_len)),
+                    output,
+                    operation_provenance(row, vec![definition.value]),
+                )?;
+                Ok(output)
+            } else if source.path.is_empty()
                 && let Some(view) = builder.transport.element_view(source.place).copied()
             {
                 element_view_length_from_view(builder, row, view, *length_byte_offset)

@@ -772,6 +772,7 @@ fn expected_size(
         },
         Architecture::Aarch64 => match semantic {
             CopyBytes => MachineSizeKnowledge::ExactBytes(68),
+            VectorCopyBytes => MachineSizeKnowledge::ExactBytes(176),
             StreamingCopy => MachineSizeKnowledge::ExactBytes(104),
             ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
@@ -793,7 +794,7 @@ fn expected_size(
             | LoadFloat64Frame
             | StoreFloat64Frame
             | PackedLoad128FramePair
-            | PackedStore128FramePair => resolved(4, 2_072),
+            | PackedStore128FramePair => resolved(4, 1_056),
             Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | LoadIndexed8
             | LoadIndexed16 | LoadIndexed32 | LoadIndexed64 | StoreIndexed | Load8 | Load16
             | Load32 | Load64 | Load64Pair | Store64Pair => MachineSizeKnowledge::ExactBytes(4),
@@ -941,6 +942,10 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                 ) && model.architecture == Architecture::X86_64
                 {
                     units_for_names(model, &["condition_flags", "ymm0"])
+                } else if *semantic == MachineSemanticKind::VectorCopyBytes
+                    && model.architecture == Architecture::Aarch64
+                {
+                    units_for_names(model, &["nzcv", "q0", "q1", "q2", "q3"])
                 } else if row_clobbers_flags(*semantic, case.target.architecture) {
                     flags.units.clone()
                 } else {

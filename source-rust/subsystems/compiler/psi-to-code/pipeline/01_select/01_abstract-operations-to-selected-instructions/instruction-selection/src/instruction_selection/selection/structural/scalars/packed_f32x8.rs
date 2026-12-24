@@ -308,9 +308,23 @@ pub(super) fn emit_f32x8(
             return Err(invalid());
         }
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
-        let (_, selected) =
-            terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
-                .ok_or_else(invalid)?;
+        let selected_id = (!argument.path.iter().any(|segment| {
+            matches!(
+                segment,
+                terminal_psi::StructuralPathSegment::RuntimeIndex { .. }
+            )
+        }))
+        .then(|| {
+            terminal_semantics::runtime_structural_copy_type(
+                geometry.iter(),
+                root,
+                &argument.path,
+                None,
+            )
+        })
+        .flatten()
+        .ok_or_else(invalid)?;
+        let selected = geometry.declaration(selected_id).map_err(|_| invalid())?;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -453,10 +467,19 @@ pub(super) fn emit_f32x8(
         }) && !matches!(
             row.kind,
             LegalizedScalarInstructionKind::PackedFloatUnary {
-                operation: Un::SplatF32x8 | Un::HsumF32x8,
+                operation: Un::HsumF32x8,
                 ..
             }
-        );
+        ) && (!matches!(
+            row.kind,
+            LegalizedScalarInstructionKind::PackedFloatUnary {
+                operation: Un::SplatF32x8,
+                ..
+            }
+        ) || builder
+            .constraints
+            .for_semantic(selected_instructions::MachineSemanticKind::PackedBroadcastGpr)
+            .is_some());
         let destination = if ssa_128 {
             None
         } else {
@@ -1058,18 +1081,37 @@ fn emit_f32_chunks_128(
                 &[ptr, val],
                 provenance(row),
             )?;
-            for lane in 0u32..8 {
-                let off = lane * 4;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    off,
-                    4,
-                    SelectedMemoryAccessRole::WritePlace,
+            if destination.is_none()
+                && let Some(bcast_key) = builder
+                    .constraints
+                    .for_semantic(selected_instructions::MachineSemanticKind::PackedBroadcastGpr)
+            {
+                let v = push_typed_scratch(builder, bcast_key, 1, vec_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedBroadcastGpr {
+                        lane_bytes: 4,
+                        half_width: false,
+                    },
+                    bcast_key,
+                    &[val, v],
+                    provenance(row),
                 )?;
-                let destination = destination.ok_or_else(invalid)?;
-                builder.emit_store(off, 4, destination, val, provenance(row))?;
+                store_half(builder, v, 0)?;
+                store_half(builder, v, 16)?;
+            } else {
+                for lane in 0u32..8 {
+                    let off = lane * 4;
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        off,
+                        4,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    let destination = destination.ok_or_else(invalid)?;
+                    builder.emit_store(off, 4, destination, val, provenance(row))?;
+                }
             }
         }
         LegalizedScalarInstructionKind::PackedFloatUnary {
