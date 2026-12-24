@@ -358,11 +358,13 @@ public machine prepare_source_evaluated_bindings(
             clear(slots, 0);
             transition mark(slots, demanded, 0) {
                 false -> Result::InvalidIdentity,
-                true ->
-                    match collect(slots, names, text.length, out.length, rows, 0, 0) {
+                true -> {
+                    let collected: Result = collect(slots, names, text.length, out.length, rows, 0, 0);
+                    match collected {
                         Result::Prepared { count } -> mint(@mutable enc, text, names, rows, slots, out, 0, 0, count),
-                        other -> other
+                        _ -> collected
                     }
+                }
             }
         }
     }
