@@ -853,32 +853,6 @@ public machine trace_received_value_with_scratch(
     }
 }
 
-public machine trace_received_value(
-    formals: @[u64],
-    blocks: @[BlockRow],
-    block_params: @[u64],
-    edges: @[IncomingEdgeRow],
-    edge_args: @[u64],
-    value_id: u64,
-    budget: u64
-) -> LookupU64 {
-    mutable frames: [TraceFrame; 64];
-    mutable param_marks: [u8; 64];
-    mutable param_heights: [u64; 64];
-    trace_received_value_with_scratch(
-        formals,
-        blocks,
-        block_params,
-        edges,
-        edge_args,
-        value_id,
-        budget,
-        @mutable frames[..],
-        @mutable param_marks[..],
-        @mutable param_heights[..]
-    )
-}
-
 machine check_ext_args_loop_with_scratch(
     formals: @[u64],
     blocks: @[BlockRow],

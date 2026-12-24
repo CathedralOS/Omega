@@ -1,7 +1,7 @@
 // 1:1 Omega port of `storage/type_graph.rs`:
 // - `validate_sorted_unique_ids` & `find_row` (dense O(1) fast path + binary search)
-// - `validate_acyclic` (declaration-order traversal over owned-child rows)
-// - `storage_reachable_from` (owned-storage reachability bitmask)
+// - `validate_acyclic_with_scratch` (declaration-order traversal over owned-child rows)
+// - `storage_reachable_from_with_scratch` (owned-storage reachability bitmask)
 
 public const MAX_TYPES: u64 = 64u64;
 
@@ -14,12 +14,6 @@ public const GRAPH_ERR_INVALID_SPAN: u32 = 4u32;
 public data GraphCheckResult [copy] {
     status: u32;
     offending_id: u64;
-}
-
-public data ReachResult [copy] {
-    status: u32;
-    offending_id: u64;
-    mask: u64;
 }
 
 public machine bit_u64(
@@ -277,22 +271,6 @@ public machine validate_acyclic_with_scratch(
     }
 }
 
-/// Check owned children in declaration order. Each active row keeps its
-/// next edge and a one-based parent handle. A root has no parent.
-public machine validate_acyclic(
-    row_ids: @[u64],
-    num_types: u64,
-    child_offsets: @[u64],
-    child_ids: @[u64]
-) -> GraphCheckResult
-    requires num_types <= MAX_TYPES
-        && num_types <= row_ids.length
-        && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types {
-    mutable visits: [TypeVisit; 64];
-    validate_acyclic_with_scratch(row_ids, num_types, child_offsets, child_ids, @mutable visits[..])
-}
-
 // Validation reads fields in declaration order and rejects active children.
 // Reachability follows the previous last-in-first-out order and visits a
 // cyclic component once. Both walks resume a parent through its row handle.
@@ -467,39 +445,5 @@ public machine storage_reachable_from_with_scratch(
                 }
             }
         }
-    }
-}
-
-/// Return a bit per reached declaration, or the first error in reverse
-/// root and child order. Roots never occupy slots in the traversal table.
-public machine storage_reachable_from(
-    row_ids: @[u64],
-    num_types: u64,
-    child_offsets: @[u64],
-    child_ids: @[u64],
-    roots: @[u64]
-) -> ReachResult
-    requires num_types <= MAX_TYPES
-        && num_types <= row_ids.length
-        && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types {
-    mutable visits: [TypeVisit; 64];
-    mutable out_bits: [u64; 1];
-    let res: GraphCheckResult = storage_reachable_from_with_scratch(
-        row_ids,
-        num_types,
-        child_offsets,
-        child_ids,
-        roots,
-        @mutable visits[..],
-        @mutable out_bits[..]
-    );
-    match res.status == GRAPH_OK {
-        true -> ReachResult { status: GRAPH_OK, offending_id: 0u64, mask: out_bits[0u64] },
-        false -> ReachResult {
-                status: res.status,
-                offending_id: res.offending_id,
-                mask: 0u64
-            }
     }
 }

@@ -376,7 +376,19 @@ public machine test_wired_all_scalar_producers_entrypoints()
 
     let no_rows: [|us|::ScalarOriginRow; 0] = [];
     let no_pool: [u32; 0] = [];
-    expect(!|entry|::scalar_producers_unchanged_scalar_identity(1u32, @no_rows[..], 0u64, @no_pool[..]).found);
+    mutable frames: [|us|::DfsFrame; 1];
+    mutable marks: [u8; 1];
+    mutable done: [u64; 1];
+    let ur: |us|::UnchangedIdentityResult = |entry|::scalar_producers_unchanged_scalar_identity_with_scratch(
+        1u32,
+        @no_rows[..],
+        0u64,
+        @no_pool[..],
+        @mutable frames[..],
+        @mutable marks[..],
+        @mutable done[..]
+    );
+    expect(!ur.found);
 }
 
 machine fill_dirty_scalar_scratch(
