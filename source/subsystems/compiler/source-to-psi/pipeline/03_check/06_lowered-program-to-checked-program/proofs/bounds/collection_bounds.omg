@@ -560,10 +560,49 @@ public machine window(
                     ),
                 false -> raw_maximum
             };
+            let start_unwrapped: u32 = match instruction.arg_b > 0u32 && (instruction.arg_b as u64) <= program.insts.length {
+                true -> |bounds|::unique_immutable_init(program, instruction.arg_b),
+                false -> 0u32
+            };
+            let start_le_length: bool8 = stop_length && stop.local == length.local && stop.delta == 0 && start_unwrapped != 0u32 && (fits_window(
+                program,
+                machine_idx,
+                start,
+                length.local,
+                0
+            ) || result_order(program, facts, machine_idx, 0u32, start_unwrapped, length.local).bounded || scalar_result_bounded(
+                program,
+                facts,
+                machine_idx,
+                start_unwrapped,
+                length.local
+            ) || join_result_bounded(program, facts, verdict, machine_idx, start_unwrapped, length.local) || |projection|::guarded_field_length(
+                program,
+                facts,
+                history,
+                verdict,
+                start_unwrapped,
+                length.local,
+                |projection|::LengthUse::Endpoint,
+                branches,
+                positive,
+                negative
+            ) || |projection_order|::at_most(program, history, start_unwrapped, instruction.arg_a, true, branches, positive, negative) || branch_stop_at_most_length(
+                program,
+                facts,
+                history,
+                verdict,
+                start_unwrapped,
+                instruction.arg_a,
+                length.local,
+                branches,
+                positive,
+                negative,
+                0u64
+            ) || guard_bounds_stop_length(program, facts, machine_idx, start_unwrapped, length.local));
             let proven: bool8 = returned.ordered || ordered(relation) || start_sub_at_most_stop(program, facts, verdict, instruction.arg_b, stop, stop_length)
                 || start_sum_at_most_stop(program, facts, verdict, machine_idx, instruction.arg_b, stop, stop_length, history, branches, positive, negative)
-                || (stop_length && stop.local == length.local && stop.delta == 0 && fits_window(program, machine_idx, start, length.local, 0))
-                || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
+                || start_le_length || start_le_call_result_lower_bound(program, instruction.arg_b, stop_unwrapped as u32) || |projection_order|::at_most(
                 program,
                 history,
                 instruction.arg_b,

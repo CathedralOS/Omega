@@ -724,7 +724,7 @@ machine active_match(
             let loan: |check_workspace|::ActiveLoan = workspace.loans[handle - 1];
             let target: u64 = loan.target as u64;
             let previous: u64 = loan.previous as u64;
-            let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == (|lowered_types|::REF_ACCESS_MUTABLE as u64)
+            let writing_through_self: bool8 = through_inst != 0u32 && |instruction_shapes|::reference_access(loan.access) == |s6_loans|::REF_MUTABLE
                 && derived_from_loan(program, through_inst, loan.instruction, 8u64);
             transition {
                 target == 0 || target > |lpir|::MAX_LOWERED_INSTS || !|check_workspace|::inst_slot_in_window(workspace, target -1) || previous >= handle ->

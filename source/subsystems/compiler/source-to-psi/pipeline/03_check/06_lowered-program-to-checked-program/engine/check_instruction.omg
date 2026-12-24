@@ -110,6 +110,127 @@ machine atomic_update_preserves_domain(
 
 // A cursor strictly below a u64 parameter or field can advance once
 // without overflowing. The bound must describe this exact predecessor.
+machine same_step_base(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    base: u32,
+    candidate: u32
+) -> bool8 {
+    let b_op: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, base);
+    let c_op: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, candidate);
+    let b_init: u32 = |branch_bounds|::unique_immutable_init(program, base);
+    let c_init: u32 = |branch_bounds|::unique_immutable_init(program, candidate);
+    let b_loc: u32 = |branch_bounds|::stable_local(program, base);
+    let c_loc: u32 = |branch_bounds|::stable_local(program, candidate);
+    base == candidate || (b_init != 0u32 && b_init == c_init) || (b_loc != 0u32 && b_loc == c_loc) || (b_op.local != 0u32 && b_op.local == c_op.local
+        && b_op.delta == c_op.delta)
+}
+
+machine cmp_proves_strict_upper_for_base(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    carrier: u32,
+    base: u32,
+    op: u8,
+    lhs: u32,
+    rhs: u32,
+    yes: bool8,
+    no: bool8
+) -> bool8 {
+    transition yes == no {
+        true -> false,
+        false -> {
+            let l_id: u64 = lhs as u64;
+            let r_id: u64 = rhs as u64;
+            transition l_id == 0u64 || r_id == 0u64 || l_id > program.insts.length || r_id > program.insts.length {
+                true -> false,
+                false -> {
+                    let same_ty: bool8 = program.insts[l_id - 1u64].type_id == carrier && program.insts[r_id - 1u64].type_id == carrier;
+                    let lhs_lt_rhs: bool8 = same_ty && ((yes && op == |lpir|::OP_LT) || (no && op == |lpir|::OP_GE));
+                    let rhs_lt_lhs: bool8 = same_ty && ((yes && op == |lpir|::OP_GT) || (no && op == |lpir|::OP_LE));
+                    (lhs_lt_rhs && same_step_base(program, facts, verdict, base, lhs)) || (rhs_lt_lhs && same_step_base(program, facts, verdict, base, rhs))
+                }
+            }
+        }
+    }
+}
+
+machine step_upper_worklist(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    carrier: u32,
+    base: u32,
+    ids: @mutable [u32; 16],
+    yes: bool8,
+    count: u64,
+    fuel: u64
+) -> bool8
+    requires count <= 16u64
+    terminates by fuel {
+    transition {
+        count == 0u64 || fuel == 0u64 -> false,
+        _ -> {
+            let next_count: u64 = count - 1u64;
+            let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
+            let rid: u64 = raw as u64;
+            transition rid == 0u64 || rid > program.insts.length {
+                true -> step_upper_worklist(program, facts, verdict, carrier, base, ids, yes, next_count, fuel - 1u64),
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                    transition {
+                        cmp_proves_strict_upper_for_base(program, facts, verdict, carrier, base, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                        ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                            ids[next_count] = row.arg_a;
+                            ids[next_count + 1u64] = row.arg_b;
+                            step_upper_worklist(program, facts, verdict, carrier, base, ids, yes, next_count + 2u64, fuel - 1u64)
+                        },
+                        _ -> step_upper_worklist(program, facts, verdict, carrier, base, ids, yes, next_count, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_step_strict_upper(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    carrier: u32,
+    base: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators,
+    slot: u64
+) -> bool8
+    requires slot <= branches.length
+    terminates by branches.length - slot {
+    transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+        true -> false,
+        false -> {
+            let b: |branch_bounds|::Branch = branches[slot];
+            let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+            let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+            let direct: bool8 = cmp_proves_strict_upper_for_base(program, facts, verdict, carrier, base, b.op, b.left_value, b.right_value, yes, no);
+            let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                true -> {
+                    mutable ids: [u32; 16];
+                    ids[0] = b.left_value;
+                    ids[1] = b.right_value;
+                    step_upper_worklist(program, facts, verdict, carrier, base, @mutable ids, yes, 2u64, 32u64)
+                },
+                false -> false
+            };
+            transition direct || unpacked {
+                true -> true,
+                false -> scan_step_strict_upper(program, facts, verdict, carrier, base, branches, dominators, slot + 1u64)
+            }
+        }
+    }
+}
+
 machine successor_fits(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -144,7 +265,7 @@ machine successor_fits(
                 branches,
                 @dominators.positive,
                 @dominators.negative
-            )))
+            )) || scan_step_strict_upper(program, facts, verdict, inst.type_id as u32, base, branches, dominators, 0u64))
         }
     }
 }
