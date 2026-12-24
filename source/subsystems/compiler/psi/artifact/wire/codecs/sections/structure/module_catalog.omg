@@ -1105,37 +1105,146 @@ machine clear_scalar_invariant_prefix(
     }
 }
 
+machine sift_down_u64(
+    values: @mutable [u64],
+    heap_len: u64,
+    root_index: u64
+)
+    requires heap_len <= values.length && root_index < heap_len
+    terminates by heap_len - root_index {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match values[right_child] > values[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
+                true -> {
+                    let saved: u64 = values[root_index];
+                    values[root_index] = values[largest_child];
+                    values[largest_child] = saved;
+                    sift_down_u64(values, heap_len, largest_child)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_u64_heap(
+    values: @mutable [u64],
+    count: u64,
+    remaining: u64
+)
+    requires count <= values.length && remaining <= count
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> {},
+        false -> {
+            let current: u64 = remaining - 1u64;
+            sift_down_u64(values, count, current);
+            build_u64_heap(values, count, current)
+        }
+    }
+}
+
+machine extract_u64_heap(
+    values: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= values.length
+    terminates by heap_len {
+    transition heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let saved: u64 = values[0u64];
+            values[0u64] = values[last];
+            values[last] = saved;
+            sift_down_u64(values, last, 0u64);
+            extract_u64_heap(values, last)
+        }
+    }
+}
+
+machine unique_nonempty_identities_inplace(
+    names: @mutable [u64]
+) -> bool8 {
+    let count: u64 = names.length;
+    transition count == 0u64 {
+        true -> true,
+        false -> {
+            match count > 1u64 {
+                true -> {
+                    build_u64_heap(names, count, count / 2u64);
+                    extract_u64_heap(names, count);
+                },
+                false -> {}
+            };
+            check_sorted_unique(@names[..count], 0u64)
+        }
+    }
+
+    machine check_sorted_unique(
+        values: @[u64],
+        index: u64
+    ) -> bool8
+        requires index <= values.length
+        terminates by values.length - index {
+        transition {
+            index == values.length -> true,
+            values[index] == 0u64 -> false,
+            index > 0u64 && values[index - 1u64] == values[index] -> false,
+            _ -> check_sorted_unique(values, index + 1u64)
+        }
+    }
+}
+
 // Types and identity-only referents occupy a single namespace. Source
 // declaration indices can be absent or shared, but must resolve if present.
 machine structural_catalog_error(
-    tables: @ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    structural_referents: @[|service_reach|::StructuralReferentRow],
     type_count: u64,
     referent_count: u64,
     identity_count: u64,
-    scratch: @mutable [u64]
+    names: @mutable [u64]
 ) -> u8 {
-    // One index per structural type and referent slot in ModuleCatalogTables.
-    mutable names: [u64; MAX_STRUCTURAL_TYPES];
     transition {
-        type_count > tables.structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
-        referent_count > tables.structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
+        type_count > structural_types.length || type_count > names.length -> SECTION_STRUCTURAL_TYPES,
+        referent_count > structural_referents.length || referent_count > names.length - type_count -> SECTION_STRUCTURAL_REFERENTS,
         _ -> {
             let count: u64 = type_count + referent_count;
-            let section: u8 = collect_names(tables, @mutable names[..count], type_count, identity_count, 0);
+            let section: u8 = collect_names(structural_types, structural_referents, @mutable names[..count], type_count, identity_count, 0);
             transition {
                 section != SECTION_NONE -> section,
-                |foundation|::require_unique_nonempty_identities(@names[..count], scratch) == |foundation|::ERR_OK ->
-                    structural_reference_error(tables, type_count, referent_count),
-                // On failure only, locate whether the conflict precedes the referents.
-                referent_count == 0 || |foundation|::require_unique_nonempty_identities(@names[..type_count], scratch) != |foundation|::ERR_OK ->
-                    SECTION_STRUCTURAL_TYPES,
-                _ -> SECTION_STRUCTURAL_REFERENTS
+                !unique_nonempty_identities_inplace(@mutable names[..type_count]) -> SECTION_STRUCTURAL_TYPES,
+                referent_count == 0u64 -> structural_reference_error(structural_types, structural_referents, type_count, referent_count),
+                _ -> {
+                    let ref_section: u8 = collect_names(structural_types, structural_referents, @mutable names[..count], type_count, identity_count, 0);
+                    transition {
+                        ref_section != SECTION_NONE -> ref_section,
+                        !unique_nonempty_identities_inplace(@mutable names[..count]) -> SECTION_STRUCTURAL_REFERENTS,
+                        _ -> structural_reference_error(structural_types, structural_referents, type_count, referent_count)
+                    }
+                }
             }
         }
     }
 
     machine collect_names(
-        tables: @ModuleCatalogTables,
+        structural_types: @[|structural|::StructuralRow],
+        structural_referents: @[|service_reach|::StructuralReferentRow],
         names: @mutable [u64],
         type_count: u64,
         identity_count: u64,
@@ -1147,21 +1256,21 @@ machine structural_catalog_error(
             index == names.length -> SECTION_NONE,
             index < type_count -> {
                 transition {
-                    index >= tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
+                    index >= structural_types.length -> SECTION_STRUCTURAL_TYPES,
                     _ -> {
-                        names[index] = tables.structural_types[index].header.identity as u64;
-                        collect_names(tables, names, type_count, identity_count, index + 1)
+                        names[index] = structural_types[index].header.identity as u64;
+                        collect_names(structural_types, structural_referents, names, type_count, identity_count, index + 1)
                     }
                 }
             },
             _ -> {
                 let position: u64 = index - type_count;
                 transition {
-                    position >= tables.structural_referents.length -> SECTION_STRUCTURAL_REFERENTS,
-                    (tables.structural_referents[position].identity as u64) >= identity_count -> SECTION_STRUCTURAL_REFERENTS,
+                    position >= structural_referents.length -> SECTION_STRUCTURAL_REFERENTS,
+                    (structural_referents[position].identity as u64) >= identity_count -> SECTION_STRUCTURAL_REFERENTS,
                     _ -> {
-                        names[index] = tables.structural_referents[position].identity as u64;
-                        collect_names(tables, names, type_count, identity_count, index + 1)
+                        names[index] = structural_referents[position].identity as u64;
+                        collect_names(structural_types, structural_referents, names, type_count, identity_count, index + 1)
                     }
                 }
             }
@@ -1172,43 +1281,46 @@ machine structural_catalog_error(
 // Both catalogs have already established strict ID order. Look up each
 // link in place. Only references may use an identity-only declaration.
 machine structural_reference_error(
-    tables: @ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    structural_referents: @[|service_reach|::StructuralReferentRow],
     type_count: u64,
     referent_count: u64
 ) -> u8 {
     mutable used: [bool8; 256];
     transition {
-        type_count > tables.structural_types.length -> SECTION_STRUCTURAL_TYPES,
-        referent_count > tables.structural_referents.length || referent_count > used.length -> SECTION_STRUCTURAL_REFERENTS,
-        !references(tables, type_count, @mutable used[..referent_count], 0) -> SECTION_STRUCTURAL_TYPES,
+        type_count > structural_types.length -> SECTION_STRUCTURAL_TYPES,
+        referent_count > structural_referents.length || referent_count > used.length -> SECTION_STRUCTURAL_REFERENTS,
+        !references(structural_types, structural_referents, type_count, @mutable used[..referent_count], 0) -> SECTION_STRUCTURAL_TYPES,
         !all_used(@used[..referent_count], 0) -> SECTION_STRUCTURAL_REFERENTS,
         _ -> SECTION_NONE
     }
 
     machine references(
-        tables: @ModuleCatalogTables,
+        structural_types: @[|structural|::StructuralRow],
+        structural_referents: @[|service_reach|::StructuralReferentRow],
         type_count: u64,
         used: @mutable [bool8],
         index: u64
     ) -> bool8
-        requires index <= type_count && type_count <= tables.structural_types.length
+        requires index <= type_count && type_count <= structural_types.length
         terminates by type_count - index {
         transition {
             index == type_count -> true,
             _ -> {
-                let target: u64 = tables.structural_types[index].target_type;
+                let target: u64 = structural_types[index].target_type;
                 transition {
-                    target == 0 -> references(tables, type_count, used, index + 1),
-                    tables.structural_types[index].target_access == |fields|::TAG_ACCESS_OWNED -> false,
-                    find(tables, false, target, 0, type_count) != 0 -> references(tables, type_count, used, index + 1),
-                    tables.structural_types[index].header.shape.shape_tag != |types|::TAG_REFERENCE -> false,
+                    target == 0 -> references(structural_types, structural_referents, type_count, used, index + 1),
+                    structural_types[index].target_access == |fields|::TAG_ACCESS_OWNED -> false,
+                    find(structural_types, structural_referents, false, target, 0, type_count) != 0 ->
+                        references(structural_types, structural_referents, type_count, used, index + 1),
+                    structural_types[index].header.shape.shape_tag != |types|::TAG_REFERENCE -> false,
                     _ -> {
-                        let slot: u64 = find(tables, true, target, 0, used.length);
+                        let slot: u64 = find(structural_types, structural_referents, true, target, 0, used.length);
                         transition {
                             slot == 0 || slot > used.length -> false,
                             _ -> {
                                 used[slot - 1] = true;
-                                references(tables, type_count, used, index + 1)
+                                references(structural_types, structural_referents, type_count, used, index + 1)
                             }
                         }
                     }
@@ -1233,7 +1345,8 @@ machine structural_reference_error(
     // A one-based slot leaves zero for a miss. Search the concrete table
     // first, so an overlapping identity-only declaration stays unmarked.
     machine find(
-        tables: @ModuleCatalogTables,
+        structural_types: @[|structural|::StructuralRow],
+        structural_referents: @[|service_reach|::StructuralReferentRow],
         identity_only: bool8,
         target: u64,
         start: u64,
@@ -1245,8 +1358,8 @@ machine structural_reference_error(
         transition half < remaining && middle >= start {
             true -> {
                 let candidate: u64 = match {
-                    identity_only && middle < tables.structural_referents.length -> tables.structural_referents[middle].referent_id,
-                    !identity_only && middle < tables.structural_types.length -> tables.structural_types[middle].header.type_id,
+                    identity_only && middle < structural_referents.length -> structural_referents[middle].referent_id,
+                    !identity_only && middle < structural_types.length -> structural_types[middle].header.type_id,
                     _ -> 0
                 };
                 let next: u64 = middle +% 1;
@@ -1256,11 +1369,11 @@ machine structural_reference_error(
                     candidate == target -> next,
                     candidate < target -> {
                         transition consumed <= remaining {
-                            true -> find(tables, identity_only, target, next, remaining - consumed),
+                            true -> find(structural_types, structural_referents, identity_only, target, next, remaining - consumed),
                             false -> 0
                         }
                     },
-                    _ -> find(tables, identity_only, target, start, half)
+                    _ -> find(structural_types, structural_referents, identity_only, target, start, half)
                 }
             },
             false -> 0
@@ -1271,20 +1384,18 @@ machine structural_reference_error(
 // Domain and service declarations have independent namespaces. A domain's
 // subject is a reference, so it may be absent or shared across declarations.
 machine valid_declaration_names(
-    tables: @ModuleCatalogTables,
+    structural_domains: @[|domains|::StructuralDomainRow],
+    services: @[|service_reach|::ServiceDeclarationRow],
     section: u8,
     count: u64,
     identity_count: u64,
-    scratch: @mutable [u64]
+    names: @mutable [u64]
 ) -> bool8 {
-    mutable names: [u64; 256];
-    count <= names.length && collect(tables, section, @mutable names[..count], identity_count, 0) && |foundation|::require_unique_nonempty_identities(
-        @names[..count],
-        scratch
-    ) == |foundation|::ERR_OK
+    count <= names.length && collect(structural_domains, services, section, @mutable names[..count], identity_count, 0) && unique_nonempty_identities_inplace(@mutable names[..count])
 
     machine collect(
-        tables: @ModuleCatalogTables,
+        structural_domains: @[|domains|::StructuralDomainRow],
+        services: @[|service_reach|::ServiceDeclarationRow],
         section: u8,
         names: @mutable [u64],
         identity_count: u64,
@@ -1294,19 +1405,19 @@ machine valid_declaration_names(
         terminates by names.length - i {
         transition {
             i == names.length -> true,
-            section == SECTION_STRUCTURAL_DOMAINS && i < tables.structural_domains.length -> {
-                let row: |domains|::StructuralDomainRow = tables.structural_domains[i];
+            section == SECTION_STRUCTURAL_DOMAINS && i < structural_domains.length -> {
+                let row: |domains|::StructuralDomainRow = structural_domains[i];
                 names[i] = row.identity as u64;
                 transition {
                     names[i] >= identity_count || (row.subject_identity as u64) >= identity_count -> false,
-                    _ -> collect(tables, section, names, identity_count, i + 1)
+                    _ -> collect(structural_domains, services, section, names, identity_count, i + 1)
                 }
             },
-            section == SECTION_POST_DOMAIN_SERVICE_REACH && i < tables.services.length -> {
-                names[i] = tables.services[i].identity as u64;
+            section == SECTION_POST_DOMAIN_SERVICE_REACH && i < services.length -> {
+                names[i] = services[i].identity as u64;
                 transition {
                     names[i] >= identity_count -> false,
-                    _ -> collect(tables, section, names, identity_count, i + 1)
+                    _ -> collect(structural_domains, services, section, names, identity_count, i + 1)
                 }
             },
             _ -> false
@@ -1444,15 +1555,15 @@ machine decode_module_prefix_and_middle(
                     tables.proof_callable_associations = prelude_result.proof_callable_associations;
                     let structural_offset: u64 = prelude_result.next;
                     // Stage 3: structural_types (line 194)
-                    // Reuse the type ID slots for the following type and referent name check.
-                    mutable structural_scratch: [u64; MAX_STRUCTURAL_TYPES];
+                    // Reuse `tables.descriptor_edges` (unused until Stage 12) for
+                    // structural, referent, domain, and service uniqueness checks.
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
                         bytes,
                         structural_offset,
                         @mutable tables.structural_types[..],
                         @mutable tables.path_scratch[..],
                         identity_scratch,
-                        @mutable structural_scratch[..]
+                        @mutable tables.descriptor_edges[..]
                     );
                     match structural_result.status != |codec|::CODEC_OK {
                         true ->
@@ -1473,11 +1584,12 @@ machine decode_module_prefix_and_middle(
                             let catalog_error: u8 = match referents_result.status == |codec|::CODEC_OK {
                                 true ->
                                     structural_catalog_error(
-                                        tables,
+                                        @tables.structural_types[..],
+                                        @tables.structural_referents[..],
                                         structural_result.type_count,
                                         referents_result.referent_count,
                                         identity_count,
-                                        @mutable structural_scratch[..]
+                                        @mutable tables.descriptor_edges[..]
                                     ),
                                 false -> SECTION_NONE
                             };
@@ -1537,7 +1649,7 @@ machine decode_module_prefix_and_middle(
                                                     first_table_offset
                                                 )
                                             },
-                                        !valid_declaration_names(tables, SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, @mutable structural_scratch[..]) ->
+                                        !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, @mutable tables.descriptor_edges[..]) ->
                                             MiddleStagesResult {
                                                 ready: false,
                                                 next_offset: 0u64,
@@ -1575,7 +1687,7 @@ machine decode_module_prefix_and_middle(
                                                             first_table_offset
                                                         )
                                                     },
-                                                !valid_declaration_names(tables, SECTION_POST_DOMAIN_SERVICE_REACH, reach_result.service_count, identity_count, @mutable structural_scratch[..]) ->
+                                                !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_POST_DOMAIN_SERVICE_REACH, reach_result.service_count, identity_count, @mutable tables.descriptor_edges[..]) ->
                                                     MiddleStagesResult {
                                                         ready: false,
                                                         next_offset: 0u64,

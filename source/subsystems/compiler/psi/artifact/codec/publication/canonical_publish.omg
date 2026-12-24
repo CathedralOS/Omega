@@ -75,7 +75,6 @@ public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
 // width triples. Their coordinates, fields and cases share this pool with
 // the hosted schemas, boundary names and policy names.
 public const CANONICAL_MAX_NAMES: u64 = 786432u64;
-const CANONICAL_MAX_TYPE_NAME_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = |prefix|::MAX_DECODE_IDENTITIES;
 // A machine contributes its qualified machine and state names, declaration
 // and full signature. Even short names cost over 512 bytes together.
@@ -994,6 +993,26 @@ machine sum_req_copy_spans(
     }
 }
 
+machine sum_req_write_relocated_indices(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    base_row: u64,
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        base_row > SUM_REQ_MAX_U32 || index > SUM_REQ_MAX_U32 - base_row -> false,
+        _ ->
+            match |decl_wire|::write_u32(writer, bytes, (base_row + index) as u32) == |decl_err|::CODEC_OK {
+                true -> sum_req_write_relocated_indices(writer, bytes, base_row, index + 1u64, count),
+                false -> false
+            }
+    }
+}
+
 machine sum_req_write_child_indices(
     writer: @mutable |decl_wire|::WireWriter,
     bytes: @mutable [u8],
@@ -1137,18 +1156,16 @@ public machine publish_sum_field_bounds(
                                         sum_req_copy_spans(@atom_buf[..], @atoms[..], 0u64, 1u64, out_buf, out_writer)
                                     },
                                     false -> {
-                                        mutable kids: [u32; SUM_REQ_MAX_CONJUNCTS];
-                                        transition unique_count == 0u64 || unique_count > kids.length {
+                                        transition unique_count == 0u64 || unique_count > SUM_REQ_MAX_U32 {
                                             true -> false,
                                             false -> {
-                                                fill_sequential(@mutable kids[..], 0u64, unique_count);
                                                 $out_rows = unique_count + 1u64;
                                                 sum_req_copy_spans(@atom_buf[..], @atoms[..], 0u64, unique_count, out_buf, out_writer) && |decl_wire|::write_u8(
                                                     out_writer,
                                                     out_buf,
                                                     |prop_table|::CONJUNCTION
                                                 ) == |decl_err|::CODEC_OK && |decl_wire|::write_len(out_writer, out_buf, unique_count) == |decl_err|::CODEC_OK
-                                                    && sum_req_write_child_indices(out_writer, out_buf, @kids[..], 0u64, unique_count)
+                                                    && sum_req_write_relocated_indices(out_writer, out_buf, 0u64, 0u64, unique_count)
                                             }
                                         }
                                     }
@@ -1157,22 +1174,6 @@ public machine publish_sum_field_bounds(
                         }
                     }
                 }
-            }
-        }
-    }
-
-    machine fill_sequential(
-        kids: @mutable [u32],
-        index: u64,
-        count: u64
-    )
-        requires index <= count
-        terminates by count - index {
-        transition index == count || index >= kids.length || index > SUM_REQ_MAX_U32 {
-            true -> {},
-            false -> {
-                kids[index] = index as u32;
-                fill_sequential(kids, index + 1u64, count)
             }
         }
     }
@@ -1228,8 +1229,7 @@ public machine publish_sum_field_bounds(
             span.rows == 0u64 -> false,
             _ -> {
                 let child_count: u64 = span.rows - 1u64;
-                mutable kids: [u32; SUM_REQ_MAX_CONJUNCTS];
-                transition child_count > kids.length {
+                transition child_count > SUM_REQ_MAX_U32 {
                     true -> false,
                     false -> {
                         let tail_bytes: u64 = 5u64 + (child_count * 4u64);
@@ -1242,35 +1242,17 @@ public machine publish_sum_field_bounds(
                                     true -> false,
                                     false -> {
                                         writer.offset = written.next_pos;
-                                        fill_relocated(@mutable kids[..], 0u64, child_count, base_row);
                                         |decl_wire|::write_u8(writer, dst, |prop_table|::CONJUNCTION) == |decl_err|::CODEC_OK && |decl_wire|::write_len(
                                             writer,
                                             dst,
                                             child_count
-                                        ) == |decl_err|::CODEC_OK && sum_req_write_child_indices(writer, dst, @kids[..], 0u64, child_count)
+                                        ) == |decl_err|::CODEC_OK && sum_req_write_relocated_indices(writer, dst, base_row, 0u64, child_count)
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
-    }
-
-    machine fill_relocated(
-        kids: @mutable [u32],
-        index: u64,
-        count: u64,
-        base_row: u64
-    )
-        requires index <= count
-        terminates by count - index {
-        transition index == count || index >= kids.length || base_row > SUM_REQ_MAX_U32 || index > SUM_REQ_MAX_U32 - base_row {
-            true -> {},
-            false -> {
-                kids[index] = (base_row + index) as u32;
-                fill_relocated(kids, index + 1u64, count, base_row)
             }
         }
     }
@@ -1769,6 +1751,44 @@ public machine has_room(
         false -> {
             input.exhausted = true;
             false
+        }
+    }
+}
+
+machine append_name_pool_slice(
+    input: @mutable CanonicalPublishInput,
+    dest_base: u64,
+    source_start: u64,
+    source_length: u64,
+    writer: @mutable |identity|::Writer
+) {
+    copy_step(@mutable input.name_pool[..], dest_base, source_start, 0u64, source_length, writer);
+
+    machine copy_step(
+        pool: @mutable [u8],
+        dest_base: u64,
+        source_start: u64,
+        copied: u64,
+        total: u64,
+        writer: @mutable |identity|::Writer
+    )
+        requires copied <= total
+        terminates by total - copied {
+        transition !writer.ok || copied == total {
+            true -> {},
+            false -> {
+                transition source_start > pool.length || copied >= pool.length - source_start || dest_base > pool.length || writer.length >= pool.length - dest_base {
+                    true -> {
+                        writer.ok = false;
+                    },
+                    false -> {
+                        let byte_value: u8 = pool[source_start + copied];
+                        pool[dest_base + writer.length] = byte_value;
+                        writer.length = writer.length + 1u64;
+                        copy_step(pool, dest_base, source_start, copied + 1u64, total, writer)
+                    }
+                }
+            }
         }
     }
 }
@@ -2620,54 +2640,60 @@ public machine nominal_sequence_type(
                     0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
-                    mutable text: [u8; CANONICAL_MAX_TYPE_NAME_BYTES];
-                    mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool8 = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
-                    match {
-                        shared -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
-                        _ ->
-                            match mutable_view {
-                                true -> |identity|::append(@mutable text[..], @mutable writer, "ref-mut("),
-                                false -> {}
-                            }
-                    };
-                    match slice {
-                        true -> |identity|::append(@mutable text[..], @mutable writer, "slice("),
-                        false -> |identity|::append(@mutable text[..], @mutable writer, "array(")
-                    };
-                    match wrap_named {
-                        true -> |identity|::append(@mutable text[..], @mutable writer, "named(name("),
-                        false -> {}
-                    };
-                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
-                    match wrap_named {
-                        true -> |identity|::append(@mutable text[..], @mutable writer, "))"),
-                        false -> {}
-                    };
-                    match slice {
-                        true -> {},
-                        false -> {
-                            |identity|::append(@mutable text[..], @mutable writer, ",literal(");
-                            |identity|::decimal(@mutable text[..], @mutable writer, length);
-                            |identity|::append(@mutable text[..], @mutable writer, ")");
-                        }
-                    };
-                    |identity|::append(@mutable text[..], @mutable writer, ")");
-                    match borrowed_view {
-                        true -> |identity|::append(@mutable text[..], @mutable writer, ",elided-region)"),
-                        false -> {}
-                    };
-                    let used: u64 = writer.length;
-                    transition writer.ok && used <= text.length {
-                        false -> 0,
+                    let name_start: u64 = input.name_len;
+                    transition name_start > input.name_pool.length || name_start > CANONICAL_MAX_NAMES {
                         true -> {
-                            let name: u64 = push_name_bytes(input, @text[..used]);
-                            transition name < CANONICAL_MAX_NAMES {
-                                false -> 0,
+                            input.exhausted = true;
+                            0
+                        },
+                        false -> {
+                            mutable writer: |identity|::Writer = |identity|::start();
+                            let wrap_named: bool8 = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                            match {
+                                shared -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "ref("),
+                                _ ->
+                                    match mutable_view {
+                                        true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "ref-mut("),
+                                        false -> {}
+                                    }
+                            };
+                            match slice {
+                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "slice("),
+                                false -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "array(")
+                            };
+                            match wrap_named {
+                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "named(name("),
+                                false -> {}
+                            };
+                            append_name_pool_slice(input, name_start, start, size, @mutable writer);
+                            match wrap_named {
+                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "))"),
+                                false -> {}
+                            };
+                            match slice {
+                                true -> {},
+                                false -> {
+                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ",literal(");
+                                    |identity|::decimal(@mutable input.name_pool[name_start..], @mutable writer, length);
+                                    |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ")");
+                                }
+                            };
+                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ")");
+                            match borrowed_view {
+                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, ",elided-region)"),
+                                false -> {}
+                            };
+                            let used: u64 = writer.length;
+                            transition writer.ok && used <= input.name_pool.length - name_start && used <= CANONICAL_MAX_NAMES - name_start {
+                                false -> {
+                                    input.exhausted = true;
+                                    0
+                                },
                                 true -> {
+                                    input.name_len = name_start + used;
                                     input.structural_types[slot] = PublishedStructuralTypeSpec {
                                         id: slot + 1,
-                                        name_start: name,
+                                        name_start: name_start,
                                         name_len: used,
                                         has_target_access: borrowed_view,
                                         target_access: match {
@@ -3365,36 +3391,42 @@ public machine reference_type(
                 row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && primitive_cell(input, target).tag == 0 -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
-                    mutable text: [u8; CANONICAL_MAX_TYPE_NAME_BYTES];
-                    mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool8 = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
-                    let prefix: @[u8] = match {
-                        access == |decl_tags|::ACCESS_MUTABLE_BORROW -> "ref-mut(",
-                        access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> "ref-write(",
-                        _ -> "ref("
-                    };
-                    let suffix: @[u8] = match wrap_named {
-                        false -> ")",
-                        true -> ")))"
-                    };
-                    |identity|::append(@mutable text[..], @mutable writer, prefix);
-                    match wrap_named {
-                        true -> |identity|::append(@mutable text[..], @mutable writer, "named(name("),
-                        false -> {}
-                    };
-                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
-                    |identity|::append(@mutable text[..], @mutable writer, suffix);
-                    let used: u64 = writer.length;
-                    transition writer.ok && used <= text.length {
-                        false -> 0,
+                    let name_start: u64 = input.name_len;
+                    transition name_start > input.name_pool.length || name_start > CANONICAL_MAX_NAMES {
                         true -> {
-                            let name: u64 = push_name_bytes(input, @text[..used]);
-                            transition name < CANONICAL_MAX_NAMES {
-                                false -> 0,
+                            input.exhausted = true;
+                            0
+                        },
+                        false -> {
+                            mutable writer: |identity|::Writer = |identity|::start();
+                            let wrap_named: bool8 = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
+                            let prefix: @[u8] = match {
+                                access == |decl_tags|::ACCESS_MUTABLE_BORROW -> "ref-mut(",
+                                access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW -> "ref-write(",
+                                _ -> "ref("
+                            };
+                            let suffix: @[u8] = match wrap_named {
+                                false -> ")",
+                                true -> ")))"
+                            };
+                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, prefix);
+                            match wrap_named {
+                                true -> |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, "named(name("),
+                                false -> {}
+                            };
+                            append_name_pool_slice(input, name_start, start, size, @mutable writer);
+                            |identity|::append(@mutable input.name_pool[name_start..], @mutable writer, suffix);
+                            let used: u64 = writer.length;
+                            transition writer.ok && used <= input.name_pool.length - name_start && used <= CANONICAL_MAX_NAMES - name_start {
+                                false -> {
+                                    input.exhausted = true;
+                                    0
+                                },
                                 true -> {
+                                    input.name_len = name_start + used;
                                     input.structural_types[slot] = PublishedStructuralTypeSpec {
                                         id: slot + 1,
-                                        name_start: name,
+                                        name_start: name_start,
                                         name_len: used,
                                         multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
                                         shape_tag: |stype|::TAG_REFERENCE,

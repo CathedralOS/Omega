@@ -16,7 +16,6 @@ use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
-use {psi_semantics_module_analyses}/machine_slots.omg as slots;
 use {control_graph}/control_graph.omg;
 use refusals.omg;
 
@@ -436,7 +435,8 @@ machine verify_scalar_program_bodies(
             @ids[..],
             @mutable workspace.inspection
         ) {
-        |scalar_inspection|::InspectionStatus::Program -> audit_all_machines(@workspace.inspection.summary, @workspace.scalar_operations[..], native_admission),
+        |scalar_inspection|::InspectionStatus::Program ->
+            audit_all_machines(@workspace.inspection.summary, @workspace.scalar_operations[..], @mutable workspace.scalar_arguments[..], native_admission),
         |scalar_inspection|::InspectionStatus::RecordRefusal { reason } -> BodyAudit::Refused { reason: map_record_refusal(reason) },
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
             BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
@@ -487,9 +487,140 @@ machine collect_machine_ids(
     }
 }
 
+machine sift_down_machine_id(
+    sorted_ids: @mutable [u64],
+    heap_len: u64,
+    root_index: u64
+)
+    requires heap_len <= sorted_ids.length && root_index < heap_len
+    terminates by heap_len - root_index {
+    let tail_count: u64 = heap_len - root_index;
+    transition tail_count > root_index + 1u64 {
+        true -> {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_len - rem_after_left;
+            let largest_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_len - (rem_after_left - 1u64);
+                    match sorted_ids[right_child] > sorted_ids[left_child] {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && sorted_ids[root_index] < sorted_ids[largest_child] {
+                true -> {
+                    let saved: u64 = sorted_ids[root_index];
+                    sorted_ids[root_index] = sorted_ids[largest_child];
+                    sorted_ids[largest_child] = saved;
+                    sift_down_machine_id(sorted_ids, heap_len, largest_child)
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_machine_id_heap(
+    sorted_ids: @mutable [u64],
+    count: u64,
+    next_index: u64
+)
+    requires count <= sorted_ids.length && next_index <= count
+    terminates by next_index {
+    transition next_index == 0u64 {
+        true -> {},
+        false -> {
+            let current: u64 = next_index - 1u64;
+            sift_down_machine_id(sorted_ids, count, current);
+            build_machine_id_heap(sorted_ids, count, current)
+        }
+    }
+}
+
+machine extract_machine_id_heap(
+    sorted_ids: @mutable [u64],
+    heap_len: u64
+)
+    requires heap_len <= sorted_ids.length
+    terminates by heap_len {
+    transition heap_len <= 1u64 {
+        true -> {},
+        false -> {
+            let last: u64 = heap_len - 1u64;
+            let saved: u64 = sorted_ids[0u64];
+            sorted_ids[0u64] = sorted_ids[last];
+            sorted_ids[last] = saved;
+            sift_down_machine_id(sorted_ids, last, 0u64);
+            extract_machine_id_heap(sorted_ids, last)
+        }
+    }
+}
+
+machine sort_machine_ids_inplace(
+    ids: @mutable [u64],
+    count: u64
+)
+    requires count <= ids.length {
+    transition count <= 1u64 {
+        true -> {},
+        false -> {
+            build_machine_id_heap(ids, count, count / 2u64);
+            extract_machine_id_heap(ids, count)
+        }
+    }
+}
+
+machine has_duplicate_machine_id(
+    sorted_ids: @[u64],
+    index: u64
+) -> bool8
+    requires index <= sorted_ids.length
+    terminates by sorted_ids.length - index {
+    transition index == sorted_ids.length {
+        true -> false,
+        false -> {
+            transition index > 0u64 && sorted_ids[index - 1u64] == sorted_ids[index] {
+                true -> true,
+                false -> has_duplicate_machine_id(sorted_ids, index + 1u64)
+            }
+        }
+    }
+}
+
+machine contains_machine_id(
+    sorted_ids: @[u64],
+    target: u64,
+    start: u64,
+    remaining: u64
+) -> bool8
+    requires start <= sorted_ids.length && remaining <= sorted_ids.length - start
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = remaining / 2u64;
+            let last: u64 = remaining - 1u64;
+            transition half <= last && half < sorted_ids.length - start {
+                true -> {
+                    let mid: u64 = start + half;
+                    let mid_id: u64 = sorted_ids[mid];
+                    transition {
+                        mid_id == target -> true,
+                        mid_id < target -> contains_machine_id(sorted_ids, target, mid + 1u64, last - half),
+                        _ -> contains_machine_id(sorted_ids, target, start, half)
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
 machine audit_machine_operations(
-    by_id: @[|slots|::MachineSlotEntry],
-    handles: @[u32],
+    sorted_ids: @[u64],
     machine_id: u64,
     operations: @[|scalar_body|::ScalarOperation],
     first_operation: u64,
@@ -515,20 +646,14 @@ machine audit_machine_operations(
                                 reason: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: operation.kind }
                             },
                         false -> {
-                            transition |scalar_body|::direct_call(operation.kind) && !|slots|::lookup_machine_slot(
-                                    operation.callee,
-                                    by_id,
-                                    by_id.length,
-                                    handles
-                                ).found {
+                            transition |scalar_body|::direct_call(operation.kind) && !contains_machine_id(sorted_ids, operation.callee, 0u64, sorted_ids.length) {
                                 true ->
                                     |refusals|::AspectVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: operation.callee }
                                     },
                                 false ->
                                     audit_machine_operations(
-                                        by_id,
-                                        handles,
+                                        sorted_ids,
                                         machine_id,
                                         operations,
                                         first_operation,
@@ -631,40 +756,25 @@ machine audit_machine_cfg(
     }
 }
 
-const MACHINE_HANDLES: u64 = |catalog|::MAX_MACHINES + 1u64;
-
 machine audit_all_machines(
     program: @|scalar_inspection|::ScalarProgram,
     operations: @[|scalar_body|::ScalarOperation],
+    id_scratch: @mutable [u64],
     native_admission: bool8
 ) -> BodyAudit {
-    transition program.count > |catalog|::MAX_MACHINES {
+    transition program.count > |catalog|::MAX_MACHINES || program.count > id_scratch.length {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
         false -> {
-            // Index the inspected machines once. Sparse IDs use the sorted
-            // table when the dense handle window is empty.
-            mutable ids: [u64; |catalog|::MAX_MACHINES];
-            mutable by_id: [|slots|::MachineSlotEntry; |catalog|::MAX_MACHINES];
-            // Canonical machine IDs start at one. Reserve handle zero too.
-            mutable handles: [u32; MACHINE_HANDLES];
-            collect_machine_ids(program, @mutable ids[..program.count], 0u64);
-            let index: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..program.count], @mutable by_id[..], @mutable handles[..]);
-            transition index.status != |slots|::BUILD_OK || index.count != program.count {
+            // Reuse `workspace.scalar_arguments` (dead after `inspect_bodies`) to
+            // sort and deduplicate machine IDs off-stack in O(n log n).
+            let count: u64 = program.count;
+            collect_machine_ids(program, @mutable id_scratch[..count], 0u64);
+            sort_machine_ids_inplace(@mutable id_scratch[..count], count);
+            transition has_duplicate_machine_id(@id_scratch[..count], 0u64) {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
                 false -> {
                     mutable machine_row: |scalar_inspection|::LoadedMachine;
-                    audit_machine_step(
-                        program,
-                        @by_id[..index.count],
-                        @handles[..index.dense_len],
-                        program.count,
-                        0u64,
-                        operations,
-                        0u64,
-                        0u64,
-                        native_admission,
-                        @mutable machine_row
-                    )
+                    audit_machine_step(program, @id_scratch[..count], count, 0u64, operations, 0u64, 0u64, native_admission, @mutable machine_row)
                 }
             }
         }
@@ -672,8 +782,7 @@ machine audit_all_machines(
 
     machine audit_machine_step(
         program: @|scalar_inspection|::ScalarProgram,
-        by_id: @[|slots|::MachineSlotEntry],
-        handles: @[u32],
+        sorted_ids: @[u64],
         machine_count: u64,
         machine_index: u64,
         operations: @[|scalar_body|::ScalarOperation],
@@ -703,8 +812,7 @@ machine audit_all_machines(
                         },
                     false -> {
                         let op_audit: |refusals|::AspectVerifyOutcome = audit_machine_operations(
-                            by_id,
-                            handles,
+                            sorted_ids,
                             machine_row.id,
                             operations,
                             machine_row.first_operation,
@@ -724,8 +832,7 @@ machine audit_all_machines(
                                     false ->
                                         audit_machine_step(
                                             program,
-                                            by_id,
-                                            handles,
+                                            sorted_ids,
                                             machine_count,
                                             machine_index + 1u64,
                                             operations,
