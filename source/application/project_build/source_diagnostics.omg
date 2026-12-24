@@ -10,6 +10,7 @@ use {cli_options}/compile.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
 use project_build/staged_entry.omg as staged;
+use project_build/source_position.omg as pos;
 use {wire}/codec_bytes.omg as wire;
 
 public data SourceCommand [copy] {
@@ -147,66 +148,6 @@ machine preparation_message(
 }
 
 // Standalone source checking runs before target planning releases a
-// diagnostic. Resolve the position while the source bytes are still live.
-// Names and lexical scopes remain in the resolved symbol table.
-public data Position [copy] {
-    bytes: [u8; 42];
-    length: u64;
-}
-
-public machine position(
-    source: @[u8],
-    outcome: |frontend|::ParseThroughCheckResult,
-    lowered: @|ir|::LoweredProgram
-) -> Position {
-    mutable location: Position;
-    match outcome {
-        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
-            match refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
-                true -> {
-                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
-                },
-                false -> {}
-            }
-        },
-        |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
-            match (refusal.requirement_symbol != 0 || refusal.body_symbol != 0) && refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
-                true -> {
-                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
-                },
-                false -> {}
-            }
-        },
-        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
-            let id: u64 = refusal.inst_index as u64;
-            let block: u64 = refusal.block_index as u64;
-            match {
-                refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
-                    let site: |ir|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
-                    match site.source_id == 0 && site.start < site.end && site.end <= source.length {
-                        true -> {
-                            location.length = |src|::format_source_position(source, site.start, @mutable location.bytes[..]);
-                        },
-                        false -> {}
-                    }
-                },
-                id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length -> {
-                    let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
-                    match origin.source_id == 0 && origin.start < origin.end && origin.end <= source.length {
-                        true -> {
-                            location.length = |src|::format_source_position(source, origin.start, @mutable location.bytes[..]);
-                        },
-                        false -> {}
-                    }
-                },
-                _ -> {}
-            }
-        },
-        _ -> {}
-    };
-    location
-}
-
 // Trait operations are state symbols. Nested lexical scopes belong to
 // the declaration whose signature the compiler was reading.
 machine declaration(
@@ -233,7 +174,7 @@ public machine report_resolution(
     refusal: |symbols|::ResolveRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: Position
+    location: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
@@ -369,7 +310,7 @@ public machine report_type(
     refusal: |types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
-    position: Position
+    position: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     transition refusal.evidence {
@@ -480,7 +421,7 @@ machine report_body(
     reason: @[u8],
     path: @[u8],
     package_name: @[u8],
-    position: Position
+    position: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     let owner: @[u8] = symbol_text(table, refusal.body_symbol);
@@ -510,7 +451,7 @@ machine report_refinement(
     refusal: |types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
-    position: Position
+    position: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     let name: @[u8] = symbol_text(table, refusal.requirement_symbol);
@@ -649,7 +590,7 @@ public machine report_requires(
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: Position
+    location: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     transition refusal.evidence {
@@ -676,7 +617,7 @@ public machine report_exit(
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: Position
+    location: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     let block: u64 = refusal.block_index as u64;
@@ -709,7 +650,7 @@ public machine report_operation(
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
     package_name: @[u8],
-    location: Position
+    location: |pos|::Position
 ) -> bool8
     reaches |process|::StandardError {
     let program: @|ir|::LoweredProgram = @workspace.lowered;

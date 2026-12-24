@@ -47,6 +47,7 @@ use project_build/build_inputs.omg as catalog;
 use project_build/source_diagnostics.omg as diagnostics;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use project_build/project_build.omg as project;
+use project_build/project_plan.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use read_file.omg as input;
@@ -903,7 +904,7 @@ machine run_build_with_slabs(
         false -> |run_policy|::compile_failure_exit_status(true, false),
         true -> {
             |bundled|::reset(@mutable scratch.children);
-            let outcome: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+            let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,
                 inventory,

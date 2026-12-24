@@ -17,6 +17,7 @@ use project_build/source_owner.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/project_build.omg as project;
+use project_build/project_plan.omg;
 use project_build/source_diagnostics.omg as diagnostics;
 use project_build/source_path.omg;
 use read_file.omg as pages;
@@ -478,7 +479,7 @@ machine build_and_analyze_inner(
         false -> fail_analysis(),
         true -> {
             |bundled|::reset(@mutable ws.children);
-            let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
+            let build_res: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,
                 inventory,
@@ -565,7 +566,7 @@ machine check_product_and_analyze_with_slabs(
                     crash Trap;
                 }
             };
-            let check: |project|::SourceCheck = blocks? |project|::check_product(
+            let check: |project_plan|::SourceCheck = blocks? |project|::check_product(
                 |build_sources|::Origin::Product,
                 source,
                 logical_path,

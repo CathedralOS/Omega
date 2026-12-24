@@ -32,7 +32,7 @@ use project_build/query_pages.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
 use project_build/slab_views.omg as page_slabs;
-use project_build/project_build.omg as project;
+use project_build/project_plan.omg as project;
 
 public data Result [copy] {
     case Incomplete;

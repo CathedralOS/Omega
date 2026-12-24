@@ -1,0 +1,65 @@
+// Pure source-position formatting shared by hosted diagnostics and standalone planning.
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega_source}/source.omg as src;
+
+// diagnostic. Resolve the position while the source bytes are still live.
+// Names and lexical scopes remain in the resolved symbol table.
+public data Position [copy] {
+    bytes: [u8; 42];
+    length: u64;
+}
+
+public machine position(
+    source: @[u8],
+    outcome: |frontend|::ParseThroughCheckResult,
+    lowered: @|ir|::LoweredProgram
+) -> Position {
+    mutable location: Position;
+    match outcome {
+        |frontend|::ParseThroughCheckResult::ResolveRefused { refusal } -> {
+            match refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
+                true -> {
+                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                },
+                false -> {}
+            }
+        },
+        |frontend|::ParseThroughCheckResult::TypeRefused { refusal } -> {
+            match (refusal.requirement_symbol != 0 || refusal.body_symbol != 0) && refusal.span_start < refusal.span_end && refusal.span_end <= source.length {
+                true -> {
+                    location.length = |src|::format_source_position(source, refusal.span_start, @mutable location.bytes[..]);
+                },
+                false -> {}
+            }
+        },
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+            let id: u64 = refusal.inst_index as u64;
+            let block: u64 = refusal.block_index as u64;
+            match {
+                refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
+                    let site: |ir|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
+                    match site.source_id == 0 && site.start < site.end && site.end <= source.length {
+                        true -> {
+                            location.length = |src|::format_source_position(source, site.start, @mutable location.bytes[..]);
+                        },
+                        false -> {}
+                    }
+                },
+                id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length -> {
+                    let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
+                    match origin.source_id == 0 && origin.start < origin.end && origin.end <= source.length {
+                        true -> {
+                            location.length = |src|::format_source_position(source, origin.start, @mutable location.bytes[..]);
+                        },
+                        false -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    };
+    location
+}
