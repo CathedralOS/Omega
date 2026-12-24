@@ -262,89 +262,65 @@ public machine test_lock_order_wait_discharge_and_protocol()
     mutable snode: [u64; 16] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
-    mutable sedge: [u64; 16] = [
-        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    mutable salias: [u64; 16] = [
+    mutable scursor: [u64; 16] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
 
     // 3 nodes: node 1 conflicts with node 2 (alias), node 0 disjoint.
-    let conflicts3: [bool8; 9] = [true, false, false, false, true, true, false, true, true];
-    // Acyclic 0 -> 1.
-    let ok_edges: [|sm|::LockOrderEdgeRow; 1] = [|sm|::LockOrderEdgeRow { before_node: 0u64, after_node: 1u64, machine_id: 1u64, operation_id: 10u64 }];
-    let r_ok: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
+    // Acyclic 0 -> {1, 2}.
+    let ok_offsets: [u64; 4] = [0u64, 2u64, 2u64, 2u64];
+    let ok_rows: [|sm|::CsrLockTargetRow; 2] = [
+        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 10u64 },
+        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 10u64 }
+    ];
+    let r_ok: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
         3u64,
-        @conflicts3[..],
-        @ok_edges[..],
+        @ok_offsets[..],
+        @ok_rows[..],
         @mutable color[..],
         @mutable snode[..],
-        @mutable sedge[..],
-        @mutable salias[..]
+        @mutable scursor[..]
     );
     require_true(r_ok.cause == |sm|::CAUSE_OK);
 
-    // Self-conflict edge 1 -> 2 (conflicts) -> Deadlock.
-    let dead_edges: [|sm|::LockOrderEdgeRow; 1] = [|sm|::LockOrderEdgeRow { before_node: 1u64, after_node: 2u64, machine_id: 2u64, operation_id: 20u64 }];
-    let r_dead: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
+    // Self-conflict edge 1 -> 1 (via conflict with 2) -> cycle.
+    let self_offsets: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+    let self_rows: [|sm|::CsrLockTargetRow; 1] = [|sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 2u64, operation_id: 20u64 }];
+    let r_self: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
         3u64,
-        @conflicts3[..],
-        @dead_edges[..],
+        @self_offsets[..],
+        @self_rows[..],
         @mutable color[..],
         @mutable snode[..],
-        @mutable sedge[..],
-        @mutable salias[..]
+        @mutable scursor[..]
     );
-    require_true(r_dead.cause == |sm|::CAUSE_DEADLOCK && r_dead.operation_id == 20u64);
+    require_true(r_self.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && r_self.operation_id == 20u64);
 
-    // Conflict-expanded cycle: 0 -> 1 and 2 -> 0 (since 1 conflicts with 2).
-    let cyc_edges: [|sm|::LockOrderEdgeRow; 2] = [
-        |sm|::LockOrderEdgeRow {
-            before_node: 0u64,
-            after_node: 1u64,
-            machine_id: 1u64,
-            operation_id: 11u64
-        },
-        |sm|::LockOrderEdgeRow {
-            before_node: 2u64,
-            after_node: 0u64,
-            machine_id: 2u64,
-            operation_id: 22u64
-        }
+    // Conflict-expanded cycle: 0 -> {1, 2} and 2 -> 0 (since 1 conflicts with 2).
+    let cyc_offsets: [u64; 4] = [0u64, 2u64, 2u64, 3u64];
+    let cyc_rows: [|sm|::CsrLockTargetRow; 3] = [
+        |sm|::CsrLockTargetRow { target_node: 1u64, machine_id: 1u64, operation_id: 11u64 },
+        |sm|::CsrLockTargetRow { target_node: 2u64, machine_id: 1u64, operation_id: 11u64 },
+        |sm|::CsrLockTargetRow { target_node: 0u64, machine_id: 2u64, operation_id: 22u64 }
     ];
-    let short_stack: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
+    let short_stack: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
         3u64,
-        @conflicts3[..],
-        @cyc_edges[..],
+        @cyc_offsets[..],
+        @cyc_rows[..],
         @mutable color[..],
         @mutable snode[0..1],
-        @mutable sedge[0..1],
-        @mutable salias[0..1]
+        @mutable scursor[0..1]
     );
     require_true(short_stack.cause == |sm|::CAUSE_UNPROVED);
-    let r_cyc: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
+    let r_cyc: |sm|::SyncFailure = |sm|::check_lock_order_acyclic_csr(
         3u64,
-        @conflicts3[..],
-        @cyc_edges[..],
+        @cyc_offsets[..],
+        @cyc_rows[..],
         @mutable color[..],
         @mutable snode[..],
-        @mutable sedge[..],
-        @mutable salias[..]
+        @mutable scursor[..]
     );
-    require_true(r_cyc.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE);
-
-    // Alias evidence is symmetric even if only one direction was recorded.
-    let reverse_alias: [bool8; 9] = [true, false, false, false, true, false, false, true, true];
-    let reverse_cycle: |sm|::SyncFailure = |sm|::check_lock_order_acyclic(
-        3u64,
-        @reverse_alias[..],
-        @cyc_edges[..],
-        @mutable color[..],
-        @mutable snode[..],
-        @mutable sedge[..],
-        @mutable salias[..]
-    );
-    require_true(reverse_cycle.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE);
+    require_true(r_cyc.cause == |sm|::CAUSE_LOCK_ORDER_CYCLE && r_cyc.operation_id == 22u64);
 
     // Wait discharge: P0 has no waits, writes res 10 |= 1; P1 waits (res 10 & 1 == 1), writes res 20 = 7; P2 waits (res 20 == 7).
     let no_init: [|sm|::MustWriteRow; 0] = [];

@@ -239,28 +239,21 @@ public machine test_returned_storage_necessary_block_and_authority()
     require_true(cs.kind == |nb|::RET_BORROWED && cs.ordinal == 3u64 && cs.portable_len == 1u64 && !cs.exact);
     require_true(|nb|::common_storage_prefix_len(@segs[..], 1u64, 2u64, 3u64, 1u64) == 1u64);
 
-    // necessary_block: diamond 0 -> {1, 2} -> 3 makes 3 necessary from 0;
+    // necessary_block_csr: diamond 0 -> {1, 2} -> 3 makes 3 necessary from 0;
     // adding exit branch 2 -> 4 makes 3 NOT necessary from 0.
-    let diamond: [|nb|::CfgEdgeRow; 4] = [
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 2u64 },
-        |nb|::CfgEdgeRow { from_block: 1u64, to_block: 3u64 },
-        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 3u64 }
-    ];
-    mutable remaining: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let diamond_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 4u64];
+    let diamond_preds: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
+    mutable remaining: [u64; 5] = [2u64, 1u64, 1u64, 0u64, 0u64];
     mutable required: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable remaining[..], @mutable required[..]));
-    // Reuse both buffers without resetting them at the call site.
-    require_true(|nb|::necessary_block(0u64, 3u64, @diamond[..], @mutable remaining[..], @mutable required[..]));
+    require_true(|nb|::necessary_block_csr(0u64, 3u64, 4u64, @diamond_offsets[..], @diamond_preds[..], @mutable remaining[..], @mutable required[..]));
+    // Reuse required buffer without resetting it at the call site.
+    remaining = [2u64, 1u64, 1u64, 0u64, 0u64];
+    require_true(|nb|::necessary_block_csr(0u64, 3u64, 4u64, @diamond_offsets[..], @diamond_preds[..], @mutable remaining[..], @mutable required[..]));
 
-    let escaping: [|nb|::CfgEdgeRow; 5] = [
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 2u64 },
-        |nb|::CfgEdgeRow { from_block: 1u64, to_block: 3u64 },
-        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 3u64 },
-        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 4u64 }
-    ];
-    require_true(!|nb|::necessary_block(0u64, 3u64, @escaping[..], @mutable remaining[..], @mutable required[..]));
+    let escaping_offsets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 4u64, 5u64];
+    let escaping_preds: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 2u64];
+    remaining = [2u64, 1u64, 2u64, 0u64, 0u64];
+    require_true(!|nb|::necessary_block_csr(0u64, 3u64, 5u64, @escaping_offsets[..], @escaping_preds[..], @mutable remaining[..], @mutable required[..]));
 
     // required_authority_kind.
     require_true(|nb|::required_authority_kind(|nb|::OP_UPGRADE_MUT, false, 0u64) == |nb|::AUTH_UPGRADE_MUT);
@@ -276,13 +269,6 @@ public machine test_necessary_block_parallel_edges_and_cycles()
     satisfies NativeBorrowsTests::run
     crashes? Trap {
     // Both edges from block zero must be counted, even though they share a destination.
-    mutable edges: [|nb|::CfgEdgeRow; 5] = [
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 1u64 },
-        |nb|::CfgEdgeRow { from_block: 1u64, to_block: 2u64 },
-        |nb|::CfgEdgeRow { from_block: 2u64, to_block: 2u64 },
-        |nb|::CfgEdgeRow { from_block: 0u64, to_block: 3u64 }
-    ];
     mutable remaining: [u64; 3] = [2u64, 1u64, 1u64];
     mutable required: [u64; 3] = [0u64, 0u64, 0u64];
     let offsets: [u64; 4] = [0u64, 0u64, 2u64, 4u64];
@@ -290,12 +276,13 @@ public machine test_necessary_block_parallel_edges_and_cycles()
     require_true(!|nb|::necessary_block_csr(3u64, 3u64, 3u64, @offsets[..], @predecessors[..], @mutable remaining[..], @mutable required[..]));
     require_true(!|nb|::necessary_block_csr(0u64, 2u64, 3u64, @offsets[..3u64], @predecessors[..], @mutable remaining[..], @mutable required[..]));
     require_true(|nb|::necessary_block_csr(0u64, 2u64, 3u64, @offsets[..], @predecessors[..], @mutable remaining[..], @mutable required[..]));
-    require_true(|nb|::necessary_block(0u64, 2u64, @edges[..4u64], @mutable remaining[..], @mutable required[..]));
     // An unresolved exit or a loop that avoids the target defeats necessity.
-    require_true(!|nb|::necessary_block(0u64, 2u64, @edges[..], @mutable remaining[..], @mutable required[..]));
-    edges[4u64].to_block = 0u64;
-    require_true(!|nb|::necessary_block(0u64, 2u64, @edges[..], @mutable remaining[..], @mutable required[..]));
-    require_true(!|nb|::necessary_block(3u64, 3u64, @edges[..], @mutable remaining[..], @mutable required[..]))
+    remaining = [3u64, 1u64, 1u64];
+    require_true(!|nb|::necessary_block_csr(0u64, 2u64, 3u64, @offsets[..], @predecessors[..], @mutable remaining[..], @mutable required[..]));
+    let loop_offsets: [u64; 4] = [0u64, 1u64, 3u64, 5u64];
+    let loop_predecessors: [u64; 5] = [0u64, 0u64, 0u64, 1u64, 2u64];
+    remaining = [3u64, 1u64, 1u64];
+    require_true(!|nb|::necessary_block_csr(0u64, 2u64, 3u64, @loop_offsets[..], @loop_predecessors[..], @mutable remaining[..], @mutable required[..]))
 }
 
 public machine test_necessary_block_csr()

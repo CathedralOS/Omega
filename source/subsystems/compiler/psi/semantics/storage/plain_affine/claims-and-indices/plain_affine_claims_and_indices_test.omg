@@ -30,19 +30,19 @@ public machine test_claims_bindings_and_transport_state()
     mutable sup_ok: [|csb|::BindingRow; 2];
     sup_ok[0u64] = |csb|::BindingRow { claim: 1u64, path_tag: 20u64 };
     sup_ok[1u64] = |csb|::BindingRow { claim: 2u64, path_tag: 10u64 };
-    assert_true(|csb|::validate_binding_paths(@expected[..], @sup_ok[..], true));
+    assert_true(|csb|::validate_binding_paths_sorted(@expected[..], @sup_ok[..], true));
 
     // Non-ascending claim IDs are rejected.
     mutable sup_unsorted: [|csb|::BindingRow; 2];
     sup_unsorted[0u64] = |csb|::BindingRow { claim: 2u64, path_tag: 10u64 };
     sup_unsorted[1u64] = |csb|::BindingRow { claim: 1u64, path_tag: 20u64 };
-    assert_true(!|csb|::validate_binding_paths(@expected[..], @sup_unsorted[..], true));
+    assert_true(!|csb|::validate_binding_paths_sorted(@expected[..], @sup_unsorted[..], true));
 
     // Partial subset allowed when complete == false, rejected when complete == true.
     mutable sup_part: [|csb|::BindingRow; 1];
     sup_part[0u64] = |csb|::BindingRow { claim: 1u64, path_tag: 10u64 };
-    assert_true(|csb|::validate_binding_paths(@expected[..], @sup_part[..], false));
-    assert_true(!|csb|::validate_binding_paths(@expected[..], @sup_part[..], true));
+    assert_true(|csb|::validate_binding_paths_sorted(@expected[..], @sup_part[..], false));
+    assert_true(!|csb|::validate_binding_paths_sorted(@expected[..], @sup_part[..], true));
 
     let p_field1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
     let p_field1_sub: |csb|::InlinePath = |csb|::InlinePath { len: 2u64, seg0: 1u64, seg1: 9u64 };
@@ -458,9 +458,9 @@ public machine test_fast_binding_validation_and_sorted_vacancy_windows()
     let expected_sorted: [u64; 3] = [10u64, 20u64, 30u64];
     let single_ok: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 20u64 }];
     let single_miss: [|csb|::BindingRow; 1] = [|csb|::BindingRow { claim: 5u64, path_tag: 25u64 }];
-    assert_true(|csb|::validate_binding_paths(@expected_sorted[..], @single_ok[..], false));
-    assert_true(!|csb|::validate_binding_paths(@expected_sorted[..], @single_ok[..], true));
-    assert_true(!|csb|::validate_binding_paths(@expected_sorted[..], @single_miss[..], false));
+    assert_true(|csb|::validate_binding_paths_sorted(@expected_sorted[..], @single_ok[..], false));
+    assert_true(!|csb|::validate_binding_paths_sorted(@expected_sorted[..], @single_ok[..], true));
+    assert_true(!|csb|::validate_binding_paths_sorted(@expected_sorted[..], @single_miss[..], false));
 
     let supplied_full: [|csb|::BindingRow; 3] = [
         |csb|::BindingRow { claim: 1u64, path_tag: 10u64 },
