@@ -27,12 +27,6 @@ public data FormatResult [copy] {
 // Reusable caller-owned workspace for formatting small/medium Omega files
 // with zero heap allocations. For arbitrarily large files, call
 // `format_text_slices` directly with dynamically sized buffers.
-public const WS_TOK_CAP: u64 = 4096;
-public const WS_CMT_CAP: u64 = 1024;
-public const WS_SCRATCH_CAP: u64 = 1024;
-public const WS_DELIM_STACK_CAP: u64 = 512;
-public const WS_FRAME_CAP: u64 = 2048;
-
 public data FormatWorkspace {
     tokens: [|st|::CodeToken; 4096];
     comments: [|st|::Comment; 1024];

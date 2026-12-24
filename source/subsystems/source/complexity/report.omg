@@ -106,8 +106,12 @@ const TARJAN_FLAG_ON_STACK: u8 = 1u8;
 const TARJAN_FLAG_SELF_LOOP: u8 = 2u8;
 const TARJAN_FLAG_IN_CYCLE: u8 = 4u8;
 const TARJAN_CLEAR_ON_STACK_MASK: u8 = 254u8;
-const TARJAN_MAX_BLOCKS: u64 = 1048576u64;
-const TARJAN_MAX_EDGES: u64 = 4194304u64;
+const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+
+data EdgeSumOutcome [copy] {
+    ok: bool8;
+    total: u64;
+}
 
 data TarjanPopOutcome [copy] {
     new_tarjan_top: u64;
@@ -145,7 +149,7 @@ machine sum_valid_machine_edges_loop(
     edges_length: u64,
     slot_index: u64,
     accumulated_edges: u64
-) -> u64
+) -> EdgeSumOutcome
     requires blocks_start <=
     blocks.length
     requires blocks_count <=
@@ -153,14 +157,17 @@ machine sum_valid_machine_edges_loop(
     requires slot_index <= blocks_count
     terminates by blocks_count - slot_index {
     transition slot_index == blocks_count {
-        true -> accumulated_edges,
+        true -> EdgeSumOutcome { ok: true, total: accumulated_edges },
         false -> {
             let block: |paths|::PathBlock = blocks[blocks_start + slot_index];
             let valid_edges: u64 = match block.edges_start <= edges_length && block.edges_count <= edges_length - block.edges_start {
                 true -> block.edges_count,
                 false -> 0u64
             };
-            sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges_length, slot_index + 1u64, accumulated_edges +| valid_edges)
+            transition valid_edges > MAX_U64_VALUE - accumulated_edges {
+                true -> EdgeSumOutcome { ok: false, total: 0u64 },
+                false -> sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges_length, slot_index + 1u64, accumulated_edges + valid_edges)
+            }
         }
     }
 }
@@ -639,16 +646,18 @@ public machine detect_machine_control_cycle_slices(
     transition blocks_count == 0u64 {
         true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: 0u64 },
         false -> {
-            transition blocks_count > TARJAN_MAX_BLOCKS || blocks_count > disc_index_scratch.length || blocks_count > lowlink_scratch.length || blocks_count > flags_scratch.length
-                    || blocks_count > tarjan_stack_scratch.length || blocks_count > dfs_node_scratch.length || blocks_count > dfs_edge_cursor_scratch.length {
+            transition blocks_count > MAX_U64_VALUE / 2u64 || blocks_count > disc_index_scratch.length || blocks_count > lowlink_scratch.length
+                    || blocks_count > flags_scratch.length || blocks_count > tarjan_stack_scratch.length || blocks_count > dfs_node_scratch.length
+                    || blocks_count > dfs_edge_cursor_scratch.length {
                 true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
                 false -> {
-                    let total_edges: u64 = sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges.length, 0u64, 0u64);
-                    transition total_edges > TARJAN_MAX_EDGES {
+                    let edge_sum: EdgeSumOutcome = sum_valid_machine_edges_loop(blocks, blocks_start, blocks_count, edges.length, 0u64, 0u64);
+                    let block_budget: u64 = blocks_count * 2u64;
+                    transition !edge_sum.ok || edge_sum.total > MAX_U64_VALUE - block_budget {
                         true -> CycleDetectOutcome { status: CYCLE_CAPACITY, cycle_count: 0u64 },
                         false -> {
                             zero_tarjan_scratch_loop(disc_index_scratch, lowlink_scratch, flags_scratch, blocks_count, 0u64);
-                            let step_budget: u64 = (blocks_count * 2u64) + total_edges;
+                            let step_budget: u64 = block_budget + edge_sum.total;
                             let dfs_status: u8 = tarjan_cycle_dfs_loop(
                                 blocks,
                                 blocks_start,

@@ -33,9 +33,6 @@ public const HOST_C_NUMERIC_ABS: u8 = 1u8;
 public const HOST_C_NUMERIC_TOUPPER: u8 = 2u8;
 public const HOST_C_NUMERIC_LLDIV: u8 = 3u8;
 
-const MAX_CRASH_BUCKETS: u64 = 8u64;
-const MAX_CRASH_ALTERNATIVES: u64 = 32u64;
-
 public data BoundaryLookup [copy] {
     found: bool8;
     index: u64;
@@ -89,95 +86,126 @@ machine classify_predicate_guard(
     }
 }
 
-machine decode_bucket_guards_loop(
+data GuardStreamOutcome [copy] {
+    status: u8;
+    saw_true: bool8;
+    saw_unsupported: bool8;
+}
+
+machine validate_bucket_guards_stream(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    alternatives: @mutable [|crash_fx|::CrashRouteAlternative; MAX_CRASH_ALTERNATIVES],
-    alt_top: @mutable u64,
     remaining_guards: u64,
-    ordinal: u64
-) -> u8
-    requires ordinal <= MAX_CRASH_ALTERNATIVES
+    total_guards: u64,
+    saw_true: bool8,
+    saw_unsupported: bool8
+) -> GuardStreamOutcome
     terminates by remaining_guards {
     transition remaining_guards == 0u64 {
-        true -> |codec|::CODEC_OK,
+        true -> GuardStreamOutcome {
+                status: |codec|::CODEC_OK,
+                saw_true: saw_true,
+                saw_unsupported: saw_unsupported
+            },
         false -> {
             let guard_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            let slot: u64 = $alt_top;
             transition {
-                guard_tag.status != |codec|::CODEC_OK -> guard_tag.status,
-                slot >= MAX_CRASH_ALTERNATIVES || ordinal >= MAX_CRASH_ALTERNATIVES -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
-                guard_tag.value == |tags|::CRASH_GUARD_TRUTH -> {
-                    alternatives[slot] = |crash_fx|::CrashRouteAlternative {
-                        canonical_order_key: ordinal + 1u64,
-                        guard_outcome_kind: |crash_fx|::CRASH_GUARD_TRUTH,
-                        proposition_is_valid: true
-                    };
-                    $alt_top = slot + 1u64;
-                    decode_bucket_guards_loop(reader, semantic, alternatives, alt_top, remaining_guards - 1u64, ordinal + 1u64)
-                },
+                guard_tag.status != |codec|::CODEC_OK -> GuardStreamOutcome {
+                        status: guard_tag.status,
+                        saw_true: false,
+                        saw_unsupported: false
+                    },
+                guard_tag.value == |tags|::CRASH_GUARD_TRUTH ->
+                    match total_guards == 1u64 {
+                        false -> GuardStreamOutcome {
+                                status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                                saw_true: false,
+                                saw_unsupported: false
+                            },
+                        true -> validate_bucket_guards_stream(reader, semantic, remaining_guards - 1u64, total_guards, true, saw_unsupported)
+                    },
                 guard_tag.value == |tags|::CRASH_GUARD_PREDICATE -> {
                     let stmt: |prop_table|::Statement = |prop_reader|::read(reader, semantic, |prop_reader|::Mode::Canonical);
                     transition stmt.status != |codec|::CODEC_OK {
-                        true -> stmt.status,
+                        true -> GuardStreamOutcome { status: stmt.status, saw_true: false, saw_unsupported: false },
                         false -> {
-                            alternatives[slot] = |crash_fx|::CrashRouteAlternative {
-                                canonical_order_key: ordinal + 1u64,
-                                guard_outcome_kind: classify_predicate_guard(semantic, stmt),
-                                proposition_is_valid: true
-                            };
-                            $alt_top = slot + 1u64;
-                            decode_bucket_guards_loop(reader, semantic, alternatives, alt_top, remaining_guards - 1u64, ordinal + 1u64)
+                            let guard_kind: u8 = classify_predicate_guard(semantic, stmt);
+                            let next_true: bool8 = saw_true || guard_kind == |crash_fx|::CRASH_GUARD_PREDICATE_TRUE;
+                            let next_unsupported: bool8 = saw_unsupported || guard_kind == |crash_fx|::CRASH_GUARD_PREDICATE_UNSUPPORTED;
+                            validate_bucket_guards_stream(reader, semantic, remaining_guards - 1u64, total_guards, next_true, next_unsupported)
                         }
                     }
                 },
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
+                _ -> GuardStreamOutcome {
+                        status: |codec|::CODEC_ERR_INVALID_TAG,
+                        saw_true: false,
+                        saw_unsupported: false
+                    }
             }
         }
     }
 }
 
-machine decode_crash_buckets_loop(
+machine validate_crash_buckets_stream(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
-    buckets: @mutable [|crash_fx|::CrashRouteBucket; MAX_CRASH_BUCKETS],
-    alternatives: @mutable [|crash_fx|::CrashRouteAlternative; MAX_CRASH_ALTERNATIVES],
-    alt_top: @mutable u64,
-    bucket_index: u64,
-    total_buckets: u64
+    remaining_buckets: u64,
+    has_previous_cause: bool8,
+    previous_cause_id: u32,
+    target_cause_id: u32,
+    matched_cause: bool8,
+    matched_outcome: u8
 ) -> u8
-    requires total_buckets <= MAX_CRASH_BUCKETS && bucket_index <= total_buckets
-    terminates by total_buckets - bucket_index {
-    transition bucket_index >= total_buckets {
-        true -> |codec|::CODEC_OK,
+    terminates by remaining_buckets {
+    transition remaining_buckets == 0u64 {
+        true ->
+            match matched_cause {
+                true -> matched_outcome,
+                false -> |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE
+            },
         false -> {
             let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
             let cause: |wire|::ReadU8Result = match raw_cause.status == |codec|::CODEC_OK {
                 true -> |tags|::decode_crash_cause_tag(raw_cause.value),
                 false -> raw_cause
             };
-            let guard_count: |wire|::ReadU64Result = match cause.status == |codec|::CODEC_OK {
+            let cause_id: u32 = cause.value as u32;
+            let cause_order_ok: bool8 = !has_previous_cause || previous_cause_id < cause_id;
+            let guard_count: |wire|::ReadU64Result = match cause.status == |codec|::CODEC_OK && cause_order_ok {
                 true -> |wire|::read_bounded_count(reader, semantic, 1u64),
-                false -> |wire|::ReadU64Result { status: cause.status, value: 0u64 }
+                false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 }
             };
-            transition guard_count.status != |codec|::CODEC_OK || guard_count.value == 0u64 {
-                true ->
-                    match guard_count.status != |codec|::CODEC_OK {
-                        true -> guard_count.status,
-                        false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
-                    },
+            transition cause.status != |codec|::CODEC_OK || !cause_order_ok || guard_count.status != |codec|::CODEC_OK || guard_count.value == 0u64 {
+                true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
                 false -> {
-                    let alt_start: u64 = $alt_top;
-                    let g_status: u8 = decode_bucket_guards_loop(reader, semantic, alternatives, alt_top, guard_count.value, 0u64);
-                    transition g_status != |codec|::CODEC_OK {
-                        true -> g_status,
+                    let guards: GuardStreamOutcome = validate_bucket_guards_stream(reader, semantic, guard_count.value, guard_count.value, false, false);
+                    transition guards.status != |codec|::CODEC_OK {
+                        true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
                         false -> {
-                            buckets[bucket_index] = |crash_fx|::CrashRouteBucket {
-                                cause_id: cause.value as u32,
-                                alternative_start_index: alt_start,
-                                alternative_count: guard_count.value
+                            let bucket_outcome: u8 = match guards.saw_true {
+                                true -> |crash_fx|::CRASH_OUTCOME_OK,
+                                false ->
+                                    match guards.saw_unsupported {
+                                        true -> |crash_fx|::CRASH_OUTCOME_UNSUPPORTED_GUARD,
+                                        false -> |crash_fx|::CRASH_OUTCOME_GUARD_FALSE
+                                    }
                             };
-                            decode_crash_buckets_loop(reader, semantic, buckets, alternatives, alt_top, bucket_index + 1u64, total_buckets)
+                            let is_match: bool8 = cause_id == target_cause_id;
+                            let next_matched: bool8 = matched_cause || is_match;
+                            let next_outcome: u8 = match is_match {
+                                true -> bucket_outcome,
+                                false -> matched_outcome
+                            };
+                            validate_crash_buckets_stream(
+                                reader,
+                                semantic,
+                                remaining_buckets - 1u64,
+                                true,
+                                cause_id,
+                                target_cause_id,
+                                next_matched,
+                                next_outcome
+                            )
                         }
                     }
                 }
@@ -187,9 +215,10 @@ machine decode_crash_buckets_loop(
 }
 
 // Validate a reported boundary crash (`cause_tag`) against the boundary row's
-// declared `crash_routes` in `semantic`. Fails closed with a non-OK crash outcome
-// code when the boundary declares no routes, when the route wire encoding is
-// invalid, when `cause_tag` is undeclared, or when no guard alternative is proven true.
+// declared `crash_routes` in `semantic` in a single O(1)-stack streaming pass
+// with no bucket or alternative capacity limit. Fails closed when the boundary
+// declares no routes, when the route wire encoding is invalid, when `cause_tag`
+// is undeclared, or when no guard alternative is proven true.
 public machine validate_boundary_crash_route(
     semantic: @[u8],
     row: |access_calling|::BoundaryMachineRow,
@@ -204,33 +233,24 @@ public machine validate_boundary_crash_route(
             // First validate canonical wire order with the authoritative declaration reader.
             mutable check_reader: |wire|::WireReader = |wire|::WireReader { offset: row.crash_routes_start };
             let canonical_count: |wire|::ReadU64Result = |crash_wire|::read(@mutable check_reader, semantic);
-            transition {
-                canonical_count.status != |codec|::CODEC_OK -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
-                canonical_count.value > MAX_CRASH_BUCKETS -> |crash_fx|::CRASH_OUTCOME_LIMIT_EXCEEDED,
-                _ -> {
+            transition canonical_count.status != |codec|::CODEC_OK {
+                true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
+                false -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.crash_routes_start };
                     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
                     transition count.status != |codec|::CODEC_OK || count.value != canonical_count.value {
                         true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
-                        false -> {
-                            mutable buckets: [|crash_fx|::CrashRouteBucket; MAX_CRASH_BUCKETS];
-                            mutable alternatives: [|crash_fx|::CrashRouteAlternative; MAX_CRASH_ALTERNATIVES];
-                            mutable alt_top: u64 = 0u64;
-                            let decode_status: u8 = decode_crash_buckets_loop(
+                        false ->
+                            validate_crash_buckets_stream(
                                 @mutable reader,
                                 semantic,
-                                @mutable buckets,
-                                @mutable alternatives,
-                                @mutable alt_top,
-                                0u64,
-                                count.value
-                            );
-                            transition {
-                                decode_status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG -> |crash_fx|::CRASH_OUTCOME_LIMIT_EXCEEDED,
-                                decode_status != |codec|::CODEC_OK || alt_top > MAX_CRASH_ALTERNATIVES -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
-                                _ -> |crash_fx|::validate_boundary_crash_outcome(@buckets[..], count.value, @alternatives[..alt_top], true, cause_tag as u32)
-                            }
-                        }
+                                count.value,
+                                false,
+                                0u32,
+                                cause_tag as u32,
+                                false,
+                                |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE
+                            )
                     }
                 }
             }
