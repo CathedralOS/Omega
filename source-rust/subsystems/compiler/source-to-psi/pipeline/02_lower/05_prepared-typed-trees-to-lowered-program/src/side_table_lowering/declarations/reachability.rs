@@ -193,18 +193,16 @@ pub(super) fn collect_reachable_machine_sources(
         }
     }
     let mut conformance_sources: FlatFnvMap<(u32, u32), Vec<MachineSource>> = FlatFnvMap::new();
-    if !provider_conformance_symbols.is_empty() {
-        for &(_, candidate) in all_sources {
-            if let Some(conformance_item) = candidate.conformance() {
-                let key = (
-                    conformance_item.arena_index(),
-                    conformance_item.generation(),
-                );
-                if let Some(bucket) = conformance_sources.get_mut(key) {
-                    bucket.push(candidate);
-                } else {
-                    conformance_sources.insert(key, vec![candidate]);
-                }
+    for &(_, candidate) in all_sources {
+        if let Some(conformance_item) = candidate.conformance() {
+            let key = (
+                conformance_item.arena_index(),
+                conformance_item.generation(),
+            );
+            if let Some(bucket) = conformance_sources.get_mut(key) {
+                bucket.push(candidate);
+            } else {
+                conformance_sources.insert(key, vec![candidate]);
             }
         }
     }

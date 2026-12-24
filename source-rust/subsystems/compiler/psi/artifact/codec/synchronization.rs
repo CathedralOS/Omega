@@ -415,9 +415,32 @@ impl BoundaryProviderIndex {
 
     fn check(&self, module: &TerminalModule, id: BoundaryMachineId) -> bool {
         use std::sync::atomic::Ordering;
+        use terminal_semantics::descriptor_results::selected_checked_provider_body;
         let Some(slot) = self.boundary_slot(module, id) else {
             return false;
         };
+        let boundary = &module.interfaces.boundary_machines[slot];
+        if boundary.published_synchronous_entries.is_empty() {
+            return false;
+        }
+        if self.interrupts
+            && module
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .any(|r| {
+                    r.registrar_boundary == boundary.id
+                        && selected_checked_provider_body(module, boundary) == Some(r.machine)
+                        && module
+                            .boundary_machine(r.installer)
+                            .is_some_and(|installer| {
+                                installer.published_synchronous_entries
+                                    == boundary.published_synchronous_entries
+                            })
+                })
+        {
+            return true;
+        }
         match self.verdicts[slot].load(Ordering::Relaxed) {
             1 => return false,
             2 => return true,
@@ -435,30 +458,7 @@ impl BoundaryProviderIndex {
         module: &TerminalModule,
         requirement: &terminal_psi::BoundaryMachineDeclaration,
     ) -> bool {
-        use terminal_semantics::descriptor_results::{
-            selected_checked_provider_bodies, selected_checked_provider_body,
-        };
-        if requirement.published_synchronous_entries.is_empty() {
-            return false;
-        }
-        if self.interrupts
-            && module
-                .interfaces
-                .installed_interrupt_registrations
-                .iter()
-                .any(|r| {
-                    r.registrar_boundary == requirement.id
-                        && selected_checked_provider_body(module, requirement) == Some(r.machine)
-                        && module
-                            .boundary_machine(r.installer)
-                            .is_some_and(|installer| {
-                                installer.published_synchronous_entries
-                                    == requirement.published_synchronous_entries
-                            })
-                })
-        {
-            return true;
-        }
+        use terminal_semantics::descriptor_results::selected_checked_provider_bodies;
         if self.admission == Admission::Native {
             return selected_checked_provider_bodies(module, requirement)
                 .is_some_and(|bodies| !bodies.is_empty());

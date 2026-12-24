@@ -445,13 +445,13 @@ pub(crate) fn publish(
         .collect();
     let mut carried_out = carried;
     if !active.is_empty() {
-        let mut plans: Vec<Option<Checked<terminal_semantics::plain_affine::ClaimsPlan>>> =
+        let mut plans: Vec<Option<Checked<Option<terminal_semantics::plain_affine::ClaimsPlan>>>> =
             Vec::with_capacity(active.len());
         let mut missing_positions: Vec<usize> = Vec::new();
         let mut missing_slots: Vec<usize> = Vec::new();
         for (pos, &slot) in active.iter().enumerate() {
             if let Some(plan) = saved_claims.get_mut(slot).and_then(Option::take) {
-                plans.push(Some(Ok(plan)));
+                plans.push(Some(Ok(Some(plan))));
             } else {
                 plans.push(None);
                 missing_positions.push(pos);
@@ -477,16 +477,23 @@ pub(crate) fn publish(
             dirty.clear();
             for (pos, result) in missing_positions.into_iter().zip(computed) {
                 let machine_id = module.machines[active[pos]].id;
-                plans[pos] = Some(
-                    result.map_err(|error| preparation_error(machine_id, error, Some(&origins))),
-                );
+                plans[pos] = Some(match result {
+                    Ok(plan) => Ok(Some(plan)),
+                    // Defer unavailable-storage ownership refusals to Stage 06 (`verdict/affine.rs`)
+                    // so the sole checker emits the canonical source-mapped diagnostic rather than
+                    // wrapping it as a Stage 05 claim-preparation error.
+                    Err(terminal_semantics::plain_affine::Error::Unavailable(_)) => Ok(None),
+                    Err(error) => Err(preparation_error(machine_id, error, Some(&origins))),
+                });
             }
         }
         for (slot, planned) in active.into_iter().zip(plans) {
             let machine = &mut module.machines[slot];
             let machine_id = machine.id;
             let refused = |error| preparation_error(machine_id, error, Some(&origins));
-            let plan = planned.expect("every active claim slot resolved")?;
+            let Some(plan) = planned.expect("every active claim slot resolved")? else {
+                continue;
+            };
             if plan.entry_claims != machine.contract.entry_claims {
                 return Err(crate::publication::identity(
                     machine.id,
