@@ -1097,10 +1097,11 @@ machine proves_result(
                     )
             };
             let upper_list_ok: bool8 = proves_all_result_upper_bounds(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
+            let sum_list_ok: bool8 = proves_all_result_sum_bounds(program, facts, machine_id, owner - 1u64, value_id, verdict);
             let bool_guards_ok: bool8 = proves_all_result_bool_guards(program, facts, workspace, machine_id, block_id, block_local_slot, value_id, verdict);
             let excluded_ok: bool8 = proves_all_result_excluded_variants(program, owner - 1u64, value_id, workspace);
             let case_disj_ok: bool8 = proves_all_result_case_disjunctions(program, owner - 1u64, value_id, workspace);
-            range_ok && upper_param_ok && upper_list_ok && bool_guards_ok && excluded_ok && case_disj_ok && proves_result_lower_bound(
+            range_ok && upper_param_ok && upper_list_ok && sum_list_ok && bool_guards_ok && excluded_ok && case_disj_ok && proves_result_lower_bound(
                 program,
                 facts,
                 states,
@@ -1563,6 +1564,44 @@ machine proves_exact_param_offset_bound(
             }
         }
 
+        machine find_exact_sum_call_step(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            callee_slot: u64,
+            callee: |lpir|::LoweredMachine,
+            call_inst: |lpir|::LoweredInst,
+            rem_off: u64,
+            index: u64,
+            limit: u64
+        ) -> u64
+            requires index <= limit && limit <= program.result_sum_bounds.length
+            terminates by limit - index {
+            transition index >= limit {
+                true -> 0u64,
+                false -> {
+                    let row: |lpir|::ResultSumBound = program.result_sum_bounds[index];
+                    let match_row: bool8 = row.owner == callee_slot && !row.add_is_length && row.base_local > callee.param_start && row.add_local > callee.param_start;
+                    match match_row {
+                        false -> find_exact_sum_call_step(program, facts, verdict, callee_slot, callee, call_inst, rem_off, index + 1u64, limit),
+                        true -> {
+                            let boff: u64 = ((row.base_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                            let aoff: u64 = ((row.add_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                            let bpos: u64 = (call_inst.arg_b as u64) +| boff;
+                            let apos: u64 = (call_inst.arg_b as u64) +| aoff;
+                            let ok: bool8 = boff < (callee.param_count as u64) && aoff < (callee.param_count as u64) && bpos < (program.arg_count as u64)
+                                && apos < (program.arg_count as u64) && bpos < program.args.length && apos < program.args.length && program.args[bpos] != 0u32
+                                && exact_const_le(verdict, program.args[apos], rem_off) <= rem_off;
+                            match ok {
+                                true -> index + 1u64,
+                                false -> find_exact_sum_call_step(program, facts, verdict, callee_slot, callee, call_inst, rem_off, index + 1u64, limit)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         machine peel_exact_chain(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
@@ -1607,7 +1646,44 @@ machine proves_exact_param_offset_bound(
                                     let callee: |lpir|::LoweredMachine = program.machines[cslot];
                                     let hit: u64 = find_exact_call_step(program, cslot, callee, row, rem_off, 0u64, lim);
                                     transition hit == 0u64 || hit > program.result_upper_bounds.length {
-                                        true -> false,
+                                        true -> {
+                                            let sum_lim: u64 = match program.result_sum_bound_count <= program.result_sum_bounds.length {
+                                                true -> program.result_sum_bound_count,
+                                                false -> program.result_sum_bounds.length
+                                            };
+                                            let shit: u64 = find_exact_sum_call_step(program, facts, verdict, cslot, callee, row, rem_off, 0u64, sum_lim);
+                                            transition shit == 0u64 || shit > program.result_sum_bounds.length {
+                                                true -> false,
+                                                false -> {
+                                                    let srb: |lpir|::ResultSumBound = program.result_sum_bounds[shit - 1u64];
+                                                    let boff: u64 = ((srb.base_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                                                    let aoff: u64 = ((srb.add_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                                                    let bpos: u64 = (row.arg_b as u64) +| boff;
+                                                    let apos: u64 = (row.arg_b as u64) +| aoff;
+                                                    transition bpos < program.args.length && apos < program.args.length && !srb.add_is_length {
+                                                        false -> false,
+                                                        true -> {
+                                                            let add_k: u64 = exact_const_le(verdict, program.args[apos], rem_off);
+                                                            transition add_k <= rem_off {
+                                                                true ->
+                                                                    peel_exact_chain(
+                                                                        program,
+                                                                        facts,
+                                                                        ret_ty,
+                                                                        program.args[bpos],
+                                                                        param_local,
+                                                                        is_length,
+                                                                        rem_off - add_k,
+                                                                        verdict,
+                                                                        fuel - 1u64
+                                                                    ),
+                                                                false -> false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
                                         false -> {
                                             let rub: |lpir|::ResultUpperBound = program.result_upper_bounds[hit - 1u64];
                                             let poff: u64 = ((rub.param_local as u64) -| (callee.param_start as u64)) -| 1u64;
@@ -5573,6 +5649,202 @@ machine proves_variant_guarded(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Discharge `program.result_sum_bounds` (`ensures result == base_local + add_local[.length]`).
+machine proves_all_result_sum_bounds(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_id: u32,
+    owner: u64,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool8 {
+    let limit: u64 = match program.result_sum_bound_count <= |lpir|::MAX_RESULT_SUM_BOUNDS {
+        true -> program.result_sum_bound_count,
+        false -> |lpir|::MAX_RESULT_SUM_BOUNDS
+    };
+    transition limit == 0u64 || owner >= program.machines.length || machine_id == 0u32 {
+        true -> true,
+        false -> scan_all(program, facts, owner, value_id, verdict, 0u64, limit)
+    }
+
+    machine matches_arg(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val: u32,
+        param_local: u32,
+        is_length: bool8
+    ) -> bool8 {
+        let u: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let id: u64 = u as u64;
+        transition id == 0u64 || id > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                match is_length {
+                    true -> inst.op == |lpir|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_collection_local(program, facts, inst.arg_a) == param_local,
+                    false -> |branch_bounds|::stable_local(program, u) == param_local || (inst.op == |lpir|::OP_PARAM && inst.arg_a == param_local)
+                }
+            }
+        }
+    }
+
+    machine proves_one_sum(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner_row: |lpir|::LoweredMachine,
+        value_id: u32,
+        row: |lpir|::ResultSumBound,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool8 {
+        let u: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+        let idx: u64 = u as u64;
+        transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[idx - 1u64];
+                inst.op == |lpir|::OP_ADD && inst.imm_u64 == 0u64 && inst.type_id == owner_row.return_type && idx <= verdict.exact_arithmetic_proved.length
+                    && verdict.exact_arithmetic_proved[idx - 1u64] && ((matches_arg(program, facts, inst.arg_a, row.base_local, false) && matches_arg(
+                    program,
+                    facts,
+                    inst.arg_b,
+                    row.add_local,
+                    row.add_is_length
+                )) || (matches_arg(program, facts, inst.arg_b, row.base_local, false) && matches_arg(
+                    program,
+                    facts,
+                    inst.arg_a,
+                    row.add_local,
+                    row.add_is_length
+                )))
+            }
+        }
+    }
+
+    machine scan_all(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        owner: u64,
+        value_id: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires owner < program.machines.length && index <= limit && limit <= |lpir|::MAX_RESULT_SUM_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |lpir|::ResultSumBound = program.result_sum_bounds[index];
+                match row.owner != owner || proves_one_sum(program, facts, program.machines[owner], value_id, row, verdict) {
+                    true -> scan_all(program, facts, owner, value_id, verdict, index + 1u64, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Propagate `ResultSumBound` (`result == base_local + add_local[.length]`) at a direct
+// `OP_CALL` site when both operand intervals are known and non-negative within u64.
+public machine call_result_sum_bound_range(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    call_inst: |lpir|::LoweredInst,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    let limit: u64 = match program.result_sum_bound_count <= |lpir|::MAX_RESULT_SUM_BOUNDS {
+        true -> program.result_sum_bound_count,
+        false -> |lpir|::MAX_RESULT_SUM_BOUNDS
+    };
+    scan(program, callee, callee_slot, call_inst, workspace, verdict, 0u64, limit, |cverdict|::Interval { .. })
+
+    machine arg_iv(
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32,
+        is_length: bool8
+    ) -> |cverdict|::Interval {
+        let vid: u64 = val as u64;
+        transition vid == 0u64 || vid > |cverdict|::MAX_CHECKED_VALUES {
+            true -> |cverdict|::Interval { .. },
+            false ->
+                match is_length {
+                    true -> |check_workspace|::collection_length_at(workspace, vid - 1u64),
+                    false -> |cverdict|::value_range_at(verdict, vid - 1u64)
+                }
+        }
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        callee: |lpir|::LoweredMachine,
+        callee_slot: u64,
+        call_inst: |lpir|::LoweredInst,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= |lpir|::MAX_RESULT_SUM_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> acc,
+            false -> {
+                let row: |lpir|::ResultSumBound = program.result_sum_bounds[index];
+                let next_acc: |cverdict|::Interval = match row.owner == callee_slot && row.base_local > callee.param_start && row.add_local > callee.param_start {
+                    false -> acc,
+                    true -> {
+                        let boff: u64 = ((row.base_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                        let aoff: u64 = ((row.add_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                        let bpos: u64 = (call_inst.arg_b as u64) +| boff;
+                        let apos: u64 = (call_inst.arg_b as u64) +| aoff;
+                        match boff < (callee.param_count as u64) && aoff < (callee.param_count as u64) && bpos < (program.arg_count as u64) && apos < (program.arg_count as u64)
+                                && bpos < program.args.length && apos < program.args.length {
+                            false -> acc,
+                            true -> {
+                                let biv: |cverdict|::Interval = arg_iv(workspace, verdict, program.args[bpos], false);
+                                let aiv: |cverdict|::Interval = arg_iv(workspace, verdict, program.args[apos], row.add_is_length);
+                                match biv.known && aiv.known && biv.minimum >= 0i128 && aiv.minimum >= 0i128 && biv.minimum <= biv.maximum && aiv.minimum <= aiv.maximum
+                                        && biv.maximum <= 18446744073709551615i128 && aiv.maximum <= 18446744073709551615i128 && biv.maximum <= 18446744073709551615i128 -% aiv.maximum {
+                                    false -> acc,
+                                    true -> {
+                                        let cand: |cverdict|::Interval = |cverdict|::Interval {
+                                            known: true,
+                                            minimum: biv.minimum +% aiv.minimum,
+                                            maximum: biv.maximum +% aiv.maximum
+                                        };
+                                        match acc.known {
+                                            false -> cand,
+                                            true -> {
+                                                let lo: i128 = match acc.minimum > cand.minimum {
+                                                    true -> acc.minimum,
+                                                    false -> cand.minimum
+                                                };
+                                                let hi: i128 = match acc.maximum < cand.maximum {
+                                                    true -> acc.maximum,
+                                                    false -> cand.maximum
+                                                };
+                                                match lo <= hi {
+                                                    true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                                                    false -> acc
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                scan(program, callee, callee_slot, call_inst, workspace, verdict, index + 1u64, limit, next_acc)
             }
         }
     }

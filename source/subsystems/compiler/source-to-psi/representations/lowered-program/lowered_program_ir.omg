@@ -613,6 +613,16 @@ public data ResultUpperBound [copy] {
     sentinel: u64;
 }
 
+public const MAX_RESULT_SUM_BOUNDS: u64 = 1024u64;
+
+// Exact unsigned sum postcondition: `result == base_local + add_local[.length]`.
+public data ResultSumBound [copy] {
+    owner: u64;
+    base_local: u32;
+    add_local: u32;
+    add_is_length: bool8;
+}
+
 public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
 
 public data ResultLowerBound [copy] {
@@ -1182,6 +1192,8 @@ public data LoweredProgram {
     result_upper_param_is_length: [bool8; MAX_LOWERED_MACHINES];
     result_upper_bounds: [ResultUpperBound; MAX_RESULT_UPPER_BOUNDS];
     result_upper_bound_count: u64;
+    result_sum_bounds: [ResultSumBound; MAX_RESULT_SUM_BOUNDS];
+    result_sum_bound_count: u64;
     result_bool_guards: [ResultBoolGuard; MAX_RESULT_BOOL_GUARDS];
     result_bool_guard_count: u64;
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
@@ -1753,6 +1765,7 @@ machine clear_result_upper_param(
     program.result_upper_param = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.result_upper_param_is_length = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
     program.result_upper_bound_count = 0u64;
+    program.result_sum_bound_count = 0u64;
     program.result_bool_guard_count = 0u64;
 }
 
@@ -2368,6 +2381,7 @@ machine init_lowered_program_with_extents(
     program.boundary_result_range_count = 0u64;
     program.result_field_identity_count = 0u64;
     program.result_upper_bound_count = 0u64;
+    program.result_sum_bound_count = 0u64;
     program.result_bool_guard_count = 0u64;
     program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
@@ -5907,5 +5921,28 @@ public machine set_origin_initializer(
             };
         },
         false -> {}
+    }
+}
+
+public machine append_result_sum_bound(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    base_local: u32,
+    add_local: u32,
+    add_is_length: bool8
+) -> bool8 {
+    let slot: u64 = program.result_sum_bound_count;
+    transition owner >= MAX_LOWERED_MACHINES || base_local == 0u32 || add_local == 0u32 || slot >= MAX_RESULT_SUM_BOUNDS {
+        true -> false,
+        false -> {
+            program.result_sum_bounds[slot] = ResultSumBound {
+                owner: owner,
+                base_local: base_local,
+                add_local: add_local,
+                add_is_length: add_is_length
+            };
+            program.result_sum_bound_count = slot + 1u64;
+            true
+        }
     }
 }

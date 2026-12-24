@@ -676,7 +676,10 @@ public machine retain_result_upper_param(
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         !is_res -> false,
         resolved_target.param_local == |ir|::LOCAL_NONE ->
-            !strict && !is_eq && try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program),
+            match is_eq && !strict {
+                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program),
+                false -> !strict && try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
+            },
         strict && resolved_target.offset != 0u64 -> false,
         resolved_target.field_offset != 0u32 ->
             !strict && !is_eq && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
@@ -724,6 +727,50 @@ public machine retain_result_upper_param(
                         match upper_local != |ir|::LOCAL_NONE && sub_local != |ir|::LOCAL_NONE && sub_local != upper_local {
                             true -> |ir|::append_result_upper_bound_sub(program, owner, upper_local, upper_is_length, sub_local),
                             false -> false
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine try_retain_sum_bound(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        owner: u64,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let idx: u64 = handle.arena_index as u64;
+        transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length || idx > typed.expr_types.length
+                || typed.expr_types[idx - 1u64] != carrier {
+            true -> false,
+            false ->
+                match tables.expressions.nodes[idx - 1u64] {
+                    |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add) -> {
+                        let left_base: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.left, program);
+                        let right_base: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.right, program);
+                        let right_len: u32 = match carrier == |tside|::TYPE_U64 {
+                            true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, expression.right, program),
+                            false -> |ir|::LOCAL_NONE
+                        };
+                        let left_len: u32 = match carrier == |tside|::TYPE_U64 {
+                            true -> find_slice_length_param(tables, resolved, typed, prepared, target, generation, expression.left, program),
+                            false -> |ir|::LOCAL_NONE
+                        };
+                        match {
+                            left_base != |ir|::LOCAL_NONE && right_base != |ir|::LOCAL_NONE ->
+                                |ir|::append_result_sum_bound(program, owner, left_base, right_base, false),
+                            left_base != |ir|::LOCAL_NONE && right_len != |ir|::LOCAL_NONE ->
+                                |ir|::append_result_sum_bound(program, owner, left_base, right_len, true),
+                            right_base != |ir|::LOCAL_NONE && left_len != |ir|::LOCAL_NONE ->
+                                |ir|::append_result_sum_bound(program, owner, right_base, left_len, true),
+                            _ -> false
                         }
                     },
                     _ -> false
