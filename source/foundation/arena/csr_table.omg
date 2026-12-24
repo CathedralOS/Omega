@@ -71,17 +71,12 @@ public machine csr_count(
         row >= row_count -> csr_err(CSR_ERR_ROW_OUT_OF_RANGE, row, row_count),
         _ -> {
             let slot: u64 = (row as u64) + 1u64;
-            transition slot >= offsets.length {
-                true -> csr_err(CSR_ERR_BUFFER_TOO_SMALL, row, row_count),
+            let current: u32 = offsets[slot];
+            transition current == 4294967295u32 {
+                true -> csr_err(CSR_ERR_TOO_MANY_ITEMS, row, row_count),
                 false -> {
-                    let current: u32 = offsets[slot];
-                    transition current == 4294967295u32 {
-                        true -> csr_err(CSR_ERR_TOO_MANY_ITEMS, row, row_count),
-                        false -> {
-                            offsets[slot] = current + 1u32;
-                            csr_ok()
-                        }
-                    }
+                    offsets[slot] = current + 1u32;
+                    csr_ok()
                 }
             }
         }
