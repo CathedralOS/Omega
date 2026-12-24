@@ -92,14 +92,14 @@ pub(super) fn initial(
     {
         return None;
     }
-    let entry = leaf.blocks.iter().find(|block| block.id == leaf.entry)?;
+    let entry = leaf.block(&leaf.entry)?;
     let Terminator::Jump {
         target, arguments, ..
     } = &entry.terminator
     else {
         return None;
     };
-    let header = leaf.blocks.iter().find(|block| block.id == *target)?;
+    let header = leaf.block(target)?;
     if header.parameters.len() != arguments.len() || arguments.len() != leaf.parameters.len() {
         return None;
     }

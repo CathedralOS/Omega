@@ -291,9 +291,13 @@ pub(crate) fn compute_function_from_flow_with_scratch(
     );
 
     let entry_block_idx = selected
-        .blocks
-        .iter()
-        .position(|block| block.id == selected.entry_block)
+        .block_index(selected.entry_block)
+        .or_else(|| {
+            selected
+                .blocks
+                .iter()
+                .position(|block| block.id == selected.entry_block)
+        })
         .ok_or(LiveRangeError::FunctionMismatch {
             function: function_index,
         })?;

@@ -207,10 +207,7 @@ impl<'a> PressureSite<'a> {
             .iter()
             .filter(|occ| occ.access.writes())
             .filter_map(|occ| {
-                let block = ranges
-                    .block_domains
-                    .iter()
-                    .find(|b| b.start <= occ.point && occ.point < b.end)?;
+                let block = ranges.block_domain_at(occ.point)?;
                 let depth = topology.depths.get(block.block.0 as usize).copied()?;
                 (depth > 0).then_some((depth, Reverse(occ.point), block))
             })

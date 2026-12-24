@@ -18,9 +18,7 @@ pub(super) fn from_terminal(
     slot: target::ProgramEntrySlotDeclaration,
 ) -> Result<Vec<ProgramEntryVisibleParameterSignature>, String> {
     let entry = machine
-        .blocks
-        .iter()
-        .find(|block| block.id == machine.entry)
+        .block(&machine.entry)
         .ok_or("the selected entry has no entry block")?;
     if !machine.parameters.is_empty()
         || !entry.parameters.is_empty()

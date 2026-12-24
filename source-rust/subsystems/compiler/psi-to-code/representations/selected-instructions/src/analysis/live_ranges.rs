@@ -188,6 +188,24 @@ impl FunctionLiveRanges {
     ) -> &[LiveRangeEdgeConnector] {
         &self.arch_edge_connectors[unit.edge_connectors.as_range()]
     }
+
+    /// Look up the block point domain covering `point`, using binary search over
+    /// monotonically ordered `block_domains` with a linear fallback if unsorted.
+    #[inline]
+    pub fn block_domain_at(&self, point: LiveRangePoint) -> Option<&BlockPointDomain> {
+        let index = self
+            .block_domains
+            .partition_point(|domain| domain.end <= point);
+        if let Some(domain) = self.block_domains.get(index)
+            && domain.start <= point
+            && point < domain.end
+        {
+            return Some(domain);
+        }
+        self.block_domains
+            .iter()
+            .find(|domain| domain.start <= point && point < domain.end)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -337,4 +355,74 @@ pub enum ArchitecturalUnitActionKind {
 pub struct VirtualInterference {
     pub lower: VirtualRegisterId, // Canonicalized so `lower < higher` in sorted interference tables.
     pub higher: VirtualRegisterId, // Always strictly greater than `lower` once canonicalized.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ranges_with_domains(block_domains: Vec<BlockPointDomain>) -> FunctionLiveRanges {
+        FunctionLiveRanges {
+            machine: MachineId::new(1).unwrap(),
+            block_domains,
+            virtual_registers: Vec::new(),
+            virtual_occurrences: Box::new([]),
+            virtual_fixed_constraints: Box::new([]),
+            virtual_fragments: Box::new([]),
+            virtual_edge_connectors: Box::new([]),
+            tied_pairs: Vec::new(),
+            edge_transfers: Vec::new(),
+            copy_affinities: Vec::new(),
+            consecutive_tuples: Vec::new(),
+            early_clobbers: Vec::new(),
+            architectural_units: Vec::new(),
+            arch_actions: Box::new([]),
+            arch_fragments: Box::new([]),
+            arch_edge_connectors: Box::new([]),
+            interference: VirtualInterferences::default(),
+        }
+    }
+
+    #[test]
+    fn block_domain_at_handles_sorted_hits_gaps_and_unsorted_fallback() {
+        let b0 = BlockPointDomain {
+            block: SelectedBlockId(0),
+            source_block: BlockId::new(1).unwrap(),
+            start: LiveRangePoint(0),
+            end: LiveRangePoint(4),
+        };
+        let b1 = BlockPointDomain {
+            block: SelectedBlockId(1),
+            source_block: BlockId::new(2).unwrap(),
+            start: LiveRangePoint(6),
+            end: LiveRangePoint(10),
+        };
+        let sorted = ranges_with_domains(vec![b0, b1]);
+        assert_eq!(
+            sorted.block_domain_at(LiveRangePoint(0)).map(|d| d.block),
+            Some(SelectedBlockId(0))
+        );
+        assert_eq!(
+            sorted.block_domain_at(LiveRangePoint(3)).map(|d| d.block),
+            Some(SelectedBlockId(0))
+        );
+        assert_eq!(sorted.block_domain_at(LiveRangePoint(4)), None);
+        assert_eq!(sorted.block_domain_at(LiveRangePoint(5)), None);
+        assert_eq!(
+            sorted.block_domain_at(LiveRangePoint(6)).map(|d| d.block),
+            Some(SelectedBlockId(1))
+        );
+        assert_eq!(sorted.block_domain_at(LiveRangePoint(10)), None);
+
+        let unsorted = ranges_with_domains(vec![b1, b0]);
+        assert_eq!(
+            unsorted.block_domain_at(LiveRangePoint(2)).map(|d| d.block),
+            Some(SelectedBlockId(0))
+        );
+        assert_eq!(
+            unsorted.block_domain_at(LiveRangePoint(8)).map(|d| d.block),
+            Some(SelectedBlockId(1))
+        );
+        assert_eq!(unsorted.block_domain_at(LiveRangePoint(5)), None);
+    }
 }

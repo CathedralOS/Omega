@@ -780,10 +780,7 @@ impl VectorSsaPlan {
             };
 
         if let Some(structural) = source.structural.as_ref()
-            && let Some(entry_b_idx) = source
-                .blocks
-                .iter()
-                .position(|b| b.id == source.entry_block)
+            && let Some(entry_b_idx) = source.block_index(source.entry_block)
             && block_admits_chunk(entry_b_idx, 16)
         {
             for parameter in &structural.parameters {

@@ -1140,11 +1140,12 @@ fn entry_block_unconditionally_executes_vec256(
     function: &SelectedFunction,
     vec256_vregs: &[bool],
 ) -> bool {
-    let Some(entry_block) = function
-        .blocks
-        .iter()
-        .find(|block| block.id == function.entry_block)
-    else {
+    let Some(entry_block) = function.block(function.entry_block).or_else(|| {
+        function
+            .blocks
+            .iter()
+            .find(|block| block.id == function.entry_block)
+    }) else {
         return false;
     };
     for instruction in &entry_block.instructions {
