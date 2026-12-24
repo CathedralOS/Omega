@@ -104,3 +104,26 @@ public machine local_encode_domain_digest_hex_into(
 ) -> bool8 {
     |l_dig|::encode_domain_digest_hex_into(src, out)
 }
+
+public machine local_verify_handle_identity_match(
+    opening: |l_obs|::HandleIdentity,
+    closing: |l_obs|::HandleIdentity
+) -> u64 {
+    |l_obs|::verify_handle_identity_match(opening, closing)
+}
+
+public machine local_validate_in_root_symlink_from_dir_slice(
+    link_parent_depth: u64,
+    target: @[u8],
+    fold_ascii: bool8
+) -> u64 {
+    |l_pol|::validate_in_root_symlink_from_dir_slice(link_parent_depth, target, fold_ascii)
+}
+
+public machine local_verify_close_time_directory_bookend(
+    same_identity: bool8,
+    listed_names: @[u64],
+    closed_names: @[u64]
+) -> u64 {
+    |l_trav|::verify_close_time_directory_bookend(same_identity, listed_names, closed_names)
+}

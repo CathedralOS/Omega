@@ -258,3 +258,51 @@ public machine test_unbounded_slice_captured_entries_48()
     assert_eq_u64(unsorted.file_count, 32u64);
     assert_eq_u64(unsorted.byte_count, 1600u64);
 }
+
+public machine test_cross_platform_handle_identity_match()
+    satisfies LocalTreeCaptureAndObservationTests::run
+    crashes? Trap {
+    let unix_a: |ltco|::HandleIdentity = |ltco|::HandleIdentity {
+        platform_tag: |ltco|::PLATFORM_UNIX,
+        is_dir: true,
+        has_dev_ino: true,
+        dev_id: 7u64,
+        ino_id: 42u64,
+        has_volume_serial: false,
+        volume_serial: 0u32
+    };
+    let mut_unix_b: |ltco|::HandleIdentity = |ltco|::HandleIdentity {
+        platform_tag: |ltco|::PLATFORM_UNIX,
+        is_dir: true,
+        has_dev_ino: true,
+        dev_id: 7u64,
+        ino_id: 43u64,
+        has_volume_serial: false,
+        volume_serial: 0u32
+    };
+    assert_eq_u64(|ltco|::verify_handle_identity_match(unix_a, unix_a), |ltco|::STATUS_OK);
+    assert_eq_u64(|ltco|::verify_handle_identity_match(unix_a, mut_unix_b), |ltco|::ERR_SOURCE_CHANGED);
+    let unix_missing: |ltco|::HandleIdentity = |ltco|::HandleIdentity {
+        platform_tag: |ltco|::PLATFORM_UNIX,
+        is_dir: true,
+        has_dev_ino: false,
+        dev_id: 0u64,
+        ino_id: 0u64,
+        has_volume_serial: false,
+        volume_serial: 0u32
+    };
+    assert_eq_u64(|ltco|::verify_handle_identity_match(unix_missing, unix_missing), |ltco|::ERR_SOURCE_CHANGED);
+    let win_a: |ltco|::HandleIdentity = |ltco|::HandleIdentity {
+        platform_tag: |ltco|::PLATFORM_WINDOWS,
+        is_dir: false,
+        has_dev_ino: true,
+        dev_id: 0u64,
+        ino_id: 99u64,
+        has_volume_serial: true,
+        volume_serial: 12345u32
+    };
+    mutable win_diff_vol: |ltco|::HandleIdentity = win_a;
+    win_diff_vol.volume_serial = 12346u32;
+    assert_eq_u64(|ltco|::verify_handle_identity_match(win_a, win_a), |ltco|::STATUS_OK);
+    assert_eq_u64(|ltco|::verify_handle_identity_match(win_a, win_diff_vol), |ltco|::ERR_SOURCE_CHANGED);
+}

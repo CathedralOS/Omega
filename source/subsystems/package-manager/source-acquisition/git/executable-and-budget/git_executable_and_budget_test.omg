@@ -167,3 +167,22 @@ public machine test_unbounded_slice_executable_selection_24()
     let win_bad: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, @unix_name[..]);
     assert_true(win_bad.err == |geb|::EXEC_NOT_DIRECT_WINDOWS_EXE);
 }
+
+public machine test_frozen_path_snapshot_validation()
+    satisfies GitExecutableAndBudgetTests::run
+    crashes? Trap {
+    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/bin", false, false) == |geb|::PATH_OK);
+    assert_true(|geb|::verify_frozen_path_entry_slice("", false, false) == |geb|::PATH_ERR_EMPTY);
+    assert_true(|geb|::verify_frozen_path_entry_slice("bin", false, false) == |geb|::PATH_ERR_NOT_ABSOLUTE);
+    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/../bin", false, false) == |geb|::PATH_ERR_DOT_COMPONENT);
+    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/./bin", false, false) == |geb|::PATH_ERR_DOT_COMPONENT);
+    assert_true(|geb|::verify_frozen_path_entry_slice("/usr/bin", false, true) == |geb|::PATH_ERR_EXCLUDED_ROOT);
+    let ok_unix: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("/usr/bin:/opt/homebrew/bin", 58u8, false);
+    assert_true(ok_unix.err == |geb|::PATH_OK && ok_unix.entry_count == 2u64);
+    let bad_empty: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("/usr/bin::/bin", 58u8, false);
+    assert_true(bad_empty.err == |geb|::PATH_ERR_EMPTY);
+    let ok_win: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("C:\\Git\\cmd;C:\\Windows\\System32", 59u8, true);
+    assert_true(ok_win.err == |geb|::PATH_OK && ok_win.entry_count == 2u64);
+    let bad_win: |geb|::FrozenPathOutcome = |geb|::verify_frozen_path_snapshot_slice("Git\\cmd", 59u8, true);
+    assert_true(bad_win.err == |geb|::PATH_ERR_NOT_ABSOLUTE);
+}

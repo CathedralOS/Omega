@@ -263,3 +263,34 @@ public machine test_unbounded_slice_remote_format_and_tree_custody_64()
     entries[45u64].kind = |gclc|::NODE_SPECIAL;
     assert_eq_u64(|gclc|::verify_git_repository_tree_policy_slice(@entries[..], 100u64, 5u64).status, |gclc|::ERR_UNSUPPORTED_KIND);
 }
+
+public machine test_quarantine_promotion_gate()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap {
+    let valid: |gclc|::QuarantineAuthSnapshot = |gclc|::QuarantineAuthSnapshot {
+        in_quarantine_dir: true,
+        expected_oid_matched: true,
+        expected_kind_matched: true,
+        tree_entries_authenticated: true,
+        member_paths_valid: true,
+        has_alternates: false,
+        has_grafts: false,
+        has_shallow: false,
+        has_replace_refs: false,
+        has_symlink_entries: false,
+        has_submodule_entries: false
+    };
+    assert_eq_u64(|gclc|::verify_quarantine_promotion(valid), |gclc|::QUARANTINE_OK);
+    mutable bad: |gclc|::QuarantineAuthSnapshot = valid;
+    bad.in_quarantine_dir = false;
+    assert_eq_u64(|gclc|::verify_quarantine_promotion(bad), |gclc|::QUARANTINE_ERR_NOT_QUARANTINED);
+    bad = valid;
+    bad.expected_oid_matched = false;
+    assert_eq_u64(|gclc|::verify_quarantine_promotion(bad), |gclc|::QUARANTINE_ERR_OID_MISMATCH);
+    bad = valid;
+    bad.has_alternates = true;
+    assert_eq_u64(|gclc|::verify_quarantine_promotion(bad), |gclc|::QUARANTINE_ERR_FORBIDDEN_INDIRECTION);
+    bad = valid;
+    bad.has_submodule_entries = true;
+    assert_eq_u64(|gclc|::verify_quarantine_promotion(bad), |gclc|::QUARANTINE_ERR_FORBIDDEN_ENTRY);
+}

@@ -149,3 +149,43 @@ public machine test_unbounded_slice_git_revision_96()
     rev[83u64] = 46u8;
     assert_true(|gp|::validate_git_revision_slice(@rev[..], 128u64).err == |gp|::REV_INVALID);
 }
+
+public machine test_hardened_git_policy_gate()
+    satisfies GitRequestAndCommandPolicyTests::run
+    crashes? Trap {
+    let clean: |gp|::HardenedGitPolicySnapshot = |gp|::HardenedGitPolicySnapshot {
+        http_follow_redirects: false,
+        hooks_path_non_empty: false,
+        filters_enabled: false,
+        submodules_enabled: false,
+        symlinks_enabled: false,
+        fsmonitor_enabled: false,
+        replace_objects_enabled: false,
+        grafts_present: false,
+        alternates_present: false,
+        uses_system_config: false,
+        uses_global_config: false,
+        no_replace_objects_env: true,
+        config_nosystem_env: true
+    };
+    assert_true(|gp|::verify_hardened_git_policy(clean, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_OK);
+    assert_true(|gp|::verify_hardened_git_policy(clean, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_FILE, false) == |gp|::HARDENED_ERR_TRANSPORT);
+    mutable bad: |gp|::HardenedGitPolicySnapshot = clean;
+    bad.http_follow_redirects = true;
+    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_REDIRECTS);
+    bad = clean;
+    bad.hooks_path_non_empty = true;
+    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_HOOKS);
+    bad = clean;
+    bad.filters_enabled = true;
+    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_FILTERS);
+    bad = clean;
+    bad.submodules_enabled = true;
+    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_SUBMODULES);
+    bad = clean;
+    bad.no_replace_objects_env = false;
+    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_REPLACE_OBJECTS);
+    bad = clean;
+    bad.config_nosystem_env = false;
+    assert_true(|gp|::verify_hardened_git_policy(bad, |gp|::TRANSPORT_HTTPS, |gp|::TRANSPORT_HTTPS, false) == |gp|::HARDENED_ERR_AMBIENT_CONFIG);
+}
