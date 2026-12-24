@@ -181,11 +181,11 @@ machine visit(
             let item: Value = pending[slot];
             let id: u64 = |bounds|::unique_immutable_init(program, item.id) as u64;
             transition {
-                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || id > workspace.val_def_block.length -> false,
+                id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !|flow|::inst_slot_in_window(workspace, id - 1) -> false,
                 _ -> {
                     let owner: |ir|::LoweredMachine = program.machines[goal.owner];
                     let inst: |ir|::LoweredInst = program.insts[id - 1];
-                    let block: u64 = workspace.val_def_block[id - 1] as u64;
+                    let block: u64 = |flow|::val_def_block_at(workspace, id - 1) as u64;
                     let expected: u32 = match item.record != 0 {
                         true -> item.record,
                         false -> |types|::TYPE_U64
@@ -243,7 +243,7 @@ machine visit(
                             visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, item.field, pending, slot, count, remaining),
                         inst.op == |ir|::OP_LOAD_LOCAL && owned_record(program, facts, inst) -> {
                             let effect: u32 = match item.effect == 0 {
-                                true -> workspace.history.previous[id - 1],
+                                true -> |projection|::previous_at(@workspace.history, id),
                                 false -> item.effect
                             };
                             let next: u64 = reaching(
@@ -359,8 +359,8 @@ machine reaching(
             let whole: bool8 = write.op == |ir|::OP_STORE_LOCAL && write.arg_a == local;
             let target: u32 = |bounds|::loaded_local(program, write.arg_a);
             let field: u64 = item_field as u64;
-            let def_slot: u64 = workspace.val_def_block[id - 1] as u64;
-            let prior: u32 = workspace.history.previous[id - 1];
+            let def_slot: u64 = |flow|::val_def_block_at(workspace, id - 1) as u64;
+            let prior: u32 = |projection|::previous_at(@workspace.history, id);
             transition {
                 def_slot == 0 || def_slot > program.machines[goal.owner].block_count || def_slot > |flow|::MAX_MACHINE_BLOCKS -> 0,
                 whole || (write.op == |ir|::OP_FIELD_WRITE && target == local && write.imm_u64 == field) -> {
@@ -656,7 +656,7 @@ machine visit_call_record(
                                 let arg: u64 = actual_arg as u64;
                                 let proved: bool8 = match goal.value_param == 0 {
                                     true ->
-                                        arg > 0 && arg <= workspace.collection_length_known.length && |integers|::within(
+                                        arg > 0 && |flow|::inst_slot_in_window(workspace, arg - 1) && |integers|::within(
                                             |flow|::collection_length_at(workspace, arg - 1),
                                             0,
                                             goal.endpoint as i128
@@ -938,7 +938,7 @@ public machine proves_lower(
                         let inst: |ir|::LoweredInst = program.insts[id - 1u64];
                         transition {
                             inst.op == |ir|::OP_BLOCK_PARAM -> {
-                                let def_block: u64 = workspace.val_def_block[id - 1u64] as u64;
+                                let def_block: u64 = |flow|::val_def_block_at(workspace, id - 1u64) as u64;
                                 transition def_block > 0u64 && def_block <= (owner.block_count as u64) && def_block <= |flow|::MAX_MACHINE_BLOCKS {
                                     false -> false,
                                     true -> {

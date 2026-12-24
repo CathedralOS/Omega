@@ -11841,9 +11841,9 @@ public machine test_nested_field_loans_compare_the_full_place()
     )
         requires target > 0 && target <= |lpir|::MAX_LOWERED_INSTS {
         let slot: u64 = (target -1) as u64;
-        workspace.val_origin_local[slot] = 1;
-        workspace.val_origin_has_field[slot] = true;
-        workspace.val_origin_field_offset[slot] = 2;
+        |check_workspace|::set_val_origin_local(workspace, slot, 1);
+        |check_workspace|::set_val_origin_has_field(workspace, slot, true);
+        |check_workspace|::set_val_origin_field_offset(workspace, slot, 2);
         |borrow_checks|::register_and_check_borrow(program, target, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, target, workspace, verdict);
     }
 }

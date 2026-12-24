@@ -570,7 +570,8 @@ machine check_preconditions(
                                 multiple,
                                 actual as u64,
                                 @workspace.val_kb_mask[..],
-                                @workspace.val_kb_value[..]
+                                @workspace.val_kb_value[..],
+                                workspace.inst_base
                             ) {
                             true -> |check_workspace|::record_discharged_obligation(verdict),
                             false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, 0)
@@ -1163,12 +1164,14 @@ machine push_block_param_predecessors(
     base_count: u64
 ) -> u64 {
     let owner_slot: u64 = (caller_machine_idx as u64) -| 1u64;
-    transition caller_machine_idx == 0u32 || owner_slot >= program.machines.length || param_inst_id == 0u64 || param_inst_id > workspace.val_def_block.length
-            || base_count > pending.length {
+    transition caller_machine_idx == 0u32 || owner_slot >= program.machines.length || param_inst_id == 0u64 || !|check_workspace|::inst_slot_in_window(
+            workspace,
+            param_inst_id - 1u64
+        ) || base_count > pending.length {
         true -> 0u64,
         false -> {
             let owner: |lpir|::LoweredMachine = program.machines[owner_slot];
-            let def_block: u64 = workspace.val_def_block[param_inst_id - 1u64] as u64;
+            let def_block: u64 = |check_workspace|::val_def_block_at(workspace, param_inst_id - 1u64) as u64;
             transition def_block == 0u64 || def_block >(owner.block_count as u64) || def_block > |check_workspace|::MAX_MACHINE_BLOCKS {
                 true -> 0u64,
                 false -> {
@@ -1409,6 +1412,7 @@ machine comparison_holds_direct(
                 @workspace.collection_length_known[..],
                 @workspace.collection_length_min[..],
                 @workspace.collection_length_max[..],
+                workspace.inst_base,
                 caller_machine_idx,
                 carrier,
                 add_a,
@@ -1438,7 +1442,7 @@ machine comparison_holds_direct(
                     ),
                 false -> |difference|::DifferenceBound { .. }
             };
-            let right_bound: |cverdict|::Interval = match b > 0u64 && b <= workspace.collection_length_known.length && b <= verdict.ranges.length {
+            let right_bound: |cverdict|::Interval = match b > 0u64 && |check_workspace|::inst_slot_in_window(workspace, b - 1u64) && b <= verdict.ranges.length {
                 false -> |cverdict|::Interval { .. },
                 true ->
                     match eff_right_length {
@@ -1583,7 +1587,7 @@ machine comparison_holds_direct(
         // ordered pair. Match the original receiver and the actual upper argument.
         carrier == |lowered_types|::TYPE_U64 && !eff_left_length && relation in |lpir|::ParameterRelation::LessOrEqual && block < workspace.dominators.length && a_init > 0 && a_init <= (program.inst_count as u64) && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_FIELD_READ && program.insts[a_init - 1].imm_u64 == 0 && program.insts[a_init - 1].type_id == carrier && program.insts[a_init - 1].arg_b < 4294967295 && |record_limits|::proves(program, facts, verdict, match eff_right_length && eff_right > 0u32 { true -> |check_workspace|::collection_length_at(workspace, (eff_right as u64) - 1u64), false -> |cverdict|::Interval { .. } }, caller_machine_idx, program.insts[a_init - 1].arg_a, program.insts[a_init - 1].arg_b + 1, 0, eff_right, eff_right_length, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
             true,
-        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
+        carrier == |lowered_types|::TYPE_U64 && !eff_left_length && !eff_right_length && relation in |lpir|::ParameterRelation::LessOrEqual && |argument_order|::at_most(program, facts, @workspace.val_def_block[..], workspace.inst_base, @workspace.pred_offsets[..], @workspace.pred_sources[..], verdict, caller_machine_idx, a_init, b_init) ->
             true,
         relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, facts, @workspace.history, verdict, carrier, b_init, eff_left, left_local) ->
             true,

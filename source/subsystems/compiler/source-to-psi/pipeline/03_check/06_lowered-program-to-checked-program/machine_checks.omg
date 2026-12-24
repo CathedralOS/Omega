@@ -146,7 +146,13 @@ machine loop_machines(
                             ),
                         false -> {
                             let entry_local_slot: u64 = entry_id - min_block_id;
-                            let edge_count: u64 = match |check_workspace|::reset_machine_workspace(workspace, block_count) {
+                            let span: MachineInstSpan = compute_machine_inst_span(program, block_start, block_count, 0u64, MachineInstSpan { valid: true,.. });
+                            let span_ok: bool8 = span.valid && (!span.has_insts || (span.end -| span.start) <= |check_workspace|::MAX_MACHINE_INSTS);
+                            let inst_base: u64 = match span.has_insts {
+                                true -> span.start,
+                                false -> 0u64
+                            };
+                            let edge_count: u64 = match span_ok && |check_workspace|::reset_machine_workspace(workspace, block_count, inst_base) {
                                 true -> |machine_graph|::collect_machine_cfg_edges(program, machine_id, block_start, block_count, workspace, verdict),
                                 false -> {
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0, 0, 0);
@@ -377,5 +383,59 @@ machine loop_rpo_blocks(
             )
         },
         false -> {}
+    }
+}
+
+data MachineInstSpan [copy] {
+    has_insts: bool8;
+    start: u64;
+    end: u64;
+    valid: bool8;
+}
+
+machine compute_machine_inst_span(
+    program: @|lpir|::LoweredProgram,
+    block_start: u64,
+    block_count: u64,
+    index: u64,
+    acc: MachineInstSpan
+) -> MachineInstSpan
+    requires block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && index <= block_count
+    terminates by block_count - index {
+    transition !acc.valid || index == block_count {
+        true -> acc,
+        false -> {
+            let blk: |lpir|::LoweredBlock = program.blocks[block_start + index];
+            let b_count: u64 = blk.inst_count as u64;
+            match b_count == 0u64 {
+                true -> compute_machine_inst_span(program, block_start, block_count, index + 1u64, acc),
+                false -> {
+                    let b_start: u64 = blk.inst_start as u64;
+                    match b_start <= |lpir|::MAX_LOWERED_INSTS && b_count <= |lpir|::MAX_LOWERED_INSTS - b_start {
+                        false -> MachineInstSpan { valid: false, .. },
+                        true -> {
+                            let b_end: u64 = b_start + b_count;
+                            let next_acc: MachineInstSpan = match acc.has_insts {
+                                false -> MachineInstSpan { has_insts: true, start: b_start, end: b_end, valid: true },
+                                true ->
+                                    MachineInstSpan {
+                                        has_insts: true,
+                                        start: match b_start < acc.start {
+                                            true -> b_start,
+                                            false -> acc.start
+                                        },
+                                        end: match b_end > acc.end {
+                                            true -> b_end,
+                                            false -> acc.end
+                                        },
+                                        valid: true
+                                    }
+                            };
+                            compute_machine_inst_span(program, block_start, block_count, index + 1u64, next_acc)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

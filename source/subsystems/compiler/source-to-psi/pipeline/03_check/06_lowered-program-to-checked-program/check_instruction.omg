@@ -173,7 +173,7 @@ machine check_instruction(
     // Even when an instruction proves no bits, its result has a width.
     // Copies and masks must operate on that carrier from the first use.
     |check_workspace|::mark_val_dirty(workspace, inst_slot);
-    workspace.val_kb_width[inst_slot] = effective_width;
+    |check_workspace|::set_val_kb_width(workspace, inst_slot, effective_width);
     |check_workspace|::set_collection_length(workspace, inst_slot, |index_bounds|::declared_length(facts, inst.type_id));
     let is_signed: bool8 = |scalar_facts|::int_type_is_signed(facts, inst.type_id);
     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(effective_width, is_signed);
@@ -522,7 +522,7 @@ machine check_instruction(
                                         true -> {
                                             let source_slot: u64 = (inst.arg_b - 1) as u64;
                                             match program.insts[source_slot].op != |lpir|::OP_BORROW && program.insts[source_slot].op != |lpir|::OP_COLLECTION_WINDOW
-                                                    && workspace.val_origin_local[source_slot] != |lpir|::LOCAL_NONE {
+                                                    && |check_workspace|::val_origin_local_at(workspace, source_slot) != |lpir|::LOCAL_NONE {
                                                 true ->
                                                     |borrow_checks|::register_and_check_borrow(
                                                         program,
@@ -549,9 +549,9 @@ machine check_instruction(
                                                         true -> |check_workspace|::collection_length_at(workspace, val_slot),
                                                         false -> verdict.ranges[val_slot]
                                                     };
-                                                    states.kb_mask[local_slot] = workspace.val_kb_mask[val_slot];
-                                                    states.kb_value[local_slot] = workspace.val_kb_value[val_slot];
-                                                    let stored_kb_width: u32 = workspace.val_kb_width[val_slot];
+                                                    states.kb_mask[local_slot] = |check_workspace|::val_kb_mask_at(workspace, val_slot);
+                                                    states.kb_value[local_slot] = |check_workspace|::val_kb_value_at(workspace, val_slot);
+                                                    let stored_kb_width: u32 = |check_workspace|::val_kb_width_at(workspace, val_slot);
                                                     states.kb_width[local_slot] = match stored_kb_width == 0u32 {
                                                         true -> 64u32,
                                                         false -> stored_kb_width
@@ -1181,7 +1181,7 @@ machine check_instruction(
                                 inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, facts, verdict, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, workspace, verdict, block_idx, block_local_slot, inst, inst_slot)) -> {
                                     verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;
                                     let source: u64 = inst.arg_a as u64;
-                                    match source > 0 && source <= workspace.collection_length_known.length {
+                                    match source > 0 && |check_workspace|::inst_slot_in_window(workspace, source - 1u64) {
                                         true -> {
                                             |check_workspace|::copy_collection_length(workspace, inst_slot, source - 1);
                                         },
@@ -1257,26 +1257,41 @@ machine check_instruction(
                 true -> {
                     let target: u64 = inst.arg_a as u64;
                     match {
-                        target == 0 || target > workspace.val_opaque_owner.length ->
+                        target == 0 || !|check_workspace|::inst_slot_in_window(workspace, target -1) ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
-                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(inst.arg_b)) && workspace.val_opaque_owner[target -1] != 0 ->
+                        |s6_loans|::access_is_exclusive(|instruction_shapes|::reference_access(inst.arg_b)) && |check_workspace|::val_opaque_owner_at(workspace, target -1) != 0 ->
                             |cverdict|::record_refusal(
                                 verdict,
                                 |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
                                 machine_idx,
                                 block_idx,
                                 inst_id,
-                                workspace.val_opaque_owner[target -1]
+                                |check_workspace|::val_opaque_owner_at(workspace, target -1)
                             ),
                         _ -> |borrow_checks|::register_and_check_borrow(program, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict)
                     };
                     match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                         true -> {
                             let source_slot: u64 = (inst.arg_a - 1u32) as u64;
-                            workspace.val_origin_local[inst_slot] = workspace.val_origin_local[source_slot];
-                            workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[source_slot];
-                            workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[source_slot];
-                            workspace.val_projection_writable[inst_slot] = |instruction_shapes|::reference_allows_write(facts, inst.type_id) && workspace.val_projection_writable[source_slot];
+                            |check_workspace|::set_val_origin_local(workspace, inst_slot, |check_workspace|::val_origin_local_at(workspace, source_slot));
+                            |check_workspace|::set_val_origin_has_field(
+                                workspace,
+                                inst_slot,
+                                |check_workspace|::val_origin_has_field_at(workspace, source_slot)
+                            );
+                            |check_workspace|::set_val_origin_field_offset(
+                                workspace,
+                                inst_slot,
+                                |check_workspace|::val_origin_field_offset_at(workspace, source_slot)
+                            );
+                            |check_workspace|::set_val_projection_writable(
+                                workspace,
+                                inst_slot,
+                                |instruction_shapes|::reference_allows_write(facts, inst.type_id) && |check_workspace|::val_projection_writable_at(
+                                    workspace,
+                                    source_slot
+                                )
+                            );
                             |check_workspace|::copy_collection_length(workspace, inst_slot, source_slot);
                             let source_range: |cverdict|::Interval = verdict.ranges[source_slot];
                             match source_range.known {
@@ -1334,10 +1349,10 @@ machine check_instruction(
                         true -> {
                             let window_access: u32 = |lowered_types|::type_data_b(@facts.pool, inst.type_id);
                             |borrow_checks|::register_and_check_borrow(program, inst.arg_a, window_access, machine_idx, block_idx, inst_id, workspace, verdict);
-                            workspace.val_origin_local[inst_slot] = workspace.val_origin_local[slot];
-                            workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[slot];
-                            workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[slot];
-                            workspace.val_projection_writable[inst_slot] = window_access == |lowered_types|::REF_ACCESS_MUTABLE;
+                            |check_workspace|::set_val_origin_local(workspace, inst_slot, |check_workspace|::val_origin_local_at(workspace, slot));
+                            |check_workspace|::set_val_origin_has_field(workspace, inst_slot, |check_workspace|::val_origin_has_field_at(workspace, slot));
+                            |check_workspace|::set_val_origin_field_offset(workspace, inst_slot, |check_workspace|::val_origin_field_offset_at(workspace, slot));
+                            |check_workspace|::set_val_projection_writable(workspace, inst_slot, window_access == |lowered_types|::REF_ACCESS_MUTABLE);
                             // A guard on the source can justify the very last suffix,
                             // including a suffix whose own length is zero.
                             match extent.known && extent.minimum > 0 && extent.minimum <= 18446744073709551615i128 {
@@ -1386,7 +1401,7 @@ machine check_instruction(
                             let access: u32 = |lowered_types|::type_data_b(@facts.pool, subject.type_id);
                             let readable: bool8 = reference && (access == |lowered_types|::REF_ACCESS_SHARED || (!predicate && access == |lowered_types|::REF_ACCESS_MUTABLE));
                             let alignment: bool8 = op == |lpir|::OP_STORAGE_ALIGNMENT;
-                            match readable || (alignment && !reference && workspace.val_origin_local[id - 1] != |lpir|::LOCAL_NONE) {
+                            match readable || (alignment && !reference && |check_workspace|::val_origin_local_at(workspace, id - 1) != |lpir|::LOCAL_NONE) {
                                 false ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                                 true -> {
@@ -1403,7 +1418,7 @@ machine check_instruction(
                                     // retain its argument or write through the loan.
                                     let count: u64 = workspace.loan_count;
                                     match subject.op == |lpir|::OP_BORROW && id +| 1 == inst_id as u64 && count > 0 && count <= workspace.loans.length
-                                            && workspace.loans[count - 1].instruction == inst.arg_a && workspace.first_use[id - 1] == inst_id {
+                                            && workspace.loans[count - 1].instruction == inst.arg_a && |check_workspace|::first_use_at(workspace, id - 1) == inst_id {
                                         true -> |borrow_checks|::retire_temporary_loans(workspace, states, false, 1),
                                         false -> {}
                                     };
@@ -1440,7 +1455,7 @@ machine check_instruction(
                         true -> direct_ctor_val,
                         false -> |field_bounds|::reaching_local_field_value(program, block_idx, inst_id, inst.arg_a, inst.arg_b)
                     };
-                    workspace.val_ctor_origin[inst_slot] = ctor_val;
+                    |check_workspace|::set_val_ctor_origin(workspace, inst_slot, ctor_val);
                     let receiver_clean: bool8 = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, inst.arg_a);
                     let length: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, inst_slot);
                     match receiver_clean && inst.imm_u64 == 0u64 && length.known {
@@ -1533,6 +1548,7 @@ machine check_instruction(
                 @mutable workspace.pending_fields,
                 @workspace.val_kb_mask[..],
                 @workspace.val_kb_value[..],
+                workspace.inst_base,
                 verdict
             );
         },
@@ -2249,7 +2265,7 @@ machine check_instruction(
                 },
                 false -> {}
             };
-            workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;
+            |check_workspace|::set_val_def_block(workspace, inst_slot, (block_local_slot + 1u64) as u32);
             // Forming a shared view observes storage, like a shared call.
             // Its loan still participates in conflict checks.
             let history_op: u8 = match {
@@ -2301,7 +2317,7 @@ machine propagate_same_carrier_cast_metadata(
 )
     requires inst_slot < |lpir|::MAX_LOWERED_INSTS {
     let source: u64 = inst.arg_a as u64;
-    match inst.selection == 0u32 && source > 0u64 && source <= program.insts.length && source <= workspace.collection_length_known.length && source <= workspace.val_origin_local.length
+    match inst.selection == 0u32 && source > 0u64 && source <= program.insts.length && |check_workspace|::inst_slot_in_window(workspace, source - 1u64)
             && program.insts[source - 1u64].type_id == inst.type_id {
         true -> {
             let source_slot: u64 = source - 1u64;
@@ -2311,10 +2327,10 @@ machine propagate_same_carrier_cast_metadata(
                 },
                 false -> {}
             };
-            workspace.val_origin_local[inst_slot] = workspace.val_origin_local[source_slot];
-            workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[source_slot];
-            workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[source_slot];
-            workspace.val_projection_writable[inst_slot] = workspace.val_projection_writable[source_slot];
+            |check_workspace|::set_val_origin_local(workspace, inst_slot, |check_workspace|::val_origin_local_at(workspace, source_slot));
+            |check_workspace|::set_val_origin_has_field(workspace, inst_slot, |check_workspace|::val_origin_has_field_at(workspace, source_slot));
+            |check_workspace|::set_val_origin_field_offset(workspace, inst_slot, |check_workspace|::val_origin_field_offset_at(workspace, source_slot));
+            |check_workspace|::set_val_projection_writable(workspace, inst_slot, |check_workspace|::val_projection_writable_at(workspace, source_slot));
         },
         false -> {}
     };

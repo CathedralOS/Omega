@@ -1,6 +1,7 @@
 use check_workspace.omg as flow;
 use entry_guards.omg as guards;
 use proofs/bounds/value_origins.omg;
+use proofs/bounds/projection_bounds.omg as pb;
 use proofs/bounds/branch_bounds.omg as branches;
 // A partial update may temporarily violate a data predicate. Keep the
 // outstanding stores until the same place is repaired or custody is handed
@@ -69,7 +70,7 @@ public machine opaque_owner(
 }
 
 public data Pending {
-    stores: [u32; |ir|::MAX_LOWERED_INSTS];
+    stores: [u32; |pb|::MAX_MACHINE_INSTS];
     count: u64;
 }
 
@@ -206,11 +207,27 @@ public machine establishes(
                 owner,
                 masks,
                 bits,
+                workspace.inst_base,
                 verdict,
                 |ir|::first_field_bound_for_owner(program, owner),
                 program.field_bound_count
             ),
-        _ -> satisfies_all(machine_idx, program, pool, workspace, block_local_slot, inst, id, owner, masks, bits, verdict, program.field_bound_count)
+        _ ->
+            satisfies_all(
+                machine_idx,
+                program,
+                pool,
+                workspace,
+                block_local_slot,
+                inst,
+                id,
+                owner,
+                masks,
+                bits,
+                workspace.inst_base,
+                verdict,
+                program.field_bound_count
+            )
     }
 
     machine satisfies_all_indexed(
@@ -224,6 +241,7 @@ public machine establishes(
         owner: u32,
         masks: @[u64],
         bits: @[u64],
+        inst_base: u64,
         verdict: @|checks|::CheckedProgramVerdict,
         slot_one_based: u64,
         budget: u64
@@ -246,6 +264,7 @@ public machine establishes(
                         bound.depth,
                         masks,
                         bits,
+                        inst_base,
                         verdict
                     ) {
                     true -> false,
@@ -261,6 +280,7 @@ public machine establishes(
                             owner,
                             masks,
                             bits,
+                            inst_base,
                             verdict,
                             |ir|::next_field_bound_for_owner(program, slot_one_based),
                             budget - 1u64
@@ -281,6 +301,7 @@ public machine establishes(
         owner: u32,
         masks: @[u64],
         bits: @[u64],
+        inst_base: u64,
         verdict: @|checks|::CheckedProgramVerdict,
         remaining: u64
     ) -> bool8
@@ -302,10 +323,12 @@ public machine establishes(
                         bound.depth,
                         masks,
                         bits,
+                        inst_base,
                         verdict
                     ) {
                     true -> false,
-                    false -> satisfies_all(machine_idx, program, pool, workspace, block_local_slot, inst, id, owner, masks, bits, verdict, remaining - 1)
+                    false ->
+                        satisfies_all(machine_idx, program, pool, workspace, block_local_slot, inst, id, owner, masks, bits, inst_base, verdict, remaining - 1)
                 }
             }
         }
@@ -326,6 +349,7 @@ machine establishes_path(
     depth: u64,
     masks: @[u64],
     bits: @[u64],
+    inst_base: u64,
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8
     terminates by depth {
@@ -385,7 +409,7 @@ machine establishes_path(
                     sibling_relation(bound) && sibling < id && equal_values(program, pool, value, sibling, verdict)
                 },
                 depth == 1 && bound.multiple != 0 && !unsigned_carrier(pool, program.insts[operand - 1].type_id) -> false,
-                depth == 1 -> proves(bound, operand, masks, bits, verdict),
+                depth == 1 -> proves(bound, operand, masks, bits, inst_base, verdict),
                 _ ->
                     establishes_path(
                         machine_idx,
@@ -399,6 +423,7 @@ machine establishes_path(
                         depth - 1,
                         masks,
                         bits,
+                        inst_base,
                         verdict
                     )
             }
@@ -443,12 +468,20 @@ public machine write(
     pending: @mutable Pending,
     masks: @[u64],
     bits: @[u64],
+    inst_base: u64,
     verdict: @|checks|::CheckedProgramVerdict
 )
     requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS {
     transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
-            let valid: bool8 = restored(program, @facts.pool, store, 0, masks, bits, verdict, 0) || restored_case(program, facts, block, store, id, verdict);
+            let valid: bool8 = restored(program, @facts.pool, store, 0, masks, bits, inst_base, verdict, 0) || restored_case(
+                program,
+                facts,
+                block,
+                store,
+                id,
+                verdict
+            );
             let index: u64 = find_store(program, pending, store, 0);
             let count: u64 = pending.count;
             transition {
@@ -460,7 +493,7 @@ public machine write(
                     pending.stores[index] = id;
                 },
                 !valid && index == count && count < pending.stores.length -> {
-                    let partner: u64 = repaired_partner(program, @facts.pool, pending, store, id, masks, bits, verdict);
+                    let partner: u64 = repaired_partner(program, @facts.pool, pending, store, id, masks, bits, inst_base, verdict);
                     transition partner < count {
                         true -> {
                             pending.stores[partner] = pending.stores[count - 1];
@@ -541,6 +574,7 @@ machine repaired_partner(
     id: u32,
     masks: @[u64],
     bits: @[u64],
+    inst_base: u64,
     verdict: @|checks|::CheckedProgramVerdict
 ) -> u64 {
     let count: u64 = pending.count;
@@ -555,8 +589,8 @@ machine repaired_partner(
                     let partner: u64 = find_store(program, pending, prior, 0);
                     transition {
                         partner >= count || (pending.stores[partner] as u64) != previous -> count,
-                        !restored(program, pool, store, previous, masks, bits, verdict, 0) -> count,
-                        !restored(program, pool, prior, id as u64, masks, bits, verdict, 0) -> count,
+                        !restored(program, pool, store, previous, masks, bits, inst_base, verdict, 0) -> count,
+                        !restored(program, pool, prior, id as u64, masks, bits, inst_base, verdict, 0) -> count,
                         _ -> partner
                     }
                 }
@@ -651,6 +685,7 @@ machine restored(
     partner: u64,
     masks: @[u64],
     bits: @[u64],
+    inst_base: u64,
     verdict: @|checks|::CheckedProgramVerdict,
     index: u64
 ) -> bool8
@@ -665,11 +700,11 @@ machine restored(
                 !affected(program, pool, store, bound, store.arg_a as u64, 1) -> true,
                 bound.equal_field != 0 -> equal_pair(program, pool, bound, store, partner, verdict),
                 bound.multiple != 0 && !valid_multiple_store(program, pool, store) -> false,
-                _ -> proves(bound, store.arg_b as u64, masks, bits, verdict)
+                _ -> proves(bound, store.arg_b as u64, masks, bits, inst_base, verdict)
             };
             transition valid {
                 false -> false,
-                true -> restored(program, pool, store, partner, masks, bits, verdict, index + 1)
+                true -> restored(program, pool, store, partner, masks, bits, inst_base, verdict, index + 1)
             }
         }
     }
@@ -700,12 +735,19 @@ public machine proves_multiple(
     modulus: u64,
     value: u64,
     masks: @[u64],
-    bits: @[u64]
+    bits: @[u64],
+    inst_base: u64
 ) -> bool8 {
     let required: u64 = modulus -| 1;
     transition {
-        modulus < 2 || (modulus & required) != 0 || value == 0 || value > masks.length || value > bits.length -> false,
-        _ -> (masks[value - 1] & required) == required && (bits[value - 1] & required) == 0
+        modulus < 2 || (modulus & required) != 0 || value <= inst_base -> false,
+        _ -> {
+            let slot: u64 = (value - 1u64) - inst_base;
+            match slot < masks.length && slot < bits.length {
+                true -> (masks[slot] & required) == required && (bits[slot] & required) == 0,
+                false -> false
+            }
+        }
     }
 }
 
@@ -714,12 +756,13 @@ machine proves(
     value: u64,
     masks: @[u64],
     bits: @[u64],
+    inst_base: u64,
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool8 {
     transition {
         bound.depth == 0 || bound.depth > bound.offsets.length || value == 0 || value > verdict.ranges.length -> false,
         bound.multiple != 0 ->
-            !bound.upper && !bound.lower && !bound.strict && bound.sufficient_case == 0 && proves_multiple(bound.multiple, value, masks, bits),
+            !bound.upper && !bound.lower && !bound.strict && bound.sufficient_case == 0 && proves_multiple(bound.multiple, value, masks, bits, inst_base),
         _ -> proves_interval(bound, verdict.ranges[value - 1])
     }
 }
