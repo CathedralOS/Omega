@@ -10,9 +10,13 @@ use project_build/queries/query_inputs.omg as lookup;
 use project_build/queries/queried_product.omg as queried;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {build_entry}/host/bundled/bundled_consumption.omg as consumed;
+use {build_entry}/host/dependencies/package_closure.omg as packages;
 use {build_entry}/host/queries/query_product.omg as named;
 use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_inputs}/dependency_graph.omg as graph;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_facade}/source_declarations.omg;
+use {compiler_facade}/source_imports.omg as import_paths;
 use {source_admission}/custody.omg;
 use {build_inputs_build_execution_inputs}/local_sources.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
@@ -38,6 +42,10 @@ public data Workspace {
     selected: |authored|::EntryImports;
     captured: |local|::Captured;
     inputs: |sources|::Workspace;
+    // Member slices for bundled dependencies acquired into `inputs.packages`.
+    // Indexed by `Location.root = Root::Snapshot { first, end }`.
+    dep_members: [|members|::Entry; 4096];
+    dep_used: u64;
     encoded: [u8; 65536];
     payload: [u8; 65536];
 }
@@ -293,6 +301,10 @@ machine retain_pages(
     let extent: u64 = work.inputs.prepared.byte_count;
     transition {
         work.trace.invalid || !(work.capture in |consumed|::Start::Open) -> {},
+        work.inputs.packages.count > 1 -> {
+            // Single-package leaf commitment does not absorb dependency members.
+            work.capture = |consumed|::Start::Pending;
+        },
         !|tracked|::checked_pages(@product.parsed, @work.inputs, work_slabs) -> {
             work.trace.invalid = true;
         },
@@ -332,6 +344,9 @@ public machine check_once<'bytes, 'members>(
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     let path: |custody|::TextSpan = file.path;
+    // Keep any bundled dependency closure prepared by `bundled_query`.
+    // Standalone Alpha callers never populate `inputs.packages`, so this stays 0.
+    let use_deps: bool8 = work.inputs.packages.count > 1 && |packages|::readable(@work.inputs.packages);
     transition {
         start != 0 || used > work.inputs.pool.length || size > used -> Attempt::Refused,
         path.start > used || path.len > used - path.start -> Attempt::Refused,
@@ -346,39 +361,83 @@ public machine check_once<'bytes, 'members>(
                 !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> Attempt::Refused,
                 !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
                     Attempt::Refused,
-                !|sources|::page_imports(@work.inputs.pool[start..start + size], @product.parsed, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
-                    Attempt::Refused,
-                _ ->
-                    match discover(directory.bytes, directory.files, directory.owner, @mutable work.inputs, work_slabs, 0) {
-                        |batch|::BatchResult::PageCapacity -> Attempt::Capacity,
-                        |batch|::BatchResult::InvalidSource -> Attempt::Refused,
-                        |batch|::BatchResult::Refused { .. } -> Attempt::Refused,
-                        |batch|::BatchResult::Complete { .. } -> {
-                            // Native selection reads all declarations. A named query
-                            // selects one owner. Both keep the refusing page for report_child.
-                            work.resolution = match name.length == 0 {
-                                true -> |sources|::resolve_selected(@product.parsed.roots, @mutable work.inputs, work_slabs, @mutable product.resolved, true),
-                                false -> resolve_member(name, @mutable work.inputs, work_slabs, product)
-                            };
-                            transition work.resolution in |resolver|::ModuleResult::Complete {
-                                false -> Attempt::Refused,
-                                true -> {
-                                    work.typing_result = |sources|::type_selected(
-                                        @product.parsed.roots,
-                                        @mutable work.inputs,
-                                        work_slabs,
-                                        @mutable product.resolved,
-                                        @mutable product.typed,
-                                        true
-                                    );
-                                    match work.typing_result in |typing|::ModuleResult::Complete {
-                                        true -> Attempt::Complete,
-                                        false -> Attempt::Refused
+                _ -> {
+                    let entry_imports_ok: bool8 = match use_deps {
+                        true ->
+                            scan_query_imports(
+                                @work.inputs.pool[start..start + size],
+                                @product.parsed,
+                                0,
+                                1,
+                                directory.owner,
+                                @work.inputs.packages,
+                                @mutable work.inputs.requests,
+                                0
+                            ),
+                        false ->
+                            |sources|::page_imports(
+                                @work.inputs.pool[start..start + size],
+                                @product.parsed,
+                                0,
+                                1,
+                                |sources|::Origin::Product,
+                                @work.inputs.packages,
+                                @mutable work.inputs.requests,
+                                0
+                            )
+                    };
+                    transition !entry_imports_ok {
+                        true -> Attempt::Refused,
+                        false ->
+                            match discover(
+                                    directory.bytes,
+                                    directory.files,
+                                    directory.owner,
+                                    use_deps,
+                                    @work.dep_members[..],
+                                    work.dep_used,
+                                    @mutable work.inputs,
+                                    work_slabs,
+                                    0
+                                ) {
+                                |batch|::BatchResult::PageCapacity -> Attempt::Capacity,
+                                |batch|::BatchResult::InvalidSource -> Attempt::Refused,
+                                |batch|::BatchResult::Refused { .. } -> Attempt::Refused,
+                                |batch|::BatchResult::Complete { .. } -> {
+                                    // Native selection reads all declarations. A named query
+                                    // selects one owner. Both keep the refusing page for report_child.
+                                    work.resolution = match name.length == 0 {
+                                        true ->
+                                            |sources|::resolve_selected(
+                                                @product.parsed.roots,
+                                                @mutable work.inputs,
+                                                work_slabs,
+                                                @mutable product.resolved,
+                                                true
+                                            ),
+                                        false -> resolve_member(name, @mutable work.inputs, work_slabs, product)
+                                    };
+                                    transition work.resolution in |resolver|::ModuleResult::Complete {
+                                        false -> Attempt::Refused,
+                                        true -> {
+                                            work.typing_result = |sources|::type_selected(
+                                                @product.parsed.roots,
+                                                @mutable work.inputs,
+                                                work_slabs,
+                                                @mutable product.resolved,
+                                                @mutable product.typed,
+                                                true
+                                            );
+                                            match work.typing_result in |typing|::ModuleResult::Complete {
+                                                true -> Attempt::Complete,
+                                                false -> Attempt::Refused
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
         }
     }
@@ -429,10 +488,66 @@ machine resolve_member(
     }
 }
 
+// Collect Product imports using the issuing file's own package root so
+// relative imports inside a bundled dependency stay scoped to that package.
+machine scan_query_imports(
+    source: @[u8],
+    page: @|source_declarations|::Page,
+    source_id: u64,
+    generation: u32,
+    owner: |provenance|::PackageKeyIdentity,
+    graph: @|packages|::Closure,
+    imports: @mutable |authored|::EntryImports,
+    index: u64
+) -> bool8
+    requires index <= |authored|::IMPORT_CAPACITY
+    terminates by |authored|::IMPORT_CAPACITY - index {
+    let roots: @|parser|::ParsedRootItems = @page.roots;
+    transition |source_declarations|::page_import(page, source_id, generation, index, true, imports.capture_only) {
+        |source_declarations|::Import::End -> true,
+        |source_declarations|::Import::Invalid -> false,
+        |source_declarations|::Import::Skip -> {
+            transition index < |authored|::IMPORT_CAPACITY {
+                false -> false,
+                true -> scan_query_imports(source, page, source_id, generation, owner, graph, imports, index + 1)
+            }
+        },
+        |source_declarations|::Import::Request { begin, end } -> {
+            transition {
+                index >= |authored|::IMPORT_CAPACITY || index >= roots.imports.length || begin >= end || end > roots.members.length -> false,
+                !|packages|::readable(graph) || graph.count > graph.packages.length || graph.length > graph.edges.length || graph.used > graph.aliases.length ->
+                    false,
+                _ -> {
+                    let selected: bool8 = |authored|::select_import(
+                        source,
+                        source_id,
+                        generation,
+                        |import_paths|::root(roots.imports[index]),
+                        @roots.members[begin..end],
+                        index,
+                        imports,
+                        |authored|::Scope::Product { root: |graph|::PackageKeyDigest { bytes: owner.digest } },
+                        @graph.packages[..graph.count],
+                        @graph.edges[..graph.length],
+                        @graph.aliases[..graph.used]
+                    );
+                    transition selected {
+                        false -> false,
+                        true -> scan_query_imports(source, page, source_id, generation, owner, graph, imports, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine discover(
     bytes: @[u8],
     files: @[|members|::Entry],
     key: |provenance|::PackageKeyIdentity,
+    use_deps: bool8,
+    dep_members: @[|members|::Entry],
+    dep_used: u64,
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |slabs|::PageSlabs,
     cursor: u64
@@ -445,25 +560,68 @@ machine discover(
     transition {
         cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
         cursor == count -> {
-            transition {
-                !|local_sources|::assemble_package(key, @inputs.requests, @mutable inputs.files[..], index, @mutable inputs.pool[..], inputs.captured.used, @mutable inputs.prepared) ->
-                    |batch|::BatchResult::InvalidSource,
-                _ -> {
+            let assembled: bool8 = match use_deps && inputs.packages.count <= inputs.packages.packages.length {
+                true ->
+                    |local_sources|::assemble_product(
+                        key,
+                        @inputs.packages.packages[..inputs.packages.count],
+                        0,
+                        @inputs.requests,
+                        @mutable inputs.files[..],
+                        index,
+                        @mutable inputs.pool[..],
+                        inputs.captured.used,
+                        @mutable inputs.prepared
+                    ),
+                false ->
+                    |local_sources|::assemble_package(
+                        key,
+                        @inputs.requests,
+                        @mutable inputs.files[..],
+                        index,
+                        @mutable inputs.pool[..],
+                        inputs.captured.used,
+                        @mutable inputs.prepared
+                    )
+            };
+            transition !assembled {
+                true -> |batch|::BatchResult::InvalidSource,
+                false -> {
                     let length: u64 = inputs.prepared.file_count;
                     let total: u64 = inputs.prepared.byte_count;
                     |sources|::parse_range(inputs, slabs, index, length, total)
                 }
             }
         },
-        cursor >= inputs.requests.local_paths.length || index >= inputs.files.length -> |batch|::BatchResult::InvalidSource,
+        cursor >= inputs.requests.local_paths.length || cursor >= inputs.requests.owners.length || index >= inputs.files.length ->
+            |batch|::BatchResult::InvalidSource,
         _ -> {
             let path: |custody|::TextSpan = inputs.requests.local_paths[cursor];
+            let owner_id: u64 = inputs.requests.owners[cursor];
             let used: u64 = inputs.requests.used;
             transition {
                 used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> |batch|::BatchResult::InvalidSource,
+                owner_id != 0 && (!use_deps || owner_id > inputs.packages.count || owner_id > inputs.packages.packages.length || owner_id > inputs.packages.locations.length || dep_used > dep_members.length) ->
+                    |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let name: @[u8] = @inputs.requests.paths[path.start..path.start + path.len];
-                    transition |members|::file(bytes, files, name) {
+                    let owner_key: |provenance|::PackageKeyIdentity = match owner_id == 0 {
+                        true -> key,
+                        false -> |provenance|::PackageKeyIdentity { digest: inputs.packages.packages[owner_id - 1].bytes }
+                    };
+                    let lookup: |members|::FileLookup = match owner_id == 0 {
+                        true -> |members|::file(bytes, files, name),
+                        false ->
+                            match inputs.packages.locations[owner_id - 1].root {
+                                |packages|::Root::Snapshot { first, end } ->
+                                    match first <= end && end <= dep_used && end <= dep_members.length {
+                                        true -> |members|::file(bytes, @dep_members[first..end], name),
+                                        false -> |members|::FileLookup::Invalid
+                                    },
+                                _ -> |members|::FileLookup::Invalid
+                            }
+                    };
+                    transition lookup {
                         |members|::FileLookup::Found { file } -> {
                             transition {
                                 file.body > file.limit || file.limit > bytes.length -> |batch|::BatchResult::InvalidSource,
@@ -476,14 +634,13 @@ machine discover(
                                     |batch|::BatchResult::InvalidSource,
                                 _ -> {
                                     inputs.files[index].has_package_identity = true;
-                                    inputs.files[index].package_identity = key;
+                                    inputs.files[index].package_identity = owner_key;
                                     let end: u64 = inputs.captured.used;
                                     let parsed: |batch|::BatchResult = |sources|::parse_range(inputs, slabs, index, index + 1, end);
                                     transition {
                                         !(parsed in |batch|::BatchResult::Complete) -> parsed,
-                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1) ->
-                                            |batch|::BatchResult::InvalidSource,
-                                        _ -> discover(bytes, files, key, inputs, slabs, cursor + 1)
+                                        !scan_discovered(use_deps, owner_key, inputs, slabs, index) -> |batch|::BatchResult::InvalidSource,
+                                        _ -> discover(bytes, files, key, use_deps, dep_members, dep_used, inputs, slabs, cursor + 1)
                                     }
                                 }
                             }
@@ -492,6 +649,42 @@ machine discover(
                     }
                 }
             }
+        }
+    }
+
+    machine scan_discovered(
+        use_deps: bool8,
+        owner_key: |provenance|::PackageKeyIdentity,
+        inputs: @mutable |sources|::Workspace,
+        slabs: @mutable |slabs|::PageSlabs,
+        index: u64
+    ) -> bool8 {
+        transition index == 0 || index >= inputs.files.length {
+            true -> false,
+            false ->
+                match use_deps {
+                    false -> |sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1),
+                    true -> {
+                        mutable restored: |syntax|::ParsedText;
+                        let body: |custody|::TextSpan = inputs.files[index].source;
+                        let start: u64 = body.start;
+                        transition {
+                            !|packed|::read(@slabs.additional[..], index - 1, @mutable restored) -> false,
+                            start > inputs.pool.length || body.len > inputs.pool.length - start -> false,
+                            _ ->
+                                scan_query_imports(
+                                    @inputs.pool[start..start + body.len],
+                                    @restored,
+                                    index,
+                                    (index + 1) as u32,
+                                    owner_key,
+                                    @inputs.packages,
+                                    @mutable inputs.requests,
+                                    0
+                                )
+                        }
+                    }
+                }
         }
     }
 }
