@@ -424,6 +424,29 @@ machine check_provider_package(
     |fixture|::check(!|declarations|::owns_entry(@plan, @build, @entry));
     |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsProviders);
     |fixture|::check(|local|::after_packages(@graph, host, inactive, |targets|::PROFILE_MACOS_X64) in |local|::PlanResult::NeedsProviders);
+    // Group-scoped provider events stay out of policy.requests and must still pass when Product rows match in execution order.
+    let saved_provider_count: u64 = host.roots.provider_count;
+    let saved_issued: u64 = host.roots.issued;
+    let saved_consumed: u64 = host.roots.consumed;
+    let saved_pending_providers: u64 = graph.pending_providers;
+    let saved_second_provider: |tickets|::Provider = host.roots.providers[1];
+    host.roots.provider_count = 2;
+    host.roots.issued = saved_issued +| 1;
+    host.roots.consumed = saved_consumed +| 1;
+    host.roots.providers[1] = host.roots.providers[0];
+    host.roots.providers[1].scope = |tickets|::ProviderScope::Group { registration: 1 };
+    host.roots.providers[1].index = 1;
+    graph.pending_providers = 2;
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::NeedsProviders);
+    // Negative twin: dropping the Product row still refuses even when a Group row is present.
+    policy.requests.count = 0;
+    |fixture|::check(|local|::after_packages(@graph, host, policy, target) in |local|::PlanResult::Refused);
+    policy.requests.count = 1;
+    host.roots.provider_count = saved_provider_count;
+    host.roots.issued = saved_issued;
+    host.roots.consumed = saved_consumed;
+    host.roots.providers[1] = saved_second_provider;
+    graph.pending_providers = saved_pending_providers;
     |fixture|::check(|local|::after_packages(@graph, host, policy, |targets|::PROFILE_MACOS_X64) in |local|::PlanResult::Refused);
     let row: |providers|::Selection = policy.requests.rows[0];
     policy.requests.rows[0].target = |catalog|::TARGET_NONE;
