@@ -12,21 +12,37 @@
 // boolean guards. Only semantically required constant sites and compile-time
 // type-equality guards fold here so Stage 06 checks the unoptimized program.
 
+#[path = "control/active_visitation.rs"]
 mod active_visitation;
+#[path = "invocations/calls.rs"]
 mod calls;
+#[path = "values/casts.rs"]
 mod casts;
+#[path = "values/coercion.rs"]
 mod coercion;
+#[path = "values/collections.rs"]
 mod collections;
+#[path = "control/coverage.rs"]
 mod coverage;
+#[path = "values/domain_indices.rs"]
 mod domain_indices;
+#[path = "control/expressions.rs"]
 mod expressions;
+#[path = "generics_and_consts/generics_and_consts.rs"]
 mod generics_and_consts;
+#[path = "invocations/helpers.rs"]
 mod helpers;
+#[path = "invocations/intrinsics.rs"]
 mod intrinsics;
+#[path = "control/matching.rs"]
 mod matching;
+#[path = "invocations/observations.rs"]
 mod observations;
+#[path = "invocations/packages.rs"]
 mod packages;
+#[path = "values/recasts.rs"]
 mod recasts;
+#[path = "control/statements.rs"]
 mod statements;
 
 pub(super) use helpers::lower_binary_operator;
