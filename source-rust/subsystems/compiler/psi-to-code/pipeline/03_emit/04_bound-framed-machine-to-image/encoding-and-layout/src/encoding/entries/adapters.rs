@@ -378,6 +378,52 @@ fn encode_aarch64_operation(
         }
         Op::Call => bytes.extend_from_slice(&isa_aarch64::ORDINARY_DIRECT_CALL_BYTES),
         Op::Return => bytes.extend_from_slice(&isa_aarch64::ORDINARY_RETURN_BYTES),
+        Op::SaveFloatingControl { offset, scratch } => {
+            let MachineRegister::Aarch64X(rd) = scratch else {
+                return Err(AdapterEncodingError);
+            };
+            if rd >= 31 {
+                return Err(AdapterEncodingError);
+            }
+            // `mrs x<rd>, fpcr`
+            bytes.extend_from_slice(&(0xd53b_4400u32 | u32::from(rd)).to_le_bytes());
+            encode_aarch64_operation(
+                model,
+                &Op::FrameMemory {
+                    register: scratch,
+                    offset,
+                    size: 8,
+                    load: false,
+                    scratch,
+                },
+                bytes,
+            )?;
+        }
+        Op::InstallCanonicalFloatingControl { .. } => {
+            // `msr fpcr, xzr` (canonical FPCR = 0)
+            bytes.extend_from_slice(&0xd51b_441fu32.to_le_bytes());
+        }
+        Op::RestoreFloatingControl { offset, scratch } => {
+            let MachineRegister::Aarch64X(rt) = scratch else {
+                return Err(AdapterEncodingError);
+            };
+            if rt >= 31 {
+                return Err(AdapterEncodingError);
+            }
+            encode_aarch64_operation(
+                model,
+                &Op::FrameMemory {
+                    register: scratch,
+                    offset,
+                    size: 8,
+                    load: true,
+                    scratch,
+                },
+                bytes,
+            )?;
+            // `msr fpcr, x<rt>`
+            bytes.extend_from_slice(&(0xd51b_4400u32 | u32::from(rt)).to_le_bytes());
+        }
         Op::InterruptReturn
         | Op::ClearDirection
         | Op::X86PushPop { .. }
@@ -491,6 +537,32 @@ fn encode_x86_64_operation(
         Op::Return => bytes.extend_from_slice(&isa_x86_64::ORDINARY_RETURN_BYTES),
         Op::InterruptReturn => bytes.extend_from_slice(&isa_x86_64::INTERRUPT_RETURN_BYTES),
         Op::ClearDirection => bytes.extend_from_slice(&isa_x86_64::CLEAR_DIRECTION_FLAG_BYTES),
+        Op::SaveFloatingControl { offset, .. } => {
+            let disp = i32::try_from(offset)
+                .map_err(|_| AdapterEncodingError)?
+                .to_le_bytes();
+            // `stmxcsr dword ptr [rsp + offset]` (`0F AE /3`, ModRM=0x9C, SIB=0x24)
+            bytes.extend_from_slice(&[0x0f, 0xae, 0x9c, 0x24, disp[0], disp[1], disp[2], disp[3]]);
+        }
+        Op::InstallCanonicalFloatingControl { offset, .. } => {
+            let canonical_offset = offset.checked_add(4).ok_or(AdapterEncodingError)?;
+            let disp = i32::try_from(canonical_offset)
+                .map_err(|_| AdapterEncodingError)?
+                .to_le_bytes();
+            // `mov dword ptr [rsp + offset + 4], 0x1f80`
+            bytes.extend_from_slice(&[
+                0xc7, 0x84, 0x24, disp[0], disp[1], disp[2], disp[3], 0x80, 0x1f, 0x00, 0x00,
+            ]);
+            // `ldmxcsr dword ptr [rsp + offset + 4]` (`0F AE /2`, ModRM=0x94, SIB=0x24)
+            bytes.extend_from_slice(&[0x0f, 0xae, 0x94, 0x24, disp[0], disp[1], disp[2], disp[3]]);
+        }
+        Op::RestoreFloatingControl { offset, .. } => {
+            let disp = i32::try_from(offset)
+                .map_err(|_| AdapterEncodingError)?
+                .to_le_bytes();
+            // `ldmxcsr dword ptr [rsp + offset]` (`0F AE /2`, ModRM=0x94, SIB=0x24)
+            bytes.extend_from_slice(&[0x0f, 0xae, 0x94, 0x24, disp[0], disp[1], disp[2], disp[3]]);
+        }
         Op::X86PushPop { register, pop } => {
             if register >= 16 {
                 return Err(AdapterEncodingError);

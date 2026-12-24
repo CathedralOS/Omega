@@ -1384,6 +1384,9 @@ fn fixed_activation_sizes_a_staged_worker_and_does_not_substitute_a_windows_stac
                         | AdapterOperation::Return
                         | AdapterOperation::InterruptReturn
                         | AdapterOperation::ClearDirection
+                        | AdapterOperation::SaveFloatingControl { .. }
+                        | AdapterOperation::InstallCanonicalFloatingControl { .. }
+                        | AdapterOperation::RestoreFloatingControl { .. }
                         | AdapterOperation::X86PushPop { .. }
                         | AdapterOperation::X86AdjustStack { .. }
                         | AdapterOperation::X86RequireEqual { .. }
