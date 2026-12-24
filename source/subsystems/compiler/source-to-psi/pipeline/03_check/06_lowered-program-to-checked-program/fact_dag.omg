@@ -1,0 +1,327 @@
+// Canonical `PropId(u32)` fact DAG with a flat dominator trail and O(1) active-set
+// membership built on `omega_arena/{direct_probe, epoch_marks}`.
+//
+// Each interned fact node stores only `u32` fields and integer `parent_a` /
+// `parent_b` edges (`FACT_NO_PARENT` for roots), avoiding recursive tree cloning.
+// Branch scoping uses `fact_dag_mark` (O(1)) and `fact_dag_rewind` (O(delta)),
+// resetting only unwound trail entries by writing zero (never a live epoch).
+// All capacities fail closed with explicit `FACT_ERR_*` codes.
+
+use {omega_arena}/direct_probe.omg as probe;
+use {omega_arena}/epoch_marks.omg as marks;
+
+public const FACT_NO_PARENT: u32 = 4294967295u32;
+
+public const FACT_OK: u8 = 0u8;
+public const FACT_ERR_NODE_CAPACITY: u8 = 1u8;
+public const FACT_ERR_PROBE_CAPACITY: u8 = 2u8;
+public const FACT_ERR_TRAIL_CAPACITY: u8 = 3u8;
+public const FACT_ERR_EPOCH_CAPACITY: u8 = 4u8;
+public const FACT_ERR_INVALID_PARENT: u8 = 5u8;
+public const FACT_ERR_INVALID_PROP_ID: u8 = 6u8;
+public const FACT_ERR_INVALID_MARK: u8 = 7u8;
+
+public data FactNode [copy] {
+    kind: u32;
+    lhs: u32;
+    rhs: u32;
+    aux: u32;
+    parent_a: u32; // `FACT_NO_PARENT` or an earlier `PropId`.
+    parent_b: u32; // `FACT_NO_PARENT` or an earlier `PropId`.
+}
+
+public data FactDagState [copy] {
+    node_count: u32;
+    trail_len: u32;
+    probe_header: |probe|::DirectProbeHeader;
+    active_header: |marks|::EpochMarksHeader;
+}
+
+public data FactInternResult [copy] {
+    status: u8;
+    prop_id: u32;
+    is_new: bool8;
+}
+
+public data FactNodeRead [copy] {
+    found: bool8;
+    node: FactNode;
+}
+
+machine empty_fact_node(
+) -> FactNode {
+    FactNode {
+        kind: 0u32,
+        lhs: 0u32,
+        rhs: 0u32,
+        aux: 0u32,
+        parent_a: FACT_NO_PARENT,
+        parent_b: FACT_NO_PARENT
+    }
+}
+
+machine fact_node_eq(
+    left: FactNode,
+    right: FactNode
+) -> bool8 {
+    left.kind == right.kind && left.lhs == right.lhs && left.rhs == right.rhs && left.aux == right.aux && left.parent_a == right.parent_a && left.parent_b == right.parent_b
+}
+
+machine fnv_mix_u32(
+    state: u64,
+    value: u32
+) -> u64 {
+    let prime: u64 = 1099511628211u64;
+    let b0: u64 = (value & 255u32) as u64;
+    let b1: u64 = ((value >> 8u32) & 255u32) as u64;
+    let b2: u64 = ((value >> 16u32) & 255u32) as u64;
+    let b3: u64 = ((value >> 24u32) & 255u32) as u64;
+    let s0: u64 = (state ^ b0) *% prime;
+    let s1: u64 = (s0 ^ b1) *% prime;
+    let s2: u64 = (s1 ^ b2) *% prime;
+    (s2 ^ b3) *% prime
+}
+
+machine hash_fact_node(
+    node: FactNode
+) -> u64 {
+    let basis: u64 = 14695981039346656037u64;
+    let h0: u64 = fnv_mix_u32(basis, node.kind);
+    let h1: u64 = fnv_mix_u32(h0, node.lhs);
+    let h2: u64 = fnv_mix_u32(h1, node.rhs);
+    let h3: u64 = fnv_mix_u32(h2, node.aux);
+    let h4: u64 = fnv_mix_u32(h3, node.parent_a);
+    fnv_mix_u32(h4, node.parent_b)
+}
+
+machine find_node_linear(
+    nodes: @[FactNode],
+    node_count: u64,
+    target: FactNode,
+    index: u64
+) -> u64
+    requires node_count <= nodes.length && index <= node_count
+    terminates by node_count - index {
+    transition index < node_count {
+        false -> node_count,
+        true ->
+            match fact_node_eq(nodes[index], target) {
+                true -> index,
+                false -> find_node_linear(nodes, node_count, target, index + 1u64)
+            }
+    }
+}
+
+public machine fact_dag_init(
+    nodes_capacity: u64,
+    probe_slots: @mutable [|probe|::DirectProbeSlotU64U32],
+    probe_slot_count: u64,
+    active_marks: @mutable [u32]
+) -> FactDagState {
+    let probe_hdr: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(probe_slots, probe_slot_count);
+    let active_len: u64 = match nodes_capacity <= active_marks.length {
+        true -> nodes_capacity,
+        false -> active_marks.length
+    };
+    let active_hdr: |marks|::EpochMarksHeader = |marks|::epoch_marks_init(active_marks, active_len);
+    FactDagState {
+        node_count: 0u32,
+        trail_len: 0u32,
+        probe_header: probe_hdr,
+        active_header: active_hdr
+    }
+}
+
+// O(1) reset between machines (zeroes backing arrays only on u32 epoch wrap).
+public machine fact_dag_reset(
+    state: @mutable FactDagState,
+    probe_slots: @mutable [|probe|::DirectProbeSlotU64U32],
+    active_marks: @mutable [u32]
+) {
+    state.node_count = 0u32;
+    state.trail_len = 0u32;
+    |probe|::direct_probe_u64_u32_clear(@mutable state.probe_header, probe_slots);
+    |marks|::epoch_marks_clear(@mutable state.active_header, active_marks);
+}
+
+// Interns one canonical proposition node once and returns its dense `PropId(u32)`.
+// Hash collisions are resolved by exact structural equality check so two distinct
+// facts are never merged.
+public machine fact_dag_intern(
+    state: @mutable FactDagState,
+    nodes: @mutable [FactNode],
+    probe_slots: @mutable [|probe|::DirectProbeSlotU64U32],
+    node: FactNode
+) -> FactInternResult {
+    let count: u32 = state.node_count;
+    let parent_a_ok: bool8 = node.parent_a == FACT_NO_PARENT || node.parent_a < count;
+    let parent_b_ok: bool8 = node.parent_b == FACT_NO_PARENT || node.parent_b < count;
+    transition !parent_a_ok || !parent_b_ok {
+        true -> FactInternResult {
+                status: FACT_ERR_INVALID_PARENT,
+                prop_id: 0u32,
+                is_new: false
+            },
+        false -> {
+            let key: u64 = hash_fact_node(node);
+            let existing: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get_hashed(@state.probe_header, @probe_slots[..], key, key);
+            let count_u64: u64 = count as u64;
+            let hit_exact: bool8 = existing.found && (existing.value as u64) < count_u64 && (existing.value as u64) < nodes.length && fact_node_eq(
+                nodes[existing.value as u64],
+                node
+            );
+            transition hit_exact {
+                true -> FactInternResult { status: FACT_OK, prop_id: existing.value, is_new: false },
+                false -> {
+                    transition existing.found && count_u64 <= nodes.length {
+                        true -> {
+                            let linear: u64 = find_node_linear(@nodes[..], count_u64, node, 0u64);
+                            transition linear < count_u64 {
+                                true -> FactInternResult { status: FACT_OK, prop_id: linear as u32, is_new: false },
+                                false -> insert_new_node(state, nodes, probe_slots, node, key, count)
+                            }
+                        },
+                        false -> insert_new_node(state, nodes, probe_slots, node, key, count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine insert_new_node(
+        state: @mutable FactDagState,
+        nodes: @mutable [FactNode],
+        probe_slots: @mutable [|probe|::DirectProbeSlotU64U32],
+        node: FactNode,
+        key: u64,
+        count: u32
+    ) -> FactInternResult {
+        let count_u64: u64 = count as u64;
+        transition count == 4294967295u32 || count_u64 >= nodes.length || count_u64 >= state.active_header.active_len {
+            true -> FactInternResult { status: FACT_ERR_NODE_CAPACITY, prop_id: 0u32, is_new: false },
+            false -> {
+                let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(
+                    @mutable state.probe_header,
+                    probe_slots,
+                    key,
+                    count,
+                    key
+                );
+                transition inserted.status != |probe|::DIRECT_PROBE_OK {
+                    true -> FactInternResult {
+                            status: FACT_ERR_PROBE_CAPACITY,
+                            prop_id: 0u32,
+                            is_new: false
+                        },
+                    false -> {
+                        nodes[count_u64] = node;
+                        state.node_count = count + 1u32;
+                        FactInternResult { status: FACT_OK, prop_id: count, is_new: true }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fact_dag_mark(
+    state: @FactDagState
+) -> u32 {
+    state.trail_len
+}
+
+// Marks `prop_id` active for the current branch and appends it to the dominator
+// trail iff it was not already active. Fails closed on capacity overflow.
+public machine fact_dag_assume(
+    state: @mutable FactDagState,
+    active_marks: @mutable [u32],
+    trail: @mutable [u32],
+    prop_id: u32
+) -> u8 {
+    transition prop_id >= state.node_count {
+        true -> FACT_ERR_INVALID_PROP_ID,
+        false -> {
+            transition |marks|::epoch_marks_is_marked(@state.active_header, @active_marks[..], prop_id) {
+                true -> FACT_OK,
+                false -> {
+                    let trail_index: u64 = state.trail_len as u64;
+                    transition state.trail_len == 4294967295u32 || trail_index >= trail.length {
+                        true -> FACT_ERR_TRAIL_CAPACITY,
+                        false -> {
+                            let outcome: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(@mutable state.active_header, active_marks, prop_id);
+                            transition !outcome.ok {
+                                true -> FACT_ERR_EPOCH_CAPACITY,
+                                false -> {
+                                    trail[trail_index] = prop_id;
+                                    state.trail_len = state.trail_len + 1u32;
+                                    FACT_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rewinds active branch assumptions back to `mark` in O(trail_len - mark)
+// by clearing unwound slots to zero (stamp zero is never a live epoch).
+public machine fact_dag_rewind(
+    state: @mutable FactDagState,
+    active_marks: @mutable [u32],
+    trail: @[u32],
+    mark: u32
+) -> u8 {
+    transition mark > state.trail_len || (state.trail_len as u64) > trail.length {
+        true -> FACT_ERR_INVALID_MARK,
+        false -> {
+            clear_trail_range(active_marks, trail, mark as u64, state.trail_len as u64);
+            state.trail_len = mark;
+            FACT_OK
+        }
+    }
+
+    machine clear_trail_range(
+        active_marks: @mutable [u32],
+        trail: @[u32],
+        start: u64,
+        end: u64
+    )
+        requires end <= trail.length && start <= end
+        terminates by end - start {
+        transition start < end {
+            true -> {
+                let prop_id: u64 = trail[start] as u64;
+                match prop_id < active_marks.length {
+                    true -> {
+                        active_marks[prop_id] = 0u32;
+                    },
+                    false -> {}
+                };
+                clear_trail_range(active_marks, trail, start + 1u64, end)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine fact_dag_is_active(
+    state: @FactDagState,
+    active_marks: @[u32],
+    prop_id: u32
+) -> bool8 {
+    |marks|::epoch_marks_is_marked(@state.active_header, active_marks, prop_id)
+}
+
+public machine fact_dag_get(
+    state: @FactDagState,
+    nodes: @[FactNode],
+    prop_id: u32
+) -> FactNodeRead {
+    let index: u64 = prop_id as u64;
+    match prop_id < state.node_count && index < nodes.length {
+        true -> FactNodeRead { found: true, node: nodes[index] },
+        false -> FactNodeRead { found: false, node: empty_fact_node() }
+    }
+}
