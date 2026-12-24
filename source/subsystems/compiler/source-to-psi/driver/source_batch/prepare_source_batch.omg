@@ -1533,8 +1533,8 @@ public machine prepare_with_scratch(
                         types
                     ) {
                     true -> ModuleResult::InvalidPage { source_id: id },
-                    false ->
-                        visit_packed(
+                    false -> {
+                        let page_res: ModuleResult = visit_packed(
                             @restored.roots,
                             @bindings[prior],
                             types,
@@ -1549,7 +1549,20 @@ public machine prepare_with_scratch(
                             scratch_page,
                             prior,
                             start
-                        )
+                        );
+                        match page_res in ModuleResult::Complete && phase in Pass::Constants {
+                            true ->
+                                materialize_string_constants(
+                                    @restored.roots,
+                                    @restored.tokens.decoded_bytes[..],
+                                    restored.tokens.decoded_byte_len,
+                                    @bindings[prior].root_syms[..],
+                                    resolved,
+                                    prepared
+                                ),
+                            false -> page_res
+                        }
+                    }
                 }
             }
         };
@@ -1709,6 +1722,129 @@ machine visit_packed(
                         len: count
                     };
                     result
+                }
+            }
+        }
+    }
+}
+
+// Materialize byte-string constant declarations into `prepared.aggregate_operands`
+// while their page's decoded string buffer is loaded, so cross-module imports
+// lower via `imported_aggregate` without re-reading the declaring syntax page.
+machine materialize_string_constants(
+    roots: @|parser|::ParsedRootItems,
+    decoded: @[u8],
+    decoded_len: u64,
+    symbols: @[u32],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> ModuleResult {
+    transition roots.count > roots.items.length || decoded_len > decoded.length {
+        true -> ModuleResult::Complete,
+        false -> scan_const_strings(roots, decoded, decoded_len, symbols, resolved, 0u64, prepared)
+    }
+}
+
+machine copy_string_const_bytes(
+    decoded: @[u8],
+    start: u64,
+    first: u64,
+    offset: u64,
+    count: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires start <= decoded.length && count <= decoded.length - start
+    requires first <= prepared.aggregate_operands.length && count <= prepared.aggregate_operands.length - first
+    requires offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> {},
+        true -> {
+            let byte_val: u8 = decoded[start + offset];
+            prepared.aggregate_operands[first + offset] = |pside|::AggregateOperand { field: 0u32, value: |pside|::const_uint(byte_val as u64) };
+            copy_string_const_bytes(decoded, start, first, offset + 1u64, count, prepared)
+        }
+    }
+}
+
+machine scan_const_strings(
+    roots: @|parser|::ParsedRootItems,
+    decoded: @[u8],
+    decoded_len: u64,
+    symbols: @[u32],
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    index: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> ModuleResult
+    requires index <= roots.count && roots.count <= roots.items.length && decoded_len <= decoded.length
+    terminates by roots.count - index {
+    transition index >= roots.count {
+        true -> ModuleResult::Complete,
+        false -> {
+            let ok: bool8 = match roots.items[index] {
+                |parser|::Root::Constant { .. } -> {
+                    let sym: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
+                    materialize_one_string_const(roots, decoded, decoded_len, sym, prepared)
+                },
+                _ -> true
+            };
+            transition ok {
+                false -> ModuleResult::Capacity,
+                true -> scan_const_strings(roots, decoded, decoded_len, symbols, resolved, index + 1u64, prepared)
+            }
+        }
+    }
+}
+
+machine materialize_one_string_const(
+    roots: @|parser|::ParsedRootItems,
+    decoded: @[u8],
+    decoded_len: u64,
+    sym: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8
+    requires decoded_len <= decoded.length {
+    transition sym == 0u32 || (sym as u64) > prepared.sym_const.length {
+        true -> true,
+        false -> {
+            let sym_slot: u64 = (sym - 1u32) as u64;
+            let cv: |pside|::ConstValue = prepared.sym_const[sym_slot];
+            let expr_id: u64 = cv.source_expression as u64;
+            transition cv.kind != |pside|::CONST_AGGREGATE || cv.u64_val != 0u64 || expr_id == 0u64 || expr_id > roots.tables.expressions.nodes.length {
+                true -> true,
+                false ->
+                    match roots.tables.expressions.nodes[expr_id - 1u64] {
+                        |exprs|::ExpressionNode::String { byte_start, byte_end } ->
+                            commit_string_const_row(decoded, decoded_len, byte_start as u64, byte_end as u64, sym_slot, cv, prepared),
+                        _ -> true
+                    }
+            }
+        }
+    }
+}
+
+machine commit_string_const_row(
+    decoded: @[u8],
+    decoded_len: u64,
+    start: u64,
+    end: u64,
+    sym_slot: u64,
+    cv: |pside|::ConstValue,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool8
+    requires decoded_len <= decoded.length && sym_slot < prepared.sym_const.length {
+    transition start > end || end > decoded_len {
+        true -> true,
+        false -> {
+            let len: u64 = end - start;
+            let first: u64 = prepared.aggregate_operand_count;
+            transition len > 4294967295u64 || first > prepared.aggregate_operands.length || len > prepared.aggregate_operands.length - first {
+                true -> false,
+                false -> {
+                    copy_string_const_bytes(decoded, start, first, 0u64, len, prepared);
+                    prepared.aggregate_operand_count = first + len;
+                    prepared.sym_const[sym_slot] = |pside|::const_row(cv.source_expression, cv.source_module, 0u32, first, len as u32);
+                    true
                 }
             }
         }
