@@ -14,6 +14,24 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
+machine len_interval_at(
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
+    one_based_slot: u64
+) -> |checks|::Interval {
+    transition one_based_slot > 0u64 {
+        false -> |checks|::Interval { .. },
+        true -> {
+            let idx: u64 = one_based_slot - 1u64;
+            match idx < len_known.length && idx < len_min.length && idx < len_max.length && len_known[idx] {
+                true -> |checks|::unsigned_interval(len_min[idx], len_max[idx]),
+                false -> |checks|::Interval { .. }
+            }
+        }
+    }
+}
+
 machine instruction(
     program: @|ir|::LoweredProgram,
     value: u32
@@ -653,7 +671,10 @@ public machine admits(
                     program,
                     facts,
                     verdict,
-                    @workspace.collection_lengths[..],
+                    match actual(program, call, upper) {
+                        0u32 -> |checks|::Interval { .. },
+                        upper_id -> |flow|::collection_length_at(workspace, (upper_id as u64) - 1u64)
+                    },
                     caller_machine_idx,
                     actual(program, call, value),
                     value.field,
@@ -675,7 +696,9 @@ public machine admits(
                     program,
                     facts,
                     verdict,
-                    @workspace.collection_lengths[..],
+                    @workspace.collection_length_known[..],
+                    @workspace.collection_length_min[..],
+                    @workspace.collection_length_max[..],
                     caller_machine_idx,
                     guard.carrier,
                     v_arg,
@@ -731,7 +754,14 @@ public machine admits(
             |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
                 linear_relation_call_holds(
                     program,
-                    @workspace.collection_lengths[..],
+                    match right.is_length {
+                        false -> |checks|::Interval { .. },
+                        true ->
+                            match actual(program, call, right) {
+                                0u32 -> |checks|::Interval { .. },
+                                right_id -> |flow|::collection_length_at(workspace, (right_id as u64) - 1u64)
+                            }
+                    },
                     facts,
                     verdict,
                     caller_machine_idx,
@@ -1468,7 +1498,9 @@ machine difference_upper_at_most(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     carrier: u32,
     candidate: u32,
     upper: u32,
@@ -1483,11 +1515,7 @@ machine difference_upper_at_most(
         false -> |checks|::Interval { .. }
     };
     let upper_iv: |checks|::Interval = match upper_is_length {
-        true ->
-            match upper_slot > 0u64 && upper_slot <= collection_lengths.length {
-                true -> collection_lengths[upper_slot - 1u64],
-                false -> |checks|::Interval { .. }
-            },
+        true -> len_interval_at(len_known, len_min, len_max, upper_slot),
         false ->
             match upper_slot > 0u64 && upper_slot <= verdict.ranges.length {
                 true -> verdict.ranges[upper_slot - 1u64],
@@ -1503,7 +1531,9 @@ machine is_sub_of(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     value: u32,
     carrier: u32,
     upper: u32,
@@ -1519,7 +1549,9 @@ machine is_sub_of(
         program,
         facts,
         verdict,
-        collection_lengths,
+        len_known,
+        len_min,
+        len_max,
         carrier,
         row.arg_a,
         upper,
@@ -1531,7 +1563,9 @@ machine branch_proves_difference(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     carrier: u32,
     val_id: u32,
     val_is_length: bool8,
@@ -1557,7 +1591,9 @@ machine branch_proves_difference(
                         program,
                         facts,
                         verdict,
-                        collection_lengths,
+                        len_known,
+                        len_min,
+                        len_max,
                         carrier,
                         val_id,
                         val_is_length,
@@ -1581,7 +1617,9 @@ machine branch_proves_difference(
                         program,
                         facts,
                         verdict,
-                        collection_lengths,
+                        len_known,
+                        len_min,
+                        len_max,
                         edge.right_value,
                         carrier,
                         upper_id,
@@ -1594,7 +1632,9 @@ machine branch_proves_difference(
                         program,
                         facts,
                         verdict,
-                        collection_lengths,
+                        len_known,
+                        len_min,
+                        len_max,
                         edge.left_value,
                         carrier,
                         upper_id,
@@ -1609,7 +1649,9 @@ machine branch_proves_difference(
                                 program,
                                 facts,
                                 verdict,
-                                collection_lengths,
+                                len_known,
+                                len_min,
+                                len_max,
                                 carrier,
                                 val_id,
                                 val_is_length,
@@ -1780,17 +1822,16 @@ machine difference_operand(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     value_id: u32,
     is_length: bool8
 ) -> |bounds|::Operand {
     match is_length {
         true -> {
             let slot: u64 = value_id as u64;
-            let iv: |checks|::Interval = match slot > 0u64 && slot <= collection_lengths.length {
-                true -> collection_lengths[slot - 1u64],
-                false -> |checks|::Interval { .. }
-            };
+            let iv: |checks|::Interval = len_interval_at(len_known, len_min, len_max, slot);
             |bounds|::Operand {
                 local: |bounds|::stable_collection_local(program, facts, value_id),
                 range: iv,
@@ -1832,7 +1873,9 @@ machine zero_lower_difference_proved(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     caller_machine_idx: u32,
     carrier: u32,
     v_arg: u32,
@@ -1852,8 +1895,8 @@ machine zero_lower_difference_proved(
     transition lower_is_zero {
         false -> false,
         true -> {
-            let v_op: |bounds|::Operand = difference_operand(program, facts, verdict, collection_lengths, v_arg, v_is_length);
-            let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, collection_lengths, u_arg, u_is_length);
+            let v_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, v_arg, v_is_length);
+            let u_op: |bounds|::Operand = difference_operand(program, facts, verdict, len_known, len_min, len_max, u_arg, u_is_length);
             let rel: |bounds|::Order = |bounds|::relative(branches, positive, negative, v_op, u_op);
             let by_branch: bool8 = !rel.greater && (rel.less || rel.equal);
             let by_range: bool8 = v_op.range.known && u_op.range.known && v_op.range.maximum <= u_op.range.minimum;
@@ -1875,7 +1918,9 @@ machine difference_bound_proved(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     caller_machine_idx: u32,
     carrier: u32,
     v_arg: u32,
@@ -1926,11 +1971,13 @@ machine difference_bound_proved(
         true -> positive.limit,
         false -> negative.limit
     };
-    (!eff_v_len && is_sub_of(program, facts, verdict, collection_lengths, eff_v, carrier, eff_u, eff_u_len, eff_l, eff_l_len)) || zero_lower_difference_proved(
+    (!eff_v_len && is_sub_of(program, facts, verdict, len_known, len_min, len_max, eff_v, carrier, eff_u, eff_u_len, eff_l, eff_l_len)) || zero_lower_difference_proved(
         program,
         facts,
         verdict,
-        collection_lengths,
+        len_known,
+        len_min,
+        len_max,
         caller_machine_idx,
         carrier,
         eff_v,
@@ -1948,7 +1995,9 @@ machine difference_bound_proved(
         program,
         facts,
         verdict,
-        collection_lengths,
+        len_known,
+        len_min,
+        len_max,
         carrier,
         eff_v,
         eff_v_len,
@@ -1968,7 +2017,9 @@ public machine sum_bounded_by(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    len_known: @[bool8],
+    len_min: @[u64],
+    len_max: @[u64],
     machine_idx: u32,
     carrier: u32,
     a_val: u32,
@@ -1997,7 +2048,9 @@ public machine sum_bounded_by(
         program,
         facts,
         verdict,
-        collection_lengths,
+        len_known,
+        len_min,
+        len_max,
         carrier,
         b_val,
         false,
@@ -2013,7 +2066,9 @@ public machine sum_bounded_by(
         program,
         facts,
         verdict,
-        collection_lengths,
+        len_known,
+        len_min,
+        len_max,
         carrier,
         a_val,
         false,
@@ -3052,14 +3107,10 @@ machine cancel_transfer(
 machine length_argument(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
-    lengths: @[|checks|::Interval],
+    range: |checks|::Interval,
     value: u32
 ) -> LinearArg {
     let owner: u32 = |bounds|::stable_collection_local(program, facts, value);
-    let range: |checks|::Interval = match value > 0 && value <= lengths.length {
-        true -> lengths[value - 1],
-        false -> |checks|::Interval { .. }
-    };
     LinearArg {
         exact: owner != 0,
         base: |ir|::GuardSubject { local: owner, is_length: true, .. },
@@ -3070,7 +3121,7 @@ machine length_argument(
 
 machine linear_relation_call_holds(
     program: @|ir|::LoweredProgram,
-    lengths: @[|checks|::Interval],
+    right_len_range: |checks|::Interval,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     caller_machine_idx: u32,
@@ -3104,7 +3155,7 @@ machine linear_relation_call_holds(
             let a: LinearArg = decompose_linear_arg(program, facts, verdict, terms.first);
             let b: LinearArg = decompose_linear_arg(program, facts, verdict, terms.second);
             let r: LinearArg = match right.is_length {
-                true -> length_argument(program, facts, lengths, r_val),
+                true -> length_argument(program, facts, right_len_range, r_val),
                 false -> decompose_linear_arg(program, facts, verdict, r_val)
             };
             let offsets_safe: bool8 = a.offset >= -LIN_OFFSET_LIMIT && a.offset <= LIN_OFFSET_LIMIT && b.offset >= -LIN_OFFSET_LIMIT && b.offset <= LIN_OFFSET_LIMIT

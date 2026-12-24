@@ -1788,7 +1788,7 @@ machine check_projected_write(
                     ),
                 !workspace.val_projection_writable[slot] ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_index, block_index, instruction_id, root),
-                !field && !workspace.collection_lengths[slot].known ->
+                !field && !|check_workspace|::collection_length_known_at(workspace, slot) ->
                     |cverdict|::record_refusal(
                         verdict,
                         |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,

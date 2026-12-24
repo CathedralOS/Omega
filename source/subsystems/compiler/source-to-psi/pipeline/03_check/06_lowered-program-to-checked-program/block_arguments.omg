@@ -186,10 +186,10 @@ machine argument_collection_length(
                                         false -> |cverdict|::Interval { .. },
                                         true -> {
                                             let arg_slot: u64 = arg_id - 1u64;
-                                            transition arg_slot < workspace.collection_lengths.length {
+                                            transition arg_slot < workspace.collection_length_known.length {
                                                 false -> |cverdict|::Interval { .. },
                                                 true -> {
-                                                    let incoming: |cverdict|::Interval = workspace.collection_lengths[arg_slot];
+                                                    let incoming: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, arg_slot);
                                                     transition incoming.known {
                                                         false -> |cverdict|::Interval { .. },
                                                         true -> {

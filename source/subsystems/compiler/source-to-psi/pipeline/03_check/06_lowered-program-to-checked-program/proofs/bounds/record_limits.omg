@@ -727,7 +727,7 @@ public machine proves(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
-    collection_lengths: @[|checks|::Interval],
+    upper_len_iv: |checks|::Interval,
     caller: u32,
     record_arg: u32,
     field: u32,
@@ -742,11 +742,6 @@ public machine proves(
     let upper: u32 = match length {
         true -> |bounds|::stable_collection_local(program, facts, upper_arg),
         false -> |bounds|::stable_local(program, upper_arg)
-    };
-    let upper_slot: u64 = upper_arg as u64;
-    let upper_len_iv: |checks|::Interval = match length && upper_slot > 0u64 && upper_slot <= collection_lengths.length {
-        true -> collection_lengths[upper_slot - 1u64],
-        false -> |checks|::Interval { .. }
     };
     let has_min_upper: bool8 = upper_len_iv.known && upper_len_iv.minimum >= 0i128 && upper_len_iv.maximum >= upper_len_iv.minimum;
     let ty: u32 = instruction(program, upper_arg).type_id;
