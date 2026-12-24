@@ -184,7 +184,8 @@ impl TightRange {
             (TightRange::Signed(_, lo, hi), semantic_vocabulary::IntegerValue::Signed(v)) => {
                 v >= *lo && v <= *hi
             }
-            _ => true,
+            (TightRange::Unsigned(..), semantic_vocabulary::IntegerValue::Signed(_))
+            | (TightRange::Signed(..), semantic_vocabulary::IntegerValue::Unsigned(_)) => true,
         }
     }
 

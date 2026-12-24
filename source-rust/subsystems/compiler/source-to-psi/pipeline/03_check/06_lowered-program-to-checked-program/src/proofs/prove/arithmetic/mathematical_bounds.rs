@@ -1015,12 +1015,12 @@ pub(super) fn image_makes_progress(
     {
         return true;
     }
-    match compare_integer_math_terms(endpoint, term).ok().flatten() {
-        Some(ordering) => match direction {
-            Direction::Upper => ordering == Ordering::Less,
-            Direction::Lower => ordering == Ordering::Greater,
-        },
-        None => true,
+    let Some(ordering) = compare_integer_math_terms(endpoint, term).ok().flatten() else {
+        return true;
+    };
+    match direction {
+        Direction::Upper => ordering == Ordering::Less,
+        Direction::Lower => ordering == Ordering::Greater,
     }
 }
 

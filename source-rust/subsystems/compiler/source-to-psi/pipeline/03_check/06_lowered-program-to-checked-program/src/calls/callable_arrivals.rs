@@ -22,9 +22,10 @@ pub(crate) fn check(
     // A missing part of any binding's premise theory cannot turn failed
     // search under the other premises into a source rejection, so we let any
     // infrastructure/premise refusal supersede collected unproved obligations.
-    match unavailable {
-        Some(refused) => Err(refused),
-        None => Ok(unproved),
+    if let Some(refused) = unavailable {
+        Err(refused)
+    } else {
+        Ok(unproved)
     }
 }
 

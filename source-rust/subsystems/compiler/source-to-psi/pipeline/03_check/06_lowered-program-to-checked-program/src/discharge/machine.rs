@@ -1618,7 +1618,7 @@ fn check_prepared_machine(
         }
     }
     let mut keep_iter = keep_window.into_iter();
-    windows.retain(|_| keep_iter.next().unwrap_or(true));
+    windows.retain(|_| keep_iter.next() == Some(true));
     let restored;
     if !windows.is_empty() && !restoring.is_empty() {
         restoring.sort_unstable_by(|(left, first), (right, second)| {

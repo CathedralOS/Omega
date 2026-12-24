@@ -1129,15 +1129,21 @@ impl<'a> Storage<'a> {
             concerns,
             recast_bounds: None,
         };
-        match observation.case_at(&sum, case)? {
-            Some(CaseAnswer::Holds(true)) => Ok(Ok(None)),
-            Some(CaseAnswer::Named(name)) => Ok(Ok(Some(name))),
-            Some(CaseAnswer::Holds(false)) | None => Ok(Err(refusal(
+        let unproved_case = || {
+            Ok(Err(refusal(
                 RefusalReason::Unproved(terminal_check_tables::UnprovedCause::NoDerivation),
                 self.machine,
                 concerns,
                 "the active case is different or unknown at this binding",
-            ))),
+            )))
+        };
+        let Some(answer) = observation.case_at(&sum, case)? else {
+            return unproved_case();
+        };
+        match answer {
+            CaseAnswer::Holds(true) => Ok(Ok(None)),
+            CaseAnswer::Named(name) => Ok(Ok(Some(name))),
+            CaseAnswer::Holds(false) => unproved_case(),
         }
     }
 

@@ -1361,8 +1361,8 @@ impl<'a> Storage<'a> {
         {
             return Ok(None);
         }
-        match (&parent.origin, &child.origin) {
-            (None, None) => {}
+        let origin_ok = match (&parent.origin, &child.origin) {
+            (None, None) => true,
             (
                 Some(DescriptorCallOrigin::Argument {
                     source: a,
@@ -1384,8 +1384,8 @@ impl<'a> Storage<'a> {
                 else {
                     return Ok(None);
                 };
-                if left != right
-                    || !left.iter().all(|step| {
+                left == right
+                    && left.iter().all(|step| {
                         matches!(
                             step,
                             StructuralPathSegment::Field(_)
@@ -1393,22 +1393,28 @@ impl<'a> Storage<'a> {
                                 | StructuralPathSegment::FixedIndex(_)
                         )
                     })
-                {
-                    return Ok(None);
-                }
             }
-            _ => return Ok(None),
+            _ => false,
+        };
+        if !origin_ok {
+            return Ok(None);
         }
         let mut indexed = false;
         for (written, observed) in parent.place.segments.iter().zip(cell) {
-            match (written, observed) {
-                (Segment::Field(left), Segment::Field(right)) if left == right => {}
-                (Segment::Case(left), Segment::Case(right)) if left == right => {}
+            let segment_ok = match (written, observed) {
+                (Segment::Field(left), Segment::Field(right)) if left == right => true,
+                (Segment::Case(left), Segment::Case(right)) if left == right => true,
                 (
                     Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
                     Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
-                ) => indexed = true,
-                _ => return Ok(None),
+                ) => {
+                    indexed = true;
+                    true
+                }
+                _ => false,
+            };
+            if !segment_ok {
+                return Ok(None);
             }
         }
         if !indexed {
@@ -1487,10 +1493,13 @@ impl<'a> Storage<'a> {
         {
             return Ok(None);
         }
-        match (&parent.origin, &child.origin) {
+        let origin_ok = match (&parent.origin, &child.origin) {
             (None, None)
                 if !parent.place.segments.contains(&Segment::Referent)
-                    && !child.place.segments.contains(&Segment::Referent) => {}
+                    && !child.place.segments.contains(&Segment::Referent) =>
+            {
+                true
+            }
             (
                 Some(DescriptorCallOrigin::Argument {
                     source: a,
@@ -1502,7 +1511,10 @@ impl<'a> Storage<'a> {
                 }),
             ) if a == b
                 && !parent.index_can_change_on_reentry
-                && left.captured_address_is_prefix_of(right) => {}
+                && left.captured_address_is_prefix_of(right) =>
+            {
+                true
+            }
             (Some(DescriptorCallOrigin::Argument { source, projection }), None)
             | (None, Some(DescriptorCallOrigin::Argument { source, projection }))
                 if *source == parent.place.root
@@ -1516,8 +1528,14 @@ impl<'a> Storage<'a> {
                                 | Segment::FixedIndex(_)
                                 | Segment::RuntimeIndex { .. }
                         )
-                    }) => {}
-            _ => return Ok(None),
+                    }) =>
+            {
+                true
+            }
+            _ => false,
+        };
+        if !origin_ok {
+            return Ok(None);
         }
         // Initialization and unscoped queries do not identify a current
         // selector evaluation. Keep their existing conservative supply.

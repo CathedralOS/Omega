@@ -338,13 +338,23 @@ impl<'a> Storage<'a> {
                 Some(producer) => self.writes_reaching_root(actual.root).any(|write| {
                     write.operation != producer && !matches!(write.stored, Stored::Vacated)
                 }),
-                None => match input_access {
-                    Some(StructuralAccess::MutableBorrow) => self.storage_ever_written(actual.root),
-                    Some(StructuralAccess::Owned) => self
-                        .writes_reaching_root(actual.root)
-                        .any(|write| !matches!(write.stored, Stored::Vacated)),
-                    _ => true,
-                },
+                None => {
+                    if let Some(access) = input_access {
+                        match access {
+                            StructuralAccess::MutableBorrow => {
+                                self.storage_ever_written(actual.root)
+                            }
+                            StructuralAccess::Owned => self
+                                .writes_reaching_root(actual.root)
+                                .any(|write| !matches!(write.stored, Stored::Vacated)),
+                            StructuralAccess::SharedBorrow | StructuralAccess::WriteOnlyBorrow => {
+                                true
+                            }
+                        }
+                    } else {
+                        true
+                    }
+                }
             };
             if (crossings > 1 && !behind_shared_reference) || replaceable {
                 return Ok(None);

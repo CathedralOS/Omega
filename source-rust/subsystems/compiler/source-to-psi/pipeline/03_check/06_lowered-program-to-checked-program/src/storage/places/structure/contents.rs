@@ -360,8 +360,11 @@ impl<'a> Storage<'a> {
         value: ValueId,
         concerns: Construct,
     ) -> Checked<Option<BlockId>> {
-        match tables.values.get(value).map(|row| row.origin) {
-            Some(ValueOrigin::Operation(id)) => {
+        let Some(origin) = tables.values.get(value).map(|row| row.origin) else {
+            return Ok(None);
+        };
+        match origin {
+            ValueOrigin::Operation(id) => {
                 let operation = self.operation(id, concerns)?;
                 if self.read_source(operation)?.is_none() {
                     return Ok(None);
@@ -369,7 +372,7 @@ impl<'a> Storage<'a> {
                 let (owner, _) = self.graph.locate(ProgramPoint::AfterOperation(id))?;
                 Ok(Some(owner))
             }
-            Some(ValueOrigin::StorageContent { place, after: None }) => {
+            ValueOrigin::StorageContent { place, after: None } => {
                 let leaf = lineage(self.machine, &tables.places, place)?;
                 match self.root_kind(leaf.root, concerns)? {
                     StructuralPlaceKind::BlockParameter { block, .. } => Ok(Some(block)),
@@ -381,7 +384,11 @@ impl<'a> Storage<'a> {
                     | StructuralPlaceKind::TrivialAffineLocal { .. } => Ok(None),
                 }
             }
-            _ => Ok(None),
+            ValueOrigin::MachineParameter { .. }
+            | ValueOrigin::MachineResult
+            | ValueOrigin::BlockParameter { .. }
+            | ValueOrigin::StorageContent { after: Some(_), .. }
+            | ValueOrigin::StorageCase { .. } => Ok(None),
         }
     }
 

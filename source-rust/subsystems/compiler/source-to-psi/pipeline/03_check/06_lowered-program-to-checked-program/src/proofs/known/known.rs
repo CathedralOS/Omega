@@ -1784,14 +1784,13 @@ impl<'source> Known<'source> {
             let Some(&existing) = defined.get(*id) else {
                 continue;
             };
-            let should_set = match existing {
-                Some(previous) => {
-                    let previous = &result.facts[result.equations[previous]];
-                    fact.axiom.is_some()
-                        && previous.axiom.is_none()
-                        && fact.proposition() != previous.proposition()
-                }
-                None => true,
+            let should_set = if let Some(previous) = existing {
+                let previous = &result.facts[result.equations[previous]];
+                fact.axiom.is_some()
+                    && previous.axiom.is_none()
+                    && fact.proposition() != previous.proposition()
+            } else {
+                true
             };
             // Symmetric or mutual value equalities (e.g. `a == b` from a loop
             // entry and `b == a` from a later join) would cycle `defined` and

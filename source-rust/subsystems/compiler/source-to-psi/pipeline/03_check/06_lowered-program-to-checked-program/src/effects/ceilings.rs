@@ -1630,22 +1630,28 @@ fn judge_axes(
 
 fn axis_contained(ceiling: Envelope<'_>, reached: &Contributions, axis: Axis) -> bool {
     match axis {
-        Axis::Reach => match ceiling.reach() {
-            None => true,
-            Some(ceiling_reach) => reached
-                .reach
-                .iter()
-                .all(|service| ceiling_reach.binary_search(service).is_ok()),
-        },
-        Axis::Entries => match ceiling.borrowed_entries() {
-            None => true,
-            Some(ceiling_entries) => reached
-                .entries
-                .iter()
-                .all(|entry| ceiling_entries.contains_entry(entry)),
-        },
-        Axis::Suspension => !reached.suspends || ceiling.suspension().unwrap_or(true),
-        Axis::Blocking => !reached.blocks || ceiling.blocking().unwrap_or(true),
+        Axis::Reach => {
+            if let Some(ceiling_reach) = ceiling.reach() {
+                reached
+                    .reach
+                    .iter()
+                    .all(|service| ceiling_reach.binary_search(service).is_ok())
+            } else {
+                true
+            }
+        }
+        Axis::Entries => {
+            if let Some(ceiling_entries) = ceiling.borrowed_entries() {
+                reached
+                    .entries
+                    .iter()
+                    .all(|entry| ceiling_entries.contains_entry(entry))
+            } else {
+                true
+            }
+        }
+        Axis::Suspension => !reached.suspends || ceiling.suspension() != Some(false),
+        Axis::Blocking => !reached.blocks || ceiling.blocking() != Some(false),
         Axis::Termination => {
             !reached.may_diverge
                 || matches!(

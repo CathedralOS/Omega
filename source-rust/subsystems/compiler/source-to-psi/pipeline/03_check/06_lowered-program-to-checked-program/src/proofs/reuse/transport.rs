@@ -867,9 +867,12 @@ where
                     literal_axioms: witness
                         .literal_axioms
                         .iter()
-                        .map(|index| match index {
-                            Some(index) => self.cited_axiom(*index).map(Some),
-                            None => Ok(None),
+                        .map(|index| {
+                            if let Some(index) = index {
+                                self.cited_axiom(*index).map(Some)
+                            } else {
+                                Ok(None)
+                            }
                         })
                         .collect::<Result<_, _>>()?,
                 }),

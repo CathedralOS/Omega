@@ -677,10 +677,12 @@ impl<'a> Storage<'a> {
             concerns,
             recast_bounds: None,
         };
-        let observed = match held.case_at(&sum, case)? {
-            Some(CaseAnswer::Named(name)) => ScalarTerm::value(name, ScalarType::Boolean),
-            Some(CaseAnswer::Holds(truth)) => ScalarTerm::Boolean(truth),
-            None => return Ok(None),
+        let Some(answer) = held.case_at(&sum, case)? else {
+            return Ok(None);
+        };
+        let observed = match answer {
+            CaseAnswer::Named(name) => ScalarTerm::value(name, ScalarType::Boolean),
+            CaseAnswer::Holds(truth) => ScalarTerm::Boolean(truth),
         };
         Ok(Some(Proposition::Equal(
             ScalarTerm::value(result.id, result.scalar_type),

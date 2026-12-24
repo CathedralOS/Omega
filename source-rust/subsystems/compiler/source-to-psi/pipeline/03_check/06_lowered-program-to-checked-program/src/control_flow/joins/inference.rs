@@ -232,12 +232,10 @@ fn infer<'a>(
                 || (!dirty_blocks.is_empty()
                     && incoming.iter().any(|&(edge, _)| {
                         dirty_blocks.iter().any(|&dirty| {
-                            graph
-                                .dominates(
-                                    ProgramPoint::BlockEntry(dirty),
-                                    ProgramPoint::Edge(edge),
-                                )
-                                .unwrap_or(true)
+                            graph.dominates(
+                                ProgramPoint::BlockEntry(dirty),
+                                ProgramPoint::Edge(edge),
+                            ) != Ok(false)
                         })
                     }));
             if needs_rebuild {

@@ -488,15 +488,14 @@ impl<'a> Storage<'a> {
                         result.claims.is_empty() && result.qualification_establishments.is_empty()
                     })
                 });
-        let element_admitted = match erased_element {
-            Some(element) => {
-                self.declared_requires(element).is_some_and(<[_]>::is_empty)
-                    && self
-                        .declaration(element, concerns)?
-                        .scalar_restriction
-                        .is_none()
-            }
-            None => true,
+        let element_admitted = if let Some(element) = erased_element {
+            self.declared_requires(element).is_some_and(<[_]>::is_empty)
+                && self
+                    .declaration(element, concerns)?
+                    .scalar_restriction
+                    .is_none()
+        } else {
+            true
         };
         if !unclaimed
             || !self
@@ -1788,25 +1787,37 @@ impl<'a> Storage<'a> {
                 }
                 let declaration =
                     terminal_semantics::runtime_structural_path_tip(self.type_index, root, &path);
-                match declaration.map(|declaration| &declaration.shape) {
-                    Some(StructuralTypeShape::Reference { .. }) => {
-                        path.push(StructuralPathSegment::Referent);
-                        continue;
-                    }
-                    Some(StructuralTypeShape::FixedArray {
+                let Some(shape) = declaration.map(|declaration| &declaration.shape) else {
+                    return Ok(false);
+                };
+                if matches!(shape, StructuralTypeShape::Reference { .. }) {
+                    path.push(StructuralPathSegment::Referent);
+                    continue;
+                }
+                return Ok(match shape {
+                    StructuralTypeShape::FixedArray {
                         element: backing_element,
                         length,
-                    }) => {
-                        return Ok(array_matches(*backing_element, length, converted)?
-                            && self.storage_access(backing, &path, concerns, access)?);
+                    } => {
+                        array_matches(*backing_element, length, converted)?
+                            && self.storage_access(backing, &path, concerns, access)?
                     }
-                    Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
                         ..
-                    })) => {
-                        return Ok(!typed && self.storage_access(backing, &path, concerns, access)?);
-                    }
-                    _ => return Ok(false),
-                }
+                    }) => !typed && self.storage_access(backing, &path, concerns, access)?,
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_)
+                    | StructuralTypeShape::ElementView { .. }
+                    | StructuralTypeShape::Record { .. }
+                    | StructuralTypeShape::Sum { .. }
+                    | StructuralTypeShape::Mixed { .. }
+                    | StructuralTypeShape::TargetSum { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => false,
+                });
             }
             Ok(false)
         };

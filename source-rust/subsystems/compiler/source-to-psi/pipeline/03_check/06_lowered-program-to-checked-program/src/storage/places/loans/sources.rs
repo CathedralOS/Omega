@@ -695,8 +695,8 @@ impl<'a> super::super::Storage<'a> {
         use terminal_semantics::descriptor_results::{
             DescriptorCallOrigin, DescriptorSourceOrigin,
         };
-        let (access, referent, descriptor) = match self.reference_parent(raw, concerns) {
-            Ok(Some(parent)) => parent,
+        let Some((access, referent, descriptor)) = (match self.reference_parent(raw, concerns) {
+            Ok(Some(parent)) => Some(parent),
             _ if !raw
                 .segments
                 .contains(&terminal_check_tables::bindings::Segment::Referent)
@@ -710,9 +710,11 @@ impl<'a> super::super::Storage<'a> {
                 let referent = self.root_type(raw.root, concerns)?;
                 let descriptor =
                     terminal_semantics::descriptor_lifetimes::DescriptorLocation::whole(raw.root);
-                (access, referent, descriptor)
+                Some((access, referent, descriptor))
             }
-            _ => return Ok(None),
+            _ => None,
+        }) else {
+            return Ok(None);
         };
         if access == StructuralAccess::Owned {
             return Ok(None);
