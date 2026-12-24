@@ -5196,6 +5196,57 @@ machine subject_le_in_guards(
     }
 }
 
+machine value_guard_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32
+) -> |ir|::GuardSubject {
+    let init: u32 = |bounds|::unique_immutable_init(program, value);
+    let id: u64 = init as u64;
+    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        true -> |ir|::GuardSubject { .. },
+        false -> {
+            let row: |ir|::LoweredInst = program.insts[id - 1u64];
+            match {
+                row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 -> {
+                    let rec: u32 = |bounds|::stable_local(program, row.arg_a);
+                    match rec != 0u32 {
+                        true -> |ir|::GuardSubject { local: rec, field: row.arg_b + 1u32, is_length: false },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                row.op == |ir|::OP_COLLECTION_LENGTH -> {
+                    let col: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+                    match col != 0u32 {
+                        true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                _ -> {
+                    let loc: u32 = |bounds|::stable_local(program, init);
+                    match loc != 0u32 {
+                        true -> |ir|::GuardSubject { local: loc, field: 0u32, is_length: false },
+                        false -> |ir|::GuardSubject { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine values_ordered_in_guards(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    carrier: u32,
+    left_val: u32,
+    right_val: u32
+) -> bool8 {
+    let lo: |ir|::GuardSubject = value_guard_subject(program, facts, left_val);
+    let hi: |ir|::GuardSubject = value_guard_subject(program, facts, right_val);
+    lo.local != 0u32 && hi.local != 0u32 && subject_le_in_guards(program, machine_idx, carrier, lo, hi, 2u64)
+}
+
 machine field_window_atom(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,

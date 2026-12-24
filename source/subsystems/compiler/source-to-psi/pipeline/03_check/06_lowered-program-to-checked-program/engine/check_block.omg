@@ -1,5 +1,4 @@
 use proofs/bounds/branch_bounds.omg;
-use results/result_fields.omg;
 use borrows/field_restoration.omg;
 use invocations/crash_conditions.omg;
 use {lowered_program_names}/lowered_types.omg;
@@ -136,9 +135,10 @@ machine check_block(
                             blk.term_val_a,
                             workspace,
                             verdict
-                        ) || !|result_checks|::proves_deref_ensures(program, machine_idx, states) || machine_idx == 0 || !|result_fields|::proves(
+                        ) || !|result_checks|::proves_deref_ensures(program, machine_idx, states) || machine_idx == 0 || !|result_checks|::proves_result_fields(
                             program,
                             facts,
+                            workspace,
                             (machine_idx as u64) - 1,
                             blk
                         ) || !|result_checks|::proves_ensures_comparisons(program, facts, machine_idx) || !|result_checks|::proves_ensures_guards(

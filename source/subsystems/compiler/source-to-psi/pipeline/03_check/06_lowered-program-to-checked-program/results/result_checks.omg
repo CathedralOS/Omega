@@ -3,6 +3,7 @@ use proofs/bounds/result_field_limit.omg;
 use proofs/bounds/record_limits.omg as records;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
+use results/result_fields.omg;
 use results/result_lifetimes.omg;
 use proofs/bounds/integer_bounds.omg;
 use proofs/bounds/value_origins.omg;
@@ -2666,6 +2667,287 @@ machine proves_ensures_field_bounds(
                         ),
                     false -> false
                 }
+        }
+    }
+}
+
+data FieldIdWork [copy] {
+    val: u32;
+    pos: u32;
+}
+
+// Prove `ResultFieldIdentity` across `OP_BLOCK_PARAM` joins, immutable local
+// bindings, and `OP_CALL` forwarding (falling back to single-block
+// `result_fields::proves_one_field_identity` when applicable).
+public machine proves_result_fields(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    owner: u64,
+    blk: |lpir|::LoweredBlock
+) -> bool8 {
+    transition |result_fields|::proves(program, facts, owner, blk) {
+        true -> true,
+        false -> |result_fields|::proves_non_field_identities(program, facts, owner, blk) && prove_all_identities(program, facts, workspace, owner, blk, 0u64)
+    }
+
+    machine prove_all_identities(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner: u64,
+        blk: |lpir|::LoweredBlock,
+        index: u64
+    ) -> bool8
+        requires index <= |lpir|::MAX_RESULT_FIELD_IDENTITIES
+        terminates by |lpir|::MAX_RESULT_FIELD_IDENTITIES - index {
+        transition {
+            index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
+            program.result_field_identities[index].owner != owner -> prove_all_identities(program, facts, workspace, owner, blk, index + 1u64),
+            prove_one_identity(program, facts, workspace, owner, blk, program.result_field_identities[index]) ->
+                prove_all_identities(program, facts, workspace, owner, blk, index + 1u64),
+            _ -> false
+        }
+    }
+
+    machine prove_one_identity(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        owner: u64,
+        blk: |lpir|::LoweredBlock,
+        goal: |lpir|::ResultFieldIdentity
+    ) -> bool8 {
+        transition |result_fields|::proves_one_field_identity(program, facts, owner, blk, goal) {
+            true -> true,
+            false -> {
+                let parameter: u64 = goal.parameter as u64;
+                transition owner >= program.machines.length || goal.result_is_length {
+                    true -> false,
+                    false -> {
+                        let row: |lpir|::LoweredMachine = program.machines[owner];
+                        let first: u64 = row.param_start as u64;
+                        let return_kind: u8 = |lowered_types|::type_kind(@facts.pool, row.return_type);
+                        let valid_goal: bool8 = parameter > first && parameter <= first + (row.param_count as u64) && parameter <= program.locals.length
+                            && parameter <= (program.local_count as u64) && program.locals[parameter - 1u64].is_param && !program.locals[parameter - 1u64].is_mutable
+                            && (return_kind == |lowered_types|::TY_KIND_DATA || return_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
+                        transition !valid_goal || blk.term_val_a == 0u32 {
+                            true -> false,
+                            false -> {
+                                mutable stack: [FieldIdWork; 16];
+                                stack[0] = FieldIdWork { val: blk.term_val_a, pos: goal.position };
+                                drain_identity(program, facts, workspace, row, goal, @mutable stack, 1u64, 32u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine matches_goal_scalar(
+        program: @|lpir|::LoweredProgram,
+        value: u32,
+        goal: |lpir|::ResultFieldIdentity
+    ) -> bool8 {
+        let init: u32 = |branch_bounds|::unique_immutable_init(program, value);
+        let id: u64 = init as u64;
+        transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                match goal.source_has_field {
+                    false -> |branch_bounds|::stable_local(program, init) == goal.parameter,
+                    true ->
+                        inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == goal.source_position && |branch_bounds|::stable_local(
+                            program,
+                            inst.arg_a
+                        ) == goal.parameter
+                }
+            }
+        }
+    }
+
+    machine push_phi_identity_arms(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        row: |lpir|::LoweredMachine,
+        pid: u64,
+        pos: u32,
+        edge: u64,
+        end: u64,
+        stack: @mutable [FieldIdWork; 16],
+        count: u64,
+        pushed_any: bool8
+    ) -> u64
+        requires edge <= end && end <= workspace.pred_sources.length && count <= stack.length
+        terminates by end - edge {
+        transition edge == end {
+            true ->
+                match pushed_any {
+                    true -> count,
+                    false -> 0u64
+                },
+            false -> {
+                let source: u64 = workspace.pred_sources[edge];
+                let slot: u64 = (row.block_start as u64) +| source;
+                transition {
+                    source >= (row.block_count as u64) || source >= workspace.normal_exit.length || slot >= program.blocks.length -> 0u64,
+                    !workspace.normal_exit[source] -> push_phi_identity_arms(program, workspace, row, pid, pos, edge + 1u64, end, stack, count, pushed_any),
+                    _ -> {
+                        let jump: |lpir|::LoweredBlock = program.blocks[slot];
+                        let val_id: u64 = jump.term_val_a as u64;
+                        transition jump.terminator_kind != |lpir|::TERM_JUMP || val_id == 0u64 || val_id >= pid || val_id > program.insts.length
+                                || val_id >(program.inst_count as u64) || count >= stack.length {
+                            true -> 0u64,
+                            false -> {
+                                stack[count] = FieldIdWork { val: jump.term_val_a, pos: pos };
+                                push_phi_identity_arms(program, workspace, row, pid, pos, edge + 1u64, end, stack, count + 1u64, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_callee_identity(
+        program: @|lpir|::LoweredProgram,
+        callee: u64,
+        pos: u32,
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= program.result_field_identities.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> limit,
+            false -> {
+                let row: |lpir|::ResultFieldIdentity = program.result_field_identities[index];
+                transition row.owner == callee && !row.result_is_length && row.position == pos {
+                    true -> index,
+                    false -> find_callee_identity(program, callee, pos, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine drain_identity(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        row: |lpir|::LoweredMachine,
+        goal: |lpir|::ResultFieldIdentity,
+        stack: @mutable [FieldIdWork; 16],
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= stack.length
+        terminates by fuel {
+        transition {
+            count == 0u64 -> true,
+            fuel == 0u64 -> false,
+            _ -> {
+                let top: u64 = count - 1u64;
+                let item: FieldIdWork = stack[top];
+                let init: u32 = |branch_bounds|::unique_immutable_init(program, item.val);
+                let id: u64 = init as u64;
+                transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+                        transition {
+                            inst.op == |lpir|::OP_BLOCK_PARAM -> {
+                                let id_slot: u64 = id - 1u64;
+                                transition !|check_workspace|::inst_slot_in_window(workspace, id_slot) {
+                                    true -> false,
+                                    false -> {
+                                        let tag: u64 = |check_workspace|::val_def_block_at(workspace, id_slot) as u64;
+                                        let join: u64 = (row.block_start as u64) +| tag;
+                                        let join_slot: u64 = join -| 1u64;
+                                        let prev: u64 = tag -| 1u64;
+                                        transition tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || prev >= workspace.pred_offsets.length
+                                                || join == 0u64 || join > program.blocks.length || join == (row.entry_block as u64) || (program.blocks[join_slot].inst_start as u64) != id_slot {
+                                            true -> false,
+                                            false -> {
+                                                let start: u64 = workspace.pred_offsets[prev];
+                                                let end: u64 = workspace.pred_offsets[tag];
+                                                transition start >= end || end > workspace.pred_sources.length {
+                                                    true -> false,
+                                                    false -> {
+                                                        let next: u64 = push_phi_identity_arms(
+                                                            program,
+                                                            workspace,
+                                                            row,
+                                                            id,
+                                                            item.pos,
+                                                            start,
+                                                            end,
+                                                            stack,
+                                                            top,
+                                                            false
+                                                        );
+                                                        transition next > top && next <= stack.length {
+                                                            true -> drain_identity(program, facts, workspace, row, goal, stack, next, fuel - 1u64),
+                                                            false -> false
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            inst.op == |lpir|::OP_STRUCT_INIT -> {
+                                let arg_idx: u64 = (inst.arg_a as u64) + (item.pos as u64);
+                                transition item.pos < inst.arg_b && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length && matches_goal_scalar(
+                                        program,
+                                        program.args[arg_idx],
+                                        goal
+                                    ) {
+                                    true -> drain_identity(program, facts, workspace, row, goal, stack, top, fuel - 1u64),
+                                    false -> false
+                                }
+                            },
+                            (inst.op == |lpir|::OP_LOAD_LOCAL || inst.op == |lpir|::OP_PARAM) && goal.source_has_field && |branch_bounds|::stable_local(program, init) == goal.parameter && item.pos == goal.source_position ->
+                                drain_identity(program, facts, workspace, row, goal, stack, top, fuel - 1u64),
+                            inst.op == |lpir|::OP_CALL -> {
+                                let cid: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+                                let id_limit: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+                                    true -> program.result_field_identity_count,
+                                    false -> program.result_field_identities.length
+                                };
+                                transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                                        || program.residual_ensures[cid - 1u64] {
+                                    true -> false,
+                                    false -> {
+                                        let callee: u64 = cid - 1u64;
+                                        let found_idx: u64 = find_callee_identity(program, callee, item.pos, 0u64, id_limit);
+                                        transition found_idx >= id_limit || program.machines[callee].return_type != inst.type_id {
+                                            true -> false,
+                                            false -> {
+                                                let crow: |lpir|::ResultFieldIdentity = program.result_field_identities[found_idx];
+                                                let arg: u32 = |result_fields|::parameter_argument(program, program.machines[callee], inst, id, crow.parameter);
+                                                transition {
+                                                    arg == 0u32 -> false,
+                                                    crow.source_has_field -> {
+                                                        stack[top] = FieldIdWork { val: arg, pos: crow.source_position };
+                                                        drain_identity(program, facts, workspace, row, goal, stack, count, fuel - 1u64)
+                                                    },
+                                                    matches_goal_scalar(program, arg, goal) ->
+                                                        drain_identity(program, facts, workspace, row, goal, stack, top, fuel - 1u64),
+                                                    _ -> false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -235,9 +235,17 @@ machine visit(
                             }
                         },
                         goal.result_peer != 0 -> {
-                            transition ordered_fields(program, facts, workspace, verdict, goal, item, inst) {
-                                true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
-                                false -> false
+                            transition {
+                                inst.op == |ir|::OP_STRUCT_INIT ->
+                                    match ordered_fields(program, facts, workspace, verdict, goal, item, inst) {
+                                        true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                                        false -> false
+                                    },
+                                (inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM) && peer_ordered_param_record(program, goal, item.id) ->
+                                    visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                                inst.op == |ir|::OP_CALL ->
+                                    visit_call_peer_record(program, facts, workspace, verdict, goal, item, id, inst, pending, slot, count, remaining),
+                                _ -> false
                             }
                         },
                         inst.op == |ir|::OP_CALL ->
@@ -453,6 +461,212 @@ machine ordered_fields(
         right,
         false
     )
+}
+
+machine peer_ordered_record_local(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    local: u32,
+    lo_field: u32,
+    hi_field: u32
+) -> bool8 {
+    let limit: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    caller != 0u32 && local != 0u32 && lo_field != 0u32 && hi_field != 0u32 && scan(program, caller, local, lo_field, hi_field, 0u64, limit)
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        caller: u32,
+        local: u32,
+        lo_field: u32,
+        hi_field: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = program.guards[slot];
+                let hit: bool8 = g.machine_id == caller && g.carrier == |types|::TYPE_U64 && match g.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
+                        upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.local == local && upper.local == local && lower.field == lo_field
+                            && upper.field == hi_field,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan(program, caller, local, lo_field, hi_field, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine peer_ordered_param_record(
+    program: @|ir|::LoweredProgram,
+    goal: |ir|::EnsuresFieldBound,
+    value_id: u32
+) -> bool8 {
+    let local: u32 = |bounds|::stable_local(program, value_id);
+    !goal.strict && goal.owner < 4294967295u64 && goal.prefix_offsets[0] < 4294967295u32 && peer_ordered_record_local(
+        program,
+        (goal.owner + 1u64) as u32,
+        local,
+        goal.prefix_offsets[0] + 1u32,
+        goal.result_peer
+    )
+}
+
+data PeerIdentityPair [copy] {
+    found: bool8;
+    param: u32;
+    src_lo: u32;
+    src_hi: u32;
+}
+
+machine find_callee_peer_identities(
+    program: @|ir|::LoweredProgram,
+    callee: u64,
+    lo_pos: u32,
+    hi_pos: u32,
+    index: u64,
+    limit: u64
+) -> PeerIdentityPair
+    requires index <= limit && limit <= program.result_field_identities.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> PeerIdentityPair { .. },
+        false -> {
+            let r1: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+            let paired: PeerIdentityPair = match r1.owner == callee && !r1.result_is_length && r1.source_has_field && r1.position == lo_pos {
+                false -> PeerIdentityPair { .. },
+                true -> find_second(program, callee, r1.parameter, r1.source_position, hi_pos, 0u64, limit)
+            };
+            transition paired.found {
+                true -> paired,
+                false -> find_callee_peer_identities(program, callee, lo_pos, hi_pos, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine find_second(
+        program: @|ir|::LoweredProgram,
+        callee: u64,
+        param: u32,
+        src_lo: u32,
+        hi_pos: u32,
+        slot: u64,
+        limit: u64
+    ) -> PeerIdentityPair
+        requires slot <= limit && limit <= program.result_field_identities.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> PeerIdentityPair { .. },
+            false -> {
+                let r2: |ir|::ResultFieldIdentity = program.result_field_identities[slot];
+                transition r2.owner == callee && !r2.result_is_length && r2.source_has_field && r2.position == hi_pos && r2.parameter == param {
+                    true -> PeerIdentityPair {
+                            found: true,
+                            param: param,
+                            src_lo: src_lo,
+                            src_hi: r2.source_position
+                        },
+                    false -> find_second(program, callee, param, src_lo, hi_pos, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+machine callee_proves_peer_bound(
+    program: @|ir|::LoweredProgram,
+    callee: u64,
+    goal: |ir|::EnsuresFieldBound,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= program.ensures_field_bounds.length
+    terminates by limit - index {
+    transition index == limit {
+        true -> false,
+        false -> {
+            let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+            let hit: bool8 = row.owner == callee && row.guard_field == 0u32 && row.param_local == 0u32 && row.prefix_depth == 1u64 && !row.has_index
+                && row.suffix_depth == 0u64 && row.upper && !row.lower && row.prefix_offsets[0] == goal.prefix_offsets[0] && row.result_peer == goal.result_peer
+                && (!goal.strict || row.strict);
+            transition hit {
+                true -> true,
+                false -> callee_proves_peer_bound(program, callee, goal, index + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine visit_call_peer_record(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    goal: |ir|::EnsuresFieldBound,
+    item: Value,
+    call_id: u64,
+    call_inst: |ir|::LoweredInst,
+    pending: @mutable [Value],
+    slot: u64,
+    count: u64,
+    remaining: u64
+) -> bool8
+    requires remaining > 0u64 && slot < count && count <= pending.length
+    terminates by (remaining, 1u64, 0u64) {
+    let cid: u64 = |ir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+    let eb_limit: u64 = match program.ensures_field_bound_count <= program.ensures_field_bounds.length {
+        true -> program.ensures_field_bound_count,
+        false -> program.ensures_field_bounds.length
+    };
+    let id_limit: u64 = match program.result_field_identity_count <= program.result_field_identities.length {
+        true -> program.result_field_identity_count,
+        false -> program.result_field_identities.length
+    };
+    transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length || program.residual_ensures[cid - 1u64] {
+        true -> false,
+        false -> {
+            let callee: u64 = cid - 1u64;
+            transition {
+                program.machines[callee].return_type != call_inst.type_id -> false,
+                callee_proves_peer_bound(program, callee, goal, 0u64, eb_limit) ->
+                    visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1u64),
+                _ -> {
+                    let pair: PeerIdentityPair = find_callee_peer_identities(program, callee, goal.prefix_offsets[0], goal.result_peer -| 1u32, 0u64, id_limit);
+                    let arg: u32 = match pair.found {
+                        true -> |result_fields|::parameter_argument(program, program.machines[callee], call_inst, call_id, pair.param),
+                        false -> 0u32
+                    };
+                    let arg_ty: u32 = |records|::instruction(program, arg).type_id as u32;
+                    transition {
+                        !pair.found || arg == 0u32 -> false,
+                        pair.src_lo == goal.prefix_offsets[0] && pair.src_hi == (goal.result_peer -| 1u32) && |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA -> {
+                            pending[slot] = Value {
+                                effect: 0u32,
+                                id: arg,
+                                record: arg_ty,
+                                field: goal.prefix_offsets[0],
+                                block_idx: item.block_idx,
+                                block_local: item.block_local
+                            };
+                            visit(program, facts, workspace, verdict, goal, pending, count, remaining - 1u64)
+                        },
+                        !goal.strict && pair.src_lo < 4294967295u32 && pair.src_hi < 4294967295u32 && goal.owner < 4294967295u64 && peer_ordered_record_local(program, (goal.owner + 1u64) as u32, |bounds|::stable_local(program, arg), pair.src_lo + 1u32, pair.src_hi + 1u32) ->
+                            visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
 }
 
 // The caller can bind the other side to any expression, including a

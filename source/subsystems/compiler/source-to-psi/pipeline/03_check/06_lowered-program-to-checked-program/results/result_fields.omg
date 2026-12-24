@@ -16,58 +16,72 @@ public machine proves(
         program.result_binary[owner].left != 0 && !proves_binary(program, facts, program.machines[owner], block, program.result_binary[owner]) -> false,
         _ -> proves_all_field_identities(program, facts, owner, block, 0u64)
     }
+}
 
-    machine proves_all_field_identities(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        owner: u64,
-        block: |ir|::LoweredBlock,
-        index: u64
-    ) -> bool8
-        requires index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
-        terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
-        transition {
-            index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
-            program.result_field_identities[index].owner != owner -> proves_all_field_identities(program, facts, owner, block, index + 1u64),
-            proves_one_field_identity(program, facts, owner, block, program.result_field_identities[index]) ->
-                proves_all_field_identities(program, facts, owner, block, index + 1u64),
-            _ -> false
-        }
+public machine proves_non_field_identities(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: u64,
+    block: |ir|::LoweredBlock
+) -> bool8 {
+    transition {
+        owner >= program.machines.length || owner >= program.result_binary.length -> false,
+        !proves_embedding(program, facts, owner, block) -> false,
+        program.result_binary[owner].left != 0 && !proves_binary(program, facts, program.machines[owner], block, program.result_binary[owner]) -> false,
+        _ -> true
     }
+}
 
-    machine proves_one_field_identity(
-        program: @|ir|::LoweredProgram,
-        facts: @|types|::LoweredTypes,
-        owner: u64,
-        block: |ir|::LoweredBlock,
-        goal: |ir|::ResultFieldIdentity
-    ) -> bool8 {
-        let start: u64 = block.inst_start as u64;
-        let end: u64 = block.term_val_a as u64;
-        transition {
-            owner >= program.machines.length -> false,
-            end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
-            _ -> {
-                let parameter: u64 = goal.parameter as u64;
-                let row: |ir|::LoweredMachine = program.machines[owner];
-                let first: u64 = row.param_start as u64;
-                let return_kind: u8 = |types|::type_kind(@facts.pool, row.return_type);
-                transition {
-                    parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
-                        false,
-                    !program.locals[parameter - 1].is_param -> false,
-                    goal.result_is_length -> proves_slice_length_identity(program, facts, row, start, end, goal),
-                    program.locals[parameter - 1].is_mutable -> false,
-                    return_kind != |types|::TY_KIND_DATA && return_kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
-                    _ -> {
-                        let last: |ir|::LoweredInst = program.insts[end - 1];
-                        transition {
-                            !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) -> false,
-                            last.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, end - 1, last, goal),
-                            last.op != |ir|::OP_LOAD_LOCAL || last.arg_a == 0 -> false,
-                            goal.source_has_field && last.arg_a == goal.parameter && goal.position == goal.source_position -> true,
-                            _ -> reaching_write(program, start, end - 1, last.arg_a, row.return_type, goal)
-                        }
+machine proves_all_field_identities(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: u64,
+    block: |ir|::LoweredBlock,
+    index: u64
+) -> bool8
+    requires index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
+    terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+    transition {
+        index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
+        program.result_field_identities[index].owner != owner -> proves_all_field_identities(program, facts, owner, block, index + 1u64),
+        proves_one_field_identity(program, facts, owner, block, program.result_field_identities[index]) ->
+            proves_all_field_identities(program, facts, owner, block, index + 1u64),
+        _ -> false
+    }
+}
+
+public machine proves_one_field_identity(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: u64,
+    block: |ir|::LoweredBlock,
+    goal: |ir|::ResultFieldIdentity
+) -> bool8 {
+    let start: u64 = block.inst_start as u64;
+    let end: u64 = block.term_val_a as u64;
+    transition {
+        owner >= program.machines.length -> false,
+        end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
+        _ -> {
+            let parameter: u64 = goal.parameter as u64;
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            let first: u64 = row.param_start as u64;
+            let return_kind: u8 = |types|::type_kind(@facts.pool, row.return_type);
+            transition {
+                parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
+                    false,
+                !program.locals[parameter - 1].is_param -> false,
+                goal.result_is_length -> proves_slice_length_identity(program, facts, row, start, end, goal),
+                program.locals[parameter - 1].is_mutable -> false,
+                return_kind != |types|::TY_KIND_DATA && return_kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
+                _ -> {
+                    let last: |ir|::LoweredInst = program.insts[end - 1];
+                    transition {
+                        !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) -> false,
+                        last.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, end - 1, last, goal),
+                        last.op != |ir|::OP_LOAD_LOCAL || last.arg_a == 0 -> false,
+                        goal.source_has_field && last.arg_a == goal.parameter && goal.position == goal.source_position -> true,
+                        _ -> reaching_write(program, start, end - 1, last.arg_a, row.return_type, goal)
                     }
                 }
             }
