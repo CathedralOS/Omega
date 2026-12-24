@@ -14,7 +14,6 @@ use encoded_effects.omg as ee;
 public const CAT_MAX_OPERANDS: u64 = 16u64;
 public const CAT_MAX_UNITS: u64 = 16u64;
 public const CAT_MAX_ALTS: u64 = 8u64;
-public const CAT_MAX_KEYS: u64 = 32u64;
 
 // --- Validation status codes (1:1 with MachineEffectCatalogValidationError) ---
 public const CAT_OK: u8 = 0u8;
@@ -543,17 +542,6 @@ public machine validate_applicability_slice(
                             }
                     }
             }
-    }
-}
-
-public machine validate_applicability(
-    constraint: @RegisterInstructionConstraint,
-    applicability: MachineAlternativeApplicability
-) -> bool8 {
-    match constraint.operand_count <= CAT_MAX_OPERANDS {
-        false ->
-            applicability.tag == APP_ALWAYS || (applicability.tag == APP_OPTIMIZATION_SELECTED && applicability.opt_phase == OPT_PHASE_POST_ALLOCATION_MACHINE),
-        true -> validate_applicability_slice(@constraint.operands[0u64..constraint.operand_count], applicability)
     }
 }
 
@@ -1249,7 +1237,10 @@ public machine validate_declaration(
                 match alt.key.family == declaration.semantic {
                     false -> CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH,
                     true ->
-                        match validate_applicability(constraint, alt.applicability) {
+                        match constraint.operand_count <= CAT_MAX_OPERANDS && validate_applicability_slice(
+                                @constraint.operands[0u64..constraint.operand_count],
+                                alt.applicability
+                            ) {
                             false -> CAT_ERR_INVALID_APPLICABILITY,
                             true ->
                                 match validate_encoded_effects(architecture, constraint, declaration, alt.applicability, @alt.encoded) {
@@ -1270,31 +1261,6 @@ public machine validate_declaration(
 }
 
 // --- 6. Constraint-key catalog helpers (constraint_keys.rs) ---
-
-public data KeyList {
-    keys: [u32; 32];
-    count: u64;
-}
-
-public data CallKeySets {
-    call_unit: [u32; 8];
-    call_unit_count: u64;
-    call_unit_mixed: [u32; 8];
-    call_unit_mixed_count: u64;
-    call_scalar: [u32; 8];
-    call_scalar_count: u64;
-    call_aggregate: [u32; 8];
-    call_aggregate_count: u64;
-    invoke_no_normal: [u32; 8];
-    invoke_no_normal_count: u64;
-    call_normalized_foreign: [u32; 8];
-    call_normalized_foreign_count: u64;
-    return_i64: u32;
-    return_float: [u32; 8];
-    return_float_count: u64;
-    return_aggregate: [u32; 8];
-    return_aggregate_count: u64;
-}
 
 public data KeyListSliceResult [copy] {
     count: u64;
@@ -1500,72 +1466,4 @@ public machine push_dedup_alias_key_slice(
         false -> {}
     };
     cursor
-}
-
-machine clamped_len_8(
-    count: u64
-) -> u64
-    ensures result <= 8u64 {
-    match count <= 8u64 {
-        true -> count,
-        false -> 0u64
-    }
-}
-
-public machine ordinary_call_constraints(
-    sets: @CallKeySets,
-    out: @mutable KeyList
-) {
-    let cu: u64 = clamped_len_8(sets.call_unit_count);
-    let cum: u64 = clamped_len_8(sets.call_unit_mixed_count);
-    let cs: u64 = clamped_len_8(sets.call_scalar_count);
-    let ca: u64 = clamped_len_8(sets.call_aggregate_count);
-    let res: KeyListSliceResult = ordinary_call_constraints_slices(
-        @sets.call_unit[0u64..cu],
-        @sets.call_unit_mixed[0u64..cum],
-        @sets.call_scalar[0u64..cs],
-        @sets.call_aggregate[0u64..ca],
-        @mutable out.keys[..]
-    );
-    out.count = res.count;
-}
-
-public machine declaration_keys_for_semantic(
-    sets: @CallKeySets,
-    semantic: u16,
-    out: @mutable KeyList
-) {
-    let rf: u64 = clamped_len_8(sets.return_float_count);
-    let inn: u64 = clamped_len_8(sets.invoke_no_normal_count);
-    let ca: u64 = clamped_len_8(sets.call_aggregate_count);
-    let ra: u64 = clamped_len_8(sets.return_aggregate_count);
-    let cu: u64 = clamped_len_8(sets.call_unit_count);
-    let cum: u64 = clamped_len_8(sets.call_unit_mixed_count);
-    let cnf: u64 = clamped_len_8(sets.call_normalized_foreign_count);
-    let cs: u64 = clamped_len_8(sets.call_scalar_count);
-    let res: KeyListSliceResult = declaration_keys_for_semantic_slices(
-        semantic,
-        sets.return_i64,
-        @sets.return_float[0u64..rf],
-        @sets.invoke_no_normal[0u64..inn],
-        @sets.call_aggregate[0u64..ca],
-        @sets.return_aggregate[0u64..ra],
-        @sets.call_unit[0u64..cu],
-        @sets.call_unit_mixed[0u64..cum],
-        @sets.call_normalized_foreign[0u64..cnf],
-        @sets.call_scalar[0u64..cs],
-        @mutable out.keys[..]
-    );
-    out.count = res.count;
-}
-
-public machine push_dedup_alias_key(
-    out: @mutable KeyList,
-    has_primary: bool8,
-    primary_key: u32,
-    has_alias: bool8,
-    alias_key: u32
-) {
-    let res: KeyListSliceResult = push_dedup_alias_key_slice(@mutable out.keys[..], out.count, has_primary, primary_key, has_alias, alias_key);
-    out.count = res.count;
 }

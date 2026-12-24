@@ -5,8 +5,7 @@ use catalog_validation.omg as cv;
 use effects.omg as eff_ep;
 
 public data EncodedEffectsTestBufs {
-    effects: |eff|::EncodedEffects;
-    out: |eff|::EncodedEffectBytes;
+    out: [u8; 256];
 }
 
 public trait EncodedEffectsTests {
@@ -42,15 +41,9 @@ machine require_true(
     }
 }
 
-machine clear_effects(
-    e: @mutable |eff|::EncodedEffects
-) {
-    e.read_count = 0u64;
-    e.write_count = 0u64;
-    e.use_unit_count = 0u64;
-    e.def_unit_count = 0u64;
-    e.clobber_unit_count = 0u64;
-    e.memory = |eff|::EncodedMemoryEffect {
+machine empty_memory_effect(
+) -> |eff|::EncodedMemoryEffect {
+    |eff|::EncodedMemoryEffect {
         tag: |eff|::MEM_NONE,
         u16_0: 0u16,
         u16_1: 0u16,
@@ -60,14 +53,21 @@ machine clear_effects(
         u16_5: 0u16,
         u32_0: 0u32,
         atomic_ordinal: 0u8
-    };
-    e.stack = |eff|::EncodedStackEffect {
+    }
+}
+
+machine empty_stack_effect(
+) -> |eff|::EncodedStackEffect {
+    |eff|::EncodedStackEffect {
         tag: |eff|::STACK_UNCHANGED,
         stack_pointer: 0u16,
         byte_count: 0u16
-    };
-    e.trap = |eff|::TRAP_NEVER;
-    e.control = |eff|::EncodedControlEffect { tag: |eff|::CTRL_FALL_THROUGH, target_view: 0u16 };
+    }
+}
+
+machine empty_control_effect(
+) -> |eff|::EncodedControlEffect {
+    |eff|::EncodedControlEffect { tag: |eff|::CTRL_FALL_THROUGH, target_view: 0u16 }
 }
 
 public machine test_encoded_effect_identity_bytes_match_rust_pins(
@@ -75,14 +75,25 @@ public machine test_encoded_effect_identity_bytes_match_rust_pins(
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap {
+    let empty_u16: [u16; 0] = [];
     // Empty lists (5 * 8 = 40 zero bytes) + None(0), Unchanged(0), Never(0), FallThrough(0) = 44 bytes
-    clear_effects(@mutable bufs.effects);
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.len == 44u64);
-    require_true(bufs.out.bytes[40] == 0u8 && bufs.out.bytes[41] == 0u8 && bufs.out.bytes[42] == 0u8 && bufs.out.bytes[43] == 0u8);
+    let res0: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(!res0.failed && res0.len == 44u64);
+    require_true(bufs.out[40] == 0u8 && bufs.out[41] == 0u8 && bufs.out[42] == 0u8 && bufs.out[43] == 0u8);
 
     // Pinned ReadTableFieldV1 { pointer_operand: 0x0102, byte_offset: 0x03040506 } -> [19, 2, 1, 6, 5, 4, 3]
-    bufs.effects.memory = |eff|::EncodedMemoryEffect {
+    let mem_rtf: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
         tag: |eff|::MEM_READ_TABLE_FIELD,
         u16_0: 258u16,
         u16_1: 0u16,
@@ -93,41 +104,69 @@ public machine test_encoded_effect_identity_bytes_match_rust_pins(
         u32_0: 50595078u32,
         atomic_ordinal: 0u8
     };
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.len == 50u64);
-    require_true(bufs.out.bytes[40] == 19u8 && bufs.out.bytes[41] == 2u8 && bufs.out.bytes[42] == 1u8 && bufs.out.bytes[43] == 6u8 && bufs.out.bytes[44] == 5u8
-        && bufs.out.bytes[45] == 4u8 && bufs.out.bytes[46] == 3u8);
+    let res1: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        mem_rtf,
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(!res1.failed && res1.len == 50u64);
+    require_true(bufs.out[40] == 19u8 && bufs.out[41] == 2u8 && bufs.out[42] == 1u8 && bufs.out[43] == 6u8 && bufs.out[44] == 5u8 && bufs.out[45] == 4u8
+        && bufs.out[46] == 3u8);
 
     // Pinned PopBytesV1 { stack_pointer: 0x0201, byte_count: 0x0403 } -> [1, 1, 2, 3, 4]
     // + ExplicitCrashV1 (5) + ReturnIndirectRegisterV1 { target: 0x0201 } -> [3, 1, 2]
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.stack = |eff|::EncodedStackEffect {
+    let stack_pop: |eff|::EncodedStackEffect = |eff|::EncodedStackEffect {
         tag: |eff|::STACK_POP_BYTES,
         stack_pointer: 513u16,
         byte_count: 1027u16
     };
-    bufs.effects.trap = |eff|::TRAP_EXPLICIT_CRASH;
-    bufs.effects.control = |eff|::EncodedControlEffect {
+    let ctrl_ret: |eff|::EncodedControlEffect = |eff|::EncodedControlEffect {
         tag: |eff|::CTRL_RETURN_INDIRECT_REGISTER,
         target_view: 513u16
     };
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.len == 50u64);
-    require_true(bufs.out.bytes[40] == 0u8);
-    require_true(bufs.out.bytes[41] == 1u8 && bufs.out.bytes[42] == 1u8 && bufs.out.bytes[43] == 2u8 && bufs.out.bytes[44] == 3u8 && bufs.out.bytes[45] == 4u8);
-    require_true(bufs.out.bytes[46] == 5u8);
-    require_true(bufs.out.bytes[47] == 3u8 && bufs.out.bytes[48] == 1u8 && bufs.out.bytes[49] == 2u8);
+    let res2: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        stack_pop,
+        |eff|::TRAP_EXPLICIT_CRASH,
+        ctrl_ret,
+        @mutable bufs.out[..]
+    );
+    require_true(!res2.failed && res2.len == 50u64);
+    require_true(bufs.out[40] == 0u8);
+    require_true(bufs.out[41] == 1u8 && bufs.out[42] == 1u8 && bufs.out[43] == 2u8 && bufs.out[44] == 3u8 && bufs.out[45] == 4u8);
+    require_true(bufs.out[46] == 5u8);
+    require_true(bufs.out[47] == 3u8 && bufs.out[48] == 1u8 && bufs.out[49] == 2u8);
 
     // Length-prefixed operand & unit lists: 1 read (0x0102) and 1 clobber (0x0304)
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.read_count = 1u64;
-    bufs.effects.external_operand_reads[0] = 258u16;
-    bufs.effects.clobber_unit_count = 1u64;
-    bufs.effects.implicit_unit_clobbers[0] = 772u16;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.len == 48u64);
-    require_true(bufs.out.bytes[0] == 1u8 && bufs.out.bytes[8] == 2u8 && bufs.out.bytes[9] == 1u8);
-    require_true(bufs.out.bytes[34] == 1u8 && bufs.out.bytes[42] == 4u8 && bufs.out.bytes[43] == 3u8);
+    let reads_one: [u16; 1] = [258u16];
+    let clobbers_one: [u16; 1] = [772u16];
+    let res3: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @reads_one[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @clobbers_one[..],
+        empty_memory_effect(),
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(!res3.failed && res3.len == 48u64);
+    require_true(bufs.out[0] == 1u8 && bufs.out[8] == 2u8 && bufs.out[9] == 1u8);
+    require_true(bufs.out[34] == 1u8 && bufs.out[42] == 4u8 && bufs.out[43] == 3u8);
 }
 
 machine expected_memory_effect_len(
@@ -177,16 +216,15 @@ machine expected_memory_effect_len(
 }
 
 machine verify_all_tags(
-    out: @mutable |eff|::EncodedEffectBytes,
+    out: @mutable [u8],
     tag: u8
 )
-    requires tag <= 39u8
+    requires tag <= 39u8 && out.length >= 16u64
     crashes? Trap
     terminates by 39u8 - tag {
     transition tag < 39u8 {
         true -> {
-            out.len = 0u64;
-            out.failed = false;
+            mutable cursor: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
             let m: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
                 tag: tag,
                 u16_0: 0x0201u16,
@@ -198,15 +236,15 @@ machine verify_all_tags(
                 u32_0: 0x06050403u32,
                 atomic_ordinal: 7u8
             };
-            |eff|::encode_memory_effect(out, m);
+            |eff|::encode_memory_effect_slice(out, @mutable cursor, m);
             let want: u64 = expected_memory_effect_len(tag);
             match want == 0u64 {
                 true -> {
-                    require_true(out.failed && out.len == 0u64);
+                    require_true(cursor.failed && cursor.len == 0u64);
                 },
                 false -> {
-                    require_true(!out.failed && out.len == want);
-                    require_true(out.bytes[0] == tag);
+                    require_true(!cursor.failed && cursor.len == want);
+                    require_true(out[0u64] == tag);
                 }
             };
             verify_all_tags(out, tag + 1u8)
@@ -220,13 +258,13 @@ public machine test_memory_effect_tags_and_lengths(
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap {
-    verify_all_tags(@mutable bufs.out, 0u8);
+    verify_all_tags(@mutable bufs.out[..], 0u8);
 
     // Pin the widest variant: TaskRegisterActivationV1 (tag 22, 13 bytes)
-    bufs.out.len = 0u64;
-    bufs.out.failed = false;
-    |eff|::encode_memory_effect(
-        @mutable bufs.out,
+    mutable cursor: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff|::encode_memory_effect_slice(
+        @mutable bufs.out[..],
+        @mutable cursor,
         |eff|::EncodedMemoryEffect {
             tag: |eff|::MEM_TASK_REGISTER_ACTIVATE,
             u16_0: 0x0201u16,
@@ -239,14 +277,14 @@ public machine test_memory_effect_tags_and_lengths(
             atomic_ordinal: 0u8
         }
     );
-    require_true(bufs.out.len == 13u64 && !bufs.out.failed);
-    require_true(bufs.out.bytes[0] == 22u8 && bufs.out.bytes[1] == 1u8 && bufs.out.bytes[2] == 2u8 && bufs.out.bytes[11] == 11u8 && bufs.out.bytes[12] == 12u8);
+    require_true(cursor.len == 13u64 && !cursor.failed);
+    require_true(bufs.out[0] == 22u8 && bufs.out[1] == 1u8 && bufs.out[2] == 2u8 && bufs.out[11] == 11u8 && bufs.out[12] == 12u8);
 
     // Pin highest valid AtomicForm ordinal (40 = WIDE_COMPARE_EXCHANGE) on MEM_ATOMIC_POINTER
-    bufs.out.len = 0u64;
-    bufs.out.failed = false;
-    |eff|::encode_memory_effect(
-        @mutable bufs.out,
+    cursor = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff|::encode_memory_effect_slice(
+        @mutable bufs.out[..],
+        @mutable cursor,
         |eff|::EncodedMemoryEffect {
             tag: |eff|::MEM_ATOMIC_POINTER,
             u16_0: 0x0201u16,
@@ -259,67 +297,145 @@ public machine test_memory_effect_tags_and_lengths(
             atomic_ordinal: 40u8
         }
     );
-    require_true(bufs.out.len == 4u64 && !bufs.out.failed && bufs.out.bytes[0] == 11u8 && bufs.out.bytes[3] == 40u8);
+    require_true(cursor.len == 4u64 && !cursor.failed && bufs.out[0] == 11u8 && bufs.out[3] == 40u8);
 }
 
-public machine test_fail_closed_invalid_tags_oversized_lists_and_overflow(
+public machine test_fail_closed_invalid_tags_and_overflow(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap {
-    // Oversized operand list count must fail closed instead of clamping to 16.
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.read_count = 17u64;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    let empty_u16: [u16; 0] = [];
 
     // Retired memory tag (8) and unknown memory tag (>= 39) must fail closed.
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.memory.tag = 8u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    mutable mem: |eff|::EncodedMemoryEffect = empty_memory_effect();
+    mem.tag = 8u8;
+    let r_mem8: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        mem,
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(r_mem8.failed && r_mem8.len == 0u64);
 
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.memory.tag = 39u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    mem.tag = 39u8;
+    let r_mem39: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        mem,
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(r_mem39.failed && r_mem39.len == 0u64);
 
     // Out-of-range AtomicForm ordinal (>= 41) on MEM_ATOMIC_POINTER must fail closed.
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.memory.tag = |eff|::MEM_ATOMIC_POINTER;
-    bufs.effects.memory.atomic_ordinal = |eff|::MEM_ATOMIC_FORM_COUNT;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    mem.tag = |eff|::MEM_ATOMIC_POINTER;
+    mem.atomic_ordinal = |eff|::MEM_ATOMIC_FORM_COUNT;
+    let r_atomic: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        mem,
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(r_atomic.failed && r_atomic.len == 0u64);
 
     // Unknown stack tag (> 3) must fail closed.
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.stack.tag = 4u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    mutable bad_stack: |eff|::EncodedStackEffect = empty_stack_effect();
+    bad_stack.tag = 4u8;
+    let r_stack: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        bad_stack,
+        |eff|::TRAP_NEVER,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(r_stack.failed && r_stack.len == 0u64);
 
     // Unused trap tag (4) and unknown trap tag (> 6) must fail closed.
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.trap = 4u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
-    bufs.effects.trap = 7u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    let r_trap4: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        empty_stack_effect(),
+        4u8,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(r_trap4.failed && r_trap4.len == 0u64);
+    let r_trap7: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        empty_stack_effect(),
+        7u8,
+        empty_control_effect(),
+        @mutable bufs.out[..]
+    );
+    require_true(r_trap7.failed && r_trap7.len == 0u64);
 
     // Unused control tag (8) and unknown control tag (> 17) must fail closed.
-    clear_effects(@mutable bufs.effects);
-    bufs.effects.control.tag = 8u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
-    bufs.effects.control.tag = 18u8;
-    |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    mutable bad_ctrl: |eff|::EncodedControlEffect = empty_control_effect();
+    bad_ctrl.tag = 8u8;
+    let r_ctrl8: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        bad_ctrl,
+        @mutable bufs.out[..]
+    );
+    require_true(r_ctrl8.failed && r_ctrl8.len == 0u64);
+    bad_ctrl.tag = 18u8;
+    let r_ctrl18: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        @empty_u16[..],
+        empty_memory_effect(),
+        empty_stack_effect(),
+        |eff|::TRAP_NEVER,
+        bad_ctrl,
+        @mutable bufs.out[..]
+    );
+    require_true(r_ctrl18.failed && r_ctrl18.len == 0u64);
 
     // Buffer overflow must fail closed and reset len to 0.
-    bufs.out.failed = false;
-    bufs.out.len = |eff|::EFFECTS_MAX_BYTES;
-    |eff|::encode_control_effect(@mutable bufs.out, |eff|::EncodedControlEffect { tag: |eff|::CTRL_FALL_THROUGH, target_view: 0u16 });
-    require_true(bufs.out.failed && bufs.out.len == 0u64);
+    mutable full_cursor: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 256u64, failed: false };
+    |eff|::encode_control_effect_slice(@mutable bufs.out[..], @mutable full_cursor, empty_control_effect());
+    require_true(full_cursor.failed && full_cursor.len == 0u64);
 }
 
 public machine test_wired_effects_entrypoints(
@@ -327,10 +443,9 @@ public machine test_wired_effects_entrypoints(
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap {
-    bufs.out.len = 0u64;
-    bufs.out.failed = false;
-    |eff_ep|::eff_encode_stack_effect(@mutable bufs.out, |eff|::EncodedStackEffect { tag: |eff|::STACK_UNCHANGED, stack_pointer: 0u16, byte_count: 0u16 });
-    require_true(!bufs.out.failed && bufs.out.len == 1u64);
+    mutable stack_cur: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
+    |eff_ep|::eff_encode_stack_effect_slice(@mutable bufs.out[..], @mutable stack_cur, empty_stack_effect());
+    require_true(!stack_cur.failed && stack_cur.len == 1u64);
 
     let ok_sz: |cv|::MachineSizeKnowledge = |cv|::MachineSizeKnowledge {
         tag: |cv|::SIZE_EXACT_BYTES,
@@ -428,9 +543,8 @@ public machine test_unbounded_encoded_effects_slices_above_caps(
 )
     satisfies EncodedEffectsTests::run
     crashes? Trap {
-    clear_effects(@mutable bufs.effects);
-    // 40 elements in each of the 5 u16 lists (> EFFECTS_MAX_LIST = 16) plus TaskRegisterActivate (13B),
-    // PopBytes (5B), ExplicitCrash (1B), ReturnIndirectRegister (3B) = 40 + 400 + 22 = 462 bytes (> EFFECTS_MAX_BYTES = 256).
+    // 40 elements in each of the 5 u16 lists (> 16) plus TaskRegisterActivate (13B),
+    // PopBytes (5B), ExplicitCrash (1B), ReturnIndirectRegister (3B) = 40 + 400 + 22 = 462 bytes (> 256).
     mutable reads: [u16; 40];
     mutable writes: [u16; 40];
     mutable uses: [u16; 40];
