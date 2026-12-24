@@ -1642,7 +1642,7 @@ public data CanonicalPublishResult [copy] {
 // arms can carry a crash absent from that mask.
 public machine guarded_crash_sites(
     input: @CanonicalPublishInput,
-    body: |scalar|::ScalarBodyResult,
+    body: @|scalar|::ScalarBodyResult,
     remaining: u64
 ) -> bool8
     terminates by remaining {
@@ -1655,7 +1655,7 @@ public machine guarded_crash_sites(
                 |scalar|::ScalarExit::Crash { cause,.. } ->
                     |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard(
                         @input.blocks,
-                        @body,
+                        body,
                         @input.ops[..input.op_count],
                         block.id
                     ).value != 0,

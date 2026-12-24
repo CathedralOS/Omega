@@ -651,7 +651,8 @@ machine audit_all_machines(
             let index: |slots|::MachineSlotsBuildResult = |slots|::build_machine_slots(@ids[..program.count], @mutable by_id[..], @mutable handles[..]);
             transition index.status != |slots|::BUILD_OK || index.count != program.count {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
-                false ->
+                false -> {
+                    mutable machine_row: |scalar_inspection|::LoadedMachine;
                     audit_machine_step(
                         program,
                         @by_id[..index.count],
@@ -661,8 +662,10 @@ machine audit_all_machines(
                         operations,
                         0u64,
                         0u64,
-                        native_admission
+                        native_admission,
+                        @mutable machine_row
                     )
+                }
             }
         }
     }
@@ -676,7 +679,8 @@ machine audit_all_machines(
         operations: @[|scalar_body|::ScalarOperation],
         total_blocks: u64,
         total_operations: u64,
-        native_admission: bool8
+        native_admission: bool8,
+        machine_row: @mutable |scalar_inspection|::LoadedMachine
     ) -> BodyAudit
         requires machine_count <= |catalog|::MAX_MACHINES
         requires machine_index <= machine_count
@@ -688,8 +692,8 @@ machine audit_all_machines(
                     operation_count: total_operations
                 },
             false -> {
-                let machine_row: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(program, machine_index);
-                let cfg_status: u32 = match machine_row.body.ok {
+                let loaded: bool8 = |scalar_inspection|::load_machine_into(program, machine_index, machine_row);
+                let cfg_status: u32 = match loaded && machine_row.body.ok {
                     true -> audit_machine_cfg(@program.blocks, @machine_row.body),
                     false -> |control_graph|::ERR_MISSING_ENTRY
                 };
@@ -727,7 +731,8 @@ machine audit_all_machines(
                                             operations,
                                             total_blocks + row_blocks,
                                             total_operations + row_ops,
-                                            native_admission
+                                            native_admission,
+                                            machine_row
                                         )
                                 }
                             }
