@@ -1563,7 +1563,6 @@ pub(super) fn populate_domain_uses(
         PackagePolicyCallable, PackagePolicyCallableRole, PackageReviewDomainUse,
         PackageReviewDomainUsePosition, PackageReviewNominalIdentity,
     };
-    use std::collections::BTreeSet;
     use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
     use syntax_trees::item::{DataMember, Item, ItemHandle, ProofFact};
     use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -1880,7 +1879,7 @@ pub(super) fn populate_domain_uses(
             )
     };
 
-    let boundary_or_service_callables: BTreeSet<&PackageReviewNominalIdentity> = callables
+    let mut boundary_or_service_callables: Vec<&PackageReviewNominalIdentity> = callables
         .iter()
         .filter(|callable| {
             callable.role() == PackagePolicyCallableRole::Boundary
@@ -1888,6 +1887,8 @@ pub(super) fn populate_domain_uses(
         })
         .map(PackagePolicyCallable::identity)
         .collect();
+    boundary_or_service_callables.sort_unstable();
+    boundary_or_service_callables.dedup();
 
     let mut record = |symbols: &[u32],
                       owner: &PackageReviewNominalIdentity,
@@ -1925,7 +1926,7 @@ pub(super) fn populate_domain_uses(
                 let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
                 let at_boundary_or_service = machine.boundary
                     || has_non_none_service_reach(machine.service_reaches)
-                    || boundary_or_service_callables.contains(&owner);
+                    || boundary_or_service_callables.binary_search(&&owner).is_ok();
                 if let Some(&state_handle) = ast.items.state_handles(machine.states).first() {
                     let state = ast.items.state(state_handle);
                     for &param_handle in ast.items.state_parameters(state.parameters) {
@@ -1985,7 +1986,7 @@ pub(super) fn populate_domain_uses(
                     let at_boundary_or_service = trait_def.is_boundary
                         || signature.service_reach_is_installation_bound
                         || has_non_none_service_reach(signature.service_reaches)
-                        || boundary_or_service_callables.contains(&owner);
+                        || boundary_or_service_callables.binary_search(&&owner).is_ok();
                     for &param_handle in ast.items.state_parameters(signature.parameters) {
                         let param = ast.items.state_parameter(param_handle);
                         found.clear();

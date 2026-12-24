@@ -118,8 +118,7 @@ pub(crate) fn build_request_with_core(
     {
         let core_disk_root =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../../../source/library/core");
-        let mut loaded: std::collections::BTreeSet<String> =
-            all_core.iter().map(|(rel, _)| rel.clone()).collect();
+        let mut loaded: Vec<String> = all_core.iter().map(|(rel, _)| rel.clone()).collect();
         let mut queue: std::collections::VecDeque<String> = [
             "memory/layout.omg",
             "memory/access.omg",
@@ -129,9 +128,10 @@ pub(crate) fn build_request_with_core(
         .map(str::to_owned)
         .collect();
         while let Some(rel) = queue.pop_front() {
-            if !loaded.insert(rel.clone()) {
+            if loaded.iter().any(|existing| existing == &rel) {
                 continue;
             }
+            loaded.push(rel.clone());
             let text = std::fs::read_to_string(core_disk_root.join(&rel))
                 .unwrap_or_else(|err| panic!("read core file {rel}: {err}"));
             for line in text.lines() {
@@ -142,7 +142,10 @@ pub(crate) fn build_request_with_core(
                         .next()
                         .unwrap_or("")
                         .trim_end_matches(';');
-                    if !target.is_empty() && !target.starts_with('{') && !loaded.contains(target) {
+                    if !target.is_empty()
+                        && !target.starts_with('{')
+                        && !loaded.iter().any(|existing| existing == target)
+                    {
                         queue.push_back(target.to_owned());
                     }
                 }
