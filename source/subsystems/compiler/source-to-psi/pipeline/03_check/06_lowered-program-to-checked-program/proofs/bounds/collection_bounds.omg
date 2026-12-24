@@ -638,7 +638,13 @@ public machine window(
         positive,
         negative,
         0u64
-    ) || |projection_order|::at_most(program, history, branch_diff_any.upper_val, instruction.arg_a, true, branches, positive, negative));
+    ) || |projection_order|::at_most(program, history, branch_diff_any.upper_val, instruction.arg_a, true, branches, positive, negative) || guard_bounds_stop_length(
+        program,
+        facts,
+        machine_idx,
+        branch_diff_any.upper_val,
+        length.local
+    ));
     let branch_diff_ok: bool8 = branch_diff_direct.proved || branch_diff_val_ok || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32
         && ordered(parameter_order(program, machine_idx, branch_diff_any.upper_local, branch_diff_any.upper_is_length, length.local, true))) || (branch_diff_any.upper_range.known
         && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
