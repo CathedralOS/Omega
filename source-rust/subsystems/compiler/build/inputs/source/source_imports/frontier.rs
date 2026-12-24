@@ -1552,22 +1552,27 @@ impl SourceStorage {
         // Package construction rejects duplicate canonical roots within one
         // graph. Only earlier mounts can overlap this batch. Index those rows
         // without changing capture order or moving their retained inventories.
+        // The root index already lists them in path order.
+        if self.package_root_index.indexed_len != self.package_roots.len() {
+            self.package_root_index.rebuild(&self.package_roots);
+        }
+        let existing = std::mem::take(&mut self.package_root_index.sorted_by_root);
         let roots = &mut self.package_roots;
-        let mut existing: Vec<_> = (0..roots.len()).collect();
-        existing.sort_unstable_by(|&left, &right| roots[left].root.cmp(&roots[right].root));
         roots.reserve(graph.source_owners().size_hint().0);
         for (identity, source) in graph.source_owners() {
             let root = &source.source_root;
-            let owner = match lookup_sorted_by(&existing, |&index| roots[index].root.cmp(root)) {
-                Some(slot) => &mut roots[existing[slot]],
-                None => roots.push_mut(RegisteredPackageRoot::new(root)),
-            };
+            let owner =
+                match lookup_sorted_by(&existing, |&index| roots[index as usize].root.cmp(root)) {
+                    Some(slot) => &mut roots[existing[slot] as usize],
+                    None => roots.push_mut(RegisteredPackageRoot::new(root)),
+                };
             owner.identity = owner.identity.or(Some(*identity));
             owner.extend_build_files(source.build_entries.filenames().map(|file| root.join(file)));
             if let Some(lineage) = &source.local_lineage {
                 owner.local_lineage = Some(lineage.clone());
             }
         }
+        self.package_root_index.sorted_by_root = existing;
         self.package_root_index.rebuild(&self.package_roots);
     }
 

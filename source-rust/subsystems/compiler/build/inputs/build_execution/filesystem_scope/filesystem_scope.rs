@@ -160,6 +160,17 @@ fn overlap_key(path: &Path) -> PathBuf {
     key
 }
 
+/// Record the key `build_dir` must still resolve to when it is materialized.
+/// A private staging child needs no filesystem lookup here: its sponsor
+/// resolved the parent when it created it, and `ensure_write_roots` resolves
+/// the live path again and refuses any difference before the first write.
+fn admission_key(build_dir: &Path, sponsor: Option<&FilesystemSponsor>) -> PathBuf {
+    if sponsor.is_some_and(|sponsor| sponsor.is_private_staging_child(build_dir)) {
+        return build_dir.to_path_buf();
+    }
+    overlap_key(build_dir)
+}
+
 fn resolved_write_fence(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| overlap_key(path))
 }
@@ -223,7 +234,7 @@ impl BuildMachineFilesystemScope {
         sponsor: Option<FilesystemSponsor>,
         metadata: Option<build_consent::filesystem_authority::CanonicalFilesystemMetadataIndex>,
     ) -> Self {
-        let admitted_build_dir_key = overlap_key(&build_dir);
+        let admitted_build_dir_key = admission_key(&build_dir, sponsor.as_ref());
         Self {
             source_root,
             live_source: None,
@@ -793,6 +804,83 @@ mod required_outputs_tests {
                 .contains("duplicates or collides with"),
             "unexpected diagnostic: {}",
             nested_across_siblings[0].message
+        );
+    }
+}
+
+#[cfg(test)]
+mod admission_key_tests {
+    use super::*;
+    use build_consent::filesystem_authority::FilesystemSponsorLimits;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    fn private_sponsor(workspace: &Path) -> FilesystemSponsor {
+        FilesystemSponsor::create_private(
+            workspace.join("session"),
+            FilesystemSponsorLimits::COMPILER_DEFAULT,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_private_staging_child_is_admitted_under_the_key_its_live_path_resolves_to() {
+        let workspace = TemporaryDirectory::create("private-admission-key", false).unwrap();
+        let sponsor = private_sponsor(workspace.path());
+        let session_root = sponsor.session_root().unwrap();
+        let build_dir = session_root.join("source.0");
+        assert!(sponsor.is_private_staging_child(&build_dir));
+        assert_eq!(
+            admission_key(&build_dir, Some(&sponsor)),
+            overlap_key(&build_dir)
+        );
+        std::fs::create_dir(&build_dir).unwrap();
+        assert_eq!(
+            admission_key(&build_dir, Some(&sponsor)),
+            overlap_key(&build_dir)
+        );
+
+        for resolved_on_disk in [
+            session_root.clone(),
+            build_dir.join("nested"),
+            session_root.join("..").join("session"),
+            workspace.path().join("elsewhere"),
+        ] {
+            assert!(
+                !sponsor.is_private_staging_child(&resolved_on_disk),
+                "{}",
+                resolved_on_disk.display()
+            );
+        }
+        sponsor.dispose_private_staging().unwrap();
+        assert!(!sponsor.is_private_staging_child(&build_dir));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_staging_child_redirected_after_admission_is_refused() {
+        let workspace = TemporaryDirectory::create("redirected-admission-key", false).unwrap();
+        let sponsor = private_sponsor(workspace.path());
+        let build_dir = sponsor.session_root().unwrap().join("source.0");
+        let source_root = workspace.path().join("source");
+        let elsewhere = workspace.path().join("elsewhere");
+        std::fs::create_dir(&source_root).unwrap();
+        std::fs::create_dir(&elsewhere).unwrap();
+        let scope = BuildMachineFilesystemScope::for_admitted_root(
+            source_root,
+            build_dir.clone(),
+            Some(sponsor),
+            None,
+        );
+        std::os::unix::fs::symlink(&elsewhere, &build_dir).unwrap();
+        let refusal = scope
+            .ensure_write_roots()
+            .expect_err("a redirected write root must be refused");
+        assert!(
+            refusal[0]
+                .message
+                .contains("resolves to a different directory than admission checked"),
+            "{}",
+            refusal[0].message
         );
     }
 }
