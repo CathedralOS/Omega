@@ -22,8 +22,10 @@ public const ENTRY_PKG_WASM64_WASI: u8 = 11u8;
 public const ENTRY_PKG_WASM64_FREESTANDING: u8 = 12u8;
 public const ENTRY_PKG_ALPHA_BOOTSTRAP: u8 = 13u8;
 public const ENTRY_PKG_LINUX_RISCV64: u8 = 14u8;
+public const ENTRY_PKG_IOS_ARM64: u8 = 15u8;
+public const ENTRY_PKG_IOS_ARM64_SIMULATOR: u8 = 16u8;
 
-public const ENTRY_PKG_COUNT: u64 = ENTRY_PKG_LINUX_RISCV64 as u64;
+public const ENTRY_PKG_COUNT: u64 = ENTRY_PKG_IOS_ARM64_SIMULATOR as u64;
 
 public data EntryContractDigest [copy] {
     valid: bool8;
@@ -49,6 +51,8 @@ public machine entry_pkg_manifest_identity(
         12u8 -> "omega::language::system::targets::wasm64_freestanding::entry",
         13u8 -> "omega::language::system::targets::alpha_bootstrap::entry",
         14u8 -> "omega::language::system::targets::linux_riscv64::entry",
+        15u8 -> "omega::language::system::targets::ios_arm64::entry",
+        16u8 -> "omega::language::system::targets::ios_arm64_simulator::entry",
         _ -> ""
     }
 }
@@ -71,6 +75,8 @@ public machine entry_pkg_relative_source(
         12u8 -> "entry/platforms/wasm/wasm64_freestanding/entry.omg",
         13u8 -> "entry/platforms/alpha_bootstrap/entry.omg",
         14u8 -> "entry/platforms/linux/riscv64/entry.omg",
+        15u8 -> "entry/platforms/darwin/ios_arm64/entry.omg",
+        16u8 -> "entry/platforms/darwin/ios_arm64_simulator/entry.omg",
         _ -> ""
     }
 }
@@ -118,6 +124,8 @@ public machine entry_pkg_contract_name(
         12u8 -> "Wasm64 Freestanding",
         13u8 -> "Alpha bootstrap",
         14u8 -> "Linux RISC-V 64",
+        15u8 -> "iOS ARM64",
+        16u8 -> "iOS ARM64 Simulator",
         _ -> ""
     }
 }

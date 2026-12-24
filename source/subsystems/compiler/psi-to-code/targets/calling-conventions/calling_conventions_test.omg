@@ -392,6 +392,10 @@ public machine test_host_operations_idt_gate_and_process_entry(
     assert_true(arr_uefi.valid && arr_uefi.has_entry_stack_closure && arr_uefi.replay_kind == |pe|::REPLAY_NONE);
     let arr_mac_arm: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_MACOS_ARM64);
     assert_true(arr_mac_arm.valid && arr_mac_arm.policy == |voc|::POLICY_DARWIN_AAPCS64 && arr_mac_arm.parameter_count == 4u8);
+    let arr_ios_arm: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_IOS_ARM64);
+    assert_true(arr_ios_arm.valid && arr_ios_arm.policy == |voc|::POLICY_DARWIN_AAPCS64 && arr_ios_arm.parameter_count == 4u8 && arr_ios_arm.replay_kind == |pe|::REPLAY_ORDINARY);
+    let arr_ios_sim: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_IOS_ARM64_SIMULATOR);
+    assert_true(arr_ios_sim.valid && arr_ios_sim.policy == |voc|::POLICY_DARWIN_AAPCS64 && arr_ios_sim.parameter_count == 4u8 && arr_ios_sim.replay_kind == |pe|::REPLAY_ORDINARY);
 
     // Linux supervisor-call entry plans + PlanHasher determinism & callback tag sensitivity.
     let lx: |pe|::ProcessEntryPlan = |pe|::linux_x86_64_entry_plan();

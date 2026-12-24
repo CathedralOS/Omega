@@ -1196,6 +1196,20 @@ public machine test_image_request_and_entry_contract(
     require_true(|tp|::bytes_eq(|ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_LINUX_RISCV64), "entry/platforms/linux/riscv64/entry.omg"));
     require_true(|tp|::bytes_eq(|ec|::entry_pkg_contract_name(|ec|::ENTRY_PKG_LINUX_RISCV64), "Linux RISC-V 64"));
     require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_RISCV64, sample_src, @d_rv.bytes));
+    let d_ios: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_IOS_ARM64, sample_src);
+    let d_ios_sim: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_IOS_ARM64_SIMULATOR, sample_src);
+    require_true(d_ios.valid && d_ios_sim.valid && !|af|::digest32_eq(@d_ios.bytes, @d_ios_sim.bytes));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_manifest_identity(|ec|::ENTRY_PKG_IOS_ARM64), "omega::language::system::targets::ios_arm64::entry"));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_IOS_ARM64), "entry/platforms/darwin/ios_arm64/entry.omg"));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_contract_name(|ec|::ENTRY_PKG_IOS_ARM64), "iOS ARM64"));
+    require_true(|tp|::bytes_eq(
+        |ec|::entry_pkg_manifest_identity(|ec|::ENTRY_PKG_IOS_ARM64_SIMULATOR),
+        "omega::language::system::targets::ios_arm64_simulator::entry"
+    ));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_IOS_ARM64_SIMULATOR), "entry/platforms/darwin/ios_arm64_simulator/entry.omg"));
+    require_true(|tp|::bytes_eq(|ec|::entry_pkg_contract_name(|ec|::ENTRY_PKG_IOS_ARM64_SIMULATOR), "iOS ARM64 Simulator"));
+    require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_IOS_ARM64, sample_src, @d_ios.bytes));
+    require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_IOS_ARM64_SIMULATOR, sample_src, @d_ios_sim.bytes));
     require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @d_lin.bytes));
     mutable tampered: [u8; 32] = d_lin.bytes;
     tampered[31u64] = tampered[31u64] ^ 1u8;
