@@ -905,10 +905,10 @@ machine lower_function_blocks_loop(
     transition block_cursor < block_end {
         true -> {
             let block_input: @|abstract_ir|::AdmittedBlockInput = @input.blocks[block_cursor];
-            let ops_start: u64 = block_input.operations_start;
-            let ops_len: u64 = block_input.operations_len;
+            let ops_start: u64 = block_input.operations_start as u64;
+            let ops_len: u64 = block_input.operations_len as u64;
             transition ops_start <= total_op_count && ops_len <= total_op_count - ops_start && block_cursor < 4294967295u64 && block_input.structural_param_count <= 4294967295u64
-                    && ops_len <= 4294967295u64 {
+                    && ops_len <= 4294967295u64 && ops_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ops_len <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - ops_start {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     let ops_status: u32 = lower_block_operations_loop(machine_id, input, ops_start, ops_start + ops_len, out_program);
@@ -922,8 +922,8 @@ machine lower_function_blocks_loop(
                                     struct_params_len: block_input.structural_param_count as u32,
                                     op_count: ops_len as u32
                                 },
-                                operations_start: ops_start,
-                                operations_len: ops_len,
+                                operations_start: ops_start as u32,
+                                operations_len: ops_len as u32,
                                 scalar_param_count: block_input.scalar_param_count,
                                 structural_param_count: block_input.structural_param_count
                             };

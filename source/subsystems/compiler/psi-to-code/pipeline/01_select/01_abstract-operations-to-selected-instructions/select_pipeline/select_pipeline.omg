@@ -1890,7 +1890,7 @@ machine select_block_terminator(
     let term_kind: u8 = term.terminator_kind;
     match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
         true ->
-            match term.value_id < MAX_TRACKED_VREGS && state.defined[term.value_id] {
+            match (term.value_id as u64) < MAX_TRACKED_VREGS && state.defined[(term.value_id as u64)] {
                 false ->
                     TerminatorSelectOutcome {
                         status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
@@ -1899,7 +1899,7 @@ machine select_block_terminator(
                 true -> {
                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                        condition_vreg: term.value_id,
+                        condition_vreg: (term.value_id as u64),
                         high_result_vreg: high,
                         ..
                     };
@@ -1939,7 +1939,7 @@ machine select_block_terminator(
                                                 final_len: 0u64
                                             },
                                         true ->
-                                            match term.value_id < MAX_TRACKED_VREGS && state.defined[term.value_id] {
+                                            match (term.value_id as u64) < MAX_TRACKED_VREGS && state.defined[(term.value_id as u64)] {
                                                 false ->
                                                     TerminatorSelectOutcome {
                                                         status: record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, block_index),
@@ -1958,12 +1958,12 @@ machine select_block_terminator(
                                                     // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
                                                     let allow_branch_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
                                                     transition allow_branch_fuse && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA
-                                                            && block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
+                                                            && block_len < 63u64 && (term.value_id as u64) < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
                                                             out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                 high_result_vreg: 0u64,
                                                                 terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-                                                                condition_vreg: term.value_id,
+                                                                condition_vreg: (term.value_id as u64),
                                                                 branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
                                                                 taken_target_block: term.true_target_block,
                                                                 fallthrough_target_block: term.false_target_block,
@@ -1975,7 +1975,7 @@ machine select_block_terminator(
                                                             fill_branch_nodes(out_selected, block_start, 0u64, block_len, scratch);
                                                             scratch.branch_nodes[block_len] = |branch_fuse|::InstNode {
                                                                 kind: |branch_fuse|::OP_COMPARE_I64_ZERO,
-                                                                src0: term.value_id,
+                                                                src0: (term.value_id as u64),
                                                                 src1: 0u64,
                                                                 dst: 0u64,
                                                                 imm_value: 0u64,
@@ -1984,7 +1984,7 @@ machine select_block_terminator(
                                                                 has_mem_access: false,
                                                                 dst_is_inst_origin: false
                                                             };
-                                                            count_vreg_use(state, term.value_id);
+                                                            count_vreg_use(state, (term.value_id as u64));
                                                             let fused: |branch_fuse|::FuseResult = |branch_fuse|::fuse_materialized_boolean_branch(
                                                                 @mutable scratch.branch_nodes[..],
                                                                 block_len + 1u64,
@@ -2033,7 +2033,7 @@ machine select_block_terminator(
                                                                     out_selected.terminators[block_index] = |selected_ir|::SelectedTerminatorEntry {
                                                                         high_result_vreg: 0u64,
                                                                         terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
-                                                                        condition_vreg: term.value_id,
+                                                                        condition_vreg: (term.value_id as u64),
                                                                         branch_condition_kind: |branch_fuse|::TERM_COND_NONZERO,
                                                                         taken_target_block: term.true_target_block,
                                                                         fallthrough_target_block: term.false_target_block,
@@ -2187,13 +2187,13 @@ machine collect_use_owners(
                     ),
                 false ->
                     match term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-                        true -> reserve(state, (index + 1u64) as u32, term.value_id),
+                        true -> reserve(state, (index + 1u64) as u32, (term.value_id as u64)),
                         false -> {}
                     }
             };
             edge_uses(@program.bindings, term.scalar_edges.taken.start as u64, term.scalar_edges.taken.count as u64, 0, state);
             edge_uses(@program.bindings, term.scalar_edges.other.start as u64, term.scalar_edges.other.count as u64, 0, state);
-            visit(program, state, (index + 1u64) as u32, block.operations_start, block.operations_len);
+            visit(program, state, (index + 1u64) as u32, block.operations_start as u64, block.operations_len as u64);
             collect_use_owners(program, state, index + 1, end)
         }
     }
@@ -2339,10 +2339,11 @@ machine select_function_blocks_loop(
         true -> {
             let dest: u64 = out_selected.block_count;
             let block_entry: @|abstract_ir|::AbstractBlockEntry = @abstract_program.blocks[block_cursor];
-            let ops_start: u64 = block_entry.operations_start;
-            let ops_len: u64 = block_entry.operations_len;
+            let ops_start: u64 = block_entry.operations_start as u64;
+            let ops_len: u64 = block_entry.operations_len as u64;
             transition dest < |selected_ir|::MAX_SELECTED_BLOCKS && ops_start <= abstract_program.operation_count && ops_len <= abstract_program.operation_count - ops_start
-                    && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+                    && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ops_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+                    && ops_len <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - ops_start {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
                     state.current_block = (block_cursor + 1u64) as u32;
@@ -2368,7 +2369,10 @@ machine select_function_blocks_loop(
                             match term_entry.returned_fields.count != 0 {
                                 true -> {
                                     let words: ReturnWords = packed_return(abstract_program, term_entry.returned_fields, state, out_selected);
-                                    term_entry.value_id = words.low;
+                                    term_entry.value_id = match words.low <= 0xffffffffu64 {
+                                        true -> words.low as u32,
+                                        false -> 0u32
+                                    };
                                     match words.low < MAX_TRACKED_VREGS && state.result_pointer != 0 && out_selected.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                                         true -> {
                                             term_entry.terminator_kind = |abstract_ir|::ADMIT_TERM_RETURN_UNIT;
@@ -2393,7 +2397,7 @@ machine select_function_blocks_loop(
                                                 abstract_program.target_arch,
                                                 inst_start,
                                                 raw_len,
-                                                term_entry.value_id,
+                                                term_entry.value_id as u64,
                                                 has_term_use,
                                                 @state.use_counts[..],
                                                 scratch,

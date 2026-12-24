@@ -892,7 +892,11 @@ machine case_blocks(
             match remaining > 1 {
                 true -> {
                     row.terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
-                    row.terminator_value_id = |record_fields|::case_test(locals, source, current.tag, @mutable out.operations[..], @mutable cursor);
+                    let case_v: u64 = |record_fields|::case_test(locals, source, current.tag, @mutable out.operations[..], @mutable cursor);
+                    row.terminator_value_id = match case_v <= 0xffffffffu64 {
+                        true -> case_v as u32,
+                        false -> 0u32
+                    };
                     row.false_target_block = next_id;
                 },
                 false -> {}
@@ -902,7 +906,7 @@ machine case_blocks(
                 remaining > 2 && next_id == 18446744073709551615u64 -> fail,
                 remaining == 2 && (arm + 1 >= table.cases.arms.length || !payload_bindings(table, first, count, source, table.cases.arms[arm + 1], locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings)) ->
                     fail,
-                cursor < row.operations_start || cursor > OP_CAPACITY -> fail,
+                cursor < (row.operations_start as u64) || cursor > OP_CAPACITY -> fail,
                 _ -> {
                     match remaining == 2 && arm + 1 < table.cases.arms.length {
                         true -> {
@@ -915,7 +919,7 @@ machine case_blocks(
                         },
                         false -> {}
                     };
-                    row.operations_len = cursor - row.operations_start;
+                    row.operations_len = (cursor - (row.operations_start as u64)) as u32;
                     out.blocks[at] = row;
                     transition remaining > 2 {
                         false -> BlockTranslationStatus { ok: true, total_blocks: at + 1, total_ops: cursor, .. },
@@ -928,7 +932,7 @@ machine case_blocks(
                                 arm + 1,
                                 remaining - 1,
                                 max_id,
-                                |abstract_ir|::AdmittedBlockInput { block_id: next_id, operations_start: cursor, .. },
+                                |abstract_ir|::AdmittedBlockInput { block_id: next_id, operations_start: cursor as u32, .. },
                                 at + 1,
                                 cursor,
                                 locals,
@@ -1004,12 +1008,12 @@ machine value_return(
     value: u64,
     kind: u8
 ) -> |abstract_ir|::AdmittedBlockInput {
-    match value == 0 {
+    match value == 0 || value > 0xffffffffu64 {
         true -> |abstract_ir|::AdmittedBlockInput { .. },
         false ->
             |abstract_ir|::AdmittedBlockInput {
                 terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                terminator_value_id: value,
+                terminator_value_id: value as u32,
                 terminator_return_kind: kind,
                 ..
             }
@@ -1084,12 +1088,23 @@ machine lower_block_exit(
                 false -> refused,
                 true -> {
                     let other: u64 = bindings.count;
-                    match append_bindings(table, first, count, arguments, when_false, transfers.other, locals, operations, cursor, bindings) {
+                    match condition <= 0xffffffffu64 && append_bindings(
+                            table,
+                            first,
+                            count,
+                            arguments,
+                            when_false,
+                            transfers.other,
+                            locals,
+                            operations,
+                            cursor,
+                            bindings
+                        ) {
                         false -> refused,
                         true ->
                             |abstract_ir|::AdmittedBlockInput {
                                 terminator_kind: |abstract_ir|::ADMIT_TERM_BRANCH,
-                                terminator_value_id: condition,
+                                terminator_value_id: condition as u32,
                                 true_target_block: when_true.target,
                                 false_target_block: when_false.target,
                                 scalar_edges: |abstract_ir|::ScalarSuccessors {
@@ -1222,7 +1237,7 @@ machine translate_blocks(
                                         |abstract_ir|::AdmittedBlockInput {
                                             block_id: blk.id,
                                             scalar_param_count: arity,
-                                            operations_start: op_cursor,
+                                            operations_start: op_cursor as u32,
                                             ..
                                         },
                                         dest_block_cursor,
@@ -1256,8 +1271,8 @@ machine translate_blocks(
                                         false -> {
                                             block.block_id = blk.id;
                                             block.scalar_param_count = arity;
-                                            block.operations_start = op_cursor;
-                                            block.operations_len = post_op_cursor -| op_cursor;
+                                            block.operations_start = op_cursor as u32;
+                                            block.operations_len = (post_op_cursor -| op_cursor) as u32;
                                             out_input.blocks[dest_block_cursor] = block;
                                             BlockTranslationStatus {
                                                 ok: true,
@@ -1659,13 +1674,14 @@ machine fold_recursive_groups(
             true -> best,
             false -> {
                 let blk: |abstract_ir|::AdmittedBlockInput = input.blocks[block_index];
-                let step0: u64 = max_u64(best, blk.terminator_value_id);
+                let step0: u64 = max_u64(best, blk.terminator_value_id as u64);
                 let step1: u64 = max_arg_reg(@input.arguments, blk.returned_fields.start as u64, blk.returned_fields.count as u64, 0u64, step0);
                 let step2: u64 = max_binding_reg(@input.bindings, blk.scalar_edges.taken.start as u64, blk.scalar_edges.taken.count as u64, 0u64, step1);
                 let step3: u64 = max_binding_reg(@input.bindings, blk.scalar_edges.other.start as u64, blk.scalar_edges.other.count as u64, 0u64, step2);
-                let op_end: u64 = blk.operations_start +| blk.operations_len;
-                let step4: u64 = match op_end >= blk.operations_start {
-                    true -> max_op_reg(input, blk.operations_start, op_end, step3),
+                let op_start: u64 = blk.operations_start as u64;
+                let op_end: u64 = op_start +| (blk.operations_len as u64);
+                let step4: u64 = match op_end >= op_start {
+                    true -> max_op_reg(input, op_start, op_end, step3),
                     false -> step3
                 };
                 max_block_reg(input, block_index + 1u64, block_end, step4)

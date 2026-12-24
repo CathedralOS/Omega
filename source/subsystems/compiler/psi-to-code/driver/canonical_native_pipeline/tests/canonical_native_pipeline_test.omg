@@ -131,10 +131,10 @@ machine seed_constant_add_input(
         block_id: 1u64,
         scalar_param_count: 0u64,
         structural_param_count: 0u64,
-        operations_start: 0u64,
-        operations_len: 3u64,
+        operations_start: 0u32,
+        operations_len: 3u32,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 3u64,
+        terminator_value_id: 3u32,
         terminator_return_kind: 1u8,
         true_target_block: 0u64,
         false_target_block: 0u64,
@@ -416,17 +416,17 @@ public machine test_full_operation_span_and_capacity_refusal(
         };
         input.blocks[index] = |abstract_ir|::AdmittedBlockInput {
             block_id: index + 1u64,
-            operations_start: start,
-            operations_len: block_ops,
+            operations_start: start as u32,
+            operations_len: block_ops as u32,
             terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-            terminator_value_id: 2u64,
+            terminator_value_id: 2u32,
             terminator_return_kind: 1u8,
             ..
         };
         transition index + 1u64 < blocks {
             true -> {
                 input.blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
-                input.blocks[index].terminator_value_id = 0u64;
+                input.blocks[index].terminator_value_id = 0u32;
                 input.blocks[index].terminator_return_kind = 0u8;
                 input.blocks[index].true_target_block = index + 2u64;
                 fill(input, index + 1u64, blocks, count)
@@ -489,14 +489,14 @@ machine check_span(
         transition index + 1u64 < blocks.length {
             true -> {
                 blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
-                blocks[index].terminator_value_id = 0u64;
+                blocks[index].terminator_value_id = 0u32;
                 blocks[index].terminator_return_kind = 0u8;
                 blocks[index].true_target_block = index + 2u64;
                 blocks[index + 1u64] = |abstract_ir|::AdmittedBlockInput {
                     block_id: index + 2u64,
-                    operations_start: 3u64,
+                    operations_start: 3u32,
                     terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-                    terminator_value_id: 3u64,
+                    terminator_value_id: 3u32,
                     terminator_return_kind: 1u8,
                     ..
                 };
@@ -531,8 +531,8 @@ public machine test_linux_dying_copy_adds_no_code(
     );
     require_ok(plain.admitted);
     bufs.bridge_workspace.input_program.operation_count = 4u64;
-    bufs.bridge_workspace.input_program.blocks[0].operations_len = 4u64;
-    bufs.bridge_workspace.input_program.blocks[0].terminator_value_id = 4u64;
+    bufs.bridge_workspace.input_program.blocks[0].operations_len = 4u32;
+    bufs.bridge_workspace.input_program.blocks[0].terminator_value_id = 4u32;
     bufs.bridge_workspace.input_program.operations[3] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
         result_value_id: 4u64,

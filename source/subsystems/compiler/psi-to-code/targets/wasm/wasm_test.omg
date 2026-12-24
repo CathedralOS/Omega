@@ -2227,8 +2227,8 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
     program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U32;
     program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
-    program.blocks[0].operations_start = 0u64;
-    program.blocks[0].operations_len = 4u64;
+    program.blocks[0].operations_start = 0u32;
+    program.blocks[0].operations_len = 4u32;
     program.operations[0] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
         result_value_id: 2u64,
@@ -2259,7 +2259,7 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     };
     program.terminators[0] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 5u64,
+        value_id: 5u32,
         ..
     };
 
@@ -2270,8 +2270,8 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
     program.scalar_types.types[1] = |ir|::SCALAR_TYPE_U64;
     program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
-    program.blocks[1].operations_start = 4u64;
-    program.blocks[1].operations_len = 4u64;
+    program.blocks[1].operations_start = 4u32;
+    program.blocks[1].operations_len = 4u32;
     program.operations[4] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
         result_value_id: 2u64,
@@ -2302,7 +2302,7 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     };
     program.terminators[1] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 5u64,
+        value_id: 5u32,
         ..
     };
 
@@ -2331,8 +2331,8 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.scalar_types.types[0] = |ir|::SCALAR_TYPE_I32;
     program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_I32;
     program.operations[0].result_scalar_type = |ir|::SCALAR_TYPE_I32;
-    program.blocks[0].operations_len = 1u64;
-    program.terminators[0].value_id = 2u64;
+    program.blocks[0].operations_len = 1u32;
+    program.terminators[0].value_id = 2u32;
     let signed_refused: |emit|::CompiledWasmModule = |emit|::emit_program(
         |emit|::CoreEntry::Function,
         "bits",
@@ -2379,8 +2379,8 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     program.functions[0].signature.scalar_params = |ir|::scalar_type_span(0u32, 1u32);
     program.scalar_types.types[0] = |ir|::SCALAR_TYPE_U32;
     program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
-    program.blocks[0].operations_start = 0u64;
-    program.blocks[0].operations_len = 1u64;
+    program.blocks[0].operations_start = 0u32;
+    program.blocks[0].operations_len = 1u32;
     program.operations[0] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_ZEXT,
         result_value_id: 2u64,
@@ -2391,7 +2391,7 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     };
     program.terminators[0] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u64,
+        value_id: 2u32,
         ..
     };
 
@@ -2402,8 +2402,8 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     program.functions[1].signature.scalar_params = |ir|::scalar_type_span(1u32, 1u32);
     program.scalar_types.types[1] = |ir|::SCALAR_TYPE_I32;
     program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_I64;
-    program.blocks[1].operations_start = 1u64;
-    program.blocks[1].operations_len = 1u64;
+    program.blocks[1].operations_start = 1u32;
+    program.blocks[1].operations_len = 1u32;
     program.operations[1] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_SEXT,
         result_value_id: 2u64,
@@ -2414,7 +2414,7 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     };
     program.terminators[1] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 2u64,
+        value_id: 2u32,
         ..
     };
 
@@ -3177,8 +3177,8 @@ public machine test_wasm_vectorize_diff_diamond(
 
     // 1. Ordered absolute difference: `if !(a < b) { a - b } else { b - a }` on u16.
     blocks[0u64].row.block_id = 1u32;
-    blocks[0u64].operations_start = 0u64;
-    blocks[0u64].operations_len = 2u64;
+    blocks[0u64].operations_start = 0u32;
+    blocks[0u64].operations_len = 2u32;
     operations[0u64].operation_kind = |ir|::ADMIT_OP_COMPARE;
     operations[0u64].result_value_id = 100u64;
     operations[0u64].left_value_id = 1u64;
@@ -3190,14 +3190,14 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[1u64].result_value_id = 101u64;
     operations[1u64].left_value_id = 100u64;
     terminators[0u64].terminator_kind = |ir|::ADMIT_TERM_BRANCH;
-    terminators[0u64].value_id = 101u64;
+    terminators[0u64].value_id = 101u32;
     terminators[0u64].true_target_block = 2u64;
     terminators[0u64].false_target_block = 3u64;
 
     // Block 1 (id=2, ge arm): op 2 = sub_exact(200, 1, 2), jump -> 4 with binding(param=300, arg=200)
     blocks[1u64].row.block_id = 2u32;
-    blocks[1u64].operations_start = 2u64;
-    blocks[1u64].operations_len = 1u64;
+    blocks[1u64].operations_start = 2u32;
+    blocks[1u64].operations_len = 1u32;
     operations[2u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
     operations[2u64].result_value_id = 200u64;
     operations[2u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
@@ -3216,8 +3216,8 @@ public machine test_wasm_vectorize_diff_diamond(
 
     // Block 2 (id=3, lt arm): op 3 = sub_exact(201, 2, 1), jump -> 4 with binding(param=300, arg=201)
     blocks[2u64].row.block_id = 3u32;
-    blocks[2u64].operations_start = 3u64;
-    blocks[2u64].operations_len = 1u64;
+    blocks[2u64].operations_start = 3u32;
+    blocks[2u64].operations_len = 1u32;
     operations[3u64].operation_kind = |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
     operations[3u64].result_value_id = 201u64;
     operations[3u64].result_scalar_type = |ir|::SCALAR_TYPE_U16;
@@ -3254,8 +3254,8 @@ public machine test_wasm_vectorize_diff_diamond(
     require_ok(m_ord.scalar_type == |ir|::SCALAR_TYPE_U16 && m_ord.merge_block_index == 3u64);
 
     // 2. Wrapped signed abs: `if x < 0 { 0 -% x } else { x }` on i16 with arm-local zero.
-    blocks[0u64].operations_start = 0u64;
-    blocks[0u64].operations_len = 2u64;
+    blocks[0u64].operations_start = 0u32;
+    blocks[0u64].operations_len = 2u32;
     operations[0u64] = zero_value::<|ir|::AbstractOperationEntry>();
     operations[0u64].operation_kind = |ir|::ADMIT_OP_CONST_INT;
     operations[0u64].result_value_id = 10u64;
@@ -3269,11 +3269,11 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[1u64].comparison.predicate = |ir|::COMPARE_LESS_THAN;
     operations[1u64].comparison.left_type = |ir|::SCALAR_TYPE_I16;
     operations[1u64].comparison.right_type = |ir|::SCALAR_TYPE_I16;
-    terminators[0u64].value_id = 11u64;
+    terminators[0u64].value_id = 11u32;
 
     // True arm (id=2, lt arm): local zero 12 + wrapping sub(200, 12, 1)
-    blocks[1u64].operations_start = 2u64;
-    blocks[1u64].operations_len = 2u64;
+    blocks[1u64].operations_start = 2u32;
+    blocks[1u64].operations_len = 2u32;
     operations[2u64] = zero_value::<|ir|::AbstractOperationEntry>();
     operations[2u64].operation_kind = |ir|::ADMIT_OP_CONST_INT;
     operations[2u64].result_value_id = 12u64;
@@ -3289,8 +3289,8 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[3u64].arithmetic.policy = |ia|::OVERFLOW_WRAPPING;
 
     // False arm (id=3, ge arm): identity jump binding x=1 -> 300
-    blocks[2u64].operations_start = 4u64;
-    blocks[2u64].operations_len = 0u64;
+    blocks[2u64].operations_start = 4u32;
+    blocks[2u64].operations_len = 0u32;
     bindings[1u64] = |ir|::ScalarBinding {
         argument: 1u32,
         parameter: 300u32,

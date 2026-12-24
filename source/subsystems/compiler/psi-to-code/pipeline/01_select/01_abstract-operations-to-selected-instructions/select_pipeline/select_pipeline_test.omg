@@ -101,8 +101,8 @@ machine seed_shifted_add_abstract(
             struct_params_len: 0u32,
             op_count: 2u32
         },
-        operations_start: 0u64,
-        operations_len: 2u64,
+        operations_start: 0u32,
+        operations_len: 2u32,
         scalar_param_count: 2u64,
         structural_param_count: 0u64
     };
@@ -135,7 +135,7 @@ machine seed_shifted_add_abstract(
     };
     program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 3u64,
+        value_id: 3u32,
         return_kind: 1u8,
         ..
     };
@@ -179,7 +179,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.abstract_program.operation_count = 3u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 3u32;
-    bufs.abstract_program.blocks[0u64].operations_len = 3u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 3u32;
     bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
         psi_operation: 3,
@@ -195,7 +195,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
         right_value_id: 2u64,
         ..
     };
-    bufs.abstract_program.terminators[0u64].value_id = 4u64;
+    bufs.abstract_program.terminators[0u64].value_id = 4u32;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count == 3u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
@@ -245,10 +245,10 @@ public machine test_selection_retains_the_last_abstract_register(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     bufs.abstract_program.operations[1].result_value_id = last;
-    bufs.abstract_program.terminators[0].value_id = last;
+    bufs.abstract_program.terminators[0].value_id = last as u32;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_OK);
     bufs.abstract_program.operations[1].result_value_id = |selected_ir|::MAX_SELECTED_VREGS;
-    bufs.abstract_program.terminators[0].value_id = |selected_ir|::MAX_SELECTED_VREGS;
+    bufs.abstract_program.terminators[0].value_id = |selected_ir|::MAX_SELECTED_VREGS as u32;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_CAPACITY);
 }
 
@@ -335,7 +335,7 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
 
     // Return-value terminator referencing an undefined vreg must fail closed.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.abstract_program.terminators[0u64].value_id = 55u64;
+    bufs.abstract_program.terminators[0u64].value_id = 55u32;
     let bad_ret_val: u32 = |stage01|::select_range(
         @bufs.abstract_program,
         all_opt_selections(),
@@ -485,7 +485,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.abstract_program.operation_count = 5u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 5u32;
-    bufs.abstract_program.blocks[0u64].operations_len = 5u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 5u32;
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
@@ -535,7 +535,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs.abstract_program.facts.rows[0] = operation_fact(4, 27);
     bufs.abstract_program.facts.rows[1] = operation_fact(5, 39);
     bufs.abstract_program.facts.count = 2;
-    bufs.abstract_program.terminators[0u64].value_id = 6u64;
+    bufs.abstract_program.terminators[0u64].value_id = 6u32;
     let ok_status: u32 = |stage01|::select_range(
         @bufs.abstract_program,
         all_opt_selections(),
@@ -801,7 +801,7 @@ public machine test_select_zext_and_sext_widths(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 6u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 6u32;
-    bufs.abstract_program.blocks[0u64].operations_len = 6u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 6u32;
     bufs.abstract_program.operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_ZEXT,
         result_value_id: 2u64,
@@ -856,7 +856,7 @@ public machine test_select_zext_and_sext_widths(
         immediate_magnitude: 32u64,
         ..
     };
-    bufs.abstract_program.terminators[0u64].value_id = 7u64;
+    bufs.abstract_program.terminators[0u64].value_id = 7u32;
     let ok: u32 = |stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0, bufs.abstract_program.function_count);
     require_ok(ok == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
@@ -902,7 +902,7 @@ public machine test_select_min_max_to_cmp_and_csel(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 4u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 4u32;
-    bufs.abstract_program.blocks[0u64].operations_len = 4u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 4u32;
     bufs.abstract_program.operations[0u64] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_MIN,
         result_value_id: 2u64,
@@ -1671,8 +1671,8 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
             struct_params_len: 0u32,
             op_count: 1u32
         },
-        operations_start: 0u64,
-        operations_len: 1u64,
+        operations_start: 0u32,
+        operations_len: 1u32,
         scalar_param_count: 0u64,
         structural_param_count: 0u64
     };
@@ -1683,8 +1683,8 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
             struct_params_len: 0u32,
             op_count: 1u32
         },
-        operations_start: 1u64,
-        operations_len: 1u64,
+        operations_start: 1u32,
+        operations_len: 1u32,
         scalar_param_count: 0u64,
         structural_param_count: 0u64
     };
@@ -1710,13 +1710,13 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
     };
     bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 120u64,
+        value_id: 120u32,
         return_kind: 1u8,
         ..
     };
     bufs.abstract_program.terminators[1u64] = |abstract_ir|::AbstractTerminatorEntry {
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 1u64,
+        value_id: 1u32,
         return_kind: 1u8,
         ..
     };
@@ -1724,7 +1724,7 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
     require_ok(bufs.selected_program.admitted && bufs.selected_program.function_count == 2u64);
 
     // Negative twin: Function 1 referencing vreg 120 defined in Function 0 must be refused.
-    bufs.abstract_program.terminators[1u64].value_id = 120u64;
+    bufs.abstract_program.terminators[1u64].value_id = 120u32;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0u64, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
     require_ok(!bufs.selected_program.admitted);
 
@@ -1746,7 +1746,7 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
         2u64,
         @mutable workspace
     ) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
-    bufs.abstract_program.terminators[1u64].value_id = 1u64;
+    bufs.abstract_program.terminators[1u64].value_id = 1u32;
     require_ok(|stage01|::select_range_with_workspace(
         @bufs.abstract_program,
         all_opt_selections(),

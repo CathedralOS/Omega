@@ -110,10 +110,10 @@ machine seed_valid_input(
         block_id: 1u64,
         scalar_param_count: 1u64,
         structural_param_count: 0u64,
-        operations_start: 0u64,
-        operations_len: 2u64,
+        operations_start: 0u32,
+        operations_len: 2u32,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 2u64,
+        terminator_value_id: 2u32,
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         true_target_block: 0u64,
         false_target_block: 0u64,
@@ -612,10 +612,10 @@ public machine test_refuses_storage_access_and_unsupported_op(
         block_id: 20u64,
         scalar_param_count: 1u64,
         structural_param_count: 0u64,
-        operations_start: 0u64,
-        operations_len: 0u64,
+        operations_start: 0u32,
+        operations_len: 0u32,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
-        terminator_value_id: 0u64,
+        terminator_value_id: 0u32,
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         true_target_block: 0u64,
         false_target_block: 0u64,
@@ -694,7 +694,7 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_CRASH;
-    bufs.input_program.blocks[0u64].terminator_value_id = 0u64;
+    bufs.input_program.blocks[0u64].terminator_value_id = 0u32;
     bufs.input_program.blocks[0u64].terminator_return_kind = 0u8;
     bufs.input_program.blocks[0u64].true_target_block = 0u64;
     bufs.input_program.blocks[0u64].false_target_block = 0u64;
@@ -1018,7 +1018,7 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
         scalar_param_count: 0u64,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 2u64,
+        terminator_value_id: 2u32,
         ..
     };
 
@@ -1040,7 +1040,7 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
         scalar_param_count: 0u64,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 0u64,
+        terminator_value_id: 0u32,
         ..
     };
 
@@ -1062,7 +1062,7 @@ public machine test_block_lookup_epoch_isolation_and_unsorted_machine_ids(
         scalar_param_count: 0u64,
         terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
-        terminator_value_id: 0u64,
+        terminator_value_id: 0u32,
         ..
     };
 

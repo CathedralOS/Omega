@@ -277,7 +277,7 @@ machine batch_end(
         terminates by block_len - offset {
         transition offset < block_len && block_base < src.blocks.length && offset < src.blocks.length - block_base {
             false -> acc,
-            true -> count_fn_ops(src, block_base, block_len, offset + 1u64, acc +% src.blocks[block_base + offset].operations_len)
+            true -> count_fn_ops(src, block_base, block_len, offset + 1u64, acc +% (src.blocks[block_base + offset].operations_len as u64))
         }
     }
 }

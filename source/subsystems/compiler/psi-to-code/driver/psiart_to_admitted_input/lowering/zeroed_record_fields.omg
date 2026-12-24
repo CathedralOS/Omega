@@ -1289,7 +1289,7 @@ public machine return_fields(
                         true ->
                             |ir|::AdmittedBlockInput {
                                 terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-                                terminator_value_id: value[0] as u64,
+                                terminator_value_id: value[0],
                                 terminator_return_kind: |calls|::RESULT_STRUCTURAL,
                                 ..
                             },

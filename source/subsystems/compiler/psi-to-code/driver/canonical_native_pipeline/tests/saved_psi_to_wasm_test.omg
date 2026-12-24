@@ -888,30 +888,11 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     // Export section (`0x07, 0x08, 0x01, 0x04, 'm','a','i','n', 0x00, 0x00`),
     // and exact lowered body opcodes (`i64.const 19; local.set 0; i64.const 23; local.set 1; local.get 0; local.get 1; i64.add; local.set 2; local.get 2; end`).
     let expected_type_and_func: [u8; 11] = [
-        0x01u8,
-        0x05u8,
-        0x01u8,
-        0x60u8,
-        0x00u8,
-        0x01u8,
-        0x7Eu8,
-        0x03u8,
-        0x02u8,
-        0x01u8,
-        0x00u8
+        0x01u8, 0x05u8, 0x01u8, 0x60u8, 0x00u8, 0x01u8, 0x7Eu8, 0x03u8, 0x02u8, 0x01u8, 0x00u8
     ];
     require_true(bytes_equal(@buffers.wasm_output[8u64..19u64], @expected_type_and_func[..]));
     let expected_export: [u8; 10] = [
-        0x07u8,
-        0x08u8,
-        0x01u8,
-        0x04u8,
-        0x6Du8,
-        0x61u8,
-        0x69u8,
-        0x6Eu8,
-        0x00u8,
-        0x00u8
+        0x07u8, 0x08u8, 0x01u8, 0x04u8, 0x6Du8, 0x61u8, 0x69u8, 0x6Eu8, 0x00u8, 0x00u8
     ];
     require_true(bytes_equal(@buffers.wasm_output[19u64..29u64], @expected_export[..]));
     let expected_body_ops: [u8; 18] = [
@@ -1187,7 +1168,7 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
 
     // Give the two arms a cycle with independent entries. The true
     // edges still carry their original 17 arguments to the return.
-    let condition: u64 = backend.plan.terminators[0].value_id;
+    let condition: u32 = backend.plan.terminators[0].value_id;
     backend.plan.terminators[1].terminator_kind = |ir|::ADMIT_TERM_BRANCH;
     backend.plan.terminators[1].value_id = condition;
     backend.plan.terminators[1].false_target_block = 3;
