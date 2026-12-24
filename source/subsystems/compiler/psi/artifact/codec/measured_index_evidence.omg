@@ -137,7 +137,8 @@ machine seal_access(
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
         width != 1 && width != 4 && width != 8 -> false,
         guarded_length != 0 && (guarded_length != length || width != 1) -> false,
-        guarded_length == 0 && (!upper.known || !lower.known || lower.constant || upper.endpoint +| (width as i128) > lower.endpoint) -> false,
+        guarded_length == 0 && (!upper.known || !lower.known || lower.constant || upper.endpoint < 0 || upper.endpoint > 18446744073709551615i128 || upper.endpoint + (width as i128) > lower.endpoint) ->
+            false,
         _ -> {
             mutable payload: |integer|::Payload;
             payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
