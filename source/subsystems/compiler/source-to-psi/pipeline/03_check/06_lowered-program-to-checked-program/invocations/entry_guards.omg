@@ -4081,21 +4081,31 @@ machine cancel_transfer(
         true -> Addends { first: first, second: second },
         false -> {
             let left: |ir|::LoweredInst = exact(program, verdict, first, |ir|::OP_SUB);
-            let rest: |ir|::LoweredInst = match left.arg_b != 0 {
-                true -> left,
-                false -> exact(program, verdict, second, |ir|::OP_SUB)
-            };
-            let other: u32 = match left.arg_b != 0 {
-                true -> second,
-                false -> first
-            };
-            let prior: u32 = match rest.arg_b != 0 {
-                true -> before_step(program, facts, verdict, exact(program, verdict, other, |ir|::OP_ADD), rest.arg_b),
-                false -> 0
-            };
-            transition prior != 0 && rest.arg_a != 0 {
-                true -> cancel_transfer(program, facts, verdict, prior, rest.arg_a, depth - 1u64),
-                false -> Addends { first: first, second: second }
+            let right: |ir|::LoweredInst = exact(program, verdict, second, |ir|::OP_SUB);
+            transition {
+                left.arg_a != 0 && left.arg_b != 0 && same_scalar_operand(program, facts, verdict, second, left.arg_b) ->
+                    Addends { first: left.arg_a, second: 0u32 },
+                right.arg_a != 0 && right.arg_b != 0 && same_scalar_operand(program, facts, verdict, first, right.arg_b) ->
+                    Addends { first: right.arg_a, second: 0u32 },
+                _ -> {
+                    let left_prior: u32 = match left.arg_b != 0 {
+                        true -> before_step(program, facts, verdict, exact(program, verdict, second, |ir|::OP_ADD), left.arg_b),
+                        false -> 0
+                    };
+                    transition left_prior != 0 && left.arg_a != 0 {
+                        true -> cancel_transfer(program, facts, verdict, left_prior, left.arg_a, depth - 1u64),
+                        false -> {
+                            let right_prior: u32 = match right.arg_b != 0 {
+                                true -> before_step(program, facts, verdict, exact(program, verdict, first, |ir|::OP_ADD), right.arg_b),
+                                false -> 0
+                            };
+                            transition right_prior != 0 && right.arg_a != 0 {
+                                true -> cancel_transfer(program, facts, verdict, right_prior, right.arg_a, depth - 1u64),
+                                false -> Addends { first: first, second: second }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -4174,26 +4184,39 @@ machine branch_sum_at_most_const(
         actual_is_length: bool8
     ) -> bool8 {
         let obs_init: u32 = |bounds|::unique_immutable_init(program, observed);
+        let act_init: u32 = |bounds|::unique_immutable_init(program, actual);
         let oid: u64 = obs_init as u64;
-        let aid: u64 = actual as u64;
+        let aid: u64 = act_init as u64;
         transition {
-            obs_init == 0u32 || actual == 0u32 || oid > program.insts.length || aid > program.insts.length -> false,
+            obs_init == 0u32 || act_init == 0u32 || oid > program.insts.length || aid > program.insts.length -> false,
             actual_is_length -> {
                 let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
                 let acol: u32 = |bounds|::stable_collection_local(program, facts, actual);
                 oi.op == |ir|::OP_COLLECTION_LENGTH && ((acol != 0u32 && |bounds|::stable_collection_local(program, facts, oi.arg_a) == acol)
                     || |projections|::same_path(program, history, oi.arg_a, actual, 0u64, 16u64))
             },
-            same_leaf(program, history, observed, actual) || same_leaf(program, history, obs_init, actual) -> true,
+            same_leaf(program, history, observed, actual) || same_leaf(program, history, obs_init, actual) || same_leaf(program, history, obs_init, act_init) ->
+                true,
             _ -> {
                 let oi: |ir|::LoweredInst = program.insts[oid - 1u64];
                 let ai: |ir|::LoweredInst = program.insts[aid - 1u64];
-                (oi.op == |ir|::OP_SUB || oi.op == |ir|::OP_ADD) && oi.op == ai.op && oi.type_id == ai.type_id && oi.imm_u64 == ai.imm_u64 && same_leaf(
+                let obs_col: u32 = match oi.op == |ir|::OP_COLLECTION_LENGTH {
+                    true -> |bounds|::stable_collection_local(program, facts, oi.arg_a),
+                    false -> 0u32
+                };
+                let act_col: u32 = match ai.op == |ir|::OP_COLLECTION_LENGTH {
+                    true -> |bounds|::stable_collection_local(program, facts, ai.arg_a),
+                    false -> 0u32
+                };
+                (oi.op == |ir|::OP_COLLECTION_LENGTH && ai.op == |ir|::OP_COLLECTION_LENGTH && ((obs_col != 0u32 && obs_col == act_col) || |projections|::same_path(
                     program,
                     history,
                     oi.arg_a,
-                    ai.arg_a
-                ) && same_leaf(program, history, oi.arg_b, ai.arg_b)
+                    ai.arg_a,
+                    0u64,
+                    16u64
+                ))) || ((oi.op == |ir|::OP_SUB || oi.op == |ir|::OP_ADD) && oi.op == ai.op && oi.type_id == ai.type_id && oi.imm_u64 == ai.imm_u64
+                    && same_leaf(program, history, oi.arg_a, ai.arg_a) && same_leaf(program, history, oi.arg_b, ai.arg_b))
             }
         }
     }
