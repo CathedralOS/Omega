@@ -675,8 +675,21 @@ public machine check_parsed_text(
 public const STAGE06_REFUSAL_IMMUTABLE_STORE: u8 = |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE;
 public const STAGE06_REFUSAL_DIV_BY_ZERO: u8 = |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO;
 
+public machine check_refusal_kind(
+    refusal: |cverdict|::CheckRefusal
+) -> u8 {
+    refusal.kind
+}
+
 public data CanonicalPsiartWorkspace = |stage07_canonical|::CanonicalPsiPublishWorkspace;
-public data CanonicalPsiartResult = |stage07_canonical|::CanonicalPsiPublishResult;
+
+public data CanonicalPsiartResult [copy] {
+    ok: bool8;
+    error_code: u8;
+    written: u64;
+    entry_machine_id: u64;
+    machine_count: u64;
+}
 
 // End-to-end 8-stage `source-to-psi` frontend compiling Omega source text
 // directly to canonical sealed `PSIART` v4 (`PSITERM\0`) wire bytes consumable
@@ -691,9 +704,23 @@ public machine compile_source_to_canonical_psiart_v4(
     crashes? Trap {
     let check_res: ParseThroughCheckResult = parse_through_check_text(source, workspace);
     transition check_res {
-        ParseThroughCheckResult::Complete -> |stage07_canonical|::publish_canonical_psiart(@workspace.lowered, @workspace.verdict, publish_workspace, output),
+        ParseThroughCheckResult::Complete -> {
+            let published: |stage07_canonical|::CanonicalPsiPublishResult = |stage07_canonical|::publish_canonical_psiart(
+                @workspace.lowered,
+                @workspace.verdict,
+                publish_workspace,
+                output
+            );
+            CanonicalPsiartResult {
+                ok: published.ok,
+                error_code: published.error_code,
+                written: published.written,
+                entry_machine_id: published.entry_machine_id,
+                machine_count: published.machine_count
+            }
+        },
         _ ->
-            |stage07_canonical|::CanonicalPsiPublishResult {
+            CanonicalPsiartResult {
                 ok: false,
                 error_code: |stage07_canonical|::CANONICAL_PUB_NOT_ADMITTED,
                 written: 0u64,
