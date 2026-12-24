@@ -1001,9 +1001,8 @@ machine proves_all_result_bool_guards(
         transition slot >= limit {
             true -> false,
             false -> {
-                let guard: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
-                let yes: bool8 = |branch_bounds|::has_block(@guard.positive, slot);
-                let no: bool8 = |branch_bounds|::has_block(@guard.negative, slot);
+                let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
                 let br: |branch_bounds|::Branch = workspace.branches[slot];
                 let ord: |branch_bounds|::Order = |branch_bounds|::order(br.op, yes, true);
                 let fwd_le: bool8 = yes != no && !ord.greater && (ord.less || ord.equal) && matches_subject(program, facts, br.left_value, lower)
@@ -1035,9 +1034,8 @@ machine proves_all_result_bool_guards(
         transition slot >= limit {
             true -> false,
             false -> {
-                let guard: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
-                let yes: bool8 = |branch_bounds|::has_block(@guard.positive, slot);
-                let no: bool8 = |branch_bounds|::has_block(@guard.negative, slot);
+                let yes: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@workspace.dominators[block_local_slot].negative, slot);
                 let br: |branch_bounds|::Branch = workspace.branches[slot];
                 let ord: |branch_bounds|::Order = |branch_bounds|::order(br.op, yes, true);
                 let fwd_ok: bool8 = yes != no && !ord.greater && (ord.less || ord.equal) && matches_diff_pair(
@@ -1137,10 +1135,11 @@ machine proves_all_result_bool_guards(
             true -> true,
             false -> {
                 let row: |lpir|::ResultBoolGuard = program.result_bool_guards[index];
-                let guard_dom: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
-                let raw_br: u64 = match guard_dom.positive.limit > guard_dom.negative.limit {
-                    true -> guard_dom.positive.limit,
-                    false -> guard_dom.negative.limit
+                let pos_limit: u64 = workspace.dominators[block_local_slot].positive.limit;
+                let neg_limit: u64 = workspace.dominators[block_local_slot].negative.limit;
+                let raw_br: u64 = match pos_limit > neg_limit {
+                    true -> pos_limit,
+                    false -> neg_limit
                 };
                 let br_limit: u64 = match raw_br <= workspace.branches.length {
                     true -> raw_br,

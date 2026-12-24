@@ -603,17 +603,28 @@ machine narrow_correlated_locals(
     transition !workspace.dominators[block_local_slot].correlated {
         true -> {},
         false -> {
-            let dom: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
-            let raw_limit: u64 = match dom.positive.limit > dom.negative.limit {
-                true -> dom.positive.limit,
-                false -> dom.negative.limit
+            let pos_limit: u64 = workspace.dominators[block_local_slot].positive.limit;
+            let neg_limit: u64 = workspace.dominators[block_local_slot].negative.limit;
+            let raw_limit: u64 = match pos_limit > neg_limit {
+                true -> pos_limit,
+                false -> neg_limit
             };
             let limit: u64 = match raw_limit < workspace.branches.length {
                 true -> raw_limit,
                 false -> workspace.branches.length
             };
             let local_end: u64 = local_start +| local_count;
-            narrow_correlated_locals_step(program, local_start, local_end, @dom.positive, @dom.negative, workspace, states, 0u64, limit)
+            narrow_correlated_locals_step(
+                program,
+                local_start,
+                local_end,
+                @workspace.dominators[block_local_slot].positive,
+                @workspace.dominators[block_local_slot].negative,
+                workspace,
+                states,
+                0u64,
+                limit
+            )
         }
     }
 }

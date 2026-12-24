@@ -481,7 +481,7 @@ machine loan_dead_before(
                             transition local.is_mutable || local.is_param {
                                 true -> false,
                                 false -> {
-                                    mutable derived: [u32; 128] = zero_value::<[u32; 128]>();
+                                    mutable derived: [u32; 128];
                                     let death: BlockDeathResult = scan_current_block_for_death(
                                         program,
                                         b_start,
