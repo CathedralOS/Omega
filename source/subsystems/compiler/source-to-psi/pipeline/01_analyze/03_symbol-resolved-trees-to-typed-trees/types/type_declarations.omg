@@ -299,6 +299,8 @@ public machine extend_typed_side_table(
                                                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                                                     false -> {
                                                         typed.sym_types[slot] = fn_ty;
+                                                        typed.plain_scalar_fields[slot] = true;
+                                                        |tside|::mark_symbol_dirty(typed, |tside|::COLD_PLAIN_SCALAR_FIELDS, slot);
                                                     }
                                                 };
                                             },
@@ -3725,6 +3727,7 @@ public machine type_machine_header(
                             set_sym_type(typed, machine_sym, ty);
                             bind_scalar_domain(tables, resolved, declaration.return_type, machine_sym, ret, typed);
                             bind_byte_sequence_domain(tables, resolved, declaration.return_type, machine_sym, ret, typed);
+                            record_plain_scalar_field(tables, resolved, declaration.return_type, machine_sym, ret, typed);
                             match machine_sym > 0 && (machine_sym as u64) <= typed.waiting.length {
                                 true -> {
                                     match declaration.suspend_modality != 0 || declaration.block_modality != 0 {

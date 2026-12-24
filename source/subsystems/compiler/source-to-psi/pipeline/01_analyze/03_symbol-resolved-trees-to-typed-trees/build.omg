@@ -57,5 +57,6 @@ machine build(
     _ = builder.tests.group::<|type_tests|::PolicyBinarySuppliedDomainTests::run>();
     _ = builder.tests.group::<|type_tests|::PolicyUntypedExprOperandTests::run>();
     _ = builder.tests.group::<|type_tests|::PolicyBoundaryTests::run>();
+    _ = builder.tests.group::<|type_tests|::PlainCallComparisonTests::run>();
     _ = builder.tests.group::<|type_tests|::CorePrimitiveAnalyzeTests::run>();
 }
