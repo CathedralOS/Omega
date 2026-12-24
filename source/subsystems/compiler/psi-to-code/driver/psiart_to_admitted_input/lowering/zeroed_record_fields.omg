@@ -567,6 +567,7 @@ machine reaching_value(
 machine copy_leaves(
     locals: @mutable LocalFields,
     op: @|body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     arguments: @[u64],
     program: @mutable |ir|::AdmittedNativeInputProgram,
     cursor: @mutable u64
@@ -576,8 +577,7 @@ machine copy_leaves(
     transition {
         source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
-        op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 ->
-            store_indexed_record(locals, op, @mutable program.operations[..], cursor),
+        op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 -> store_indexed_record(locals, op, index, @mutable program.operations[..], cursor),
         op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && locals.arrays[source - 1].live ->
             target <= locals.homes.length && op.constant > 0 && op.constant == (locals.arrays[source - 1].extent as u64) && op.constant_high <= locals.homes[target -1].count
                 && op.constant <= locals.homes[target -1].count - op.constant_high && scalar_row(
@@ -604,7 +604,7 @@ machine copy_leaves(
                 op.constant,
                 0
             ),
-        op.runtime_index.value != 0 -> copy_view_element_record(locals, op, @mutable program.operations[..], cursor),
+        index.value != 0 -> copy_view_element_record(locals, op, index, @mutable program.operations[..], cursor),
         !locals.arrays[source - 1].live ->
             establish(locals, target, op.constant) && copy_record(
                 locals,
@@ -641,12 +641,12 @@ machine copy_leaves(
 machine store_indexed_record(
     locals: @mutable LocalFields,
     op: @|body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> bool8 {
     let source: u64 = op.right;
     let target: u64 = op.left;
-    let index: |body|::RuntimeIndex = op.runtime_index;
     let is_view: bool8 = |sets|::contains (locals.layout.byte_views, target) == true;
     let field_count: u64 = match is_view {
         true -> op.constant_high,
@@ -770,6 +770,7 @@ machine store_indexed_record(
 machine copy_view_element_record(
     locals: @mutable LocalFields,
     op: @|body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> bool8 {
@@ -777,7 +778,6 @@ machine copy_view_element_record(
     let target: u64 = op.left;
     let stride: u64 = op.constant;
     let field_count: u64 = op.constant_high;
-    let index: |body|::RuntimeIndex = op.runtime_index;
     let dest: u64 = $cursor;
     let reg: u64 = locals.next_register;
     let pointer: u64 = match stride == 1 {
@@ -2375,12 +2375,13 @@ machine address_math(
 machine scan_byte_sequence(
     locals: @LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     dest: u64,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { next_dest: dest, .. };
     let base: u64 = byte_pointer(locals, op.left);
-    let count: u64 = op.runtime_index.measurement;
+    let count: u64 = index.measurement;
     let predicate: u8 = match op.constant {
         1u64 -> |ir|::SCAN_PRED_VALID_UTF8,
         2u64 -> |ir|::SCAN_PRED_NO_NUL,
@@ -2425,12 +2426,12 @@ machine byte_pointer(
 machine subslice(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     dest: u64,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let failed: FieldStep = FieldStep { next_dest: dest, .. };
     let place: u64 = op.left;
-    let index: |body|::RuntimeIndex = op.runtime_index;
     let stride: u64 = match op.constant == 0 {
         true -> 1,
         false -> op.constant
@@ -2494,13 +2495,13 @@ machine subslice(
 machine indexed_read(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     ty: u8,
     dest: u64,
     entry: bool8,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { next_dest: dest, .. };
-    let index: |body|::RuntimeIndex = op.runtime_index;
     let place: u64 = op.left;
     let measured: bool8 = op.kind == |structural|::OP_BYTE_SEQUENCE_READ;
     let member: bool8 = index.field != 0;
@@ -2609,6 +2610,7 @@ machine indexed_read(
 machine borrow_bytes(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     dest: u64,
     entry: bool8,
     operations: @mutable [|ir|::AdmittedOpInput]
@@ -2616,7 +2618,7 @@ machine borrow_bytes(
     let failed: FieldStep = FieldStep { next_dest: dest, .. };
     let place: u64 = op.left;
     let array: u64 = op.right;
-    let member: bool8 = op.runtime_index.field != 0;
+    let member: bool8 = index.field != 0;
     transition {
         place == 0 || place > locals.homes.length || array == 0 || array > locals.arrays.length || array > locals.homes.length || array > locals.layout.array_elements.length ->
             failed,
@@ -2624,7 +2626,7 @@ machine borrow_bytes(
         !|body|::same_type(|body|::local_field_type(@locals.layout, place, 0), |body|::address_type()) || !|body|::same_type(|body|::local_field_type(@locals.layout, place, 1), |body|::unsigned_type(64)) ->
             failed,
         member -> {
-            let first: LocalField = field_at(locals, array, op.runtime_index.field -| 1);
+            let first: LocalField = field_at(locals, array, index.field -| 1);
             mutable cursor: u64 = dest;
             let base: u64 = match first.place != 0 && op.constant <= locals.homes[array - 1].count -| first.position {
                 true -> record_address(locals, array, entry, operations, @mutable cursor),
@@ -2702,6 +2704,7 @@ machine borrow_bytes(
 machine store_element(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     dest: u64,
     entry: bool8,
     operations: @mutable [|ir|::AdmittedOpInput]
@@ -2709,7 +2712,6 @@ machine store_element(
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     let place: u64 = op.left;
     let value: u64 = op.right;
-    let index: |body|::RuntimeIndex = op.runtime_index;
     let dynamic: bool8 = index.value != 0;
     let member: bool8 = index.field != 0;
     transition {
@@ -2854,13 +2856,13 @@ machine store_element(
 machine store_view_element(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     dest: u64,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { next_dest: dest, .. };
     let place: u64 = op.left;
     let value: u64 = op.right;
-    let index: |body|::RuntimeIndex = op.runtime_index;
     let stride: u64 = op.constant;
     let projected: bool8 = index.field != 0;
     let write_bytes: u64 = match projected {
@@ -3094,6 +3096,7 @@ public machine lower(
     arguments: @[u64],
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
+    index: |body|::RuntimeIndex,
     result_type: u8,
     in_entry_chain: bool8,
     dest: u64,
@@ -3102,10 +3105,10 @@ public machine lower(
     let unit: bool8 = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
-        unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, op, dest, @mutable out_input.operations[..]),
+        unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, op, index, dest, @mutable out_input.operations[..]),
         unit && (op.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || op.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) ->
-            borrow_bytes(locals, op, dest, in_entry_chain, @mutable out_input.operations[..]),
-        unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, op, dest, @mutable out_input.operations[..]),
+            borrow_bytes(locals, op, index, dest, in_entry_chain, @mutable out_input.operations[..]),
+        unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, op, index, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
             mutable cursor: u64 = dest;
             let ok: bool8 = match {
@@ -3149,15 +3152,15 @@ public machine lower(
         op.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && result_type == |ir|::SCALAR_TYPE_BOOL ->
             discriminant(locals, op.left, op.right, false, op.id, op.result.id, dest, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE && result_type == |ir|::SCALAR_TYPE_BOOL ->
-            scan_byte_sequence(locals, op, dest, @mutable out_input.operations[..]),
+            scan_byte_sequence(locals, op, index, dest, @mutable out_input.operations[..]),
         !in_entry_chain && !|body|::record_copy(op.kind) && op.kind != |structural|::OP_BYTE_SEQUENCE_READ && op.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.kind != |structural|::OP_ESTABLISH_RECORD && op.kind != |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && !|body|::scalar_array_constructor(@op) && !|body|::case_constructor(op.kind) && op.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && op.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && !|body|::storage_observation(op.kind) ->
             rejected,
         op.left == 0 || (op.argument_count != 0 && !|body|::local_constructor(op.kind)) || op.callee != 0 -> rejected,
         op.left > locals.arrays.length -> rejected,
         unit && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED ->
-            store_element(locals, op, dest, in_entry_chain, @mutable out_input.operations[..]),
-        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && op.runtime_index.value != 0) ->
-            indexed_read(locals, op, result_type, dest, in_entry_chain, @mutable out_input.operations[..]),
+            store_element(locals, op, index, dest, in_entry_chain, @mutable out_input.operations[..]),
+        op.kind == |structural|::OP_BYTE_SEQUENCE_READ || (op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && index.value != 0) ->
+            indexed_read(locals, op, index, result_type, dest, in_entry_chain, @mutable out_input.operations[..]),
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> {
             let array: ArrayHome = locals.arrays[op.left - 1];
             transition op.right == 0 {
@@ -3207,9 +3210,9 @@ public machine lower(
         |body|::record_copy(op.kind) -> {
             mutable cursor: u64 = dest;
             let view: bool8 = |sets|::contains (locals.layout.byte_views, op.left) == true;
-            let view_replace: bool8 = view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 && op.runtime_index.extent == 0;
+            let view_replace: bool8 = view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && index.value != 0 && index.extent == 0;
             let whole: bool8 = !view || view_replace || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
-            let ok: bool8 = unit && whole && copy_leaves(locals, @op, arguments, out_input, @mutable cursor);
+            let ok: bool8 = unit && whole && copy_leaves(locals, @op, index, arguments, out_input, @mutable cursor);
             match ok && view && !view_replace && op.left > 0 && op.left <= locals.homes.length {
                 true -> {
                     locals.homes[op.left - 1].reference = true;

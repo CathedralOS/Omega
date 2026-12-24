@@ -25,6 +25,7 @@ public trait ScalarArrayStoresTests {
 public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
     // Fixed index store: place=1, path_len=1, SEG_FIXED_INDEX(2), index=2, stored_value=11.
     mutable fixed_wire: [u8; 29];
     fixed_wire[0] = 1;
@@ -45,30 +46,33 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
 
     // Shared array parameter must be rejected.
     locals.readable_parameters = |sets|::single(1);
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     locals.readable_parameters = |sets|::PlaceSet { .. };
 
     // Open reference must reject unrelated array writes.
     locals.open_reference = 2;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     locals.open_reference = 0;
 
     // Out-of-bounds fixed index, zero stored value, non-unit result, and truncated wire fail closed.
     fixed_wire[13] = 4;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     fixed_wire[13] = 2;
     fixed_wire[21] = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     fixed_wire[21] = 11;
     op.result.id = 5;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
     op.result.id = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..28], @mutable pos, @mutable op, @locals, @layout, true));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_wire[..28], @mutable pos, @mutable op, @locals, @layout, true, @mutable rt_pool));
 
     // Valid fixed-index store succeeds in non-entry blocks as well.
     pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
-    |fixtures|::require_true(pos.offset == fixed_wire.length && op.left == 1 && op.right == 11 && op.constant == 2 && op.runtime_index.value == 0);
+    |fixtures|::require_true(|body|::read_scalar_projection(@fixed_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
+    |fixtures|::require_true(pos.offset == fixed_wire.length && op.left == 1 && op.right == 11 && op.constant == 2 && |body|::get_runtime_index(
+        @rt_pool,
+        op.runtime_index_slot
+    ).value == 0);
 
     // Runtime index store: place=1, path_len=1, SEG_RUNTIME_INDEX(6), value=7, obligation=9, stored_value=13.
     mutable runtime_wire: [u8; 37];
@@ -87,26 +91,27 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     // Missing obligation, missing index, zero stored value, and shared array fail closed.
     runtime_wire[21] = 0;
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     runtime_wire[21] = 9;
     runtime_wire[13] = 0;
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     runtime_wire[13] = 7;
     runtime_wire[29] = 0;
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     runtime_wire[29] = 13;
     locals.readable_parameters = |sets|::single(1);
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     locals.readable_parameters = |sets|::PlaceSet { .. };
 
     // Valid runtime-index store preserves place, stored value, index value, obligation, and extent.
     pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(|body|::read_scalar_projection(@runtime_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     |fixtures|::require_true(pos.offset == runtime_wire.length && op.left == 1 && op.right == 13);
-    |fixtures|::require_true(op.runtime_index.value == 7 && op.runtime_index.obligation == 9 && op.runtime_index.extent == 4 && op.runtime_index.field == 0);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 7 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).obligation == 9
+        && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 4 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).field == 0);
 }
 
 public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_sources()
@@ -137,11 +142,13 @@ public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_
         constant: 1,
         ..
     };
+    table.runtime_indices.count = 1;
+    table.runtime_indices.rows[0] = |body|::RuntimeIndex { value: 5, obligation: 1, extent: 3, .. };
     ops[2] = |body|::ScalarOperation {
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         left: 1,
         right: 11,
-        runtime_index: |body|::RuntimeIndex { value: 5, obligation: 1, extent: 3, .. },
+        runtime_index_slot: 1u16,
         ..
     };
     // Fixed store to index 1 updates index 1 without clobbering disjoint index 0.
@@ -270,6 +277,7 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
 public machine test_projected_record_array_and_record_array_element_stores()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
     // Record place 1 with 5 scalar slots: field 10 (u64) at slot 0, embedded array field 20 ([u8; 4]) at slots 1..5.
     mutable locals: |homes|::Locals;
     locals.count = 1;
@@ -334,12 +342,12 @@ public machine test_projected_record_array_and_record_array_element_stores()
 
     // Negative twin: shared record parameter must reject fixed-index embedded array store.
     locals.readable_parameters = |sets|::single(1);
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
 
     // Positive: mutable record parameter admits fixed-index embedded array store, lowering to OP_STRUCTURAL_SCALAR_FIELD_STORE at flat slot 3.
     locals.writable_parameters = |sets|::single(1);
     pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     |fixtures|::require_true(pos.offset == fixed_rec_wire.length && op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && op.left == 1
         && op.right == 19 && op.constant == 3);
 
@@ -351,7 +359,7 @@ public machine test_projected_record_array_and_record_array_element_stores()
         ..
     };
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@fixed_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     locals.slots[0].requirements = |inputs|::RequirementSpan { .. };
 
     // Runtime-index store to embedded record array: place=1, path_len=2, SEG_FIELD(1, id=20), SEG_RUNTIME_INDEX(6, val=11, ob=13), stored=23.
@@ -369,15 +377,18 @@ public machine test_projected_record_array_and_record_array_element_stores()
     // Negative twin: shared record parameter must reject runtime-index embedded array store.
     locals.writable_parameters = |sets|::PlaceSet { .. };
     pos.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(!|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
 
     // Positive: mutable record parameter admits runtime-index embedded array store with member extent=4 and field=2 (slot 1 + 1).
     locals.writable_parameters = |sets|::single(1);
     pos.offset = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false));
+    |fixtures|::require_true(|body|::read_scalar_projection(@dyn_rec_wire[..], @mutable pos, @mutable op, @locals, @layout, false, @mutable rt_pool));
     |fixtures|::require_true(pos.offset == dyn_rec_wire.length && op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && op.left == 1
         && op.right == 23);
-    |fixtures|::require_true(op.runtime_index.value == 11 && op.runtime_index.obligation == 13 && op.runtime_index.extent == 4 && op.runtime_index.field == 2);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 11 && |body|::get_runtime_index(
+        @rt_pool,
+        op.runtime_index_slot
+    ).obligation == 13 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 4 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).field == 2);
 }
 
 public machine test_zeroed_scalar_array_record_field_initializer()
@@ -520,6 +531,8 @@ public machine test_replace_record_array_element_and_affine_copy_member()
 public machine test_runtime_indexed_record_element_replace()
     satisfies ScalarArrayStoresTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rr_pool: |body|::RecordResultPool;
     mutable routes: |crash_routes|::RoutePool;
     // Place 1: @mutable [Mix] view where Mix { a: u8 (0,1B), b: u32 (4,4B), c: u8 (8,1B) }, stride=12, element_storage=10.
     // Place 2: copyable local Mix value (storage=10, fields 0..3).
@@ -630,6 +643,8 @@ public machine test_runtime_indexed_record_element_replace()
         @wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op,
         site,
         @mutable records,
@@ -653,6 +668,8 @@ public machine test_runtime_indexed_record_element_replace()
         @wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op,
         site,
         @mutable records,
@@ -676,6 +693,8 @@ public machine test_runtime_indexed_record_element_replace()
         @wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op,
         site,
         @mutable records,
@@ -698,6 +717,8 @@ public machine test_runtime_indexed_record_element_replace()
         @wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op,
         site,
         @mutable records,
@@ -709,7 +730,10 @@ public machine test_runtime_indexed_record_element_replace()
     ));
     |fixtures|::require_true(pos.offset == wire.length && op.left == 1u64 && op.right == 2u64);
     |fixtures|::require_true(op.constant == 12u64 && op.constant_high == 3u64);
-    |fixtures|::require_true(op.runtime_index.value == 5u64 && op.runtime_index.obligation == 9u64 && op.runtime_index.extent == 0u64);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
+        @rt_pool,
+        op.runtime_index_slot
+    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 0u64);
 
     // Positive 2: fixed [Mix; 2] record array runtime-indexed replace succeeds (extent=2, constant=fields_per_element=3, constant_high=0).
     wire[1] = 3u8;
@@ -723,6 +747,8 @@ public machine test_runtime_indexed_record_element_replace()
         @wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op,
         site,
         @mutable records,
@@ -734,7 +760,10 @@ public machine test_runtime_indexed_record_element_replace()
     ));
     |fixtures|::require_true(pos.offset == wire.length && op.left == 3u64 && op.right == 2u64);
     |fixtures|::require_true(op.constant == 3u64 && op.constant_high == 0u64);
-    |fixtures|::require_true(op.runtime_index.value == 5u64 && op.runtime_index.obligation == 9u64 && op.runtime_index.extent == 2u64);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, op.runtime_index_slot).value == 5u64 && |body|::get_runtime_index(
+        @rt_pool,
+        op.runtime_index_slot
+    ).obligation == 9u64 && |body|::get_runtime_index(@rt_pool, op.runtime_index_slot).extent == 2u64);
 
     // Negative twin 4: element storage mismatch on fixed record array fails closed.
     locals.slots[2].record_element = 99u64;
@@ -748,6 +777,8 @@ public machine test_runtime_indexed_record_element_replace()
         @wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op,
         site,
         @mutable records,

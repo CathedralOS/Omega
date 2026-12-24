@@ -343,6 +343,7 @@ machine prior_integer(
 // function slice, so erase vacated rows before translating operands.
 machine block_results(
     map: @mutable Registers,
+    record_results: @|body|::RecordResultPool,
     ops: @mutable [|body|::ScalarOperation],
     index: u64,
     kept: u64
@@ -355,7 +356,7 @@ machine block_results(
         // Descriptor values have no remaining register representation.
         ops[index].kind == |body|::SELECT_MACHINE -> {
             ops[index] = |body|::ScalarOperation { .. };
-            block_results(map, ops, index + 1, kept)
+            block_results(map, record_results, ops, index + 1, kept)
         },
         _ -> {
             mutable op: |body|::ScalarOperation = ops[index];
@@ -368,8 +369,9 @@ machine block_results(
             let wire: u64 = op.result.id;
             // Reserve a consecutive register range for the fields of a
             // returned record. Its place ordinal is never a wire ValueId.
-            let record: bool8 = op.record_result.place != 0;
-            let count: u64 = op.record_result.count;
+            let rec_res: |inputs|::RecordResult = |body|::get_record_result(record_results, op.record_result_slot);
+            let record: bool8 = rec_res.place != 0;
+            let count: u64 = rec_res.count;
             let last: u64 = map.count;
             let reg: u64 = match {
                 record && wire == 0 && count > 0 && last < |ir|::MAX_ABSTRACT_VREGS && count < |ir|::MAX_ABSTRACT_VREGS - last -> {
@@ -383,7 +385,7 @@ machine block_results(
                 (wire != 0 || record) && reg == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
                     ops[index] = |body|::ScalarOperation { .. };
-                    block_results(map, ops, index + 1, kept)
+                    block_results(map, record_results, ops, index + 1, kept)
                 },
                 _ -> {
                     op.result.id = reg;
@@ -394,7 +396,7 @@ machine block_results(
                         false -> {}
                     };
                     ops[kept] = op;
-                    block_results(map, ops, index + 1, kept + 1)
+                    block_results(map, record_results, ops, index + 1, kept + 1)
                 }
             }
         }
@@ -403,6 +405,7 @@ machine block_results(
 
 machine results(
     map: @mutable Registers,
+    record_results: @|body|::RecordResultPool,
     blocks: @mutable [|body|::ScalarBlock],
     ops: @mutable [|body|::ScalarOperation],
     index: u64,
@@ -419,11 +422,11 @@ machine results(
             transition {
                 blocks[index].first_op != first || count > ops.length - first -> false,
                 _ -> {
-                    let kept: u64 = block_results(map, @mutable ops[first..first + count], 0, 0);
+                    let kept: u64 = block_results(map, record_results, @mutable ops[first..first + count], 0, 0);
                     blocks[index].op_count = kept;
                     transition kept <= count {
                         false -> false,
-                        true -> results(map, blocks, ops, index + 1, first + count)
+                        true -> results(map, record_results, blocks, ops, index + 1, first + count)
                     }
                 }
             }
@@ -443,6 +446,7 @@ machine optional_operand(
 
 machine operands(
     map: @Registers,
+    runtime_indices: @mutable |body|::RuntimeIndexPool,
     ops: @mutable [|body|::ScalarOperation],
     args: @mutable [u64],
     base: u64,
@@ -466,23 +470,29 @@ machine operands(
                 true -> lookup(map, op.right),
                 false -> op.right
             };
-            let index: u64 = optional_operand(map, op.runtime_index.value);
-            let outer_index: u64 = optional_operand(map, op.runtime_index.outer_value);
-            let end: u64 = optional_operand(map, op.runtime_index.end);
-            let measurement: u64 = optional_operand(map, op.runtime_index.measurement);
-            ops[i].runtime_index.measurement = measurement;
-            ops[i].runtime_index.value = index;
-            ops[i].runtime_index.outer_value = outer_index;
-            ops[i].runtime_index.end = end;
+            mutable rt_idx: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, op.runtime_index_slot);
+            let old_val: u64 = rt_idx.value;
+            let old_outer_val: u64 = rt_idx.outer_value;
+            let old_end: u64 = rt_idx.end;
+            let old_meas: u64 = rt_idx.measurement;
+            let index: u64 = optional_operand(map, old_val);
+            let outer_index: u64 = optional_operand(map, old_outer_val);
+            let end: u64 = optional_operand(map, old_end);
+            let measurement: u64 = optional_operand(map, old_meas);
+            rt_idx.measurement = measurement;
+            rt_idx.value = index;
+            rt_idx.outer_value = outer_index;
+            rt_idx.end = end;
+            let rt_ok: bool8 = op.runtime_index_slot == 0 || |body|::alloc_runtime_index(runtime_indices, @mutable ops[i].runtime_index_slot, rt_idx);
             ops[i].left = left;
             ops[i].right = right;
             let start: u64 = op.argument_start -| base;
             let limit: u64 = start +| op.argument_count;
             let kept: u64 = limit -| 1;
             transition {
-                (op.runtime_index.end != 0 && end == 0) || (op.runtime_index.measurement != 0 && measurement == 0) || (op.runtime_index.value != 0 && index == 0) || (op.runtime_index.outer_value != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
+                !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_val != 0 && index == 0) || (old_outer_val != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
                     false,
-                op.callable_argument == 0 -> operands(map, ops, args, base, i + 1),
+                op.callable_argument == 0 -> operands(map, runtime_indices, ops, args, base, i + 1),
                 !|body|::direct_call(op.kind) || op.argument_start < base || start >= limit || limit > args.length || kept >= limit || op.callable_argument > limit - start ->
                     false,
                 _ -> {
@@ -493,7 +503,7 @@ machine operands(
                     ops[i].callable_argument = 0;
                     transition arguments(map, @mutable args[..kept], 0) {
                         false -> false,
-                        true -> operands(map, ops, @mutable args[limit..], base +| limit, i + 1)
+                        true -> operands(map, runtime_indices, ops, @mutable args[limit..], base +| limit, i + 1)
                     }
                 }
             }
@@ -642,8 +652,8 @@ public machine compact_with_registers(
             mark_writes(map, @blocks.records, @ops[..], 0);
             transition {
                 !block_parameters(map, blocks, first, count) -> 0,
-                !results(map, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
-                !operands(map, ops, args, first_argument, 0) || !exits(map, blocks, first, count) -> 0,
+                !results(map, @blocks.record_results, @mutable blocks.rows[first..first + count], ops, 0, 0) -> 0,
+                !operands(map, @mutable blocks.runtime_indices, ops, args, first_argument, 0) || !exits(map, blocks, first, count) -> 0,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> 0,
                 _ -> map.count + 1
             }

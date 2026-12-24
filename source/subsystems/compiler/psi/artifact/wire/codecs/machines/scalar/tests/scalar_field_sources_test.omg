@@ -115,7 +115,9 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     |fixtures|::require_true(|conditions|::value_id(|sources|::source(@table, @caller, @elements[..], @observed[..], 1, 1, 0)) == 2);
     observed[1].kind = |body|::UNIT_CALL;
     |fixtures|::require_true(|sources|::source(@table, @caller, @elements[..], @observed[..], 1, 1, 0) in |conditions|::Term::Invalid);
-    read.runtime_index.value = 1;
+    table.runtime_indices.count = 1;
+    table.runtime_indices.rows[0].value = 1;
+    read.runtime_index_slot = 1u16;
     |fixtures|::require_true(|body|::result_interval("", @caller, @table, @elements[..], @params[..], @ops[..], read).lo == 0);
 }
 
@@ -133,11 +135,9 @@ public machine test_linked_record_facts_follow_the_copy()
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
     mutable ops: [|body|::ScalarOperation; 3];
-    ops[0] = |body|::ScalarOperation {
-        kind: |body|::SCALAR_CALL,
-        record_result: |inputs|::RecordResult { place: 2, count: 2, storage: 1, .. },
-        ..
-    };
+    table.record_results.count = 1;
+    table.record_results.rows[0] = |inputs|::RecordResult { place: 2, count: 2, storage: 1, .. };
+    ops[0] = |body|::ScalarOperation { kind: |body|::SCALAR_CALL, record_result_slot: 1u16, .. };
     ops[1] = |body|::ScalarOperation {
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
         left: 3,
@@ -781,11 +781,13 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
         requirements: |inputs|::RequirementSpan { start: 0, end: bound.length },
         ..
     };
+    table.runtime_indices.count = 1;
+    table.runtime_indices.rows[0] = |body|::RuntimeIndex { value: 4, field: 2, extent: 1, .. };
     mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
         kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
         left: 1,
         result: |body|::ScalarValue { id: 9, scalar_type: word },
-        runtime_index: |body|::RuntimeIndex { value: 4, field: 2, extent: 1, .. },
+        runtime_index_slot: 1u16,
         ..
     };
     mutable args: [u64; 1];
@@ -793,9 +795,9 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     mutable prior: [|body|::ScalarOperation; 1];
     let last: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
     |fixtures|::require_true(last.valid && last.hi == 60);
-    op.runtime_index.field = 1;
-    op.runtime_index.extent = 2;
-    op.runtime_index.carrier = |body|::unsigned_type(64);
+    table.runtime_indices.rows[0].field = 1;
+    table.runtime_indices.rows[0].extent = 2;
+    table.runtime_indices.rows[0].carrier = |body|::unsigned_type(64);
     let either: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
     // A bound on only one element leaves the full result type possible.
     let full: |ranges|::ScalarInterval = |ranges|::full_range(word);
@@ -998,6 +1000,8 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
     ops[1].preserves_inputs = true;
     |fixtures|::require_true(|conditions|::same(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0), |conditions|::Term::Constant { bits: 0 }));
-    ops[1].record_result.place = 1;
+    table.record_results.count = 1;
+    table.record_results.rows[0].place = 1;
+    ops[1].record_result_slot = 1u16;
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
 }

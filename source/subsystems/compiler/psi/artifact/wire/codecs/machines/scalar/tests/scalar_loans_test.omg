@@ -257,6 +257,8 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
 public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     satisfies ScalarLoansTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rr_pool: |body|::RecordResultPool;
     mutable routes: |crash_routes|::RoutePool;
     // Places:
     //   1: owned [u8; 4] backing array (storage 10)
@@ -376,6 +378,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @call_wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable bad_alias_op,
         site,
         @mutable records,
@@ -409,6 +413,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @call_wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable bad_ref_op,
         ref_site,
         @mutable records,
@@ -428,6 +434,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @call_wire[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable ok_call_op,
         site,
         @mutable records,
@@ -438,7 +446,10 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         true
     ));
     |fixtures|::require_true(pos.offset == call_wire.length && |homes|::is_open_view(@locals, 3u64) && locals.slots[4].live);
-    |fixtures|::require_true(ok_call_op.record_result.place == 5u64 && ok_call_op.record_result.storage == 30u64);
+    |fixtures|::require_true(|body|::get_record_result(@rr_pool, ok_call_op.record_result_slot).place == 5u64 && |body|::get_record_result(
+        @rr_pool,
+        ok_call_op.record_result_slot
+    ).storage == 30u64);
     |fixtures|::require_true(ok_call_op.record_arguments.count == 2u16);
 
     // Entry-block affine array_field_position: positive in entry block, negative when closed or write-only.
@@ -479,6 +490,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
 public machine test_concurrent_open_element_views_and_aliasing()
     satisfies ScalarLoansTests::run
     crashes? Trap {
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rr_pool: |body|::RecordResultPool;
     mutable routes: |crash_routes|::RoutePool;
     // Place 1: src [u8; 4], Place 2: dst [u8; 4],
     // Place 3: shared @[u8] from place 1, Place 4: mutable @mutable [u8] from place 2,
@@ -594,6 +607,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @w1[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op1,
         empty_site,
         @mutable records,
@@ -631,6 +646,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @bad_mut_w[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable bad_mut_op,
         empty_site,
         @mutable records,
@@ -664,6 +681,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @w7[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op7,
         empty_site,
         @mutable records,
@@ -701,6 +720,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @w2[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable op2,
         empty_site,
         @mutable records,
@@ -735,6 +756,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @sub_w[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable sub_op,
         empty_site,
         @mutable records,
@@ -773,6 +796,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @call_w[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable bad_parent_call,
         call_site,
         @mutable records,
@@ -791,6 +816,8 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @call_w[..],
         @mutable pos,
         @mutable routes,
+        @mutable rt_pool,
+        @mutable rr_pool,
         @mutable ok_call,
         call_site,
         @mutable records,

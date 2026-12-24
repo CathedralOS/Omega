@@ -138,7 +138,7 @@ machine walk(
                 write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
                     transition {
                         write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
-                        write.runtime_index.value != 0 -> invalid,
+                        |scalar|::get_runtime_index(@table.runtime_indices, write.runtime_index_slot).value != 0 -> invalid,
                         write.constant == field -> value(write.right),
                         _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
                     }
@@ -173,12 +173,15 @@ machine walk(
                 |scalar|::record_copy(write.kind) -> {
                     transition {
                         write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
-                        write.runtime_index.value != 0 -> {
+                        |scalar|::get_runtime_index(@table.runtime_indices, write.runtime_index_slot).value != 0 -> {
                             // Writing an element through a mutable record view
                             // leaves the view's [pointer, length] descriptor intact.
                             // Reading a view element or writing a runtime-indexed
                             // fixed record array invalidates field tracking.
-                            transition write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && write.runtime_index.extent == 0 {
+                            transition write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && |scalar|::get_runtime_index(
+                                    @table.runtime_indices,
+                                    write.runtime_index_slot
+                                ).extent == 0 {
                                 true -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
                                 false -> invalid
                             }
@@ -202,9 +205,9 @@ machine walk(
                 },
                 (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
                     walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
-                |scalar|::direct_call(write.kind) && write.record_result.place == place && field < write.returned.count && field < write.record_result.count ->
+                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, write.record_result_slot).place == place && field < write.returned.count && field < |scalar|::get_record_result(@table.record_results, write.record_result_slot).count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
-                |scalar|::direct_call(write.kind) && write.record_result.place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, write.record_arguments, place))) ->
+                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, write.record_result_slot).place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, write.record_arguments, place))) ->
                     walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL) ->
                     invalid,

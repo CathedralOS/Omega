@@ -300,6 +300,7 @@ public machine test_whole_array_copy_snapshots_an_incoming_pointer_into_a_new_ho
         @args[..],
         @mutable locals,
         copy,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         0,
@@ -346,6 +347,7 @@ public machine test_reference_result_returns_the_pointer_and_reads_the_declared_
         @values[..0],
         @mutable locals,
         read,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         at,
@@ -423,6 +425,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
         @no_values[..],
         @mutable locals,
         read,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         false,
         at,
@@ -444,6 +447,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
         @no_values[..],
         @mutable locals,
         update,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         step.next_dest,
@@ -512,6 +516,7 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
         @no_values[..],
         @mutable locals,
         read,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_I64,
         false,
         at,
@@ -1449,6 +1454,7 @@ public machine test_sum_membership_compares_the_incoming_discriminant(
         @values[..0],
         @mutable locals,
         membership,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_BOOL,
         false,
         0,
@@ -1542,6 +1548,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
         @no_values[..],
         @mutable locals,
         read,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         false,
         at,
@@ -1614,6 +1621,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
         @no_values[..],
         @mutable locals,
         view,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -1625,6 +1633,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
         @no_values[..],
         @mutable locals,
         view,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -1658,6 +1667,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
         @no_values[..],
         @mutable locals,
         release,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         at,
@@ -1668,6 +1678,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
         @no_values[..],
         @mutable locals,
         release,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         at,
@@ -1696,17 +1707,17 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
     mutable blocks: [|inputs|::BlockInputs; 0];
     require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..]));
     mutable args: [u64; 0];
+    mutable read_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 3,
+        carrier: |scalar_body|::unsigned_type(64),
+        obligation: 11,
+        ..
+    };
     mutable read: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 7,
         kind: |structural|::OP_BYTE_SEQUENCE_READ,
         result: |scalar_body|::ScalarValue { id: 4, scalar_type: |scalar_body|::unsigned_type(8) },
         left: 1,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 3,
-            carrier: |scalar_body|::unsigned_type(64),
-            obligation: 11,
-            ..
-        },
         ..
     };
     require_ok(!|places|::lower(
@@ -1714,17 +1725,19 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
         @args[..],
         @mutable locals,
         read,
+        read_rt_1,
         |abstract_ir|::SCALAR_TYPE_U8,
         false,
         0,
         @mutable bufs.bridge_workspace.input_program
     ).ok);
-    read.runtime_index.measurement = 2;
+    read_rt_1.measurement = 2;
     let step: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..],
         @mutable locals,
         read,
+        read_rt_1,
         |abstract_ir|::SCALAR_TYPE_U8,
         false,
         0,
@@ -1820,6 +1833,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
             arguments,
             @mutable locals,
             op,
+            |scalar_body|::RuntimeIndex { .. },
             |abstract_ir|::SCALAR_TYPE_UNIT,
             true,
             start,
@@ -1844,6 +1858,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
                     arguments,
                     @mutable locals,
                     transfer,
+                    |scalar_body|::RuntimeIndex { .. },
                     |abstract_ir|::SCALAR_TYPE_UNIT,
                     true,
                     start,
@@ -2202,6 +2217,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[0],
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         start,
@@ -2214,6 +2230,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         start,
@@ -2226,6 +2243,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         capacity,
@@ -2238,6 +2256,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
         @bufs.bridge_workspace.arguments[..],
         @mutable locals,
         bufs.bridge_workspace.operations[1],
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         start,
@@ -2733,7 +2752,17 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
         op: |scalar_body|::ScalarOperation
     ) -> bool8 {
         mutable args: [u64; 0];
-        |places|::lower(@bufs.publish_input.blocks.records, @args[..], locals, op, 0, true, 0, @mutable bufs.bridge_workspace.input_program).ok
+        |places|::lower(
+            @bufs.publish_input.blocks.records,
+            @args[..],
+            locals,
+            op,
+            |scalar_body|::RuntimeIndex { .. },
+            0,
+            true,
+            0,
+            @mutable bufs.bridge_workspace.input_program
+        ).ok
     }
 }
 
@@ -2842,6 +2871,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
         @no_values[..],
         @mutable locals,
         copy,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         at,
@@ -2888,6 +2918,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @no_values[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -2906,6 +2937,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @no_values[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         at,
@@ -2935,6 +2967,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
         @no_values[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         at,
@@ -2990,6 +3023,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
         @no_values[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -3054,6 +3088,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         @args[..0],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -3069,6 +3104,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
         @args[..0],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -3114,6 +3150,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
         @args[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -3153,19 +3190,19 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     locals.next_register = 6;
     require_ok(|places|::bind_record(@mutable locals, 1, 1, 3));
     mutable args: [u64; 1];
+    mutable op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 4,
+        obligation: 1,
+        field: 2,
+        extent: 2,
+        carrier: word,
+        ..
+    };
     mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 10,
         kind: |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
         left: 1,
         result: |scalar_body|::ScalarValue { id: 5, scalar_type: word },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 4,
-            obligation: 1,
-            field: 2,
-            extent: 2,
-            carrier: word,
-            ..
-        },
         ..
     };
     let step: |places|::FieldStep = |places|::lower(
@@ -3173,6 +3210,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
         @args[..0],
         @mutable locals,
         op,
+        op_rt_1,
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         0,
@@ -3183,12 +3221,13 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     let load: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[7];
     require_ok(stride.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && stride.immediate_magnitude == 8);
     require_ok(load.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && load.storage_byte_offset == 8 && load.result_value_id == 5);
-    op.runtime_index.extent = 3;
+    op_rt_1.extent = 3;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         op,
+        op_rt_1,
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         8,
@@ -3222,6 +3261,7 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
         @args[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         true,
         0,
@@ -3295,20 +3335,22 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         |scalar_body|::ScalarValue { id: 32, scalar_type: word }
     ];
     mutable ops: [|scalar_body|::ScalarOperation; 1];
+    bufs.publish_input.blocks.runtime_indices.count = 1;
+    bufs.publish_input.blocks.runtime_indices.rows[0] = |scalar_body|::RuntimeIndex {
+        value: 91,
+        end: 1,
+        measurement: 32,
+        carrier: word,
+        obligation: 17,
+        ..
+    };
     ops[0] = |scalar_body|::ScalarOperation {
         id: 5,
         kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
         result: |scalar_body|::ScalarValue { scalar_type: |scalar_body|::unit_result_type(), .. },
         left: 2,
         right: 1,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 91,
-            end: 1,
-            measurement: 32,
-            carrier: word,
-            obligation: 17,
-            ..
-        },
+        runtime_index_slot: 1u16,
         ..
     };
     mutable args: [u64; 0];
@@ -3323,7 +3365,11 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         @mutable ops[..],
         @mutable args[..]
     );
-    require_ok(locals.next_register == 6 && ops[0].runtime_index.value == 3 && ops[0].runtime_index.end == 4 && ops[0].runtime_index.measurement == 5);
+    require_ok(locals.next_register == 6 && |scalar_body|::get_runtime_index(@bufs.publish_input.blocks.runtime_indices, ops[0].runtime_index_slot).value == 3
+        && |scalar_body|::get_runtime_index(@bufs.publish_input.blocks.runtime_indices, ops[0].runtime_index_slot).end == 4 && |scalar_body|::get_runtime_index(
+        @bufs.publish_input.blocks.runtime_indices,
+        ops[0].runtime_index_slot
+    ).measurement == 5);
     mutable blocks: [|inputs|::BlockInputs; 0];
     require_ok(|places|::bind_parameters(@mutable locals, @bufs.publish_input.blocks.records, @blocks[..]));
     let step: |places|::FieldStep = |places|::lower(
@@ -3331,6 +3377,7 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
         @args[..],
         @mutable locals,
         ops[0],
+        |scalar_body|::get_runtime_index(@bufs.publish_input.blocks.runtime_indices, ops[0].runtime_index_slot),
         0,
         true,
         0,
@@ -3366,6 +3413,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
         @arguments[..],
         @mutable locals,
         op,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -3492,6 +3540,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
         @values[..],
         @mutable locals,
         store,
+        |scalar_body|::RuntimeIndex { .. },
         0,
         false,
         0,
@@ -3565,6 +3614,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..],
         @mutable locals,
         establish_bytes,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -3588,6 +3638,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..],
         @mutable locals,
         fixed_store,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         4,
@@ -3599,19 +3650,19 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         && emitted_fixed.storage_byte_offset == 2 && emitted_fixed.storage_access_bytes == 1);
 
     // Dynamic-index store a[v8] = v9 (stride 1).
+    mutable dynamic_store_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 8,
+        obligation: 1,
+        extent: 3,
+        carrier: |scalar_body|::unsigned_type(64),
+        ..
+    };
     mutable dynamic_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         left: 1,
         right: 9,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 8,
-            obligation: 1,
-            extent: 3,
-            carrier: |scalar_body|::unsigned_type(64),
-            ..
-        },
         ..
     };
     let step_dynamic: |places|::FieldStep = |places|::lower(
@@ -3619,6 +3670,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..],
         @mutable locals,
         dynamic_store,
+        dynamic_store_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         5,
@@ -3645,25 +3697,26 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..0],
         @mutable locals,
         establish_words,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         7,
         @mutable bufs.bridge_workspace.input_program
     );
     require_ok(step_words.ok && step_words.next_dest == 11 && locals.homes[1].address != 0);
+    mutable word_store_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        obligation: 2,
+        extent: 2,
+        carrier: |scalar_body|::unsigned_type(64),
+        ..
+    };
     let word_store: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5,
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
         left: 2,
         right: 6,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            obligation: 2,
-            extent: 2,
-            carrier: |scalar_body|::unsigned_type(64),
-            ..
-        },
         ..
     };
     let step_word_store: |places|::FieldStep = |places|::lower(
@@ -3671,6 +3724,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..0],
         @mutable locals,
         word_store,
+        word_store_rt_2,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         11,
@@ -3687,29 +3741,32 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..],
         @mutable locals,
         fixed_store,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         15,
         @mutable bufs.bridge_workspace.input_program
     ).ok);
-    dynamic_store.runtime_index.extent = 4;
+    dynamic_store_rt_1.extent = 4;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @init_args[..],
         @mutable locals,
         dynamic_store,
+        dynamic_store_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         15,
         @mutable bufs.bridge_workspace.input_program
     ).ok);
-    dynamic_store.runtime_index.extent = 3;
-    dynamic_store.runtime_index.obligation = 0;
+    dynamic_store_rt_1.extent = 3;
+    dynamic_store_rt_1.obligation = 0;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @init_args[..],
         @mutable locals,
         dynamic_store,
+        dynamic_store_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         15,
@@ -3722,6 +3779,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
         @init_args[..],
         @mutable locals,
         fixed_store,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         15,
@@ -3770,6 +3828,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         @init_args[..],
         @mutable locals,
         establish_array,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -3792,6 +3851,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         @init_args[..],
         @mutable locals,
         borrow_op,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         4,
@@ -3800,6 +3860,14 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     require_ok(step_borrow.ok && step_borrow.next_dest == 5 && locals.homes[1].reference);
 
     // Subslice place 2 -> place 3 with stride 4: emits const(4), mul, add, sub (4 ops).
+    mutable subslice_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        end: 6,
+        measurement: 7,
+        obligation: 1,
+        carrier: u64_type,
+        ..
+    };
     mutable subslice_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
@@ -3807,14 +3875,6 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         left: 3,
         right: 2,
         constant: 4,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            end: 6,
-            measurement: 7,
-            obligation: 1,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let step_subslice: |places|::FieldStep = |places|::lower(
@@ -3822,6 +3882,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         @init_args[..],
         @mutable locals,
         subslice_op,
+        subslice_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         5,
@@ -3834,18 +3895,18 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == |abstract_ir|::ADMIT_OP_SUB);
 
     // Measured element read from place 3 for i32: emits const(4), mul, add, load(4 bytes), sign extension (5 ops).
+    mutable read_op_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 8,
+        measurement: 9,
+        obligation: 2,
+        carrier: u64_type,
+        ..
+    };
     let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4,
         kind: |structural|::OP_BYTE_SEQUENCE_READ,
         result: |scalar_body|::ScalarValue { id: 10, scalar_type: i32_type },
         left: 3,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 8,
-            measurement: 9,
-            obligation: 2,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let step_read: |places|::FieldStep = |places|::lower(
@@ -3853,6 +3914,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         @init_args[..],
         @mutable locals,
         read_op,
+        read_op_rt_2,
         |abstract_ir|::SCALAR_TYPE_I32,
         false,
         9,
@@ -3873,6 +3935,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
         @init_args[..],
         @mutable locals,
         subslice_op,
+        subslice_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         14,
@@ -3917,6 +3980,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
         @init_args[..],
         @mutable locals,
         establish_array,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -3937,6 +4001,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
         @init_args[..],
         @mutable locals,
         mut_borrow,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         4,
@@ -3945,6 +4010,13 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     require_ok(step_borrow.ok && step_borrow.next_dest == 5 && locals.homes[1].reference);
 
     // Stride-4 write into @[i32] mutable view: const(4), mul, add, store(4 bytes) (4 ops).
+    mutable view_write_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        measurement: 6,
+        obligation: 1,
+        carrier: u64_type,
+        ..
+    };
     mutable view_write: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_ELEMENT_VIEW_WRITE,
@@ -3952,13 +4024,6 @@ public machine test_mutable_element_view_borrow_and_stride_store(
         left: 2,
         right: 11,
         constant: 4,
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            measurement: 6,
-            obligation: 1,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let step_write: |places|::FieldStep = |places|::lower(
@@ -3966,6 +4031,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
         @init_args[..],
         @mutable locals,
         view_write,
+        view_write_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         5,
@@ -3983,18 +4049,20 @@ public machine test_mutable_element_view_borrow_and_stride_store(
         @init_args[..],
         @mutable locals,
         view_write,
+        view_write_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         9,
         @mutable bufs.bridge_workspace.input_program
     ).ok);
     view_write.constant = 4;
-    view_write.runtime_index.obligation = 0;
+    view_write_rt_1.obligation = 0;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @init_args[..],
         @mutable locals,
         view_write,
+        view_write_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         9,
@@ -4016,20 +4084,20 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     locals.next_register = 7;
     require_ok(|places|::bind_record(@mutable locals, 1, 1, 3));
     mutable args: [u64; 1];
+    mutable op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 4,
+        obligation: 1,
+        field: 2,
+        extent: 2,
+        carrier: word,
+        ..
+    };
     mutable op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 10,
         kind: |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED,
         left: 1,
         right: 6,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 4,
-            obligation: 1,
-            field: 2,
-            extent: 2,
-            carrier: word,
-            ..
-        },
         ..
     };
     let step: |places|::FieldStep = |places|::lower(
@@ -4037,6 +4105,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
         @args[..0],
         @mutable locals,
         op,
+        op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -4049,12 +4118,13 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     require_ok(store.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && store.storage_byte_offset == 8 && store.right_value_id == 6);
 
     // Negative twin: member extent exceeding remaining record fields fails closed.
-    op.runtime_index.extent = 3;
+    op_rt_1.extent = 3;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         op,
+        op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         8,
@@ -4088,6 +4158,7 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
     require_ok(|places|::bind_record(@mutable locals, 1, 1, 5));
 
     mutable args: [u64; 1];
+    mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 2, .. };
     mutable borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 20,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
@@ -4095,7 +4166,6 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
         right: 1,
         constant: 4,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex { field: 2, .. },
         ..
     };
     let step: |places|::FieldStep = |places|::lower(
@@ -4103,6 +4173,7 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
         @args[..0],
         @mutable locals,
         borrow_op,
+        borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -4124,6 +4195,7 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
         @args[..0],
         @mutable locals,
         borrow_op,
+        borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         9,
@@ -4166,6 +4238,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @args[..],
         @mutable locals,
         zero_arr,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -4205,6 +4278,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @args[..],
         @mutable locals,
         init_rec,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s1.next_dest,
@@ -4227,6 +4301,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @args[..],
         @mutable locals,
         read_len,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         s2.next_dest,
@@ -4249,6 +4324,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @args[..],
         @mutable locals,
         read_byte,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         true,
         s3.next_dest,
@@ -4278,6 +4354,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
         @args[..],
         @mutable locals,
         bad_init,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s4.next_dest,
@@ -4325,6 +4402,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @args[..],
         @mutable locals,
         zero_arr,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -4349,6 +4427,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @args[..],
         @mutable locals,
         init_item,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s1.next_dest,
@@ -4372,6 +4451,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @args[..],
         @mutable locals,
         replace_elem,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s2.next_dest,
@@ -4393,6 +4473,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @args[..],
         @mutable locals,
         read_replaced,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
         s3.next_dest,
@@ -4415,6 +4496,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @args[..],
         @mutable locals,
         read_zero,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
         s4.next_dest,
@@ -4440,6 +4522,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
         @args[..],
         @mutable locals,
         bad_replace,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s5.next_dest,
@@ -4498,6 +4581,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         zero_arr,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -4513,6 +4597,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(bufs.bridge_workspace.input_program.operations[0].local_storage_bytes == 24);
 
     // 2. Borrow Place 2 (@mutable [Mix]) from Place 1 ([Mix; 2], extent=2, runtime_index.field=1).
+    mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 1, .. };
     let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
@@ -4520,7 +4605,6 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         right: 1,
         constant: 2,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex { field: 1, .. },
         ..
     };
     let s2: |places|::FieldStep = |places|::lower(
@@ -4528,6 +4612,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         borrow_op,
+        borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         13,
@@ -4538,6 +4623,13 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(bufs.bridge_workspace.input_program.operations[13].immediate_magnitude == 2);
 
     // 3. Projected read of Mix.b (u32, stride=12, byte_offset=4) from Place 2.
+    mutable read_op_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        measurement: 6,
+        obligation: 7,
+        carrier: u64_type,
+        ..
+    };
     let read_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_BYTE_SEQUENCE_READ,
@@ -4545,13 +4637,6 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         constant: 12,
         constant_high: 4,
         result: |scalar_body|::ScalarValue { id: 10, scalar_type: u32_type },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            measurement: 6,
-            obligation: 7,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let s3: |places|::FieldStep = |places|::lower(
@@ -4559,6 +4644,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         read_op,
+        read_op_rt_2,
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
         14,
@@ -4572,6 +4658,15 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(read_load_op.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD && read_load_op.storage_byte_offset == 4 && read_load_op.storage_access_bytes == 4);
 
     // 4. Projected write of Mix.c (u8, stride=12, byte_offset=8, field=3, extent=1) to Place 2.
+    mutable write_op_rt_3: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        measurement: 6,
+        obligation: 7,
+        field: 3,
+        projected_bytes: 1,
+        carrier: u64_type,
+        ..
+    };
     let write_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4,
         kind: |structural|::OP_ELEMENT_VIEW_WRITE,
@@ -4580,15 +4675,6 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         constant: 12,
         constant_high: 8,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            measurement: 6,
-            obligation: 7,
-            field: 3,
-            projected_bytes: 1,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let s4: |places|::FieldStep = |places|::lower(
@@ -4596,6 +4682,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         write_op,
+        write_op_rt_3,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         19,
@@ -4607,13 +4694,15 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(write_store_op.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && write_store_op.storage_byte_offset == 8 && write_store_op.storage_access_bytes == 1);
 
     // Negative twin: projected OP_ELEMENT_VIEW_WRITE with nonzero fixed-array extent fails closed.
+    mutable bad_extent_write_rt_4: |scalar_body|::RuntimeIndex = write_op_rt_3;
     mutable bad_extent_write: |scalar_body|::ScalarOperation = write_op;
-    bad_extent_write.runtime_index.extent = 1;
+    bad_extent_write_rt_4.extent = 1;
     let s4_bad: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         bad_extent_write,
+        bad_extent_write_rt_4,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         23,
@@ -4622,6 +4711,14 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(!s4_bad.ok);
 
     // 5. Subslice Place 2 -> Place 3 with element stride 12.
+    mutable sub_op_rt_5: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        end: 6,
+        measurement: 6,
+        obligation: 7,
+        carrier: u64_type,
+        ..
+    };
     let sub_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5,
         kind: |structural|::OP_BYTE_SEQUENCE_SUBSLICE,
@@ -4629,14 +4726,6 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         right: 2,
         constant: 12,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            end: 6,
-            measurement: 6,
-            obligation: 7,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let s5: |places|::FieldStep = |places|::lower(
@@ -4644,6 +4733,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         sub_op,
+        sub_op_rt_5,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         23,
@@ -4653,6 +4743,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     require_ok(bufs.bridge_workspace.input_program.operations[23].immediate_magnitude == 12);
 
     // Negative twin 1: projected read field offset + size exceeds element stride (9 + 4 > 12).
+    mutable bad_read_rt_6: |scalar_body|::RuntimeIndex = read_op_rt_2;
     mutable bad_read: |scalar_body|::ScalarOperation = read_op;
     bad_read.constant_high = 9;
     require_ok(!|places|::lower(
@@ -4660,6 +4751,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         bad_read,
+        bad_read_rt_6,
         |abstract_ir|::SCALAR_TYPE_U32,
         true,
         s5.next_dest,
@@ -4667,6 +4759,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     ).ok);
 
     // Negative twin 2: projected write field offset + extent exceeds element stride (12 + 1 > 12).
+    mutable bad_write_rt_7: |scalar_body|::RuntimeIndex = write_op_rt_3;
     mutable bad_write: |scalar_body|::ScalarOperation = write_op;
     bad_write.constant_high = 12;
     require_ok(!|places|::lower(
@@ -4674,6 +4767,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         bad_write,
+        bad_write_rt_7,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s5.next_dest,
@@ -4681,6 +4775,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     ).ok);
 
     // Negative twin 3: subslice stride above 512 fails closed.
+    mutable bad_sub_rt_8: |scalar_body|::RuntimeIndex = sub_op_rt_5;
     mutable bad_sub: |scalar_body|::ScalarOperation = sub_op;
     bad_sub.constant = 513;
     require_ok(!|places|::lower(
@@ -4688,6 +4783,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
         @args[..0],
         @mutable locals,
         bad_sub,
+        bad_sub_rt_8,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         s5.next_dest,
@@ -4746,6 +4842,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @args[..0],
         @mutable locals,
         zero_arr,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -4753,6 +4850,7 @@ public machine test_record_view_whole_element_copy_lowering(
     );
     require_ok(s1.ok && s1.next_dest == 13);
 
+    mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 1, .. };
     let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_ELEMENT_VIEW,
@@ -4760,7 +4858,6 @@ public machine test_record_view_whole_element_copy_lowering(
         right: 1,
         constant: 2,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex { field: 1, .. },
         ..
     };
     let s2: |places|::FieldStep = |places|::lower(
@@ -4768,6 +4865,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @args[..0],
         @mutable locals,
         borrow_op,
+        borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         13,
@@ -4776,6 +4874,13 @@ public machine test_record_view_whole_element_copy_lowering(
     require_ok(s2.ok && s2.next_dest == 14);
 
     // Negative twin 1: stride too small for field c (offset 8 + size 1 > 8) fails closed.
+    mutable bad_stride_op_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        measurement: 6,
+        obligation: 7,
+        carrier: u64_type,
+        ..
+    };
     let bad_stride_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
@@ -4784,13 +4889,6 @@ public machine test_record_view_whole_element_copy_lowering(
         constant: 8,
         constant_high: 3,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            measurement: 6,
-            obligation: 7,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     require_ok(!|places|::lower(
@@ -4798,6 +4896,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @args[..0],
         @mutable locals,
         bad_stride_op,
+        bad_stride_op_rt_2,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -4805,14 +4904,16 @@ public machine test_record_view_whole_element_copy_lowering(
     ).ok);
 
     // Negative twin 2: missing measurement (0) fails closed.
+    mutable bad_meas_op_rt_3: |scalar_body|::RuntimeIndex = bad_stride_op_rt_2;
     mutable bad_meas_op: |scalar_body|::ScalarOperation = bad_stride_op;
     bad_meas_op.constant = 12;
-    bad_meas_op.runtime_index.measurement = 0;
+    bad_meas_op_rt_3.measurement = 0;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         bad_meas_op,
+        bad_meas_op_rt_3,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -4820,6 +4921,7 @@ public machine test_record_view_whole_element_copy_lowering(
     ).ok);
 
     // Negative twin 3: non-view source (place 1) with runtime_index fails closed.
+    mutable bad_src_op_rt_4: |scalar_body|::RuntimeIndex = bad_stride_op_rt_2;
     mutable bad_src_op: |scalar_body|::ScalarOperation = bad_stride_op;
     bad_src_op.constant = 12;
     bad_src_op.right = 1;
@@ -4828,6 +4930,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @args[..0],
         @mutable locals,
         bad_src_op,
+        bad_src_op_rt_4,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -4837,6 +4940,13 @@ public machine test_record_view_whole_element_copy_lowering(
     // Positive: whole-record copy from @[Mix] (place 2) -> local Mix (place 3) with stride=12, field_count=3.
     // Re-init locals cleanly since negative twin 1 established place 3 before failing on field 2.
     locals.homes[2] = |places|::RecordHome { .. };
+    mutable copy_op_rt_5: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        measurement: 6,
+        obligation: 7,
+        carrier: u64_type,
+        ..
+    };
     let copy_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 3,
         kind: |structural|::OP_STRUCTURAL_LEAF_COPY,
@@ -4845,13 +4955,6 @@ public machine test_record_view_whole_element_copy_lowering(
         constant: 12,
         constant_high: 3,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            measurement: 6,
-            obligation: 7,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     let s3: |places|::FieldStep = |places|::lower(
@@ -4859,6 +4962,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @args[..0],
         @mutable locals,
         copy_op,
+        copy_op_rt_5,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -4889,6 +4993,7 @@ public machine test_record_view_whole_element_copy_lowering(
         @args[..0],
         @mutable locals,
         read_b,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U32,
         false,
         23,
@@ -5092,6 +5197,7 @@ public machine test_byte_sequence_literal_lowering(
         @args[..0],
         @mutable locals,
         read_len,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_U64,
         false,
         10u64,
@@ -5155,6 +5261,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @args[..0],
         @mutable locals,
         zero_arr,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         0,
@@ -5163,6 +5270,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(s1.ok && s1.next_dest == 13);
 
     // 2. Establish @mutable [Mix] view (place 2) over place 1.
+    mutable borrow_op_rt_1: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { field: 1, .. };
     let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 2,
         kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
@@ -5170,7 +5278,6 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         right: 1,
         constant: 2,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex { field: 1, .. },
         ..
     };
     let s2: |places|::FieldStep = |places|::lower(
@@ -5178,6 +5285,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @args[..0],
         @mutable locals,
         borrow_op,
+        borrow_op_rt_1,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         13,
@@ -5202,6 +5310,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @args[..],
         @mutable locals,
         rec_op,
+        |scalar_body|::RuntimeIndex { .. },
         |abstract_ir|::SCALAR_TYPE_UNIT,
         true,
         14,
@@ -5210,6 +5319,14 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(s3.ok && s3.next_dest == 14);
 
     // Negative twin 1: nonzero extent on mutable record view write fails closed.
+    mutable bad_view_extent_rt_2: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex {
+        value: 5,
+        measurement: 6,
+        obligation: 7,
+        extent: 2,
+        carrier: u64_type,
+        ..
+    };
     let bad_view_extent: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 4,
         kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
@@ -5218,14 +5335,6 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         constant: 12,
         constant_high: 3,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex {
-            value: 5,
-            measurement: 6,
-            obligation: 7,
-            extent: 2,
-            carrier: u64_type,
-            ..
-        },
         ..
     };
     require_ok(!|places|::lower(
@@ -5233,6 +5342,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @args[..0],
         @mutable locals,
         bad_view_extent,
+        bad_view_extent_rt_2,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -5240,14 +5350,16 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     ).ok);
 
     // Negative twin 2: stride too small for field c (offset 8 + size 1 > 8) fails closed.
+    mutable bad_view_stride_rt_3: |scalar_body|::RuntimeIndex = bad_view_extent_rt_2;
     mutable bad_view_stride: |scalar_body|::ScalarOperation = bad_view_extent;
-    bad_view_stride.runtime_index.extent = 0;
+    bad_view_stride_rt_3.extent = 0;
     bad_view_stride.constant = 8;
     require_ok(!|places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         bad_view_stride,
+        bad_view_stride_rt_3,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -5255,13 +5367,15 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     ).ok);
 
     // Positive 1: @mutable [Mix] runtime-indexed whole-record write emits CONST(12), MUL, ADD, and 3 STORE_FIELD ops (0/1B, 4/4B, 8/1B).
+    mutable view_replace_op_rt_4: |scalar_body|::RuntimeIndex = bad_view_extent_rt_2;
     mutable view_replace_op: |scalar_body|::ScalarOperation = bad_view_extent;
-    view_replace_op.runtime_index.extent = 0;
+    view_replace_op_rt_4.extent = 0;
     let s4: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         view_replace_op,
+        view_replace_op_rt_4,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         14,
@@ -5279,6 +5393,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     require_ok(st2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && st2.storage_byte_offset == 8 && st2.storage_access_bytes == 1 && st2.right_value_id == 13);
 
     // Negative twin 3: fixed record array write with mismatched extent (3 != 2) fails closed.
+    mutable bad_arr_extent_rt_5: |scalar_body|::RuntimeIndex = |scalar_body|::RuntimeIndex { value: 5, obligation: 8, extent: 3, carrier: u64_type, .. };
     let bad_arr_extent: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
         id: 5,
         kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
@@ -5287,7 +5402,6 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         constant: 3,
         constant_high: 0,
         result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
-        runtime_index: |scalar_body|::RuntimeIndex { value: 5, obligation: 8, extent: 3, carrier: u64_type, .. },
         ..
     };
     require_ok(!|places|::lower(
@@ -5295,6 +5409,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
         @args[..0],
         @mutable locals,
         bad_arr_extent,
+        bad_arr_extent_rt_5,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         20,
@@ -5302,13 +5417,15 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     ).ok);
 
     // Positive 2: [Mix; 2] fixed record array runtime-indexed write emits CONST(12), MUL, ADD, and 3 STORE_FIELD ops.
+    mutable arr_replace_op_rt_6: |scalar_body|::RuntimeIndex = bad_arr_extent_rt_5;
     mutable arr_replace_op: |scalar_body|::ScalarOperation = bad_arr_extent;
-    arr_replace_op.runtime_index.extent = 2;
+    arr_replace_op_rt_6.extent = 2;
     let s5: |places|::FieldStep = |places|::lower(
         @bufs.publish_input.blocks.records,
         @args[..0],
         @mutable locals,
         arr_replace_op,
+        arr_replace_op_rt_6,
         |abstract_ir|::SCALAR_TYPE_UNIT,
         false,
         20,
