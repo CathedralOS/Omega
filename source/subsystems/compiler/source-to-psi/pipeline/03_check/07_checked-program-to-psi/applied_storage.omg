@@ -189,7 +189,7 @@ public machine installed_record(
         !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
         !description && selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> false,
         resolved.symbol_kind[slot] != |symbols|::KIND_DATA -> false,
-        _ -> resolved.installed_core[slot]
+        _ -> |symbols|::installed_core_at(resolved, slot)
     }
 }
 

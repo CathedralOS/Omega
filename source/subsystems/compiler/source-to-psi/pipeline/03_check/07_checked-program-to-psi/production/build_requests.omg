@@ -82,8 +82,8 @@ machine has_build_role(
         kind == |types|::TY_KIND_GENERIC_INSTANCE && (!|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 0) -> false,
         symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ ->
-            resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL
-                && resolved.build_role[slot] == role
+            |symbols|::build_prelude_data_at(resolved, slot) && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL
+                && |symbols|::build_role_at(resolved, slot) == role
     }
 }
 

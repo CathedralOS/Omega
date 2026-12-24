@@ -34,7 +34,7 @@ machine tests_field(
     let plan: u64 = resolved.build_plan as u64;
     transition {
         loan.op != |ir|::OP_BORROW || loan.arg_b != |types|::REF_ACCESS_SHARED || field == 0 || field >= value || field > program.insts.length -> false,
-        plan == 0 || plan > program.records.length || plan > resolved.build_prelude_data.length || !resolved.build_prelude_data[plan - 1] -> false,
+        plan == 0 || plan > program.records.length || plan > |symbols|::MAX_SYMBOLS || !|symbols|::build_prelude_data_at(resolved, plan - 1) -> false,
         _ -> {
             let read: |ir|::LoweredInst = program.insts[field - 1];
             let base: u64 = read.arg_a as u64;
@@ -74,7 +74,7 @@ machine field_type(
                             transition {
                                 field.erased || key == 0 || key > resolved.symbol_kind.length || field.symbol > resolved.symbol_count -> 0,
                                 resolved.symbol_kind[key - 1] != |symbols|::KIND_FIELD || resolved.symbol_parent[key - 1] != owner -> 0,
-                                resolved.build_role[key - 1] != role -> 0,
+                                |symbols|::build_role_at(resolved, key - 1) != role -> 0,
                                 _ -> field.type_id
                             }
                         }

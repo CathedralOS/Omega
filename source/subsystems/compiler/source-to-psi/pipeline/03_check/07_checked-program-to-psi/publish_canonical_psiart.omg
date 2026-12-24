@@ -383,9 +383,9 @@ machine matches_entry(
 ) -> bool8 {
     let key: u64 = symbol as u64;
     transition {
-        key == 0 || key > program.types.declarations.length -> false,
-        unbound -> program.types.declarations[key - 1].default_entry,
-        _ -> requested != 0 && program.types.declarations[key - 1].entry_name == requested
+        key == 0 || key > |typed_table|::MAX_SYMBOLS -> false,
+        unbound -> |typed_table|::declaration_at(@program.types, key - 1).default_entry,
+        _ -> requested != 0 && |typed_table|::declaration_at(@program.types, key - 1).entry_name == requested
     }
 }
 

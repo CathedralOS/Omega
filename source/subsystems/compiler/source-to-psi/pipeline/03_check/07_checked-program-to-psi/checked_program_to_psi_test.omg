@@ -123,7 +123,7 @@ public machine test_extend_reach_requires_installed_declaration_roles()
     record(@mutable types, 2, |facts|::ROLE_DEPENDENCY_OPTIONS);
     record(@mutable types, 3, |facts|::ROLE_BOUNDARY_SERVICE_REFERENCE);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ExtendReach, 6, 23) in |requests|::Request::ExtendReach);
-    types.publication.build_role[3] = 0;
+    _ = |declarations|::set_build_role(@mutable types.publication, 3u64, 0u8);
     require_ok(|requests|::classify(@types.publication, @types, |facts|::RequestMember::ExtendReach, 6, 23) in |requests|::Request::Unsupported);
 
     machine record(
@@ -134,8 +134,8 @@ public machine test_extend_reach_requires_installed_declaration_roles()
         requires slot <= 3 {
         types.publication.symbol_kind[slot] = |declarations|::KIND_DATA;
         types.publication.symbol_parent[slot] = |declarations|::ROOT_SYMBOL;
-        types.publication.build_prelude_data[slot] = true;
-        types.publication.build_role[slot] = role;
+        _ = |declarations|::set_build_prelude_data(@mutable types.publication, slot, true);
+        _ = |declarations|::set_build_role(@mutable types.publication, slot, role);
         types.pool.kind[slot + 17] = |facts|::TY_KIND_DATA;
         types.pool.data_a[slot + 17] = (slot + 1) as u32;
     }
