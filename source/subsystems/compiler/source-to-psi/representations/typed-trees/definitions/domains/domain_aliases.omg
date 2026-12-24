@@ -21,10 +21,6 @@ const DA_EDGE_ENTER: u8 = 0u8;
 const DA_EDGE_FINISH: u8 = 1u8;
 
 public const DA_INVALID_ID: u32 = 4294967295u32;
-public const DA_MAX_DOMAINS: u64 = 64u64;
-public const DA_MAX_MEMBERS: u64 = 128u64;
-public const DA_MAX_EDGES: u64 = 128u64;
-public const DA_MAX_LEAVES: u64 = 64u64;
 
 public data DomainDefRow [copy] {
     symbol: u32;
@@ -43,13 +39,6 @@ public data DomainMemberEdge [copy] {
     semantic_id: u32;
 }
 
-public data DomainAliasGraph [copy] {
-    defs: [DomainDefRow; 64];
-    defs_len: u64;
-    members: [DomainMemberEdge; 128];
-    members_len: u64;
-}
-
 public const DA_MAX_RANK_DIM: u64 = 1073741824u64;
 
 public data DomainStackEdge [copy] {
@@ -66,14 +55,6 @@ public data DomainLeaf [copy] {
 
 public data DomainResolveOutcome [copy] {
     status: u8;
-    leaves_len: u64;
-}
-
-public data DomainAliasScratch [copy] {
-    visited: [u8; 64];
-    edges: [DomainStackEdge; 128];
-    edges_len: u64;
-    leaves: [DomainLeaf; 64];
     leaves_len: u64;
 }
 
@@ -417,26 +398,4 @@ public machine da_resolve_leaves_slices(
         },
         _ -> DomainResolveOutcome { status: DA_ERR_OVERFLOW, leaves_len: 0u64 }
     }
-}
-
-public machine da_resolve_leaves(
-    graph: @DomainAliasGraph,
-    scratch: @mutable DomainAliasScratch,
-    root_symbol: u32
-) -> u8
-    reaches none {
-    scratch.leaves_len = 0u64;
-    scratch.edges_len = 0u64;
-    let out: DomainResolveOutcome = da_resolve_leaves_slices(
-        @graph.defs[..],
-        graph.defs_len,
-        @graph.members[..],
-        graph.members_len,
-        @mutable scratch.visited[..],
-        @mutable scratch.edges[..],
-        @mutable scratch.leaves[..],
-        root_symbol
-    );
-    scratch.leaves_len = out.leaves_len;
-    out.status
 }

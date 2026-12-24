@@ -7,8 +7,6 @@ and `visited` arrays (zero BTreeSet) with shadowing and cycle refusal.
 */
 
 public const MPS_INVALID_SYM: u32 = 4294967295u32;
-public const MPS_MAX_SCOPES: u64 = 64u64;
-public const MPS_MAX_PARAMS: u64 = 128u64;
 
 public data ScopeParamRow [copy] {
     symbol: u32;
@@ -22,20 +20,6 @@ public data LexicalScopeRow [copy] {
     parent_symbol: u32;
     params_start: u32;
     params_len: u32;
-}
-
-public data MachineScopeGraph [copy] {
-    scopes: [LexicalScopeRow; 64];
-    scopes_len: u64;
-    params: [ScopeParamRow; 128];
-    params_len: u64;
-}
-
-public data MachineScopeScratch [copy] {
-    nearer_names: [u32; 128];
-    nearer_len: u64;
-    visited: [u32; 64];
-    visited_len: u64;
 }
 
 public data MachineContractLookup [copy] {
@@ -396,26 +380,4 @@ public machine mps_lookup_machine_parameter_contract_slices(
             mps_walk_scopes_slice(scopes, params, visited_flags, visited_scopes, scope_count, param_count, scopes_sorted, machine_scope_sym, target_sym, 0u64)
         }
     }
-}
-
-public machine mps_lookup_machine_parameter_contract(
-    graph: @MachineScopeGraph,
-    scratch: @mutable MachineScopeScratch,
-    machine_scope_sym: u32,
-    target_sym: u32
-) -> MachineContractLookup
-    reaches none {
-    scratch.nearer_len = 0u64;
-    scratch.visited_len = 0u64;
-    mutable visited_flags: [bool8; 64] = zero_value::<[bool8; 64]>();
-    mps_lookup_machine_parameter_contract_slices(
-        @graph.scopes[..],
-        graph.scopes_len,
-        @graph.params[..],
-        graph.params_len,
-        @mutable visited_flags[..],
-        @mutable scratch.visited[..],
-        machine_scope_sym,
-        target_sym
-    )
 }
