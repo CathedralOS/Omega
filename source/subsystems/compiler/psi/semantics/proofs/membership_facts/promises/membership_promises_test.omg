@@ -261,8 +261,16 @@ public machine test_promise_filtering_conservation_and_dedup()
         empty_promise
     ];
 
-    let count: u64 = |mp|::collect_and_dedup_promises(@domains[..], result_spec, @params[..], @laws[..], @terms[..], @candidates[..], @mutable out[..]);
-    require_true(count == 3u64);
+    let collected: |mp|::PromiseCollectResult = |mp|::collect_and_dedup_promises_into(
+        @domains[..],
+        result_spec,
+        @params[..],
+        @laws[..],
+        @terms[..],
+        @candidates[..],
+        @mutable out[..]
+    );
+    require_true(collected.ok && collected.count == 3u64);
     // Sorted order: (7, RESULT, STORAGE, 10, SCALAR, 1), (7, RESULT, STORAGE, 10, STRUCTURAL, 5), (7, INPUT, STORAGE, 20, STRUCTURAL, 5)
     require_true(out[0u64].promise_kind == |mp|::PROMISE_RESULT && out[0u64].domain_kind == |mp|::DOM_SCALAR && out[0u64].domain_id == 1u64);
     require_true(out[1u64].promise_kind == |mp|::PROMISE_RESULT && out[1u64].domain_kind == |mp|::DOM_STRUCTURAL && out[1u64].domain_id == 5u64);
@@ -359,11 +367,26 @@ public machine test_return_fact_binding_and_normal_refinement()
             has_case_projection: false
         }
     ];
-    require_true(|mp|::check_normal_membership_refinement(@req_ok[..], @selected_explicit[..], @selected_declared[..], @edges[..]));
+    mutable visited: [u64; 16] = zero_value::<[u64; 16]>();
+    let ok_ref: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
+        @req_ok[..],
+        @selected_explicit[..],
+        @selected_declared[..],
+        @edges[..],
+        @mutable visited[..]
+    );
+    require_true(ok_ref.ok && ok_ref.holds);
 
     // Case-projected declaration cannot establish a required result promise
     let req_case_fail: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: true, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 2u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 12u64, has_case_projection: false }];
-    require_true(!|mp|::check_normal_membership_refinement(@req_case_fail[..], @selected_explicit[..], @selected_declared[..], @edges[..]));
+    let case_ref: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
+        @req_case_fail[..],
+        @selected_explicit[..],
+        @selected_declared[..],
+        @edges[..],
+        @mutable visited[..]
+    );
+    require_true(case_ref.ok && !case_ref.holds);
 }
 
 public machine test_membership_promises_unbounded_slices()
@@ -372,9 +395,6 @@ public machine test_membership_promises_unbounded_slices()
     // 1. Transitive domain_supplies_into & check_normal_membership_refinement_into over a 40-hop chain (> 16 legacy cap):
     mutable edges: [|mp|::DomainEdge; 40] = zero_value::<[|mp|::DomainEdge; 40]>();
     init_40_edges(@mutable edges[..], 0u64);
-
-    // Legacy 16-entry BFS cannot traverse 40 hops.
-    require_true(!|mp|::domain_supplies(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64));
 
     mutable visited: [u64; 48] = zero_value::<[u64; 48]>();
     let sup_ok: |mp|::DomainSupplyResult = |mp|::domain_supplies_into(@edges[..], |mp|::DOM_STRUCTURAL, 100u64, 140u64, @mutable visited[..]);
@@ -392,7 +412,6 @@ public machine test_membership_promises_unbounded_slices()
     let sel_decl: [|mp|::RefinementFact; 0] = [];
     let req_deep: [|mp|::RefinementFact; 1] = [|mp|::RefinementFact { is_result: false, subject_kind: |mp|::SUBJ_STORAGE, subject_id: 7u64, domain_kind: |mp|::DOM_STRUCTURAL, domain_id: 140u64, has_case_projection: false }];
 
-    require_true(!|mp|::check_normal_membership_refinement(@req_deep[..], @sel_exp[..], @sel_decl[..], @edges[..]));
     let ref_ok: |mp|::RefinementCheckResult = |mp|::check_normal_membership_refinement_into(
         @req_deep[..],
         @sel_exp[..],
@@ -450,16 +469,7 @@ public machine test_membership_promises_unbounded_slices()
     // 3. bind_return_fact over 20-segment path (> 8 MAX_PATH):
     let prefix10: [u64; 10] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64];
     let formal10: [u64; 10] = [
-        11u64,
-        12u64,
-        13u64,
-        14u64,
-        15u64,
-        16u64,
-        17u64,
-        18u64,
-        19u64,
-        20u64
+        11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64, 19u64, 20u64
     ];
     mutable path20: [u64; 20] = zero_value::<[u64; 20]>();
     let bind_spec: |mp|::ReturnBinding = |mp|::ReturnBinding {

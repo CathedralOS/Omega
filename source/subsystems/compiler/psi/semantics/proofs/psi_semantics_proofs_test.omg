@@ -219,7 +219,12 @@ machine membership_analysis_join_count(
 ) -> u64 {
     let targets: [u64; 2] = [2u64, second_target];
     mutable is_join: [bool8; 4];
-    |mem_analysis|::identify_join_blocks(0u64, @targets[..], @mutable is_join[..])
+    mutable counts: [u64; 4];
+    let res: |mem_analysis|::JoinCountResult = |mem_analysis|::identify_join_blocks_into(0u64, @targets[..], @mutable is_join[..], @mutable counts[..]);
+    match res.ok {
+        true -> res.count,
+        false -> 0u64
+    }
 }
 
 machine membership_contracts_matches_result(

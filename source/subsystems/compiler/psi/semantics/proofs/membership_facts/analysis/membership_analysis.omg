@@ -5,7 +5,6 @@
 // - `run_membership_dataflow`: forward dataflow fixpoint solver with straight-line carry,
 //   join-point intersection, invalidation/transfer/introduction, unmet call/premise/result checks
 
-public const MAX_NODES: u64 = 16u64;
 public const MAX_UNBOUNDED_NODES: u64 = 16384u64;
 
 public const DEP_VALUE_IMAGE: u8 = 0u8;
@@ -121,25 +120,6 @@ public machine identify_join_blocks_into(
             JoinCountResult { ok: true, count: jc }
         }
     }
-}
-
-/// 1:1 port of join-block detection (`entries.sort_unstable()` + `chunk_by`):
-/// marks every block ID in `0..num_blocks` that receives more than one arrival
-/// (including the initial arrival at `entry_block`).
-public machine identify_join_blocks(
-    entry_block: u64,
-    edge_targets: @[u64],
-    is_join: @mutable [bool8]
-) -> u64 {
-    mutable counts: [u64; 16] = zero_value::<[u64; 16]>();
-    match entry_block < 16u64 {
-        true -> {
-            counts[entry_block] = 1u64;
-        },
-        false -> {}
-    };
-    _ = count_targets_bounded(edge_targets, @mutable counts[..], 16u64, 0u64);
-    mark_joins_bounded(@counts[..], is_join, is_join.length, 0u64, 0u64)
 }
 
 /// 1:1 port of `declared_roots`: retains only facts with Case projections
@@ -289,53 +269,6 @@ public machine run_membership_dataflow_into(
                 0u64,
                 0u64,
                 init_pot
-            )
-        }
-    }
-}
-
-public machine run_membership_dataflow(
-    nodes: @[FlowNode],
-    edges: @[FlowEdge],
-    entry_node: u64,
-    entry_facts: u64,
-    return_promise_mask: u64,
-    terminates: bool8,
-    final_before: @mutable [u64]
-) -> DataflowResult {
-    let invalid_result: DataflowResult = DataflowResult {
-        status: STATUS_CAPACITY_OR_INVALID,
-        blamed_site: 0u64,
-        iterations: 0u64,
-        straight_line_steps: 0u64
-    };
-    match nodes.length == 0u64 || nodes.length > MAX_NODES {
-        true -> invalid_result,
-        false -> {
-            mutable visited: [bool8; 16] = zero_value::<[bool8; 16]>();
-            mutable in_worklist: [bool8; 16] = zero_value::<[bool8; 16]>();
-            mutable is_join: [bool8; 16] = zero_value::<[bool8; 16]>();
-            mutable arrivals: [u64; 16] = zero_value::<[u64; 16]>();
-            mutable call_failed: [bool8; 16] = zero_value::<[bool8; 16]>();
-            mutable call_fail: [u64; 16] = zero_value::<[u64; 16]>();
-            mutable ret_visited: [bool8; 16] = zero_value::<[bool8; 16]>();
-            mutable ret_ok: [bool8; 16] = zero_value::<[bool8; 16]>();
-            run_membership_dataflow_into(
-                nodes,
-                edges,
-                entry_node,
-                entry_facts,
-                return_promise_mask,
-                terminates,
-                final_before,
-                @mutable visited[..],
-                @mutable in_worklist[..],
-                @mutable is_join[..],
-                @mutable arrivals[..],
-                @mutable call_failed[..],
-                @mutable call_fail[..],
-                @mutable ret_visited[..],
-                @mutable ret_ok[..]
             )
         }
     }
@@ -1019,16 +952,9 @@ machine capture_dep_loop(
     }
 }
 
-public const PENDING_HEAP_CAP: u64 = 32u64;
-
 public data PositionKey [copy] {
     block_id: u32;
     op_index: u32;
-}
-
-public data PendingPopResult [copy] {
-    found: bool8;
-    position: PositionKey;
 }
 
 public data PendingSliceInsertResult [copy] {
@@ -1041,11 +967,6 @@ public data PendingSlicePopResult [copy] {
     found: bool8;
     position: PositionKey;
     new_len: u64;
-}
-
-public data PendingPositionQueue [copy] {
-    len: u64;
-    heap: [PositionKey; 32];
 }
 
 public data UnsatisfiedCallEntry [copy] {
@@ -1207,37 +1128,6 @@ public machine pending_slice_pop_first(
                 }
             }
         }
-    }
-}
-
-// 1:1 port of `PendingPositions::insert`: deduplicates queued positions and maintains
-// a binary min-heap over `(block_id, op_index)`.
-public machine pending_queue_insert(
-    q: @mutable PendingPositionQueue,
-    pos: PositionKey
-) -> bool8 {
-    let res: PendingSliceInsertResult = pending_slice_insert(@mutable q.heap[..], q.len, pos);
-    match res.ok && res.inserted {
-        true -> {
-            q.len = res.new_len;
-            true
-        },
-        false -> false
-    }
-}
-
-// 1:1 port of `PendingPositions::pop_first`: removes and returns the lexicographically
-// smallest queued `(block_id, op_index)` position.
-public machine pending_queue_pop_first(
-    q: @mutable PendingPositionQueue
-) -> PendingPopResult {
-    let res: PendingSlicePopResult = pending_slice_pop_first(@mutable q.heap[..], q.len);
-    match res.found {
-        true -> {
-            q.len = res.new_len;
-            PendingPopResult { found: true, position: res.position }
-        },
-        false -> PendingPopResult { found: false, position: res.position }
     }
 }
 

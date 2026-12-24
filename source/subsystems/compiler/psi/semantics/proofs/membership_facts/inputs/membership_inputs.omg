@@ -278,21 +278,6 @@ public machine expand_selected_alternatives_into(
     }
 }
 
-/// 1:1 port of the single-path in-place substitution loop in `inputs::bind`:
-/// substitutes `FixedIndex(0..span.array_len)` at `span.split_pos` and records
-/// the emitted fixed-index elements into `out_indices`.
-public machine expand_selected_alternatives(
-    span: SelectedSpan,
-    path_buf: @mutable [ArgPathSeg],
-    out_indices: @mutable [u64]
-) -> u64 {
-    let res: ExpandAlternativesResult = expand_selected_alternatives_into(span, path_buf, out_indices);
-    match res.ok {
-        true -> res.count,
-        _ -> 0u64
-    }
-}
-
 data DomainExpandStep [copy] {
     ok: bool8;
     found: bool8;
@@ -625,33 +610,4 @@ public machine check_input_entailment_into(
             }
         }
     }
-}
-
-/// 1:1 port of `inputs::entails`: rebases every selected callable input
-/// requirement onto the public signature's matching formal index and checks
-/// satisfaction via `provided` + transitive `domain_edges` + non-case
-/// `declared_scalar_domains`.
-public machine check_input_entailment(
-    req_values: @[u64],
-    req_places: @[u64],
-    sel_values: @[u64],
-    sel_places: @[u64],
-    sel_rows: @[MembershipRow],
-    provided: @[ProvidedFact],
-    domain_edges: @[DomainEdge],
-    declared_scalars: @[DeclaredScalarDomain]
-) -> bool8 {
-    mutable visited: [u64; 64] = zero_value::<[u64; 64]>();
-    let res: InputEntailmentResult = check_input_entailment_into(
-        req_values,
-        req_places,
-        sel_values,
-        sel_places,
-        sel_rows,
-        provided,
-        domain_edges,
-        declared_scalars,
-        @mutable visited[..]
-    );
-    res.ok && res.entails
 }
