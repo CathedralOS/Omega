@@ -868,9 +868,10 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.execution
+        !self
+            .execution
             .as_ref()
-            .is_none_or(|execution| execution.is_finished())
+            .is_some_and(|execution| !execution.is_finished())
     }
 
     pub fn is_closed(&self) -> bool {

@@ -62,7 +62,7 @@ impl TypedElementView {
 
 fn checked_value(value: &TerminalScalarValue, leaf: &ElementRepresentationLeaf) -> bool {
     value.scalar_type() == leaf.scalar_type && crate::engine::scalar_operations::terminal_scalar_belongs_to_type(value)
-&& leaf.bounds.is_none_or(|bounds| matches!(value, TerminalScalarValue::Integer { value, .. } if bounds.contains(*value)))
+&& !leaf.bounds.is_some_and(|bounds| !matches!(value, TerminalScalarValue::Integer { value, .. } if bounds.contains(*value)))
 }
 
 fn reinterpret(

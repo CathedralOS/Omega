@@ -109,7 +109,7 @@ fn capture_byte_view(
         )?;
         let length = bytes.len();
         if binding.access != StructuralAccess::SharedBorrow
-            || offset.checked_add(length).is_none_or(|end| end > extent)
+            || !offset.checked_add(length).is_some_and(|end| end <= extent)
         {
             return Err(malformed());
         }

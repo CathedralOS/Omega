@@ -1377,8 +1377,8 @@ pub(crate) fn rebind_structural_result_claims<'a>(
         };
         if held.next().is_some()
             || !unmatched.remove(&callee_claim.claim)
-            || held_at(callee_claim.claim)
-                .is_none_or(|live| live.multiplicity != Some(expected_multiplicity))
+            || !held_at(callee_claim.claim)
+                .is_some_and(|live| live.multiplicity == Some(expected_multiplicity))
             || rebound
                 .insert(
                     binding.claim,

@@ -411,10 +411,10 @@ impl TerminalRuntimeSupplies {
         mut self,
         state: TerminalProcessorStateEnvironment,
     ) -> Result<Self, TerminalInterpretError> {
-        if self
+        if !self
             .target_machines
             .as_ref()
-            .is_none_or(|selected| !state.accepts_target(selected.target()))
+            .is_some_and(|selected| state.accepts_target(selected.target()))
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "processor-state environment requires its admitted matching target",

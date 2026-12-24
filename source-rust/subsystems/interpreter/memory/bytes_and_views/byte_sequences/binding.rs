@@ -412,8 +412,8 @@ impl ByteSequenceBinding {
                 ),
             };
             return if value == descriptor_home.as_ref().unwrap_or(referent)
-                && descriptor_home.as_ref().is_none_or(|home| {
-                    terminal_semantics::descriptor_reborrow_matches(
+                && !descriptor_home.as_ref().is_some_and(|home| {
+                    !(terminal_semantics::descriptor_reborrow_matches(
                         structural_types,
                         referent.structural_type,
                         StructuralAccess::MutableBorrow,
@@ -422,7 +422,7 @@ impl ByteSequenceBinding {
                         StructuralAccess::MutableBorrow,
                     ) && (home.qualifications.is_empty()
                         || home.qualifications == referent.qualifications)
-                        && home.projected_qualifications.is_empty()
+                        && home.projected_qualifications.is_empty())
                 })
                 && array.referent.opaque_identity == referent.opaque_identity
                 && array.referent.path == backing_path
@@ -985,7 +985,7 @@ impl TerminalExecution<'_> {
                     .checked_byte_array_extent(array, *array_type)
                     .ok_or(malformed())?;
                 if self.stored_byte_array_length(array)? as u128 != u128::from(extent)
-                    || offset.checked_add(*length).is_none_or(|end| end > extent)
+                    || !offset.checked_add(*length).is_some_and(|end| end <= extent)
                 {
                     return Err(malformed());
                 }

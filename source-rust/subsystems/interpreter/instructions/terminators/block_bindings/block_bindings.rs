@@ -89,7 +89,7 @@ fn retire_source_ownership(
 
     // Claims are ordered by identity. Only the frontier and owned sources
     // share place order, so we can advance through those two tables together.
-    claims.retain(|_, claim| claim.place.is_none_or(|place| !sources.contains(&place)));
+    claims.retain(|_, claim| !claim.place.is_some_and(|place| sources.contains(&place)));
     frontier.retain(|entry| {
         while let Some((source, rest)) = remaining.split_first() {
             if *source >= entry.place {

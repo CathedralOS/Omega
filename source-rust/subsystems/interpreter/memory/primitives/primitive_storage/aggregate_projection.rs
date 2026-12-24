@@ -37,12 +37,12 @@ fn projection_bits(
         let source_shift = usize::from(fragment.source_bit_offset);
         let destination_shift = usize::from(fragment.destination_bit_offset);
         let length = usize::from(fragment.bit_length);
-        if source_shift
+        if !source_shift
             .checked_add(length)
-            .is_none_or(|end| end > fragment_stored_bits)
-            || destination_shift
+            .is_some_and(|end| end <= fragment_stored_bits)
+            || !destination_shift
                 .checked_add(length)
-                .is_none_or(|end| end > target_bits)
+                .is_some_and(|end| end <= target_bits)
         {
             return Err(malformed());
         }
@@ -137,9 +137,9 @@ impl TerminalExecution<'_> {
                 encoding::encoded_bit_width(fragment.scalar.stored_scalar).ok_or(malformed())?,
             );
             if selected_length == 0
-                || source_bit_offset
+                || !source_bit_offset
                     .checked_add(selected_length)
-                    .is_none_or(|end| end > stored_bits)
+                    .is_some_and(|end| end <= stored_bits)
             {
                 return Err(malformed());
             }
@@ -268,12 +268,12 @@ impl PrimitiveStorageWrites {
             let source_shift = usize::from(fragment.source_bit_offset);
             let destination_shift = usize::from(fragment.destination_bit_offset);
             let length = usize::from(fragment.bit_length);
-            if source_shift
+            if !source_shift
                 .checked_add(length)
-                .is_none_or(|end| end > usize::from(stored_bits))
-                || destination_shift
+                .is_some_and(|end| end <= usize::from(stored_bits))
+                || !destination_shift
                     .checked_add(length)
-                    .is_none_or(|end| end > target_bits)
+                    .is_some_and(|end| end <= target_bits)
             {
                 return Err(malformed());
             }

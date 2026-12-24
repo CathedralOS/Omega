@@ -577,14 +577,14 @@ impl TerminalExecution<'_> {
                         && projected.value == actual.view
                         && projected.placed == actual.placed
                         && view == actual.aggregate_view
-                        && projected.array_loan.as_ref().is_none_or(|expected| {
-                            actual
+                        && !projected.array_loan.as_ref().is_some_and(|expected| {
+                            !actual
                                 .collection_loan
                                 .as_ref()
                                 .is_some_and(|actual| expected.lends_same_array_storage(actual))
                         })
-                        && projected.primitive_storage.as_ref().is_none_or(|storage| {
-                            actual
+                        && !projected.primitive_storage.as_ref().is_some_and(|storage| {
+                            !actual
                                 .primitive_loan
                                 .as_ref()
                                 .is_some_and(|loan| &loan.storage == storage)

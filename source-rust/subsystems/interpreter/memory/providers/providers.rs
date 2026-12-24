@@ -134,10 +134,10 @@ impl RuntimeProviderStorage {
         else {
             return Ok(None);
         };
-        if binding
+        if !binding
             .offset
             .checked_add(binding.length)
-            .is_none_or(|end| end > allocation.extent.length())
+            .is_some_and(|end| end <= allocation.extent.length())
         {
             return Ok(None);
         }

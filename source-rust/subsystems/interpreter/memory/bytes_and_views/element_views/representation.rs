@@ -278,7 +278,7 @@ impl RepresentationView {
         let stride = usize::try_from(self.layout.size).map_err(|_| malformed())?;
         let offset = usize::try_from(leaf.offset).map_err(|_| malformed())?;
         let width = scalar_width(closed_expected)?;
-        if offset.checked_add(width).is_none_or(|end| end > stride) {
+        if !offset.checked_add(width).is_some_and(|end| end <= stride) {
             return Err(malformed());
         }
         self.view_element_offset(view, index, stride)?
@@ -618,7 +618,7 @@ impl TerminalExecution<'_> {
             ByteStorage::Array { storage, offset } => {
                 let position = offset.checked_add(position).ok_or(malformed())?;
                 let extent = self.stored_byte_array_length(storage)?;
-                if position.checked_add(width).is_none_or(|end| end > extent) {
+                if !position.checked_add(width).is_some_and(|end| end <= extent) {
                     return Err(malformed());
                 }
                 let bits = encode_scalar(scalar, closed)?;
@@ -817,7 +817,7 @@ fn provider_byte_slice_bounds(
     position: usize,
     width: usize,
 ) -> Result<std::ops::Range<usize>, TerminalInterpretError> {
-    if position.checked_add(width).is_none_or(|end| end > length) {
+    if !position.checked_add(width).is_some_and(|end| end <= length) {
         return Err(malformed());
     }
     let abs = offset.checked_add(position).ok_or(malformed())?;

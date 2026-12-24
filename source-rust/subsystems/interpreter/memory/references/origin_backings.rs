@@ -292,10 +292,10 @@ impl TerminalExecution<'_> {
             return Ok(None);
         };
         let mut byte = self.bound_byte_element_storage(&source.value, binding, index, access)?;
-        if actual
+        if !actual
             .primitive_loan
             .as_ref()
-            .is_none_or(|loan| loan.storage != byte.storage)
+            .is_some_and(|loan| loan.storage == byte.storage)
         {
             return Ok(None);
         }
@@ -502,10 +502,10 @@ impl TerminalExecution<'_> {
             None => (selected.byte_offset, selected.byte_length),
         };
         if offset < allowed.byte_offset
-            || offset
+            || !offset
                 .checked_add(length)
                 .zip(allowed.byte_offset.checked_add(allowed.byte_length))
-                .is_none_or(|(end, allowed_end)| end > allowed_end)
+                .is_some_and(|(end, allowed_end)| end <= allowed_end)
         {
             return Ok(None);
         }

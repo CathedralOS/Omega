@@ -461,7 +461,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     }
                                     OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::MemoryFence { kind }, .. } => {
                                         if !matches!(operation.result, terminal_psi::OperationResult::Unit) { return Err(malformed()); }
-                                        if self.memory_ordering.is_none_or(|model| !model.supports(kind)) {
+                                        if !self.memory_ordering.is_some_and(|model| model.supports(kind)) {
                                             return Err(TerminalInterpretError::UnsupportedCapability(
                                                 crate::engine::capabilities::TerminalUnsupportedCapability::RegisterAccess {
                                                     operation: terminal_psi::RegisterOperation::MemoryFence(kind),

@@ -206,9 +206,9 @@ impl TerminalExecution<'_> {
                 carrier = element;
             }
             let index = usize::try_from(leaf_offset).map_err(|_| malformed())?;
-            if array
+            if !array
                 .cell(index)
-                .is_none_or(|value| value.scalar_type() != scalar_type)
+                .is_some_and(|value| value.scalar_type() == scalar_type)
             {
                 return Err(malformed());
             }

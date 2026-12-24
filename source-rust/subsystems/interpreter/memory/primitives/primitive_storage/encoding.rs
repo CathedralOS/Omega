@@ -391,8 +391,8 @@ impl TerminalExecution<'_> {
                     available = Some(array.len());
                     if machine != home.machine
                         || array.structural_type != home.structural_type
-                        || array.cells().get(start..end).is_none_or(|bytes| {
-                            bytes.iter().any(|byte| {
+                        || !array.cells().get(start..end).is_some_and(|bytes| {
+                            !bytes.iter().any(|byte| {
                                 let observed = byte.scalar_type();
                                 let mismatched = observed != loan.scalar_type;
                                 if mismatched {
@@ -424,11 +424,11 @@ impl TerminalExecution<'_> {
                     let start = byte.index.checked_add(byte_offset).ok_or(malformed())?;
                     span_start = Some(start);
                     phase = "region exceeds the representation or its end overflows";
-                    if start.checked_add(width).is_none_or(|end| {
+                    if !start.checked_add(width).is_some_and(|end| {
                         span_end = Some(end);
                         let length = byte.view.len();
                         available = Some(length);
-                        end > length
+                        end <= length
                     }) {
                         return Err(malformed());
                     }

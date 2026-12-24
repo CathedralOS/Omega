@@ -1543,7 +1543,7 @@ impl TerminalExecution<'_> {
                 matches!((&source.shape, &result.shape),
             (StructuralTypeShape::ElementView { element: source, .. },
              StructuralTypeShape::ElementView { element: result, access: ceiling })
-                if source == result && ceiling.is_none_or(|ceiling| ceiling == access))
+                if source == result && !ceiling.is_some_and(|ceiling| ceiling != access))
             });
         if result.place == source.place
             || !machine.structural_places.iter().any(|place| {

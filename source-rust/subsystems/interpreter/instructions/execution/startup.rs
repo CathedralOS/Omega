@@ -481,13 +481,13 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .callables
                 .contract(contract)
                 .is_none()
-                || self
+                || !self
                     .program
                     .catalogs
                     .execution
                     .callables
                     .descriptor(descriptor)
-                    .is_none_or(|selected| selected.contract != contract))
+                    .is_some_and(|selected| selected.contract == contract))
         {
             return Err(malformed());
         }

@@ -280,7 +280,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 let admits = |shape: &terminal_psi::StructuralTypeShape| match shape {
                     terminal_psi::StructuralTypeShape::ByteSequence(
                         terminal_psi::ByteSequenceCarrier::BorrowedView { access },
-                    ) => access.is_none_or(|access| access == required.access),
+                    ) => !access.is_some_and(|access| access != required.access),
                     terminal_psi::StructuralTypeShape::Opaque
                     | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
                     | terminal_psi::StructuralTypeShape::Reference { .. }
