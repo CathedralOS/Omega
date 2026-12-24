@@ -88,51 +88,13 @@ public machine test_hex_codec_and_canonical_u64_parsing()
 
     // u64::MAX = 18446744073709551615 (ok), u64::MAX + 1 = ...1616 (err)
     let max_u64: [u8; 20] = [
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        53u8
+        49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 53u8
     ];
     let r_max: |hc|::CanonicalU64Result = |hc|::parse_canonical_u64(@max_u64[..]);
     require_true(r_max.ok && r_max.value == 18446744073709551615u64);
 
     let overflow_u64: [u8; 20] = [
-        49u8,
-        56u8,
-        52u8,
-        52u8,
-        54u8,
-        55u8,
-        52u8,
-        52u8,
-        48u8,
-        55u8,
-        51u8,
-        55u8,
-        48u8,
-        57u8,
-        53u8,
-        53u8,
-        49u8,
-        54u8,
-        49u8,
-        54u8
+        49u8, 56u8, 52u8, 52u8, 54u8, 55u8, 52u8, 52u8, 48u8, 55u8, 51u8, 55u8, 48u8, 57u8, 53u8, 53u8, 49u8, 54u8, 49u8, 54u8
     ];
     require_true(!|hc|::parse_canonical_u64(@overflow_u64[..]).ok);
 }
@@ -344,8 +306,23 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
             selected_key_id: 40u64
         }
     ];
-    mutable masks: [u8; 16];
-    let derived: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(@package_keys[..], 4u64, 10u64, @requests[..], 4u64, @mutable masks);
+    mutable edge_starts: [u32; 5];
+    mutable edge_ends: [u32; 5];
+    mutable edge_targets: [u32; 5];
+    mutable pending: [u32; 5];
+    mutable masks: [u8; 5];
+    let derived: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
+        @package_keys[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
+    );
     let derived_ok: bool8 = match derived {
         |oros|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
@@ -358,13 +335,17 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
 
     // Unreachable package rejected when a 5th package has no incoming edge
     let with_orphan: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
-    let orphan_verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+    let orphan_verdict: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
         @with_orphan[..],
         5u64,
         10u64,
         @requests[..],
         4u64,
-        @mutable masks
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_unreachable: bool8 = match orphan_verdict {
         |oros|::OccurrenceRosterVerdict::UnreachablePackage -> true,
@@ -373,13 +354,17 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
     require_true(is_unreachable);
 
     // Unknown root rejected
-    let unknown_root: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+    let unknown_root: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
         @package_keys[..],
         4u64,
         99u64,
         @requests[..],
         4u64,
-        @mutable masks
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_unknown: bool8 = match unknown_root {
         |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
@@ -444,7 +429,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
             bound_package_identity: 0u64
         }
     ];
-    let valid_verdict: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+    let valid_verdict: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences_csr(
         false,
         false,
         @package_keys[..],
@@ -458,7 +443,12 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         6u64,
         7u64,
         555u64,
-        555u64
+        555u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_valid: bool8 = match valid_verdict {
         |oros|::LockTargetVerdict::Valid -> true,
@@ -467,7 +457,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
     require_true(is_valid);
 
     // Decision subject mismatch rejected
-    let decision_mismatch: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+    let decision_mismatch: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences_csr(
         false,
         false,
         @package_keys[..],
@@ -481,7 +471,12 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         6u64,
         7u64,
         555u64,
-        556u64
+        556u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_decision_err: bool8 = match decision_mismatch {
         |oros|::LockTargetVerdict::DecisionSourceMismatch -> true,
@@ -491,7 +486,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
 
     // Semantic binding pointing outside source package set rejected
     occurrences[0u64].bound_package_identity = 999u64;
-    let source_cov_err: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+    let source_cov_err: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences_csr(
         false,
         false,
         @package_keys[..],
@@ -505,7 +500,12 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         6u64,
         7u64,
         555u64,
-        555u64
+        555u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_source_cov_err: bool8 = match source_cov_err {
         |oros|::LockTargetVerdict::SourceCoverage -> true,
@@ -516,7 +516,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
 
     // Product target profile mismatch rejected
     occurrences[3u64].target_profile = 8u64;
-    let target_err: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+    let target_err: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences_csr(
         false,
         false,
         @package_keys[..],
@@ -530,7 +530,12 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         6u64,
         7u64,
         555u64,
-        555u64
+        555u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_target_err: bool8 = match target_err {
         |oros|::LockTargetVerdict::TargetMismatch -> true,
@@ -541,13 +546,17 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
 
     // Unsorted package_key_ids, unknown request purpose, and trailing/leading unknown requester_key_id fail closed with zeroed masks.
     let unsorted_keys: [u64; 4] = [20u64, 10u64, 30u64, 40u64];
-    let bad_keys_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+    let bad_keys_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
         @unsorted_keys[..],
         4u64,
         10u64,
         @requests[..],
         4u64,
-        @mutable masks
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     require_true(
         match bad_keys_v {
@@ -559,13 +568,17 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
 
     mutable bad_purpose_reqs: [|oros|::DependencyRequestEdge; 4] = requests;
     bad_purpose_reqs[0u64].purpose = 99u8;
-    let bad_purpose_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+    let bad_purpose_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
         @package_keys[..],
         4u64,
         10u64,
         @bad_purpose_reqs[..],
         4u64,
-        @mutable masks
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     require_true(
         match bad_purpose_v {
@@ -585,13 +598,17 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
             selected_key_id: 20u64
         }
     ];
-    let trailing_unknown_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+    let trailing_unknown_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks_csr(
         @package_keys[..],
         4u64,
         10u64,
         @trailing_unknown_reqs[..],
         5u64,
-        @mutable masks
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     require_true(
         match trailing_unknown_v {
@@ -600,9 +617,9 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         }
     );
 
-    // Unsorted sorted_package_identities fails closed in validate_lock_target_occurrences.
+    // Unsorted sorted_package_identities fails closed in validate_lock_target_occurrences_csr.
     let unsorted_idents: [u64; 4] = [200u64, 100u64, 300u64, 400u64];
-    let unsorted_ident_v: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+    let unsorted_ident_v: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences_csr(
         false,
         false,
         @package_keys[..],
@@ -616,7 +633,12 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         6u64,
         7u64,
         555u64,
-        555u64
+        555u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     require_true(
         match unsorted_ident_v {
@@ -2210,20 +2232,39 @@ public machine test_wired_lockfile_entrypoints()
 
     let pkg_ids: [u64; 1] = [10u64];
     mutable reqs: [|oros|::DependencyRequestEdge; 1];
-    mutable masks: [u8; 16];
-    let verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks(@pkg_ids[..], 1u64, 10u64, @reqs[..], 0u64, @mutable masks);
+    mutable edge_starts: [u32; 1];
+    mutable edge_ends: [u32; 1];
+    mutable edge_targets: [u32; 1];
+    mutable pending: [u32; 1];
+    mutable masks: [u8; 1];
+    let verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks_csr(
+        @pkg_ids[..],
+        1u64,
+        10u64,
+        @reqs[..],
+        0u64,
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
+    );
     let is_ok: bool8 = match verdict {
         |oros|::OccurrenceRosterVerdict::Ok -> true,
         _ -> false
     };
     require_true(is_ok);
-    let bad_verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks(
+    let bad_verdict: |oros|::OccurrenceRosterVerdict = |lf|::lockfile_derive_occurrence_purpose_masks_csr(
         @pkg_ids[..],
         1u64,
         99u64,
         @reqs[..],
         0u64,
-        @mutable masks
+        @mutable edge_starts[..],
+        @mutable edge_ends[..],
+        @mutable edge_targets[..],
+        @mutable pending[..],
+        @mutable masks[..]
     );
     let is_unk: bool8 = match bad_verdict {
         |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
