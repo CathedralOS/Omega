@@ -205,7 +205,6 @@ machine fail_boundary_layout_plan(
 // lays out + matches a structured boundary record (`{i32, fat-descriptor-ref}`)
 // through `{backend_target_layout}`.
 public machine plan_and_verify_boundary_layout(
-    layout_state: @mutable |boundary_values|::BoundaryValueLayoutState,
     profile: u8,
     native_target: |target_profile|::NativeTarget,
     realization_facts: |target_layout|::TargetRealizationFacts,
@@ -232,7 +231,11 @@ public machine plan_and_verify_boundary_layout(
             fail_boundary_layout_plan(refusal, ids.error)
         },
         false -> {
-            |boundary_values|::init_boundary_layout(layout_state, native_target);
+            mutable hdr: |boundary_values|::BoundaryValueLayoutHeader = |boundary_values|::init_boundary_layout_header(native_target);
+            mutable shapes: [|boundary_values|::BoundaryValueShape; 8];
+            mutable fields: [|boundary_values|::BoundaryValueField; 8];
+            mutable opaques: [|boundary_values|::BoundaryOpaqueOccurrence; 4];
+            mutable field_scratch: [|boundary_values|::BoundaryValueField; 8];
             let field_scalar: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_integer(4u16);
             let field_descriptor: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_reference(true);
             let use_explicit_storage: bool8 = record_storage_override_alignment != 0u64;
@@ -252,8 +255,12 @@ public machine plan_and_verify_boundary_layout(
                 |boundary_values|::BoundaryFieldRecipe { value: 0u16, has_byte_offset: true, byte_offset: 0u64 },
                 |boundary_values|::BoundaryFieldRecipe { value: 1u16, has_byte_offset: true, byte_offset: 8u64 }
             ];
-            let layout_result: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type(
-                layout_state,
+            let layout_result: |boundary_values|::ValueTypeResult = |boundary_values|::layout_value_type_slice(
+                @mutable hdr,
+                @mutable shapes[..],
+                @mutable fields[..],
+                @mutable opaques[..],
+                @mutable field_scratch[..],
                 @recipes[..],
                 @field_recipes[..],
                 2u16,
@@ -262,17 +269,20 @@ public machine plan_and_verify_boundary_layout(
             transition layout_result.error != |boundary_values|::BV_OK {
                 true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, layout_result.error),
                 false -> {
-                    let shape_count: u64 = layout_state.shape_len;
-                    let field_count: u64 = layout_state.field_len;
-                    transition shape_count == 0u64 || shape_count > |boundary_values|::BOUNDARY_VALUE_SHAPE_CAPACITY || field_count > |boundary_values|::BOUNDARY_VALUE_FIELD_CAPACITY {
+                    let shape_count: u64 = hdr.shape_len;
+                    let field_count: u64 = hdr.field_len;
+                    transition shape_count == 0u64 || shape_count > shapes.length || field_count > fields.length {
                         true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, 255u8),
                         false -> {
-                            let matched: bool8 = |boundary_values|::matches_value(
-                                layout_state,
+                            mutable match_work: [|boundary_values|::MatchPair; 8];
+                            let matched: bool8 = |boundary_values|::matches_value_slice(
+                                @shapes[0u64..shape_count],
+                                @fields[0u64..field_count],
                                 layout_result.root,
-                                @layout_state.shapes[0u64..shape_count],
-                                @layout_state.fields[0u64..field_count],
-                                layout_result.root
+                                @shapes[0u64..shape_count],
+                                @fields[0u64..field_count],
+                                layout_result.root,
+                                @mutable match_work[..]
                             );
                             transition !matched {
                                 true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, 254u8),

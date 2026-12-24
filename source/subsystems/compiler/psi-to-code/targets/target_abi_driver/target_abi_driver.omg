@@ -14,7 +14,6 @@ use {compiler_foundation}/numerics/integer_carrier.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg as scalar_records;
 use {backend_target}/target_profile.omg;
 use {backend_target_layout}/layout.omg as target_layout;
-use {backend_target_layout}/boundary_values.omg;
 use {backend_runtime_abi}/storage/borrowed_storage.omg;
 use {native_intrinsics}/intrinsics.omg as native_intrinsics;
 use {backend_calling_conventions}/plans/plan_identity.omg;
@@ -29,7 +28,6 @@ public data TargetAbiDriverWorkspace {
     encoder: |digest_encoder|::DomainDigestEncoder;
     blake3_hasher: |blake3|::Hasher;
     plan_hasher: |plan_identity|::PlanHasher;
-    layout_state: |boundary_values|::BoundaryValueLayoutState;
     borrowed_seal_buffer: [u8; 512];
     borrowed_reencode_buffer: [u8; 512];
     register_scratch: |register_and_call_abi|::RegisterScratch;
@@ -232,7 +230,6 @@ machine plan_request(
             };
             let policy_identity: @[u8] = "omega.target_abi_driver.layout_policy.v1";
             let layout_plan: |abi_and_layout|::BoundaryLayoutPlan = |abi_and_layout|::plan_and_verify_boundary_layout(
-                @mutable workspace.layout_state,
                 target_plan.profile,
                 target_plan.native_target,
                 request.realization_facts,
