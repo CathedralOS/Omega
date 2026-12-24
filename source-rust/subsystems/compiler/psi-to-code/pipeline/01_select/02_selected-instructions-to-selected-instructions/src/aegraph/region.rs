@@ -1135,8 +1135,9 @@ pub(super) fn optimize_pure_region_with_lanes(
         } else {
             None
         };
-        // Placement can replace a computation and discard its private
-        // producers. Charge just the surviving work.
+        // Placement can replace a computation (or an external input via a
+        // rematerialized literal) and discard private producers. Charge just
+        // the surviving work.
         let mut new_cycles: u32 = 0;
         let mut new_inst_count: usize = 0;
         let original_cost_count = scratch.simd_costs.len();
@@ -1144,39 +1145,26 @@ pub(super) fn optimize_pure_region_with_lanes(
             .as_ref()
             .map_or(schedule, |plan| plan.order.as_slice())
         {
-            let node = eg.node(dp.class_cost(&eg, class)?.best_node);
-            if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
-                continue;
-            }
-            let emitted = direct
+            let best = eg.node(dp.class_cost(&eg, class)?.best_node);
+            let emitted_node = direct
                 .as_ref()
                 .and_then(|plan| plan.replacement(&eg, class))
-                .unwrap_or(node);
-            let operation = model.node_cost(emitted);
+                .unwrap_or(best);
+            if matches!(emitted_node, ENode::External(_) | ENode::ExternalVec(_)) {
+                continue;
+            }
+            let operation = model.node_cost(emitted_node);
             new_cycles = new_cycles.saturating_add(operation.latency);
             if vector_region {
                 scratch.simd_costs.push(operation);
             }
             new_inst_count += 1;
         }
-        let mut direct_copies = 0;
         if let Some(placement) = &direct {
             external_copies.clear();
             internal_outputs.clear();
             preserved.clear();
             primary_root_for_class.fill(None);
-            // Each saved external, including one shared by internal users
-            // alone, emits one copy before the writes that could clobber it.
-            for &class in &placement.order {
-                if placement.deferred[eg.find_const(class).0 as usize]
-                    && matches!(
-                        eg.node(dp.class_cost(&eg, class)?.best_node),
-                        ENode::External(_) | ENode::ExternalVec(_)
-                    )
-                {
-                    direct_copies += 1;
-                }
-            }
             for (&class, &(destination, position)) in
                 scratch.root_classes.iter().zip(&scratch.live_out_vregs)
             {
@@ -1185,12 +1173,66 @@ pub(super) fn optimize_pure_region_with_lanes(
                     internal_outputs.push((class, destination, position));
                 } else {
                     *primary = Some((destination, position));
-                    if matches!(
-                        eg.node(dp.class_cost(&eg, class)?.best_node),
-                        ENode::External(_) | ENode::ExternalVec(_)
-                    ) {
-                        direct_copies += 1;
+                }
+            }
+        }
+        // Preserve the original virtual register, instruction ID, and provenance for
+        // any region-internal operand of a checked-arithmetic instruction so
+        // `FactTransportAccounting` can verify both operands against Stage 04.
+        scratch.checked_operand_for_class.clear();
+        scratch.checked_operand_for_class.resize(class_count, None);
+        let checked_operand_for_class = &mut scratch.checked_operand_for_class;
+        if !checked_arithmetic.is_empty() {
+            for &(_, orig_pos, ..) in &checked_arithmetic {
+                for operand_reg in region[orig_pos].vreg_uses() {
+                    let raw_class = scratch.vreg_to_class[operand_reg.0 as usize];
+                    if raw_class == NO_REGION_POS {
+                        continue;
                     }
+                    let operand_class = eg.find_const(EClassId(raw_class));
+                    if primary_root_for_class[operand_class.0 as usize].is_some()
+                        || checked_operand_for_class[operand_class.0 as usize].is_some()
+                    {
+                        continue;
+                    }
+                    if let Some(def_pos) = region[..orig_pos].iter().rposition(|inst| {
+                        inst.operands.last().is_some_and(|op| {
+                            op.access.writes() && op.virtual_register == operand_reg
+                        })
+                    }) {
+                        checked_operand_for_class[operand_class.0 as usize] =
+                            Some((operand_reg, def_pos));
+                    }
+                }
+            }
+        }
+        // Count every copy emitted directly in the schedule loop below,
+        // including deferred saves, primary outputs, and checked-arithmetic
+        // operand restorations.
+        let mut direct_copies = 0usize;
+        for &c in direct
+            .as_ref()
+            .map_or(schedule, |plan| plan.order.as_slice())
+        {
+            let root = eg.find_const(c);
+            let best = eg.node(dp.class_cost(&eg, root)?.best_node);
+            let node = direct
+                .as_ref()
+                .and_then(|plan| plan.replacement(&eg, root))
+                .unwrap_or(best);
+            if let ENode::External(source) | ENode::ExternalVec(source) = node {
+                let v = direct
+                    .as_ref()
+                    .and_then(|plan| plan.inputs[root.0 as usize])
+                    .unwrap_or(source);
+                if direct
+                    .as_ref()
+                    .is_some_and(|plan| plan.deferred[root.0 as usize])
+                    || primary_root_for_class[root.0 as usize]
+                        .or(checked_operand_for_class[root.0 as usize])
+                        .is_some_and(|(destination, _)| destination != v)
+                {
+                    direct_copies += 1;
                 }
             }
         }
@@ -1235,36 +1277,6 @@ pub(super) fn optimize_pure_region_with_lanes(
             },
             |placement| std::mem::take(&mut placement.inputs),
         );
-        // Preserve the original virtual register, instruction ID, and provenance for
-        // any region-internal operand of a checked-arithmetic instruction so
-        // `FactTransportAccounting` can verify both operands against Stage 04.
-        scratch.checked_operand_for_class.clear();
-        scratch.checked_operand_for_class.resize(class_count, None);
-        let checked_operand_for_class = &mut scratch.checked_operand_for_class;
-        if !checked_arithmetic.is_empty() {
-            for &(_, orig_pos, ..) in &checked_arithmetic {
-                for operand_reg in region[orig_pos].vreg_uses() {
-                    let raw_class = scratch.vreg_to_class[operand_reg.0 as usize];
-                    if raw_class == NO_REGION_POS {
-                        continue;
-                    }
-                    let operand_class = eg.find_const(EClassId(raw_class));
-                    if primary_root_for_class[operand_class.0 as usize].is_some()
-                        || checked_operand_for_class[operand_class.0 as usize].is_some()
-                    {
-                        continue;
-                    }
-                    if let Some(def_pos) = region[..orig_pos].iter().rposition(|inst| {
-                        inst.operands.last().is_some_and(|op| {
-                            op.access.writes() && op.virtual_register == operand_reg
-                        })
-                    }) {
-                        checked_operand_for_class[operand_class.0 as usize] =
-                            Some((operand_reg, def_pos));
-                    }
-                }
-            }
-        }
 
         let mut emitted: Vec<SelectedInstruction> = Vec::with_capacity(total_new_insts);
 
@@ -1607,10 +1619,10 @@ pub(super) fn optimize_pure_region_with_lanes(
             if total_new_insts != region.len() {
                 return total_new_insts < region.len();
             }
-            if !preserved.is_empty() || direct.is_some() {
+            if !preserved.is_empty() || direct.is_some() || direct_copies > 0 {
                 return false;
             }
-            // The graph peak does not account for scratch lifetimes.
+            // The graph peak does not account for scratch or direct-copy lifetimes.
             let old_peak = region_peak_live_regs(
                 region,
                 vreg_cap,
