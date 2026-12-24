@@ -24,176 +24,239 @@ machine require_true(
     }
 }
 
-machine empty_path(
-) -> [|cr|::PathSegment; 4] {
-    [
-        |cr|::empty_path_segment(),
-        |cr|::empty_path_segment(),
-        |cr|::empty_path_segment(),
-        |cr|::empty_path_segment()
-    ]
+machine make_csr_argument(
+    place: u64,
+    path_start: u64,
+    path_len: u64
+) -> |cr|::CsrStructuralArgument {
+    |cr|::CsrStructuralArgument { place: place, path_start: path_start, path_len: path_len }
 }
 
-machine empty_projections(
-) -> [|cr|::ContentProjectionRecord; 4] {
-    [
-        |cr|::empty_projection(),
-        |cr|::empty_projection(),
-        |cr|::empty_projection(),
-        |cr|::empty_projection()
-    ]
-}
-
-machine make_argument(
-    place: u64
-) -> |cr|::StructuralArgumentRecord {
-    |cr|::StructuralArgumentRecord { place: place, path_len: 0u64, path: empty_path() }
-}
-
-machine make_entry_source(
+machine make_csr_entry_source(
     claim: u64,
     place: u64,
-    sort_key: u64
-) -> |cr|::CompletionClaimSourceRecord {
-    |cr|::CompletionClaimSourceRecord {
+    sort_key: u64,
+    path_start: u64,
+    path_len: u64
+) -> |cr|::CsrCompletionClaimSource {
+    |cr|::CsrCompletionClaimSource {
         claim: claim,
         source_sort_key: sort_key,
-        has_entry: true,
         entry_claim: claim,
         entry_input: place,
-        entry_path_len: 0u64,
-        entry_path: empty_path(),
-        has_content: false,
+        entry_path_start: path_start,
+        entry_path_len: path_len,
         content_claim: 0u64,
-        content_version_is_entry: false,
         content_root: 0u64,
-        content_segment_len: 0u64,
-        content_segments: empty_path(),
+        content_seg_start: 0u64,
+        content_seg_len: 0u64,
+        projection_start: 0u64,
         projection_len: 0u64,
-        projections: empty_projections()
+        flags: |cr|::CSR_SOURCE_FLAG_HAS_ENTRY
     }
 }
 
-machine make_receipt(
+machine make_csr_receipt(
     claim: u64,
-    argument_index: u32,
+    argument_index: u64,
     sort_key: u64
-) -> |cr|::CompletionReceiptRecord {
-    |cr|::CompletionReceiptRecord {
+) -> |cr|::CsrCompletionReceipt {
+    |cr|::CsrCompletionReceipt {
         claim: claim,
-        argument_index: argument_index,
-        receipt_sort_key: sort_key
+        receipt_sort_key: sort_key,
+        argument_index: argument_index
     }
 }
 
 public machine test_exact_completion_receipt_custody_catalog()
     satisfies CompletionReceiptsTests::run
     crashes? Trap {
+    let no_args: [|cr|::CsrStructuralArgument; 0] = [];
+    let no_sources: [|cr|::CsrCompletionClaimSource; 0] = [];
+    let no_receipts: [|cr|::CsrCompletionReceipt; 0] = [];
+    let no_segments: [|cr|::CsrPathSegment; 0] = [];
+    let no_projs: [|cr|::CsrContentProjection; 0] = [];
+    mutable no_buckets: [u64; 0] = [];
+
     // Empty catalogs agree.
-    let no_args: [|cr|::StructuralArgumentRecord; 0] = [];
-    let no_sources: [|cr|::CompletionClaimSourceRecord; 0] = [];
-    let no_receipts: [|cr|::CompletionReceiptRecord; 0] = [];
-    require_true(|cr|::completion_receipts_have_exact_custody(@no_args[..], @no_sources[..], @no_receipts[..]));
+    require_true(|cr|::completion_receipts_have_exact_custody_csr(
+        @no_args[..],
+        @no_sources[..],
+        @no_receipts[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..]
+    ));
 
     // Single matching entry claim & receipt.
-    let one_arg: [|cr|::StructuralArgumentRecord; 1] = [make_argument(1u64)];
-    let one_source: [|cr|::CompletionClaimSourceRecord; 1] = [make_entry_source(1u64, 1u64, 1u64)];
-    let one_receipt: [|cr|::CompletionReceiptRecord; 1] = [make_receipt(1u64, 0u32, 1u64)];
-    require_true(|cr|::completion_receipts_have_exact_custody(@one_arg[..], @one_source[..], @one_receipt[..]));
+    let one_arg: [|cr|::CsrStructuralArgument; 1] = [make_csr_argument(1u64, 0u64, 0u64)];
+    let one_source: [|cr|::CsrCompletionClaimSource; 1] = [make_csr_entry_source(1u64, 1u64, 1u64, 0u64, 0u64)];
+    let one_receipt: [|cr|::CsrCompletionReceipt; 1] = [make_csr_receipt(1u64, 0u64, 1u64)];
+    require_true(|cr|::completion_receipts_have_exact_custody_csr(
+        @one_arg[..],
+        @one_source[..],
+        @one_receipt[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..]
+    ));
 
     // Missing receipt fails.
-    require_true(!|cr|::completion_receipts_have_exact_custody(@one_arg[..], @one_source[..], @no_receipts[..]));
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @one_arg[..],
+        @one_source[..],
+        @no_receipts[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..]
+    ));
 
     // Cross-mapped two arguments & two sources succeed in sorted order and fail out of order.
-    let two_args: [|cr|::StructuralArgumentRecord; 2] = [make_argument(1u64), make_argument(2u64)];
-    let two_sources: [|cr|::CompletionClaimSourceRecord; 2] = [
-        make_entry_source(1u64, 2u64, 1u64),
-        make_entry_source(2u64, 1u64, 2u64)
+    let two_args: [|cr|::CsrStructuralArgument; 2] = [
+        make_csr_argument(1u64, 0u64, 0u64),
+        make_csr_argument(2u64, 0u64, 0u64)
     ];
-    let sorted_receipts: [|cr|::CompletionReceiptRecord; 2] = [make_receipt(1u64, 1u32, 1u64), make_receipt(2u64, 0u32, 2u64)];
-    let unsorted_receipts: [|cr|::CompletionReceiptRecord; 2] = [make_receipt(2u64, 0u32, 2u64), make_receipt(1u64, 1u32, 1u64)];
-    require_true(|cr|::completion_receipts_have_exact_custody(@two_args[..], @two_sources[..], @sorted_receipts[..]));
-    require_true(!|cr|::completion_receipts_have_exact_custody(@two_args[..], @two_sources[..], @unsorted_receipts[..]));
+    let two_sources: [|cr|::CsrCompletionClaimSource; 2] = [
+        make_csr_entry_source(1u64, 2u64, 1u64, 0u64, 0u64),
+        make_csr_entry_source(2u64, 1u64, 2u64, 0u64, 0u64)
+    ];
+    let sorted_receipts: [|cr|::CsrCompletionReceipt; 2] = [
+        make_csr_receipt(1u64, 1u64, 1u64),
+        make_csr_receipt(2u64, 0u64, 2u64)
+    ];
+    let unsorted_receipts: [|cr|::CsrCompletionReceipt; 2] = [
+        make_csr_receipt(2u64, 0u64, 2u64),
+        make_csr_receipt(1u64, 1u64, 1u64)
+    ];
+    require_true(|cr|::completion_receipts_have_exact_custody_csr(
+        @two_args[..],
+        @two_sources[..],
+        @sorted_receipts[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..]
+    ));
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @two_args[..],
+        @two_sources[..],
+        @unsorted_receipts[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..]
+    ));
 
     // Duplicate claim in receipts fails.
-    let dup_claim_receipts: [|cr|::CompletionReceiptRecord; 2] = [make_receipt(1u64, 0u32, 1u64), make_receipt(1u64, 1u32, 2u64)];
-    require_true(!|cr|::completion_receipts_have_exact_custody(@two_args[..], @one_source[..], @dup_claim_receipts[..]));
+    let dup_claim_receipts: [|cr|::CsrCompletionReceipt; 2] = [
+        make_csr_receipt(1u64, 0u64, 1u64),
+        make_csr_receipt(1u64, 1u64, 2u64)
+    ];
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @two_args[..],
+        @one_source[..],
+        @dup_claim_receipts[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..]
+    ));
 
     // Projected argument vs mismatched entry path fails; content-only claim succeeds.
-    mutable projected_arg: |cr|::StructuralArgumentRecord = make_argument(1u64);
-    projected_arg.path_len = 1u64;
-    projected_arg.path[0u64] = |cr|::PathSegment {
-        kind: |cr|::PATH_SEG_FIXED_INDEX,
-        identity_or_index: 2u64,
-        name_is_empty: false,
-        resolved_text_hash: 0u64
-    };
-    let proj_args: [|cr|::StructuralArgumentRecord; 1] = [projected_arg];
+    mutable segs: [|cr|::CsrPathSegment; 2] = [
+        |cr|::CsrPathSegment {
+            identity_or_index: 2u64,
+            resolved_text_hash: 0u64,
+            kind: |cr|::PATH_SEG_FIXED_INDEX,
+            name_is_empty: 0u32
+        },
+        |cr|::CsrPathSegment {
+            identity_or_index: 1u64,
+            resolved_text_hash: 0u64,
+            kind: |cr|::PATH_SEG_FIXED_INDEX,
+            name_is_empty: 0u32
+        }
+    ];
+    let projs: [|cr|::CsrContentProjection; 1] = [|cr|::CsrContentProjection { sort_key: 1u64, report_fingerprint: 7u64, parameter_is_empty: 0u64 }];
+    let proj_args: [|cr|::CsrStructuralArgument; 1] = [make_csr_argument(1u64, 0u64, 1u64)];
+    let mismatched_sources: [|cr|::CsrCompletionClaimSource; 1] = [make_csr_entry_source(1u64, 1u64, 1u64, 1u64, 1u64)];
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @proj_args[..],
+        @mismatched_sources[..],
+        @one_receipt[..],
+        @segs[..],
+        @projs[..],
+        @mutable no_buckets[..]
+    ));
 
-    mutable mismatched_entry: |cr|::CompletionClaimSourceRecord = make_entry_source(1u64, 1u64, 1u64);
-    mismatched_entry.entry_path_len = 1u64;
-    mismatched_entry.entry_path[0u64] = |cr|::PathSegment {
-        kind: |cr|::PATH_SEG_FIXED_INDEX,
-        identity_or_index: 1u64,
-        name_is_empty: false,
-        resolved_text_hash: 0u64
+    let content_source: |cr|::CsrCompletionClaimSource = |cr|::CsrCompletionClaimSource {
+        claim: 1u64,
+        source_sort_key: 1u64,
+        entry_claim: 0u64,
+        entry_input: 0u64,
+        entry_path_start: 0u64,
+        entry_path_len: 0u64,
+        content_claim: 1u64,
+        content_root: 1u64,
+        content_seg_start: 1u64,
+        content_seg_len: 1u64,
+        projection_start: 0u64,
+        projection_len: 1u64,
+        flags: |cr|::CSR_SOURCE_FLAG_HAS_CONTENT | |cr|::CSR_SOURCE_FLAG_CONTENT_VERSION_ENTRY
     };
-    let mismatched_sources: [|cr|::CompletionClaimSourceRecord; 1] = [mismatched_entry];
-    require_true(!|cr|::completion_receipts_have_exact_custody(@proj_args[..], @mismatched_sources[..], @one_receipt[..]));
-
-    mutable content_source: |cr|::CompletionClaimSourceRecord = make_entry_source(1u64, 1u64, 1u64);
-    content_source.has_entry = false;
-    content_source.has_content = true;
-    content_source.content_claim = 1u64;
-    content_source.content_version_is_entry = true;
-    content_source.content_root = 1u64;
-    content_source.content_segment_len = 1u64;
-    content_source.content_segments[0u64] = |cr|::PathSegment {
-        kind: |cr|::PATH_SEG_FIXED_INDEX,
-        identity_or_index: 1u64,
-        name_is_empty: false,
-        resolved_text_hash: 0u64
-    };
-    content_source.projection_len = 1u64;
-    content_source.projections[0u64] = |cr|::ContentProjectionRecord {
-        sort_key: 1u64,
-        report_fingerprint: 7u64,
-        parameter_is_empty: false
-    };
-    let content_only: [|cr|::CompletionClaimSourceRecord; 1] = [content_source];
-    require_true(|cr|::completion_receipts_have_exact_custody(@proj_args[..], @content_only[..], @one_receipt[..]));
+    let content_only: [|cr|::CsrCompletionClaimSource; 1] = [content_source];
+    require_true(|cr|::completion_receipts_have_exact_custody_csr(
+        @proj_args[..],
+        @content_only[..],
+        @one_receipt[..],
+        @segs[..],
+        @projs[..],
+        @mutable no_buckets[..]
+    ));
 
     // Paired entry + content matches when segments align, fails when segments diverge.
-    mutable paired: |cr|::CompletionClaimSourceRecord = content_source;
-    paired.has_entry = true;
+    mutable paired: |cr|::CsrCompletionClaimSource = content_source;
     paired.entry_claim = 1u64;
     paired.entry_input = 1u64;
+    paired.entry_path_start = 1u64;
     paired.entry_path_len = 1u64;
-    paired.entry_path[0u64] = |cr|::PathSegment {
-        kind: |cr|::PATH_SEG_FIXED_INDEX,
-        identity_or_index: 1u64,
-        name_is_empty: false,
-        resolved_text_hash: 0u64
-    };
-    let paired_ok: [|cr|::CompletionClaimSourceRecord; 1] = [paired];
-    require_true(|cr|::completion_receipts_have_exact_custody(@one_arg[..], @paired_ok[..], @one_receipt[..]));
+    paired.flags = |cr|::CSR_SOURCE_FLAG_HAS_ENTRY | |cr|::CSR_SOURCE_FLAG_HAS_CONTENT | |cr|::CSR_SOURCE_FLAG_CONTENT_VERSION_ENTRY;
+    let paired_ok: [|cr|::CsrCompletionClaimSource; 1] = [paired];
+    require_true(|cr|::completion_receipts_have_exact_custody_csr(
+        @one_arg[..],
+        @paired_ok[..],
+        @one_receipt[..],
+        @segs[..],
+        @projs[..],
+        @mutable no_buckets[..]
+    ));
 
-    paired.content_segments[0u64].identity_or_index = 2u64;
-    let paired_bad: [|cr|::CompletionClaimSourceRecord; 1] = [paired];
-    require_true(!|cr|::completion_receipts_have_exact_custody(@one_arg[..], @paired_bad[..], @one_receipt[..]));
+    paired.content_seg_start = 0u64;
+    let paired_bad: [|cr|::CsrCompletionClaimSource; 1] = [paired];
+    require_true(!|cr|::completion_receipts_have_exact_custody_csr(
+        @one_arg[..],
+        @paired_bad[..],
+        @one_receipt[..],
+        @segs[..],
+        @projs[..],
+        @mutable no_buckets[..]
+    ));
 }
 
 public machine test_validate_completion_custody_precedence()
     satisfies CompletionReceiptsTests::run
     crashes? Trap {
-    let one_arg: [|cr|::StructuralArgumentRecord; 1] = [make_argument(1u64)];
-    let one_source: [|cr|::CompletionClaimSourceRecord; 1] = [make_entry_source(1u64, 1u64, 1u64)];
-    let one_receipt: [|cr|::CompletionReceiptRecord; 1] = [make_receipt(1u64, 0u32, 1u64)];
+    let one_arg: [|cr|::CsrStructuralArgument; 1] = [make_csr_argument(1u64, 0u64, 0u64)];
+    let one_source: [|cr|::CsrCompletionClaimSource; 1] = [make_csr_entry_source(1u64, 1u64, 1u64, 0u64, 0u64)];
+    let one_receipt: [|cr|::CsrCompletionReceipt; 1] = [make_csr_receipt(1u64, 0u64, 1u64)];
+    let no_segments: [|cr|::CsrPathSegment; 0] = [];
+    let no_projs: [|cr|::CsrContentProjection; 0] = [];
+    mutable no_buckets: [u64; 0] = [];
 
-    require_true(|cr|::validate_completion_custody(
+    require_true(|cr|::validate_completion_custody_csr(
         @one_arg[..],
         @one_source[..],
         @one_receipt[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_ADMITTED_PROVIDER,
         |cr|::BUILTIN_NONE,
         |cr|::REALIZATION_OTHER,
@@ -201,19 +264,15 @@ public machine test_validate_completion_custody_precedence()
     ) == |cr|::COMPLETION_CUSTODY_OK);
 
     // 1. Absent field identity in argument path takes precedence over everything.
-    mutable bad_arg: |cr|::StructuralArgumentRecord = make_argument(1u64);
-    bad_arg.path_len = 1u64;
-    bad_arg.path[0u64] = |cr|::PathSegment {
-        kind: |cr|::PATH_SEG_FIELD,
-        identity_or_index: 0u64,
-        name_is_empty: false,
-        resolved_text_hash: 0u64
-    };
-    let bad_args: [|cr|::StructuralArgumentRecord; 1] = [bad_arg];
-    require_true(|cr|::validate_completion_custody(
+    let bad_field_segs: [|cr|::CsrPathSegment; 1] = [|cr|::CsrPathSegment { identity_or_index: 0u64, resolved_text_hash: 0u64, kind: |cr|::PATH_SEG_FIELD, name_is_empty: 0u32 }];
+    let bad_args: [|cr|::CsrStructuralArgument; 1] = [make_csr_argument(1u64, 0u64, 1u64)];
+    require_true(|cr|::validate_completion_custody_csr(
         @bad_args[..],
         @one_source[..],
         @one_receipt[..],
+        @bad_field_segs[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_NATIVE_BINDING,
         |cr|::BUILTIN_NONE,
         |cr|::REALIZATION_OTHER,
@@ -221,11 +280,14 @@ public machine test_validate_completion_custody_precedence()
     ) == |cr|::COMPLETION_CUSTODY_ERR_ARGUMENT_PATH);
 
     // 2. Out-of-bounds receipt argument index checked before receipt custody.
-    let oob_receipt: [|cr|::CompletionReceiptRecord; 1] = [make_receipt(1u64, 3u32, 1u64)];
-    require_true(|cr|::validate_completion_custody(
+    let oob_receipt: [|cr|::CsrCompletionReceipt; 1] = [make_csr_receipt(1u64, 3u64, 1u64)];
+    require_true(|cr|::validate_completion_custody_csr(
         @one_arg[..],
         @one_source[..],
         @oob_receipt[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_ADMITTED_PROVIDER,
         |cr|::BUILTIN_NONE,
         |cr|::REALIZATION_OTHER,
@@ -233,10 +295,13 @@ public machine test_validate_completion_custody_precedence()
     ) == |cr|::COMPLETION_CUSTODY_ERR_RECEIPT_ARGUMENT_INDEX);
 
     // 3. Execution/realization pair mismatch reports ProviderCustody.
-    require_true(|cr|::validate_completion_custody(
+    require_true(|cr|::validate_completion_custody_csr(
         @one_arg[..],
         @one_source[..],
         @one_receipt[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_COMPILER_BUILTIN,
         |cr|::BUILTIN_HOSTED_WRITE_BYTE_I32,
         |cr|::REALIZATION_HOSTED_EXIT_PROCESS_I32,
@@ -244,31 +309,46 @@ public machine test_validate_completion_custody_precedence()
     ) == |cr|::COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY);
 
     // 4. Builtin HostedWriteByteI32 + Realization HostedWriteByteI32 agrees.
-    require_true(|cr|::validate_completion_custody(
+    require_true(|cr|::validate_completion_custody_csr(
         @one_arg[..],
         @one_source[..],
         @one_receipt[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_COMPILER_BUILTIN,
         |cr|::BUILTIN_HOSTED_WRITE_BYTE_I32,
         |cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
         true
     ) == |cr|::COMPLETION_CUSTODY_OK);
 
-    // 5. Negative twins: unknown execution_kind/realization_kind and oversized argument path_len fail closed.
+    // 5. Negative twins: unknown execution_kind/realization_kind and out-of-bounds argument path span fail closed.
     require_true(!|cr|::execution_realization_pair_is_exact(0u32, |cr|::BUILTIN_NONE, |cr|::REALIZATION_OTHER));
     require_true(!|cr|::execution_realization_pair_is_exact(99u32, |cr|::BUILTIN_NONE, |cr|::REALIZATION_OTHER));
     require_true(!|cr|::execution_realization_pair_is_exact(|cr|::EXEC_OTHER, |cr|::BUILTIN_NONE, 99u32));
-    require_true(|cr|::validate_completion_custody(@one_arg[..], @one_source[..], @one_receipt[..], 99u32, |cr|::BUILTIN_NONE, |cr|::REALIZATION_OTHER, true) == |cr|::COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY);
+    require_true(|cr|::validate_completion_custody_csr(
+        @one_arg[..],
+        @one_source[..],
+        @one_receipt[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
+        99u32,
+        |cr|::BUILTIN_NONE,
+        |cr|::REALIZATION_OTHER,
+        true
+    ) == |cr|::COMPLETION_CUSTODY_ERR_PROVIDER_CUSTODY);
 
-    mutable over_arg: |cr|::StructuralArgumentRecord = make_argument(1u64);
-    over_arg.path_len = |cr|::MAX_PATH_SEGMENTS + 1u64;
-    let over_args: [|cr|::StructuralArgumentRecord; 1] = [over_arg];
-    let no_sources: [|cr|::CompletionClaimSourceRecord; 0] = [];
-    let no_receipts: [|cr|::CompletionReceiptRecord; 0] = [];
-    require_true(|cr|::validate_completion_custody(
+    let over_args: [|cr|::CsrStructuralArgument; 1] = [make_csr_argument(1u64, 0u64, 5u64)];
+    let no_sources: [|cr|::CsrCompletionClaimSource; 0] = [];
+    let no_receipts: [|cr|::CsrCompletionReceipt; 0] = [];
+    require_true(|cr|::validate_completion_custody_csr(
         @over_args[..],
         @no_sources[..],
         @no_receipts[..],
+        @no_segments[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_OTHER,
         |cr|::BUILTIN_NONE,
         |cr|::REALIZATION_OTHER,
@@ -277,55 +357,54 @@ public machine test_validate_completion_custody_precedence()
 
     // 6. Negative twins: unknown PathSegment.kind tags (0 and 99) fail closed
     // in argument paths, entry paths, and content segment paths.
-    mutable bad_kind_arg: |cr|::StructuralArgumentRecord = make_argument(1u64);
-    bad_kind_arg.path_len = 1u64;
-    bad_kind_arg.path[0u64] = |cr|::PathSegment {
-        kind: 99u32,
-        identity_or_index: 1u64,
-        name_is_empty: false,
-        resolved_text_hash: 1u64
-    };
-    let bad_kind_args: [|cr|::StructuralArgumentRecord; 1] = [bad_kind_arg];
-    require_true(|cr|::validate_completion_custody(
+    let bad_kind_segs: [|cr|::CsrPathSegment; 2] = [
+        |cr|::CsrPathSegment {
+            identity_or_index: 1u64,
+            resolved_text_hash: 1u64,
+            kind: 99u32,
+            name_is_empty: 0u32
+        },
+        |cr|::CsrPathSegment {
+            identity_or_index: 1u64,
+            resolved_text_hash: 1u64,
+            kind: 0u32,
+            name_is_empty: 0u32
+        }
+    ];
+    let bad_kind_args: [|cr|::CsrStructuralArgument; 1] = [make_csr_argument(1u64, 0u64, 1u64)];
+    require_true(|cr|::validate_completion_custody_csr(
         @bad_kind_args[..],
         @one_source[..],
         @one_receipt[..],
+        @bad_kind_segs[..],
+        @no_projs[..],
+        @mutable no_buckets[..],
         |cr|::EXEC_ADMITTED_PROVIDER,
         |cr|::BUILTIN_NONE,
         |cr|::REALIZATION_OTHER,
         true
     ) == |cr|::COMPLETION_CUSTODY_ERR_ARGUMENT_PATH);
 
-    mutable bad_entry_source: |cr|::CompletionClaimSourceRecord = make_entry_source(1u64, 1u64, 1u64);
-    bad_entry_source.entry_path_len = 1u64;
-    bad_entry_source.entry_path[0u64] = |cr|::PathSegment {
-        kind: 0u32,
-        identity_or_index: 1u64,
-        name_is_empty: false,
-        resolved_text_hash: 1u64
-    };
-    require_true(!|cr|::claim_source_is_canonical(@bad_entry_source));
+    let bad_entry_source: |cr|::CsrCompletionClaimSource = make_csr_entry_source(1u64, 1u64, 1u64, 1u64, 1u64);
+    require_true(!|cr|::claim_source_is_canonical_csr(@bad_entry_source, @bad_kind_segs[..], @no_projs[..]));
 
-    mutable bad_content_source: |cr|::CompletionClaimSourceRecord = make_entry_source(1u64, 1u64, 1u64);
-    bad_content_source.has_entry = false;
-    bad_content_source.has_content = true;
-    bad_content_source.content_claim = 1u64;
-    bad_content_source.content_version_is_entry = true;
-    bad_content_source.content_root = 1u64;
-    bad_content_source.content_segment_len = 1u64;
-    bad_content_source.content_segments[0u64] = |cr|::PathSegment {
-        kind: 99u32,
-        identity_or_index: 1u64,
-        name_is_empty: false,
-        resolved_text_hash: 1u64
+    let projs: [|cr|::CsrContentProjection; 1] = [|cr|::CsrContentProjection { sort_key: 1u64, report_fingerprint: 7u64, parameter_is_empty: 0u64 }];
+    let bad_content_source: |cr|::CsrCompletionClaimSource = |cr|::CsrCompletionClaimSource {
+        claim: 1u64,
+        source_sort_key: 1u64,
+        entry_claim: 0u64,
+        entry_input: 0u64,
+        entry_path_start: 0u64,
+        entry_path_len: 0u64,
+        content_claim: 1u64,
+        content_root: 1u64,
+        content_seg_start: 0u64,
+        content_seg_len: 1u64,
+        projection_start: 0u64,
+        projection_len: 1u64,
+        flags: |cr|::CSR_SOURCE_FLAG_HAS_CONTENT | |cr|::CSR_SOURCE_FLAG_CONTENT_VERSION_ENTRY
     };
-    bad_content_source.projection_len = 1u64;
-    bad_content_source.projections[0u64] = |cr|::ContentProjectionRecord {
-        sort_key: 1u64,
-        report_fingerprint: 7u64,
-        parameter_is_empty: false
-    };
-    require_true(!|cr|::claim_source_is_canonical(@bad_content_source));
+    require_true(!|cr|::claim_source_is_canonical_csr(@bad_content_source, @bad_kind_segs[..], @projs[..]));
 }
 
 public machine test_completion_receipts_csr_unbounded_paths_projections_and_24_claims()

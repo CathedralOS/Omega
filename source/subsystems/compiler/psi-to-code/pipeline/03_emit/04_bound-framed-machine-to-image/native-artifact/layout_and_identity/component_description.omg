@@ -1328,6 +1328,7 @@ public machine describe_component_facts(
     custody: @[CustodyInventoryRow],
     sealed_table_buf: @mutable [|pi|::SealedProviderEntry],
     seal_entries_scratch: @mutable [|pi|::SealedProviderEntry],
+    seal_order_scratch: @mutable [u64],
     out_providers: @mutable [RetainedProviderSummary],
     out_retained_reqs: @mutable [u64],
     out_imports: @mutable [ImportSlotRow],
@@ -1355,9 +1356,10 @@ public machine describe_component_facts(
             match ret.status != CD_OK || ret.seal_count > seal_entries_scratch.length || ret.provider_count > out_providers.length {
                 true -> cd_error_result(ret.status),
                 false -> {
-                    let built: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice(
+                    let built: |pi|::SealedTableBuildResult = |pi|::build_sealed_provider_table_slice_with_scratch(
                         @seal_entries_scratch[0u64..ret.seal_count],
-                        sealed_table_buf
+                        sealed_table_buf,
+                        seal_order_scratch
                     );
                     match !built.ok {
                         true -> cd_error_result(CD_ERR_SEALED_TABLE_CAPACITY),
@@ -1570,6 +1572,7 @@ public machine admit_native_component_product(
     custody: @[CustodyInventoryRow],
     sealed_table_buf: @mutable [|pi|::SealedProviderEntry],
     seal_entries_scratch: @mutable [|pi|::SealedProviderEntry],
+    seal_order_scratch: @mutable [u64],
     out_providers: @mutable [RetainedProviderSummary],
     out_retained_reqs: @mutable [u64],
     out_imports: @mutable [ImportSlotRow],
@@ -1611,6 +1614,7 @@ public machine admit_native_component_product(
                                 custody,
                                 sealed_table_buf,
                                 seal_entries_scratch,
+                                seal_order_scratch,
                                 out_providers,
                                 out_retained_reqs,
                                 out_imports,

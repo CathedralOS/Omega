@@ -367,11 +367,12 @@ public machine validate_provider_execution_reports(
     |na_ev|::validate_provider_execution_reports(plans, reported, required)
 }
 
-public machine build_sealed_provider_table_slice(
+public machine build_sealed_provider_table_slice_with_scratch(
     src: @[|na_pi|::SealedProviderEntry],
-    dst: @mutable [|na_pi|::SealedProviderEntry]
+    dst: @mutable [|na_pi|::SealedProviderEntry],
+    order_scratch: @mutable [u64]
 ) -> |na_pi|::SealedTableBuildResult {
-    |na_pi|::build_sealed_provider_table_slice(src, dst)
+    |na_pi|::build_sealed_provider_table_slice_with_scratch(src, dst, order_scratch)
 }
 
 public machine lookup_sealed_provider_slice(

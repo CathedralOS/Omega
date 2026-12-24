@@ -281,41 +281,6 @@ machine copy_seals_check_strict_slice_loop(
     }
 }
 
-machine insert_seal_shift_slice(
-    dst: @mutable [SealedProviderEntry],
-    item: SealedProviderEntry,
-    j: u64
-) -> u64
-    requires j < dst.length
-    ensures result < dst.length
-    terminates by j {
-    transition j > 0u64 && item.req_hash < dst[j - 1u64].req_hash {
-        true -> {
-            dst[j] = dst[j - 1u64];
-            insert_seal_shift_slice(dst, item, j - 1u64)
-        },
-        false -> j
-    }
-}
-
-machine sort_seals_slice_loop(
-    dst: @mutable [SealedProviderEntry],
-    s: u64,
-    n: u64
-)
-    requires n <= dst.length && s <= n
-    terminates by n - s {
-    transition s < n {
-        true -> {
-            let item: SealedProviderEntry = dst[s];
-            let pos: u64 = insert_seal_shift_slice(dst, item, s);
-            dst[pos] = item;
-            sort_seals_slice_loop(dst, s + 1u64, n)
-        },
-        false -> {}
-    }
-}
-
 machine dedup_seals_first_wins_slice(
     dst: @mutable [SealedProviderEntry],
     r: u64,
@@ -337,30 +302,6 @@ machine dedup_seals_first_wins_slice(
             }
         },
         false -> w
-    }
-}
-
-// Builds a first-wins sorted sealed-provider table in a caller-owned slice with
-// no fixed entry cap, failing closed when `src.length > dst.length`.
-public machine build_sealed_provider_table_slice(
-    src: @[SealedProviderEntry],
-    dst: @mutable [SealedProviderEntry]
-) -> SealedTableBuildResult
-    ensures result.count <= dst.length {
-    let n: u64 = src.length;
-    match n <= dst.length {
-        true -> {
-            let already_strict: bool8 = copy_seals_check_strict_slice_loop(src, n, 0u64, 0u64, true, dst);
-            let final_count: u64 = match n > 1u64 && !already_strict {
-                true -> {
-                    sort_seals_slice_loop(dst, 1u64, n);
-                    dedup_seals_first_wins_slice(dst, 0u64, 0u64, n)
-                },
-                false -> n
-            };
-            SealedTableBuildResult { ok: true, count: final_count }
-        },
-        false -> SealedTableBuildResult { ok: false, count: 0u64 }
     }
 }
 
