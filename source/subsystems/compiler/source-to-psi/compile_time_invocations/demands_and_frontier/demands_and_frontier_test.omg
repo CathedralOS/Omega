@@ -37,6 +37,12 @@ data TestInvocationScratch {
 
 data TestFrontierScratch {
     output_jobs: [|frontier_engine|::SourceJobRow; 16];
+    unevaluated_symbols: [|demand_types|::SymbolKey; 16];
+    constant_owned: [|demand_types|::SymbolKey; 32];
+    expression_candidates: [|frontier_engine|::CandidateJobTag; 16];
+    type_job_candidates: [|frontier_engine|::CandidateJobTag; 16];
+    current_written: [|frontier_engine|::SourceJobRow; 16];
+    refusal_rows: [|frontier_engine|::DeferredRefusalRow; 16];
 }
 
 machine assert_true(
@@ -1173,40 +1179,97 @@ public machine test_frontier_recorded_work_and_declared_jobs()
         }
     ];
     let valid_designated: [|frontier_engine|::DesignatedTypeArgumentRow; 1] = [|frontier_engine|::DesignatedTypeArgumentRow { type_reference_valid: true, owner_symbol_valid: true }];
+    mutable frontier_scratch: TestFrontierScratch = TestFrontierScratch { .. };
     mutable summary: |frontier_engine|::RecordedWorkSummary = |frontier_engine|::recorded_work_summary_empty();
     summary.unencoded_wire_schema_count = 2u64;
-    assert_true(|frontier_engine|::require_no_recorded_work(summary, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary,
+        @constants[..],
+        @constant_owned_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
 
     // Negative 7 gates:
     // Gate 1: unevaluated constant read from ordinary_machine.
     let bad_use: [|frontier_engine|::ConstantUseSite; 1] = [|frontier_engine|::ConstantUseSite { enclosing_declaration: ordinary_machine, constant_symbol: unevaluated_const, has_valid_expression_span: true, expression_span: make_span(5u64, 10u64, 20u64) }];
-    let gate_one: |frontier_engine|::FrontierError = |frontier_engine|::require_no_recorded_work(summary, @constants[..], @bad_use[..], @valid_designated[..]);
+    let gate_one: |frontier_engine|::FrontierError = |frontier_engine|::require_no_recorded_work_with_scratch(
+        summary,
+        @constants[..],
+        @bad_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    );
     assert_true(gate_one.status == |frontier_engine|::FRONTIER_STATUS_UNEVALUATED_CONSTANT_USE);
     assert_true(gate_one.has_span && gate_one.span.source_id == 5u64);
 
     // Gate 2: constant recipes.
     mutable summary_gate_two: |frontier_engine|::RecordedWorkSummary = summary;
     summary_gate_two.constant_recipe_count = 1u64;
-    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_two, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_CONSTANT_EVALUATION);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary_gate_two,
+        @constants[..],
+        @constant_owned_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_CONSTANT_EVALUATION);
     // Gate 3: pending const range endpoints.
     mutable summary_gate_three: |frontier_engine|::RecordedWorkSummary = summary;
     summary_gate_three.pending_const_range_endpoint_count = 1u64;
-    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_three, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_CONST_RANGE_ENDPOINT);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary_gate_three,
+        @constants[..],
+        @constant_owned_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_CONST_RANGE_ENDPOINT);
     // Gate 4: encoded wire schema.
     mutable summary_gate_four: |frontier_engine|::RecordedWorkSummary = summary;
     summary_gate_four.encoded_wire_schema_count = 1u64;
-    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_four, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_WIRE_SCHEMA);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary_gate_four,
+        @constants[..],
+        @constant_owned_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_WIRE_SCHEMA);
     // Gate 5: access policy.
     mutable summary_gate_five: |frontier_engine|::RecordedWorkSummary = summary;
     summary_gate_five.access_view_plan_count = 1u64;
-    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_five, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_ACCESS_POLICY);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary_gate_five,
+        @constants[..],
+        @constant_owned_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_ACCESS_POLICY);
     // Gate 6: layout policy.
     mutable summary_gate_six: |frontier_engine|::RecordedWorkSummary = summary;
     summary_gate_six.plan_laid_target_layout_count = 1u64;
-    assert_true(|frontier_engine|::require_no_recorded_work(summary_gate_six, @constants[..], @constant_owned_use[..], @valid_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_LAYOUT_POLICY);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary_gate_six,
+        @constants[..],
+        @constant_owned_use[..],
+        @valid_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_LAYOUT_POLICY);
     // Gate 7: designated static type argument custody.
     let bad_designated: [|frontier_engine|::DesignatedTypeArgumentRow; 1] = [|frontier_engine|::DesignatedTypeArgumentRow { type_reference_valid: true, owner_symbol_valid: false }];
-    assert_true(|frontier_engine|::require_no_recorded_work(summary, @constants[..], @constant_owned_use[..], @bad_designated[..]).status == |frontier_engine|::FRONTIER_STATUS_DESIGNATED_TYPE_ARGUMENT_CUSTODY);
+    assert_true(|frontier_engine|::require_no_recorded_work_with_scratch(
+        summary,
+        @constants[..],
+        @constant_owned_use[..],
+        @bad_designated[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_DESIGNATED_TYPE_ARGUMENT_CUSTODY);
 
     // Empty array literal vacuously returns true for is_callable_description_const_expression
     // EVEN when callable_targets is empty!
@@ -1390,8 +1453,7 @@ public machine test_frontier_recorded_work_and_declared_jobs()
     ];
     let layout_data_symbols: [|demand_types|::SymbolKey; 1] = [layout_symbol];
     let owners_list: [|demand_types|::SymbolKey; 2] = [owner_alpha, owner_beta];
-    mutable frontier_scratch: TestFrontierScratch = TestFrontierScratch { .. };
-    let declared: |frontier_engine|::DeclaredJobsOutcome = |frontier_engine|::collect_declared_jobs(
+    let declared: |frontier_engine|::DeclaredJobsOutcome = |frontier_engine|::collect_declared_jobs_with_scratch(
         @empty_array_expressions[..],
         @empty_indices[..],
         @type_references[..],
@@ -1404,6 +1466,8 @@ public machine test_frontier_recorded_work_and_declared_jobs()
         0u64,
         @owners_list[..],
         @owners_list[..],
+        @mutable frontier_scratch.expression_candidates[..],
+        @mutable frontier_scratch.type_job_candidates[..],
         @mutable frontier_scratch.output_jobs[..]
     );
     assert_true(declared.error.status == |frontier_engine|::FRONTIER_STATUS_OK);
@@ -1417,7 +1481,7 @@ public machine test_frontier_recorded_work_and_declared_jobs()
 
     // Negative twin: candidate with >= 1 owner slot where ALL owners are invalid -> OUTSIDE_EVERY_DECLARATION.
     let invalid_owners: [|demand_types|::SymbolKey; 2] = [|demand_types|::NO_SYMBOL_KEY, |demand_types|::NO_SYMBOL_KEY];
-    let outside_outcome: |frontier_engine|::DeclaredJobsOutcome = |frontier_engine|::collect_declared_jobs(
+    let outside_outcome: |frontier_engine|::DeclaredJobsOutcome = |frontier_engine|::collect_declared_jobs_with_scratch(
         @empty_array_expressions[..],
         @empty_indices[..],
         @type_references[..],
@@ -1430,6 +1494,8 @@ public machine test_frontier_recorded_work_and_declared_jobs()
         0u64,
         @invalid_owners[..],
         @owners_list[..],
+        @mutable frontier_scratch.expression_candidates[..],
+        @mutable frontier_scratch.type_job_candidates[..],
         @mutable frontier_scratch.output_jobs[..]
     );
     assert_true(outside_outcome.error.status == |frontier_engine|::FRONTIER_STATUS_OUTSIDE_EVERY_DECLARATION);
@@ -1524,41 +1590,22 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
     let owners_list: [|demand_types|::SymbolKey; 2] = [owner_alpha, owner_beta];
     let clean_summary: |frontier_engine|::RecordedWorkSummary = |frontier_engine|::recorded_work_summary_empty();
 
-    mutable refusal_table: |frontier_engine|::DeferredRefusalTable = |frontier_engine|::deferred_refusal_table_empty();
+    mutable frontier_scratch: TestFrontierScratch = TestFrontierScratch { .. };
+    mutable refusal_header: |frontier_engine|::DeferredRefusalHeader = |frontier_engine|::deferred_refusal_header_empty();
     // Seed an unrelated obligation (UndeclaredCallName) to verify refresh preserves it untouched.
-    assert_true(|frontier_engine|::record_deferred_refusal_row(
-        @mutable refusal_table,
+    assert_true(|frontier_engine|::record_deferred_refusal_row_slices(
+        @mutable refusal_header,
+        @mutable frontier_scratch.refusal_rows[..],
         @empty_owners[..],
         owner_alpha,
         |frontier_engine|::DEFERRED_REQUEST_UNDECLARED_CALL_NAME,
         make_span(1u64, 1u64, 2u64)
     ).status == |frontier_engine|::FRONTIER_STATUS_OK);
 
-    // Negative before defer: require_recorded_requests fails with UNRECORDED_REQUEST.
-    assert_true(|frontier_engine|::require_recorded_requests(
-        @refusal_table,
-        clean_summary,
-        @empty_constants[..],
-        @empty_uses[..],
-        @empty_designated[..],
-        @expressions[..],
-        @empty_indices[..],
-        @type_references[..],
-        @initial_candidates[..],
-        @layout_data_symbols[..],
-        1u64,
-        @empty_symbols[..],
-        0u64,
-        @empty_symbols[..],
-        0u64,
-        @owners_list[..],
-        @owners_list[..],
-        @empty_owners[..]
-    ).status == |frontier_engine|::FRONTIER_STATUS_UNRECORDED_REQUEST);
-
-    // Defer requests -> require_recorded_requests passes!
-    assert_true(|frontier_engine|::defer_declared_requests(
-        @mutable refusal_table,
+    // Negative before defer: require_recorded_requests_slices fails with UNRECORDED_REQUEST.
+    assert_true(|frontier_engine|::require_recorded_requests_slices(
+        @refusal_header,
+        @frontier_scratch.refusal_rows[..],
         clean_summary,
         @empty_constants[..],
         @empty_uses[..],
@@ -1576,11 +1623,17 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
         @owners_list[..],
         @owners_list[..],
         @empty_owners[..],
-        @symbol_spans[..]
-    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
-    assert_true(refusal_table.row_count == 4u64);
-    assert_true(|frontier_engine|::require_recorded_requests(
-        @refusal_table,
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..],
+        @mutable frontier_scratch.expression_candidates[..],
+        @mutable frontier_scratch.type_job_candidates[..],
+        @mutable frontier_scratch.output_jobs[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_UNRECORDED_REQUEST);
+
+    // Defer requests -> require_recorded_requests_slices passes!
+    assert_true(|frontier_engine|::defer_declared_requests_slices(
+        @mutable refusal_header,
+        @mutable frontier_scratch.refusal_rows[..],
         clean_summary,
         @empty_constants[..],
         @empty_uses[..],
@@ -1597,7 +1650,40 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
         0u64,
         @owners_list[..],
         @owners_list[..],
-        @empty_owners[..]
+        @empty_owners[..],
+        @symbol_spans[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..],
+        @mutable frontier_scratch.expression_candidates[..],
+        @mutable frontier_scratch.type_job_candidates[..],
+        @mutable frontier_scratch.output_jobs[..]
+    ).status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(refusal_header.row_count == 4u64);
+    assert_true(|frontier_engine|::require_recorded_requests_slices(
+        @refusal_header,
+        @frontier_scratch.refusal_rows[..],
+        clean_summary,
+        @empty_constants[..],
+        @empty_uses[..],
+        @empty_designated[..],
+        @expressions[..],
+        @empty_indices[..],
+        @type_references[..],
+        @initial_candidates[..],
+        @layout_data_symbols[..],
+        1u64,
+        @empty_symbols[..],
+        0u64,
+        @empty_symbols[..],
+        0u64,
+        @owners_list[..],
+        @owners_list[..],
+        @empty_owners[..],
+        @mutable frontier_scratch.unevaluated_symbols[..],
+        @mutable frontier_scratch.constant_owned[..],
+        @mutable frontier_scratch.expression_candidates[..],
+        @mutable frontier_scratch.type_job_candidates[..],
+        @mutable frontier_scratch.output_jobs[..]
     ).status == |frontier_engine|::FRONTIER_STATUS_OK);
 
     // Resolve layout (has_installed_layout_plan = true) and array extent (has_declared_array_extent = true),
@@ -1650,8 +1736,9 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
             owner_count: 1u64
         }
     ];
-    assert_true(|frontier_engine|::refresh_evaluated_requests(
-        @mutable refusal_table,
+    assert_true(|frontier_engine|::refresh_evaluated_requests_slices(
+        @mutable refusal_header,
+        @mutable frontier_scratch.refusal_rows[..],
         @expressions[..],
         @empty_indices[..],
         @type_references[..],
@@ -1665,25 +1752,69 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
         @owners_list[..],
         @owners_list[..],
         @empty_owners[..],
-        @symbol_spans[..]
+        @symbol_spans[..],
+        @mutable frontier_scratch.expression_candidates[..],
+        @mutable frontier_scratch.type_job_candidates[..],
+        @mutable frontier_scratch.output_jobs[..],
+        @mutable frontier_scratch.current_written[..]
     ).status == |frontier_engine|::FRONTIER_STATUS_OK);
-    assert_true(refusal_table.row_count == 2u64);
-    assert_true(|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_alpha, |frontier_engine|::DEFERRED_REQUEST_UNDECLARED_CALL_NAME));
-    assert_true(|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_alpha, |frontier_engine|::DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION));
-    assert_true(!|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_alpha, |frontier_engine|::DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE));
-    assert_true(!|frontier_engine|::deferred_refusal_table_contains(@refusal_table, owner_beta, |frontier_engine|::DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION));
+    assert_true(refusal_header.row_count == 2u64);
+    assert_true(|frontier_engine|::deferred_refusal_table_contains_slices(
+        @refusal_header,
+        @frontier_scratch.refusal_rows[..],
+        owner_alpha,
+        |frontier_engine|::DEFERRED_REQUEST_UNDECLARED_CALL_NAME
+    ));
+    assert_true(|frontier_engine|::deferred_refusal_table_contains_slices(
+        @refusal_header,
+        @frontier_scratch.refusal_rows[..],
+        owner_alpha,
+        |frontier_engine|::DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION
+    ));
+    assert_true(!|frontier_engine|::deferred_refusal_table_contains_slices(
+        @refusal_header,
+        @frontier_scratch.refusal_rows[..],
+        owner_alpha,
+        |frontier_engine|::DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE
+    ));
+    assert_true(!|frontier_engine|::deferred_refusal_table_contains_slices(
+        @refusal_header,
+        @frontier_scratch.refusal_rows[..],
+        owner_beta,
+        |frontier_engine|::DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION
+    ));
 
     // PreCheckEvaluation authority rejoining (1:1 mirror of frontier.rs unit test + edge twins).
     let root_package: u64 = 1001u64;
     let helper_package: u64 = 1002u64;
     let extra_client_package: u64 = 1003u64;
-    mutable full_scope: |frontier_engine|::DeclarationAuthorityScope = |frontier_engine|::declaration_authority_scope_empty();
-    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable full_scope, root_package));
-    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable full_scope, helper_package));
-    assert_true(|frontier_engine|::declaration_authority_scope_grant_edge(@mutable full_scope, root_package, helper_package));
-    mutable revoked_scope: |frontier_engine|::DeclarationAuthorityScope = |frontier_engine|::declaration_authority_scope_empty();
-    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable revoked_scope, root_package));
-    assert_true(|frontier_engine|::declaration_authority_scope_add_package(@mutable revoked_scope, helper_package));
+    mutable full_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
+    mutable full_packages: [u64; 4];
+    mutable full_grants: [|frontier_engine|::AuthorityGrantEdge; 8];
+    assert_true(|frontier_engine|::authority_scope_add_package_slices(@mutable full_scope, @mutable full_packages[..], @mutable full_grants[..], root_package));
+    assert_true(|frontier_engine|::authority_scope_add_package_slices(@mutable full_scope, @mutable full_packages[..], @mutable full_grants[..], helper_package));
+    assert_true(|frontier_engine|::authority_scope_grant_edge_slices(
+        @mutable full_scope,
+        @full_packages[..],
+        @mutable full_grants[..],
+        root_package,
+        helper_package
+    ));
+    mutable revoked_scope: |frontier_engine|::AuthorityScopeHeader = |frontier_engine|::authority_scope_header_empty();
+    mutable revoked_packages: [u64; 4];
+    mutable revoked_grants: [|frontier_engine|::AuthorityGrantEdge; 8];
+    assert_true(|frontier_engine|::authority_scope_add_package_slices(
+        @mutable revoked_scope,
+        @mutable revoked_packages[..],
+        @mutable revoked_grants[..],
+        root_package
+    ));
+    assert_true(|frontier_engine|::authority_scope_add_package_slices(
+        @mutable revoked_scope,
+        @mutable revoked_packages[..],
+        @mutable revoked_grants[..],
+        helper_package
+    ));
 
     let retained_files: [|frontier_engine|::RetainedSourceFile; 3] = [
         |frontier_engine|::RetainedSourceFile {
@@ -1704,34 +1835,74 @@ public machine test_frontier_defer_refresh_require_and_authority_rejoin()
         }
     ];
 
-    let current_state: |frontier_engine|::PreCheckEvaluationState = |frontier_engine|::pre_check_new(true, full_scope);
-    mutable lost_state: |frontier_engine|::PreCheckEvaluationState = |frontier_engine|::pre_check_from_parts(true, full_scope, false);
+    let current_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_new(true, full_scope);
+    mutable lost_state: |frontier_engine|::PreCheckAuthorityHeader = |frontier_engine|::pre_check_authority_from_parts(true, full_scope, false);
+    mutable lost_packages: [u64; 4] = full_packages;
+    mutable lost_grants: [|frontier_engine|::AuthorityGrantEdge; 8] = full_grants;
 
     // Negative: dropping root -> helper grant fails closed and latches needs_scope_check = true.
-    assert_true(|frontier_engine|::pre_check_rejoin_source_authority(@mutable lost_state, @retained_files[..], true, revoked_scope) == |frontier_engine|::AUTHORITY_REJOIN_LOST_GRANT);
+    assert_true(|frontier_engine|::pre_check_rejoin_source_authority_slices(
+        @mutable lost_state,
+        @mutable lost_packages[..],
+        @mutable lost_grants[..],
+        @retained_files[..],
+        true,
+        revoked_scope,
+        @revoked_packages[..],
+        @revoked_grants[..]
+    ) == |frontier_engine|::AUTHORITY_REJOIN_LOST_GRANT);
     assert_true(lost_state.needs_scope_check);
-    assert_true(!|frontier_engine|::pre_check_same_pending_work(@current_state, @lost_state));
+    assert_true(!|frontier_engine|::pre_check_same_pending_work_slices(
+        @current_state,
+        @full_packages[..],
+        @full_grants[..],
+        @lost_state,
+        @lost_packages[..],
+        @lost_grants[..]
+    ));
 
-    let pair_before_recovery: [|frontier_engine|::PreCheckEvaluationState; 2] = [current_state, lost_state];
-    let not_rejoined: |frontier_engine|::FrontierError = |frontier_engine|::pre_check_require_rejoined_authorities(@pair_before_recovery[..]);
+    let pair_before_recovery: [|frontier_engine|::PreCheckAuthorityHeader; 2] = [current_state, lost_state];
+    let not_rejoined: |frontier_engine|::FrontierError = |frontier_engine|::pre_check_require_rejoined_authorities_slices(@pair_before_recovery[..]);
     assert_true(not_rejoined.status == |frontier_engine|::FRONTIER_STATUS_AUTHORITY_NOT_REJOINED);
     assert_true(not_rejoined.refusal_kind == |frontier_engine|::DRIVER_REFUSAL_SOURCE_AUTHORITY_NOT_REJOINED);
 
     // Negative: dropping authority from Some -> None fails with LOST_AUTHORITY.
-    assert_true(|frontier_engine|::pre_check_rejoin_source_authority(
+    let empty_packages: [u64; 0] = [];
+    let empty_grants: [|frontier_engine|::AuthorityGrantEdge; 0] = [];
+    assert_true(|frontier_engine|::pre_check_rejoin_source_authority_slices(
         @mutable lost_state,
+        @mutable lost_packages[..],
+        @mutable lost_grants[..],
         @retained_files[..],
         false,
-        |frontier_engine|::declaration_authority_scope_empty()
+        |frontier_engine|::authority_scope_header_empty(),
+        @empty_packages[..],
+        @empty_grants[..]
     ) == |frontier_engine|::AUTHORITY_REJOIN_LOST_AUTHORITY);
     assert_true(lost_state.needs_scope_check);
 
     // Positive recovery: rejoining with full_scope clears needs_scope_check and matches current_state.
-    assert_true(|frontier_engine|::pre_check_rejoin_source_authority(@mutable lost_state, @retained_files[..], true, full_scope) == |frontier_engine|::AUTHORITY_REJOIN_OK);
+    assert_true(|frontier_engine|::pre_check_rejoin_source_authority_slices(
+        @mutable lost_state,
+        @mutable lost_packages[..],
+        @mutable lost_grants[..],
+        @retained_files[..],
+        true,
+        full_scope,
+        @full_packages[..],
+        @full_grants[..]
+    ) == |frontier_engine|::AUTHORITY_REJOIN_OK);
     assert_true(!lost_state.needs_scope_check);
-    assert_true(|frontier_engine|::pre_check_same_pending_work(@current_state, @lost_state));
-    let pair_after_recovery: [|frontier_engine|::PreCheckEvaluationState; 2] = [current_state, lost_state];
-    assert_true(|frontier_engine|::pre_check_require_rejoined_authorities(@pair_after_recovery[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
+    assert_true(|frontier_engine|::pre_check_same_pending_work_slices(
+        @current_state,
+        @full_packages[..],
+        @full_grants[..],
+        @lost_state,
+        @lost_packages[..],
+        @lost_grants[..]
+    ));
+    let pair_after_recovery: [|frontier_engine|::PreCheckAuthorityHeader; 2] = [current_state, lost_state];
+    assert_true(|frontier_engine|::pre_check_require_rejoined_authorities_slices(@pair_after_recovery[..]).status == |frontier_engine|::FRONTIER_STATUS_OK);
 }
 
 machine product_subject(

@@ -62,7 +62,7 @@ machine check_frontier(
     root_symbols: @[|demand_order_pkg|::SymbolKey],
     max_rounds: u64,
     frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
-    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
+    pre_check_continuations: @[|frontier_pkg|::PreCheckAuthorityHeader],
     specialized_entries: @[|candidates_pkg|::SpecializedEntryDesc],
     route_description_bytes: @[u8],
     requested_route_bytes: @[u8]
@@ -137,6 +137,8 @@ machine check_frontier(
     mutable settle_step_scratch: [u64; 32] = zero_value::<[u64; 32]>();
     mutable settle_walk_scratch: [u32; 32] = zero_value::<[u32; 32]>();
     mutable settle_round_items: [u32; 32] = zero_value::<[u32; 32]>();
+    mutable frontier_unevaluated_scratch: [|frontier_demands_pkg|::SymbolKey; 16] = zero_value::<[|frontier_demands_pkg|::SymbolKey; 16]>();
+    mutable frontier_constant_owned_scratch: [|frontier_demands_pkg|::SymbolKey; 32] = zero_value::<[|frontier_demands_pkg|::SymbolKey; 32]>();
     mutable reflect_targets: [u32; 32] = zero_value::<[u32; 32]>();
     mutable layout_symbols: [u32; 16] = zero_value::<[u32; 16]>();
     mutable instance_symbols: [u32; 16] = zero_value::<[u32; 16]>();
@@ -201,6 +203,8 @@ machine check_frontier(
         @mutable settle_step_scratch[..],
         @mutable settle_walk_scratch[..],
         @mutable settle_round_items[..],
+        @mutable frontier_unevaluated_scratch[..],
+        @mutable frontier_constant_owned_scratch[..],
         @mutable reflect_targets[..],
         @mutable layout_symbols[..],
         @mutable instance_symbols[..],
@@ -260,8 +264,8 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
     let const_symbol: |frontier_demands_pkg|::SymbolKey = |frontier_demands_pkg|::SymbolKey { arena_index: 5u32, generation: 1u32 };
     let eval_entry_symbol: |frontier_demands_pkg|::SymbolKey = |frontier_demands_pkg|::SymbolKey { arena_index: 6u32, generation: 1u32 };
     let clean_constants: [|frontier_pkg|::ConstDeclarationRow; 1] = [|frontier_pkg|::ConstDeclarationRow { symbol: const_symbol, has_evaluated_value: true, has_valid_evaluation_entry: true, evaluation_entry_symbol: eval_entry_symbol }];
-    let auth_scope: |frontier_pkg|::DeclarationAuthorityScope = |frontier_pkg|::declaration_authority_scope_empty();
-    let rejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, false)];
+    let auth_scope: |frontier_pkg|::AuthorityScopeHeader = |frontier_pkg|::authority_scope_header_empty();
+    let rejoined_continuations: [|frontier_pkg|::PreCheckAuthorityHeader; 1] = [|frontier_pkg|::pre_check_authority_from_parts(true, auth_scope, false)];
     let valid_spec_entries: [|candidates_pkg|::SpecializedEntryDesc; 1] = [|candidates_pkg|::SpecializedEntryDesc { in_source: true, template_symbol: 10u32, closed_symbol: 11u32 }];
     let route_bytes: [u8; 6] = [112u8, 111u8, 108u8, 105u8, 99u8, 121u8];
 
@@ -378,7 +382,7 @@ public machine test_demand_order_frontier_and_domain_reflection_twins()
     require_ok(frontier_outcome.refusal.code == |ref|::CTI_ERR_FRONTIER_UNEVALUATED_CONST);
 
     // Negative twin 5: unrejoined source authority continuation fails closed.
-    let unrejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, true)];
+    let unrejoined_continuations: [|frontier_pkg|::PreCheckAuthorityHeader; 1] = [|frontier_pkg|::pre_check_authority_from_parts(true, auth_scope, true)];
     let authority_outcome: |demand_stage|::DemandFrontierOutcome = check_frontier(
         const_symbol,
         @acyclic_rows[..],
@@ -1658,8 +1662,8 @@ machine wide_frontier(
     let use_span: |frontier_demands_pkg|::SourceSpan = |frontier_demands_pkg|::SourceSpan { source_id: 1u64, start_offset: 12u64, end_offset: 20u64 };
     let use_sites: [|frontier_pkg|::ConstantUseSite; 1] = [|frontier_pkg|::ConstantUseSite { enclosing_declaration: |frontier_demands_pkg|::SymbolKey { arena_index: 7u32, generation: 1u32 }, constant_symbol: const_symbol, has_valid_expression_span: true, expression_span: use_span }];
     let no_designated: [|frontier_pkg|::DesignatedTypeArgumentRow; 0] = [];
-    let auth_scope: |frontier_pkg|::DeclarationAuthorityScope = |frontier_pkg|::declaration_authority_scope_empty();
-    let rejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, false)];
+    let auth_scope: |frontier_pkg|::AuthorityScopeHeader = |frontier_pkg|::authority_scope_header_empty();
+    let rejoined_continuations: [|frontier_pkg|::PreCheckAuthorityHeader; 1] = [|frontier_pkg|::pre_check_authority_from_parts(true, auth_scope, false)];
     mutable candidate_machines: [|candidates_pkg|::MachineDesc; 36] = zero_value::<[|candidates_pkg|::MachineDesc; 36]>();
     fill_candidate_machines(@mutable candidate_machines[..], 0u64, 36u64);
     let candidate_states: [u32; 0] = [];
@@ -1725,6 +1729,8 @@ machine wide_frontier(
     mutable settle_step_scratch: [u64; 4] = zero_value::<[u64; 4]>();
     mutable settle_walk_scratch: [u32; 4] = zero_value::<[u32; 4]>();
     mutable settle_round_items: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable frontier_unevaluated_scratch: [|frontier_demands_pkg|::SymbolKey; 16] = zero_value::<[|frontier_demands_pkg|::SymbolKey; 16]>();
+    mutable frontier_constant_owned_scratch: [|frontier_demands_pkg|::SymbolKey; 32] = zero_value::<[|frontier_demands_pkg|::SymbolKey; 32]>();
     mutable reflect_targets: [u32; 36] = zero_value::<[u32; 36]>();
     mutable layout_symbols: [u32; 20] = zero_value::<[u32; 20]>();
     mutable instance_symbols: [u32; 20] = zero_value::<[u32; 20]>();
@@ -1798,6 +1804,8 @@ machine wide_frontier(
         @mutable settle_step_scratch[..],
         @mutable settle_walk_scratch[..],
         @mutable settle_round_items[..],
+        @mutable frontier_unevaluated_scratch[..],
+        @mutable frontier_constant_owned_scratch[..],
         @mutable reflect_targets[..],
         @mutable layout_symbols[..layout_symbols_count],
         @mutable instance_symbols[..],

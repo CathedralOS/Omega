@@ -10,9 +10,6 @@ source-to-psi/compile_time_invocations/demands_and_frontier/frontier.omg:
 
 use demands.omg as demand_types;
 
-public const DEFERRED_REFUSAL_MAX_ROWS: u64 = 128u64;
-public const AUTHORITY_SCOPE_MAX_PACKAGES: u64 = 64u64;
-
 public const DEFERRED_REQUEST_NONE: u8 = 0u8;
 public const DEFERRED_REQUEST_UNDECLARED_CALL_NAME: u8 = 1u8;
 public const DEFERRED_REQUEST_LAYOUT_POLICY_STORAGE: u8 = 6u8;
@@ -54,11 +51,6 @@ public data DeferredRefusalRow [copy] {
 
 public data DeferredRefusalHeader [copy] {
     row_count: u64;
-}
-
-public data DeferredRefusalTable {
-    row_count: u64;
-    rows: [DeferredRefusalRow; 128];
 }
 
 public data SourceJobRow [copy] {
@@ -148,12 +140,6 @@ public data DeclaredJobsOutcome [copy] {
     job_count: u64;
 }
 
-public data DeclarationAuthorityScope [copy] {
-    package_count: u64;
-    packages: [u64; 64];
-    allow_mask: [u64; 64];
-}
-
 public data AuthorityGrantEdge [copy] {
     requester_identity: u64;
     owner_identity: u64;
@@ -168,12 +154,6 @@ public data RetainedSourceFile [copy] {
     is_toolchain: bool8;
     has_package_identity: bool8;
     package_identity: u64;
-}
-
-public data PreCheckEvaluationState [copy] {
-    has_declaration_scope: bool8;
-    declaration_scope: DeclarationAuthorityScope;
-    needs_scope_check: bool8;
 }
 
 public data PreCheckAuthorityHeader [copy] {
@@ -219,22 +199,10 @@ public machine deferred_refusal_header_empty(
     DeferredRefusalHeader { row_count: 0u64 }
 }
 
-public machine deferred_refusal_table_empty(
-) -> DeferredRefusalTable
-    reaches none {
-    DeferredRefusalTable { row_count: 0u64, .. }
-}
-
 public machine recorded_work_summary_empty(
 ) -> RecordedWorkSummary
     reaches none {
     RecordedWorkSummary { constant_recipe_count: 0u64, .. }
-}
-
-public machine declaration_authority_scope_empty(
-) -> DeclarationAuthorityScope
-    reaches none {
-    DeclarationAuthorityScope { package_count: 0u64, .. }
 }
 
 public machine authority_scope_header_empty(
@@ -340,16 +308,6 @@ public machine deferred_refusal_table_contains_slices(
     }
 }
 
-public machine deferred_refusal_table_contains(
-    table: @DeferredRefusalTable,
-    declaration: |demand_types|::SymbolKey,
-    request: u8
-) -> bool8
-    reaches none {
-    let header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
-    deferred_refusal_table_contains_slices(@header, @table.rows[..], declaration, request)
-}
-
 machine shift_deferred_rows_right_slice(
     rows: @mutable [DeferredRefusalRow],
     insert_position: u64,
@@ -413,22 +371,6 @@ public machine record_deferred_refusal_row_slices(
     }
 }
 
-// 1:1 port of `TypedTrees::record_deferred_refusal`: normalizes via `refusal_declaration`,
-// keeps sorted order by `(declaration, request)`, and retains the FIRST recorded row per pair.
-public machine record_deferred_refusal_row(
-    table: @mutable DeferredRefusalTable,
-    refusal_owners: @[|demand_types|::RefusalOwnerRow],
-    declaration: |demand_types|::SymbolKey,
-    request: u8,
-    span: |demand_types|::SourceSpan
-) -> FrontierError
-    reaches none {
-    mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
-    let error: FrontierError = record_deferred_refusal_row_slices(@mutable header, @mutable table.rows[..], refusal_owners, declaration, request, span);
-    table.row_count = header.row_count;
-    error
-}
-
 machine lookup_symbol_source_span(
     symbol_spans: @[SymbolSpanRow],
     declaration: |demand_types|::SymbolKey
@@ -453,11 +395,6 @@ machine lookup_symbol_source_span(
                 }
         }
     }
-}
-
-data UnevaluatedConstantScratch {
-    unevaluated_symbols: [|demand_types|::SymbolKey; 128];
-    constant_owned: [|demand_types|::SymbolKey; 256];
 }
 
 data ScratchCollectOutcome [copy] {
@@ -611,16 +548,6 @@ public machine require_no_unevaluated_constant_use_with_scratch(
     }
 }
 
-// 1:1 port of `require_no_unevaluated_constant_use`.
-public machine require_no_unevaluated_constant_use(
-    constants: @[ConstDeclarationRow],
-    use_sites: @[ConstantUseSite]
-) -> FrontierError
-    reaches none {
-    mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
-    require_no_unevaluated_constant_use_with_scratch(constants, use_sites, @mutable scratch.unevaluated_symbols[..], @mutable scratch.constant_owned[..])
-}
-
 // 1:1 port of `require_no_recorded_work` (exact 7-step refusal priority) backed by caller-owned scratch slices.
 public machine require_no_recorded_work_with_scratch(
     summary: RecordedWorkSummary,
@@ -723,25 +650,6 @@ public machine require_no_recorded_work_with_scratch(
             }
         }
     }
-}
-
-// 1:1 port of `require_no_recorded_work` (exact 7-step refusal priority).
-public machine require_no_recorded_work(
-    summary: RecordedWorkSummary,
-    constants: @[ConstDeclarationRow],
-    use_sites: @[ConstantUseSite],
-    designated_arguments: @[DesignatedTypeArgumentRow]
-) -> FrontierError
-    reaches none {
-    mutable scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
-    require_no_recorded_work_with_scratch(
-        summary,
-        constants,
-        use_sites,
-        designated_arguments,
-        @mutable scratch.unevaluated_symbols[..],
-        @mutable scratch.constant_owned[..]
-    )
 }
 
 // 1:1 port of `is_callable_description_call`.
@@ -849,20 +757,6 @@ data OwnerEmitOutcome [copy] {
     error: FrontierError;
     next_job_count: u64;
     valid_owner_count: u64;
-}
-
-data DeclaredJobsScratch {
-    expression_candidates: [CandidateJobTag; 128];
-    type_job_candidates: [CandidateJobTag; 128];
-}
-
-data SourceJobBuffer {
-    jobs: [SourceJobRow; 128];
-}
-
-data RefreshScratch {
-    discovered_jobs: [SourceJobRow; 128];
-    current_written: [SourceJobRow; 128];
 }
 
 // 1:1 port of `declared_jobs` backed by caller-owned candidate scratch slices.
@@ -1450,47 +1344,6 @@ public machine collect_declared_jobs_with_scratch(
     }
 }
 
-// 1:1 port of `declared_jobs`.
-public machine collect_declared_jobs(
-    expressions: @[ExpressionCandidateRow],
-    array_element_indices: @[u64],
-    type_references: @[|demand_types|::TypeReferenceIndexRow],
-    type_candidates: @[TypeReferenceCandidateRow],
-    layout_data_symbols: @[|demand_types|::SymbolKey],
-    layout_data_count: u64,
-    instance_symbols: @[|demand_types|::SymbolKey],
-    instance_count: u64,
-    callable_targets: @[|demand_types|::SymbolKey],
-    callable_target_count: u64,
-    expression_owners: @[|demand_types|::SymbolKey],
-    type_owners: @[|demand_types|::SymbolKey],
-    output_jobs: @mutable [SourceJobRow]
-) -> DeclaredJobsOutcome
-    reaches none
-    requires layout_data_count <= layout_data_symbols.length
-    requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-    ensures result.job_count <= output_jobs.length {
-    mutable scratch: DeclaredJobsScratch = DeclaredJobsScratch { .. };
-    collect_declared_jobs_with_scratch(
-        expressions,
-        array_element_indices,
-        type_references,
-        type_candidates,
-        layout_data_symbols,
-        layout_data_count,
-        instance_symbols,
-        instance_count,
-        callable_targets,
-        callable_target_count,
-        expression_owners,
-        type_owners,
-        @mutable scratch.expression_candidates[..],
-        @mutable scratch.type_job_candidates[..],
-        output_jobs
-    )
-}
-
 machine record_job_list_slices(
     header: @mutable DeferredRefusalHeader,
     rows: @mutable [DeferredRefusalRow],
@@ -1604,67 +1457,6 @@ public machine defer_declared_requests_slices(
             }
         }
     }
-}
-
-// 1:1 port of `PreCheckEvaluation::defer_declared_requests` / `defer_source_jobs`.
-public machine defer_declared_requests(
-    table: @mutable DeferredRefusalTable,
-    summary: RecordedWorkSummary,
-    constants: @[ConstDeclarationRow],
-    use_sites: @[ConstantUseSite],
-    designated_arguments: @[DesignatedTypeArgumentRow],
-    expressions: @[ExpressionCandidateRow],
-    array_element_indices: @[u64],
-    type_references: @[|demand_types|::TypeReferenceIndexRow],
-    type_candidates: @[TypeReferenceCandidateRow],
-    layout_data_symbols: @[|demand_types|::SymbolKey],
-    layout_data_count: u64,
-    instance_symbols: @[|demand_types|::SymbolKey],
-    instance_count: u64,
-    callable_targets: @[|demand_types|::SymbolKey],
-    callable_target_count: u64,
-    expression_owners: @[|demand_types|::SymbolKey],
-    type_owners: @[|demand_types|::SymbolKey],
-    refusal_owners: @[|demand_types|::RefusalOwnerRow],
-    symbol_spans: @[SymbolSpanRow]
-) -> FrontierError
-    reaches none
-    requires layout_data_count <= layout_data_symbols.length
-    requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length {
-    mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
-    mutable const_scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
-    mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
-    mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
-    let error: FrontierError = defer_declared_requests_slices(
-        @mutable header,
-        @mutable table.rows[..],
-        summary,
-        constants,
-        use_sites,
-        designated_arguments,
-        expressions,
-        array_element_indices,
-        type_references,
-        type_candidates,
-        layout_data_symbols,
-        layout_data_count,
-        instance_symbols,
-        instance_count,
-        callable_targets,
-        callable_target_count,
-        expression_owners,
-        type_owners,
-        refusal_owners,
-        symbol_spans,
-        @mutable const_scratch.unevaluated_symbols[..],
-        @mutable const_scratch.constant_owned[..],
-        @mutable jobs_candidates.expression_candidates[..],
-        @mutable jobs_candidates.type_job_candidates[..],
-        @mutable job_buffer.jobs[..]
-    );
-    table.row_count = header.row_count;
-    error
 }
 
 machine is_written_request(
@@ -1848,59 +1640,6 @@ public machine refresh_evaluated_requests_slices(
     }
 }
 
-// 1:1 port of `frontier::refresh_evaluated_requests`.
-// Calls `collect_declared_jobs` ONLY (never `require_no_recorded_work`), preserves unrelated obligations,
-// updates written requests, drops old layout rows, and re-records still-unplanned layout rows.
-public machine refresh_evaluated_requests(
-    table: @mutable DeferredRefusalTable,
-    expressions: @[ExpressionCandidateRow],
-    array_element_indices: @[u64],
-    type_references: @[|demand_types|::TypeReferenceIndexRow],
-    type_candidates: @[TypeReferenceCandidateRow],
-    layout_data_symbols: @[|demand_types|::SymbolKey],
-    layout_data_count: u64,
-    instance_symbols: @[|demand_types|::SymbolKey],
-    instance_count: u64,
-    callable_targets: @[|demand_types|::SymbolKey],
-    callable_target_count: u64,
-    expression_owners: @[|demand_types|::SymbolKey],
-    type_owners: @[|demand_types|::SymbolKey],
-    refusal_owners: @[|demand_types|::RefusalOwnerRow],
-    symbol_spans: @[SymbolSpanRow]
-) -> FrontierError
-    reaches none
-    requires layout_data_count <= layout_data_symbols.length
-    requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length {
-    mutable header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
-    mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
-    mutable scratch: RefreshScratch = RefreshScratch { .. };
-    let error: FrontierError = refresh_evaluated_requests_slices(
-        @mutable header,
-        @mutable table.rows[..],
-        expressions,
-        array_element_indices,
-        type_references,
-        type_candidates,
-        layout_data_symbols,
-        layout_data_count,
-        instance_symbols,
-        instance_count,
-        callable_targets,
-        callable_target_count,
-        expression_owners,
-        type_owners,
-        refusal_owners,
-        symbol_spans,
-        @mutable jobs_candidates.expression_candidates[..],
-        @mutable jobs_candidates.type_job_candidates[..],
-        @mutable scratch.discovered_jobs[..],
-        @mutable scratch.current_written[..]
-    );
-    table.row_count = header.row_count;
-    error
-}
-
 // 1:1 port of `PreCheckEvaluation::require_recorded_requests` backed by caller-owned slices.
 public machine require_recorded_requests_slices(
     header: @DeferredRefusalHeader,
@@ -1993,454 +1732,12 @@ public machine require_recorded_requests_slices(
     }
 }
 
-// 1:1 port of `PreCheckEvaluation::require_recorded_requests`.
-public machine require_recorded_requests(
-    table: @DeferredRefusalTable,
-    summary: RecordedWorkSummary,
-    constants: @[ConstDeclarationRow],
-    use_sites: @[ConstantUseSite],
-    designated_arguments: @[DesignatedTypeArgumentRow],
-    expressions: @[ExpressionCandidateRow],
-    array_element_indices: @[u64],
-    type_references: @[|demand_types|::TypeReferenceIndexRow],
-    type_candidates: @[TypeReferenceCandidateRow],
-    layout_data_symbols: @[|demand_types|::SymbolKey],
-    layout_data_count: u64,
-    instance_symbols: @[|demand_types|::SymbolKey],
-    instance_count: u64,
-    callable_targets: @[|demand_types|::SymbolKey],
-    callable_target_count: u64,
-    expression_owners: @[|demand_types|::SymbolKey],
-    type_owners: @[|demand_types|::SymbolKey],
-    refusal_owners: @[|demand_types|::RefusalOwnerRow]
-) -> FrontierError
-    reaches none
-    requires layout_data_count <= layout_data_symbols.length
-    requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length {
-    let header: DeferredRefusalHeader = DeferredRefusalHeader { row_count: table.row_count };
-    mutable const_scratch: UnevaluatedConstantScratch = UnevaluatedConstantScratch { .. };
-    mutable jobs_candidates: DeclaredJobsScratch = DeclaredJobsScratch { .. };
-    mutable job_buffer: SourceJobBuffer = SourceJobBuffer { .. };
-    require_recorded_requests_slices(
-        @header,
-        @table.rows[..],
-        summary,
-        constants,
-        use_sites,
-        designated_arguments,
-        expressions,
-        array_element_indices,
-        type_references,
-        type_candidates,
-        layout_data_symbols,
-        layout_data_count,
-        instance_symbols,
-        instance_count,
-        callable_targets,
-        callable_target_count,
-        expression_owners,
-        type_owners,
-        refusal_owners,
-        @mutable const_scratch.unevaluated_symbols[..],
-        @mutable const_scratch.constant_owned[..],
-        @mutable jobs_candidates.expression_candidates[..],
-        @mutable jobs_candidates.type_job_candidates[..],
-        @mutable job_buffer.jobs[..]
-    )
-}
-
-// --- `PreCheckEvaluation` & `PackageDeclarationScope::require_current` ---
+// --- Unbounded slice-backed `DeclarationAuthorityScope` & `PreCheckEvaluation` ---
 
 data PackageSlotLookup [copy] {
     found: bool8;
     slot_index: u64;
 }
-
-machine find_package_slot(
-    scope: @DeclarationAuthorityScope,
-    package_identity: u64
-) -> PackageSlotLookup
-    reaches none {
-    let count: u64 = match scope.package_count <= AUTHORITY_SCOPE_MAX_PACKAGES {
-        true -> scope.package_count,
-        false -> AUTHORITY_SCOPE_MAX_PACKAGES
-    };
-    scan(scope, count, 0u64, package_identity)
-
-    machine scan(
-        scope: @DeclarationAuthorityScope,
-        package_count: u64,
-        slot_index: u64,
-        package_identity: u64
-    ) -> PackageSlotLookup
-        reaches none
-        requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
-        requires slot_index <= package_count
-        terminates by package_count - slot_index {
-        transition slot_index < package_count {
-            false -> PackageSlotLookup { found: false, slot_index: 0u64 },
-            true ->
-                match scope.packages[slot_index] == package_identity {
-                    true -> PackageSlotLookup { found: true, slot_index: slot_index },
-                    false -> scan(scope, package_count, slot_index + 1u64, package_identity)
-                }
-        }
-    }
-}
-
-machine scope_allows_grant(
-    scope: @DeclarationAuthorityScope,
-    requester_slot: u64,
-    owner_identity: u64
-) -> bool8
-    reaches none
-    requires requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES {
-    let owner_lookup: PackageSlotLookup = find_package_slot(scope, owner_identity);
-    match owner_lookup.found && owner_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
-        false -> false,
-        true -> {
-            let bit_mask: u64 = 1u64 << (owner_lookup.slot_index as u8);
-            (scope.allow_mask[requester_slot] & bit_mask) != 0u64
-        }
-    }
-}
-
-public machine declaration_authority_scope_add_package(
-    scope: @mutable DeclarationAuthorityScope,
-    package_identity: u64
-) -> bool8
-    reaches none {
-    let existing: PackageSlotLookup = find_package_slot(scope, package_identity);
-    match existing.found {
-        true -> true,
-        false ->
-            match scope.package_count < AUTHORITY_SCOPE_MAX_PACKAGES {
-                false -> false,
-                true -> {
-                    let slot_index: u64 = scope.package_count;
-                    scope.packages[slot_index] = package_identity;
-                    // Every package grants itself by default (matching PackageDeclarationScope::from_direct_dependencies).
-                    scope.allow_mask[slot_index] = 1u64 << (slot_index as u8);
-                    scope.package_count = slot_index + 1u64;
-                    true
-                }
-            }
-    }
-}
-
-public machine declaration_authority_scope_grant_edge(
-    scope: @mutable DeclarationAuthorityScope,
-    requester_identity: u64,
-    owner_identity: u64
-) -> bool8
-    reaches none {
-    let requester_lookup: PackageSlotLookup = find_package_slot(scope, requester_identity);
-    let owner_lookup: PackageSlotLookup = find_package_slot(scope, owner_identity);
-    match requester_lookup.found && owner_lookup.found && requester_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES && owner_lookup.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
-        false -> false,
-        true -> {
-            let bit_mask: u64 = 1u64 << (owner_lookup.slot_index as u8);
-            scope.allow_mask[requester_lookup.slot_index] = scope.allow_mask[requester_lookup.slot_index] | bit_mask;
-            true
-        }
-    }
-}
-
-public machine declaration_authority_scope_equals(
-    left: @DeclarationAuthorityScope,
-    right: @DeclarationAuthorityScope
-) -> bool8
-    reaches none {
-    match left.package_count != right.package_count || left.package_count > AUTHORITY_SCOPE_MAX_PACKAGES {
-        true -> false,
-        false -> check_packages(left, right, left.package_count, 0u64)
-    }
-
-    machine check_grants_for_requester(
-        left: @DeclarationAuthorityScope,
-        right: @DeclarationAuthorityScope,
-        package_count: u64,
-        left_requester_slot: u64,
-        right_requester_slot: u64,
-        owner_slot: u64
-    ) -> bool8
-        reaches none
-        requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
-        requires left_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
-        requires right_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
-        requires owner_slot <= package_count
-        terminates by package_count - owner_slot {
-        transition owner_slot < package_count {
-            false -> true,
-            true -> {
-                let owner_identity: u64 = left.packages[owner_slot];
-                let left_bit: u64 = 1u64 << (owner_slot as u8);
-                let left_allows: bool8 = (left.allow_mask[left_requester_slot] & left_bit) != 0u64;
-                let right_allows: bool8 = scope_allows_grant(right, right_requester_slot, owner_identity);
-                match left_allows == right_allows {
-                    false -> false,
-                    true -> check_grants_for_requester(left, right, package_count, left_requester_slot, right_requester_slot, owner_slot + 1u64)
-                }
-            }
-        }
-    }
-
-    machine check_packages(
-        left: @DeclarationAuthorityScope,
-        right: @DeclarationAuthorityScope,
-        package_count: u64,
-        slot_index: u64
-    ) -> bool8
-        reaches none
-        requires package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
-        requires slot_index <= package_count
-        terminates by package_count - slot_index {
-        transition slot_index < package_count {
-            false -> true,
-            true -> {
-                let package_identity: u64 = left.packages[slot_index];
-                let right_slot: PackageSlotLookup = find_package_slot(right, package_identity);
-                match right_slot.found && right_slot.slot_index < AUTHORITY_SCOPE_MAX_PACKAGES {
-                    false -> false,
-                    true ->
-                        match check_grants_for_requester(left, right, package_count, slot_index, right_slot.slot_index, 0u64) {
-                            false -> false,
-                            true -> check_packages(left, right, package_count, slot_index + 1u64)
-                        }
-                }
-            }
-        }
-    }
-}
-
-machine verify_previous_grants_preserved(
-    previous_scope: @DeclarationAuthorityScope,
-    current_scope: @DeclarationAuthorityScope,
-    previous_requester_slot: u64,
-    current_requester_slot: u64,
-    owner_slot: u64,
-    previous_package_count: u64
-) -> bool8
-    reaches none
-    requires previous_package_count <= AUTHORITY_SCOPE_MAX_PACKAGES
-    requires previous_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
-    requires current_requester_slot < AUTHORITY_SCOPE_MAX_PACKAGES
-    requires owner_slot <= previous_package_count
-    terminates by previous_package_count - owner_slot {
-    transition owner_slot < previous_package_count {
-        false -> true,
-        true -> {
-            let owner_bit: u64 = 1u64 << (owner_slot as u8);
-            let previously_granted: bool8 = (previous_scope.allow_mask[previous_requester_slot] & owner_bit) != 0u64;
-            match previously_granted {
-                false ->
-                    verify_previous_grants_preserved(
-                        previous_scope,
-                        current_scope,
-                        previous_requester_slot,
-                        current_requester_slot,
-                        owner_slot + 1u64,
-                        previous_package_count
-                    ),
-                true ->
-                    match scope_allows_grant(current_scope, current_requester_slot, previous_scope.packages[owner_slot]) {
-                        false -> false,
-                        true ->
-                            verify_previous_grants_preserved(
-                                previous_scope,
-                                current_scope,
-                                previous_requester_slot,
-                                current_requester_slot,
-                                owner_slot + 1u64,
-                                previous_package_count
-                            )
-                    }
-            }
-        }
-    }
-}
-
-public machine pre_check_new(
-    has_declaration_scope: bool8,
-    declaration_scope: DeclarationAuthorityScope
-) -> PreCheckEvaluationState
-    reaches none {
-    PreCheckEvaluationState {
-        has_declaration_scope: has_declaration_scope,
-        declaration_scope: declaration_scope,
-        needs_scope_check: false
-    }
-}
-
-public machine pre_check_from_parts(
-    has_declaration_scope: bool8,
-    declaration_scope: DeclarationAuthorityScope,
-    needs_scope_check: bool8
-) -> PreCheckEvaluationState
-    reaches none {
-    PreCheckEvaluationState {
-        has_declaration_scope: has_declaration_scope,
-        declaration_scope: declaration_scope,
-        needs_scope_check: needs_scope_check
-    }
-}
-
-// 1:1 port of `PreCheckEvaluation::rejoin_source_authority` + `PackageDeclarationScope::require_current`.
-public machine pre_check_rejoin_source_authority(
-    state: @mutable PreCheckEvaluationState,
-    retained_files: @[RetainedSourceFile],
-    has_current_scope: bool8,
-    current_scope: DeclarationAuthorityScope
-) -> u8
-    reaches none {
-    // Fail-closed latch: mark needs_scope_check BEFORE verifying authority.
-    state.needs_scope_check = true;
-    match has_current_scope {
-        false ->
-            match state.has_declaration_scope {
-                true -> AUTHORITY_REJOIN_LOST_AUTHORITY,
-                false -> {
-                    state.has_declaration_scope = false;
-                    state.declaration_scope = declaration_authority_scope_empty();
-                    state.needs_scope_check = false;
-                    AUTHORITY_REJOIN_OK
-                }
-            },
-        true -> {
-            let check_status: u8 = check_retained_files(state.has_declaration_scope, @state.declaration_scope, @current_scope, retained_files, 0u64);
-            match check_status != AUTHORITY_REJOIN_OK {
-                true -> check_status,
-                false -> {
-                    state.has_declaration_scope = true;
-                    state.declaration_scope = current_scope;
-                    state.needs_scope_check = false;
-                    AUTHORITY_REJOIN_OK
-                }
-            }
-        }
-    }
-
-    machine check_retained_files(
-        has_previous_scope: bool8,
-        previous_scope: @DeclarationAuthorityScope,
-        current_scope: @DeclarationAuthorityScope,
-        retained_files: @[RetainedSourceFile],
-        file_index: u64
-    ) -> u8
-        reaches none
-        requires file_index <= retained_files.length
-        terminates by retained_files.length - file_index {
-        transition file_index < retained_files.length {
-            false -> AUTHORITY_REJOIN_OK,
-            true -> {
-                let retained_file: RetainedSourceFile = retained_files[file_index];
-                // Ignore toolchain files and files without a package identity.
-                match retained_file.is_toolchain || !retained_file.has_package_identity {
-                    true -> check_retained_files(has_previous_scope, previous_scope, current_scope, retained_files, file_index + 1u64),
-                    false -> {
-                        let requester_identity: u64 = retained_file.package_identity;
-                        let current_slot: PackageSlotLookup = find_package_slot(current_scope, requester_identity);
-                        match !current_slot.found || current_slot.slot_index >= AUTHORITY_SCOPE_MAX_PACKAGES {
-                            true -> AUTHORITY_REJOIN_UNCOVERED_CURRENT,
-                            false ->
-                                match has_previous_scope {
-                                    false ->
-                                        match scope_allows_grant(current_scope, current_slot.slot_index, requester_identity) {
-                                            false -> AUTHORITY_REJOIN_LOST_GRANT,
-                                            true -> check_retained_files(has_previous_scope, previous_scope, current_scope, retained_files, file_index + 1u64)
-                                        },
-                                    true -> {
-                                        let previous_slot: PackageSlotLookup = find_package_slot(previous_scope, requester_identity);
-                                        match !previous_slot.found || previous_slot.slot_index >= AUTHORITY_SCOPE_MAX_PACKAGES {
-                                            true -> AUTHORITY_REJOIN_UNCOVERED_PREVIOUS,
-                                            false -> {
-                                                let previous_count: u64 = match previous_scope.package_count <= AUTHORITY_SCOPE_MAX_PACKAGES {
-                                                    true -> previous_scope.package_count,
-                                                    false -> AUTHORITY_SCOPE_MAX_PACKAGES
-                                                };
-                                                match verify_previous_grants_preserved(
-                                                        previous_scope,
-                                                        current_scope,
-                                                        previous_slot.slot_index,
-                                                        current_slot.slot_index,
-                                                        0u64,
-                                                        previous_count
-                                                    ) {
-                                                    false -> AUTHORITY_REJOIN_LOST_GRANT,
-                                                    true ->
-                                                        check_retained_files(
-                                                            has_previous_scope,
-                                                            previous_scope,
-                                                            current_scope,
-                                                            retained_files,
-                                                            file_index + 1u64
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine pre_check_same_pending_work(
-    left: @PreCheckEvaluationState,
-    right: @PreCheckEvaluationState
-) -> bool8
-    reaches none {
-    match left.needs_scope_check || right.needs_scope_check {
-        true -> false,
-        false ->
-            match left.has_declaration_scope != right.has_declaration_scope {
-                true -> false,
-                false ->
-                    match left.has_declaration_scope {
-                        false -> true,
-                        true -> declaration_authority_scope_equals(@left.declaration_scope, @right.declaration_scope)
-                    }
-            }
-    }
-}
-
-public machine pre_check_require_rejoined_authorities(
-    continuations: @[PreCheckEvaluationState]
-) -> FrontierError
-    reaches none {
-    scan(continuations, 0u64)
-
-    machine scan(
-        continuations: @[PreCheckEvaluationState],
-        continuation_index: u64
-    ) -> FrontierError
-        reaches none
-        requires continuation_index <= continuations.length
-        terminates by continuations.length - continuation_index {
-        transition continuation_index < continuations.length {
-            false -> frontier_ok(),
-            true ->
-                match continuations[continuation_index].needs_scope_check {
-                    true ->
-                        FrontierError {
-                            status: FRONTIER_STATUS_AUTHORITY_NOT_REJOINED,
-                            refusal_kind: DRIVER_REFUSAL_SOURCE_AUTHORITY_NOT_REJOINED,
-                            request_kind: DEFERRED_REQUEST_NONE,
-                            offending_symbol: |demand_types|::NO_SYMBOL_KEY,
-                            has_span: false,
-                            span: |demand_types|::EMPTY_SOURCE_SPAN
-                        },
-                    false -> scan(continuations, continuation_index + 1u64)
-                }
-        }
-    }
-}
-
-// --- Unbounded slice-backed `DeclarationAuthorityScope` & `PreCheckEvaluation` ---
 
 machine find_package_slot_slice(
     packages: @[u64],
