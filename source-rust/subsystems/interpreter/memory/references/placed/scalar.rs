@@ -76,7 +76,7 @@ impl TerminalExecution<'_> {
                         field,
                         &ram.projection,
                     )
-                    .map_err(TerminalInterpretError::AccessReference)?
+                    .map_err(|reason| TerminalInterpretError::AccessReference(reason.into()))?
                 };
                 ram.authorize_ram_transfer(
                     plan,

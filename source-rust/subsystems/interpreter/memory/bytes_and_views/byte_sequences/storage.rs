@@ -32,7 +32,7 @@ impl ByteSequenceStorage {
         bytes.try_reserve_exact(length).map_err(|reason| {
             TerminalInterpretError::StorageAllocationFailed {
                 requested_bytes: length,
-                reason: reason.to_string(),
+                reason: reason.to_string().into(),
             }
         })?;
         Ok(Self {
@@ -102,7 +102,7 @@ impl ByteSequenceStorage {
                 }
                 return Err(TerminalInterpretError::StorageAllocationFailed {
                     requested_bytes: bytes.len(),
-                    reason: reason.to_string(),
+                    reason: reason.to_string().into(),
                 });
             }
         }

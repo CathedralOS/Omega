@@ -585,7 +585,8 @@ impl TerminalExecution<'_> {
                     detail: format!(
                         "depth {depth}, place {place:?}, type {structural_type:?}, current depth {}: {error:?}",
                         self.call_stack.current()
-                    ),
+                    )
+                    .into(),
                 })?;
                 Ok(TerminalStructuralValue::minted(
                     identity,

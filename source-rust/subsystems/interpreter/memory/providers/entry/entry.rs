@@ -27,7 +27,7 @@ pub struct TerminalProviderStorageInput {
 #[derive(Debug)]
 pub struct TerminalProviderStorageRejection {
     pub input: TerminalProviderStorageInput,
-    pub reason: String,
+    pub reason: std::sync::Arc<str>,
 }
 
 #[derive(Debug)]
@@ -118,7 +118,10 @@ impl TerminalExecution<'_> {
         else {
             return Err("provider storage result allocation retired during handback".into());
         };
-        let bytes = allocation.bytes.take().map_err(|reason| reason.reason)?;
+        let bytes = allocation
+            .bytes
+            .take()
+            .map_err(|reason| reason.reason.to_string())?;
         let ProviderStorageSlot::Live {
             allocation,
             profile,
@@ -238,7 +241,12 @@ impl TerminalExecution<'_> {
     ) -> Result<(), TerminalProviderStorageRejection> {
         let home = match self.provider_storage_entry_home(&input) {
             Ok(home) => home,
-            Err(reason) => return Err(TerminalProviderStorageRejection { input, reason }),
+            Err(reason) => {
+                return Err(TerminalProviderStorageRejection {
+                    input,
+                    reason: reason.into(),
+                });
+            }
         };
         let length = input.extent.length();
         let lease = self
@@ -265,7 +273,7 @@ impl TerminalExecution<'_> {
             Err(reason) => {
                 return Err(TerminalProviderStorageRejection {
                     input,
-                    reason: format!("provider storage admission: {reason:?}"),
+                    reason: format!("provider storage admission: {reason:?}").into(),
                 });
             }
         };

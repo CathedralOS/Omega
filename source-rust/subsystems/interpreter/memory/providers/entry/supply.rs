@@ -78,11 +78,11 @@ impl TerminalExecution<'_> {
         let loan = supply
             .extent
             .loan(offset, request.length)
-            .map_err(|error| TerminalInterpretError::AccessReference(error.to_string()))?;
+            .map_err(|error| TerminalInterpretError::AccessReference(error.to_string().into()))?;
         supply
             .profile
             .restrict_to_loan(&loan)
-            .map_err(|error| TerminalInterpretError::AccessReference(error.to_string()))?;
+            .map_err(|error| TerminalInterpretError::AccessReference(error.to_string().into()))?;
 
         // Reuse the existing allocation handle if the host returns the same
         // `TerminalProviderBacking` with unchanged extent and profile; reject

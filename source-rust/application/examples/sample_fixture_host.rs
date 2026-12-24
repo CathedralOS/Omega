@@ -47,7 +47,9 @@ fn run() -> Result<bool, String> {
         .collect();
     let filesystem = match argument("fixture filesystem")?.to_str() {
         Some("scratch-directory") => TerminalFilesystemDelegation::HostDirectory(
-            std::env::current_dir().map_err(|error| error.to_string())?,
+            std::env::current_dir()
+                .map_err(|error| error.to_string())?
+                .into(),
         ),
         Some("unprovided") => TerminalFilesystemDelegation::Unprovided,
         _ => return Err("invalid fixture filesystem".into()),

@@ -355,7 +355,7 @@ fn worker_rejects_provider_reference_coordinates_ranges_and_framing() {
             8 => "worker message has trailing bytes",
             _ => unreachable!(),
         };
-        assert_eq!(error.reason, expected, "case{case}: {error}");
+        assert_eq!(error.reason.as_ref(), expected, "case{case}: {error}");
         assert!(
             process
                 .read_provider_reference(handle, 0, &mut [0; 4])

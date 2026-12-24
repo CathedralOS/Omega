@@ -75,7 +75,7 @@ pub(super) fn prepare<'host, 'artifact>(
             .scalar_applications()
             .map(std::borrow::Cow::Borrowed),
     )
-    .map_err(TerminalRuntimeError::ComponentBinding)?;
+    .map_err(|reason| TerminalRuntimeError::ComponentBinding(reason.into()))?;
     for child in children {
         let dependency = prepare(
             child,
@@ -87,7 +87,7 @@ pub(super) fn prepare<'host, 'artifact>(
         )?;
         binding
             .bind_component(dependency)
-            .map_err(TerminalRuntimeError::ComponentBinding)?;
+            .map_err(|reason| TerminalRuntimeError::ComponentBinding(reason.into()))?;
     }
     let imports = binding.unbound_imports().collect::<Vec<_>>();
     let adapters = host_imports::bind(

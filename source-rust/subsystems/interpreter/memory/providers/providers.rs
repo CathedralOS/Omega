@@ -197,10 +197,10 @@ pub(crate) fn restrict_allocation_profile_for_access(
     let loan = allocation
         .extent
         .loan(binding.offset, binding.length)
-        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string().into()))?;
     profile
         .restrict_to_loan(&loan)
-        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string().into()))
 }
 
 impl TerminalExecution<'_> {

@@ -62,7 +62,7 @@ impl TerminalExecution<'_> {
                     field,
                     projection,
                 )
-                .map_err(TerminalInterpretError::AccessReference)?,
+                .map_err(|reason| TerminalInterpretError::AccessReference(reason.into()))?,
             )
         } else {
             if !projection.is_empty() {
@@ -89,7 +89,7 @@ impl TerminalExecution<'_> {
                 operation,
             )
         }
-        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
+        .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string().into()))?;
         let descriptor = authorized.descriptor();
         if matches!(
             kind,
@@ -190,7 +190,7 @@ impl TerminalExecution<'_> {
                 plan.placement.reach(),
                 "resident field event",
             )
-            .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string()))?;
+            .map_err(|reason| TerminalInterpretError::AccessReference(reason.to_string().into()))?;
         } else if write.is_some() && needs_read {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "external field write cannot synthesize an unadmitted read-patch-write",

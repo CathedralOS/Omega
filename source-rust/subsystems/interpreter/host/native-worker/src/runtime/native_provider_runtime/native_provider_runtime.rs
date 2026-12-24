@@ -77,7 +77,7 @@ pub enum NativeArgument<'a> {
 
 #[derive(Debug)]
 pub struct NativeProviderError {
-    pub reason: String,
+    pub reason: std::sync::Arc<str>,
     pub status: Option<ExitStatus>,
 }
 impl std::fmt::Display for NativeProviderError {
@@ -93,7 +93,7 @@ impl std::error::Error for NativeProviderError {}
 impl From<io::Error> for NativeProviderError {
     fn from(error: io::Error) -> Self {
         Self {
-            reason: error.to_string(),
+            reason: error.to_string().into(),
             status: None,
         }
     }
@@ -530,7 +530,10 @@ impl NativeProviderProcess {
             if let Err(error) = cleanup {
                 reason.push_str(&format!("; physical custody quarantined: {error}"));
             }
-            NativeProviderError { reason, status }
+            NativeProviderError {
+                reason: reason.into(),
+                status,
+            }
         })
     }
 

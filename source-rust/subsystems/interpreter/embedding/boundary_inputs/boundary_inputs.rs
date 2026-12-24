@@ -45,8 +45,8 @@ use crate::storage::structural_storage::HostStructuralPayload;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalEstablishedErasedField {
     pub argument_index: u32, // Must name an entry in `zero_initialized_arguments`.
-    pub field_path: Vec<String>, // Non-empty identity path resolved through the program's identity catalog.
-    pub carrier_type_identity: String,
+    pub field_path: Vec<std::sync::Arc<str>>, // Non-empty identity path resolved through the program's identity catalog.
+    pub carrier_type_identity: std::sync::Arc<str>,
 }
 
 /// Host-issued value for an empty packed record at a borrowed root or inline field.

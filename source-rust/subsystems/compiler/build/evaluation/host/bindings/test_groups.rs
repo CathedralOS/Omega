@@ -50,7 +50,10 @@ impl RegisteredTestGroup {
         mut self,
         account: Option<&build_model::accounting::EvaluationInvocationAccount>,
     ) -> Result<ExecutedBuildSelection, String> {
-        let boolean = |cell: &TerminalInvocationScalar| match cell.read().map_err(|e| e.reason)? {
+        let boolean = |cell: &TerminalInvocationScalar| match cell
+            .read()
+            .map_err(|e| e.reason.to_string())?
+        {
             TerminalScalarValue::BooleanBits(value, _) => Ok(value),
             TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }

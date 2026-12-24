@@ -29,9 +29,9 @@ pub struct TerminalOutstandingCustody {
     pub retained_bytes: u64,
     /// Why an invocation account refused to charge retained storage. The
     /// storage stays retained either way.
-    pub charge_refusal: Option<String>,
+    pub charge_refusal: Option<std::sync::Arc<str>>,
     /// The last refusal a provider gave when asked to cancel or settle.
-    pub provider_refusal: Option<String>,
+    pub provider_refusal: Option<std::sync::Arc<str>>,
 }
 
 pub(crate) struct DiscardCustody {
@@ -57,7 +57,7 @@ impl DiscardCustody {
                 self.charge_retained(retained_bytes);
             }
             // A refusal settles nothing: the provider may still hold the operation.
-            Err(rejection) => self.provider_refusal = Some(std::sync::Arc::from(rejection.reason)),
+            Err(rejection) => self.provider_refusal = Some(rejection.reason),
         }
     }
 
@@ -163,8 +163,8 @@ impl TerminalInstance<'_, '_> {
         let mut retained_bytes = custody.retained_bytes;
         let has_local_charge_refusal = custody.charge_refusal.is_some();
         let has_local_provider_refusal = custody.provider_refusal.is_some();
-        let mut nested_charge_refusal: Option<String> = None;
-        let mut nested_provider_refusal: Option<String> = None;
+        let mut nested_charge_refusal: Option<std::sync::Arc<str>> = None;
+        let mut nested_provider_refusal: Option<std::sync::Arc<str>> = None;
         for component in self.components.values_mut() {
             if let Some(TerminalDiscardStatus::Outstanding(nested)) = component.discard_pending() {
                 provider_operations += nested.provider_operations;
@@ -187,16 +187,8 @@ impl TerminalInstance<'_, '_> {
             TerminalDiscardStatus::Outstanding(TerminalOutstandingCustody {
                 provider_operations,
                 retained_bytes,
-                charge_refusal: custody
-                    .charge_refusal
-                    .as_deref()
-                    .map(str::to_owned)
-                    .or(nested_charge_refusal),
-                provider_refusal: custody
-                    .provider_refusal
-                    .as_deref()
-                    .map(str::to_owned)
-                    .or(nested_provider_refusal),
+                charge_refusal: custody.charge_refusal.clone().or(nested_charge_refusal),
+                provider_refusal: custody.provider_refusal.clone().or(nested_provider_refusal),
             })
         }
     }

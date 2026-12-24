@@ -724,7 +724,8 @@ impl TerminalExecution<'_> {
                         detail: format!(
                             "source_type={original_type:?}, reference={reference_type:?}, offset_type={offset_type:?}, compatible={compatible}: {:?}",
                             malformed()
-                        ),
+                        )
+                        .into(),
                     });
                 }
                 let byte_length = usize::try_from(
@@ -1261,7 +1262,8 @@ impl TerminalExecution<'_> {
                     self.element_view_values.contains_key(&source.place),
                     self.aggregate_argument_backings.contains_key(&source.place),
                     summarize_memberships(&[], projected_qualifications),
-                ),
+                )
+                .into(),
             });
         }
         let collection_loan =
@@ -1394,7 +1396,8 @@ impl TerminalExecution<'_> {
                 stage: "establish reference",
                 detail: format!(
                     "source={source:?} result={result:?} storage={storage:?}: {error:?}"
-                ),
+                )
+                .into(),
             })?;
         self.install_formed_reference(operation, prepared, identity_cursor)
     }

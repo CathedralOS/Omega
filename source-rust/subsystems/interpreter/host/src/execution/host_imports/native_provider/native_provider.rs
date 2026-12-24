@@ -198,8 +198,9 @@ impl<'host> NativeImport<'host> {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        let missing =
-            |reason: String| TerminalRuntimeError::missing("native-provider-adapter", reason);
+        let missing = |reason: std::sync::Arc<str>| {
+            TerminalRuntimeError::missing("native-provider-adapter", reason)
+        };
         if locator.target().native_target() != target::NativeTarget::host() {
             return Ok(None);
         }
@@ -216,14 +217,17 @@ impl<'host> NativeImport<'host> {
                 native.services(),
             )
             .map_err(|reason| {
-                missing(format!(
-                    "{reason} for boundary `{}`",
-                    program
-                        .module()
-                        .identities
-                        .text(declaration.identity)
-                        .map_or("<missing boundary identity>", service_reach::identity_path),
-                ))
+                missing(
+                    format!(
+                        "{reason} for boundary `{}`",
+                        program
+                            .module()
+                            .identities
+                            .text(declaration.identity)
+                            .map_or("<missing boundary identity>", service_reach::identity_path),
+                    )
+                    .into(),
+                )
             })?;
         }
         if declaration.completion != terminal_psi::BoundaryCompletion::NormalReturn
@@ -250,7 +254,7 @@ impl<'host> NativeImport<'host> {
         let product = provisions
             .host_native_foreign_adapter(declaration.id)
             .ok_or_else(|| missing("native adapter product is absent".into()))?
-            .map_err(|reason| missing(reason.to_owned()))?;
+            .map_err(|reason| missing(reason.into()))?;
         if application.target != locator.target().native_target()
             || application.plan.plan() != &binding.boundary_entry_plan
             || application.commitment == [0; 32]

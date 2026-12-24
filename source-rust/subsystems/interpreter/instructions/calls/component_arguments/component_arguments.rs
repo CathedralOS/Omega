@@ -247,7 +247,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             );
             let error = |detail: String| TerminalInterpretError::StructuralArgumentPreparation {
                 stage: "component input",
-                detail: format!("argument {argument_index}: {detail}"),
+                detail: format!("argument {argument_index}: {detail}").into(),
             };
             if argument.access != required.access
                 || required.access != supplied.access
