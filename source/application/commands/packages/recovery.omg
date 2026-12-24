@@ -988,91 +988,19 @@ machine execute_resume_transaction(
                                     );
                                     transition !reviews.ok {
                                         true -> Outcome::TransactionError { code: reviews.error_code },
-                                        false -> {
-                                            let lock_enc: |tx_driver|::LockEncodeOutcome = |tx_driver|::encode_published_lock_v4(
-                                                @target_ids[0u64..target_count],
-                                                @work.proposed_build[0u64..pb_len],
-                                                has_lock,
-                                                @work.lock[0u64..lock_len],
-                                                @mutable work.after_lock[..]
-                                            );
-                                            transition !lock_enc.ok || lock_enc.written == 0u64 || lock_enc.written > FILE_LIMIT {
-                                                true -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_LOCK_ENCODE },
-                                                false -> {
-                                                    let journal_out: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes(
-                                                        recovered.command_kind,
-                                                        @target_ids[0u64..target_count],
-                                                        @reviews.present,
-                                                        @reviews.bytes,
-                                                        @reviews.outcomes,
-                                                        target_count,
-                                                        true,
-                                                        @work.proposal[0u64..proposal_len],
-                                                        @work.declaration[0u64..build_len],
-                                                        @work.proposed_build[0u64..pb_len],
-                                                        has_lock,
-                                                        @work.lock[0u64..lock_len],
-                                                        @work.after_lock[0u64..lock_enc.written],
-                                                        FILE_LIMIT,
-                                                        INTENT_LIMIT,
-                                                        @mutable work.intent[..]
-                                                    );
-                                                    transition {
-                                                        journal_out.plan_status == |tx_driver|::PLAN_DECISIONS_BLOCKED ->
-                                                            Outcome::ReviewRequired {
-                                                                target_count: target_count,
-                                                                resolved_targets: target_ids,
-                                                                accepted_count: reviews.accepted_count
-                                                            },
-                                                        journal_out.plan_status != |tx_driver|::PLAN_READY || journal_out.journal_written == 0u64 || journal_out.journal_written > INTENT_LIMIT ->
-                                                            Outcome::TransactionError { code: journal_out.error_code },
-                                                        _ -> {
-                                                            let wrote_journal: bool8 = blocks? write_state_record(
-                                                                lease,
-                                                                "build/package-manager/pending",
-                                                                @work.intent[0u64..journal_out.journal_written],
-                                                                0u64
-                                                            );
-                                                            transition !wrote_journal {
-                                                                true -> Outcome::Unavailable,
-                                                                false -> {
-                                                                    let pending_stat: |custody|::HostStatOutcome = blocks? |custody|::stat_path(
-                                                                        @lease.root,
-                                                                        "build/package-manager/pending",
-                                                                        false
-                                                                    );
-                                                                    mutable commit_lease: Lease = $lease;
-                                                                    commit_lease.request = match recovered.command_kind == |proposal_codec|::COMMAND_UPDATE {
-                                                                        true -> |recovery|::Request::ResumeUpdate,
-                                                                        false -> |recovery|::Request::ResumeInstall
-                                                                    };
-                                                                    commit_lease.pending = pending_stat;
-                                                                    let project_sync: bool8 = blocks? sync_directory(@lease.root, ".", lease.directory);
-                                                                    let state_sync: bool8 = blocks? sync_directory(
-                                                                        @lease.root,
-                                                                        "build/package-manager",
-                                                                        lease.state
-                                                                    );
-                                                                    transition !project_sync || !state_sync || !regular(pending_stat) || pending_stat.size_bytes != journal_out.journal_written {
-                                                                        true -> Outcome::Unavailable,
-                                                                        false ->
-                                                                            match blocks? advance(@commit_lease, work, 3) {
-                                                                                Outcome::Recovered ->
-                                                                                    Outcome::Published {
-                                                                                        package_count: 1u64,
-                                                                                        target_count: target_count,
-                                                                                        accepted_count: reviews.accepted_count
-                                                                                    },
-                                                                                other -> other
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                        false ->
+                                            match reviews.accepted_count < target_count {
+                                                true ->
+                                                    Outcome::ReviewRequired {
+                                                        target_count: target_count,
+                                                        resolved_targets: target_ids,
+                                                        accepted_count: reviews.accepted_count
+                                                    },
+                                                // Refuse publication instead of writing a synthetic omega.lock
+                                                // derived only from blake3(proposed_build). Real publication
+                                                // must supply compiler-verified rows via pm_publish_verified_lock_v4_with_scratch.
+                                                false -> Outcome::TransactionError { code: |tx_driver|::TX_ERR_LOCK_ENCODE }
                                             }
-                                        }
                                     }
                                 }
                             }
