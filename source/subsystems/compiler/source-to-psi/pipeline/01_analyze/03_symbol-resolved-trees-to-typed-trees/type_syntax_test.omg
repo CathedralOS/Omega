@@ -3594,6 +3594,7 @@ public machine test_record_destination_admits_bounded_type_parameter_data_case()
             // Bounded type parameter `T [copy]` on `data Choice<T [copy]>` sets plain_types = false, bounded = true.
             resolved.generic_binders[(choice_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: true, lifetimes: 0u32 };
             typed.data_parameters[(choice_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_DATA_PARAMETERS, (choice_sym - 1u32) as u64);
             typed.variant_owner[(case_sym - 1u32) as u64] = choice_sym;
             typed.variant_arity[(case_sym - 1u32) as u64] = 1u32;
         },
@@ -4691,12 +4692,14 @@ public machine test_nested_unspecialized_const_generic_constructor_infers_string
             resolved.type_parameters[(inner_sym - 1u32) as u64] = make_span(0, 1);
             resolved.generic_binders[(inner_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 };
             typed.data_parameters[(inner_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_DATA_PARAMETERS, (inner_sym - 1u32) as u64);
             typed.variant_owner[(pair_sym - 1u32) as u64] = inner_sym;
             typed.variant_arity[(pair_sym - 1u32) as u64] = 1u32;
 
             resolved.type_parameters[(outer_sym - 1u32) as u64] = make_span(0, 1);
             resolved.generic_binders[(outer_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 };
             typed.data_parameters[(outer_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_DATA_PARAMETERS, (outer_sym - 1u32) as u64);
             typed.variant_owner[(wrap_sym - 1u32) as u64] = outer_sym;
             typed.variant_arity[(wrap_sym - 1u32) as u64] = 1u32;
         },
@@ -7074,6 +7077,7 @@ public machine test_borrow_propagates_expected_generic_struct_destination_twins(
             resolved.type_parameters[(data_sym - 1u32) as u64] = make_span(0u64, 2u64);
             resolved.generic_binders[(data_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: false, lifetimes: 0u32 };
             typed.data_parameters[(data_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 2u32, lifetimes: 0u32 };
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_DATA_PARAMETERS, (data_sym - 1u32) as u64);
         },
         false -> {
             crash Trap;

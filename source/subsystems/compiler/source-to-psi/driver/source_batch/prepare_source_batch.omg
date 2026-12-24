@@ -48,9 +48,13 @@ public machine prepare_file_headers(
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     |pside|::begin_page(prepared, roots.tables.expressions.count);
     let empty_syms: [u32; 0] = [];
+    let summary: |typing|::RootSummary = |typing|::scan_root_summary(roots, roots.count);
     mutable progress: |stage04_prepare|::ConstPassOutcome;
     prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Declarations, prepared, @mutable progress);
-    prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress);
+    match summary.has_const {
+        true -> prepare_page(roots, resolved, typed, @empty_syms[..], Pass::Constants { allow_wait: false }, prepared, @mutable progress),
+        false -> {}
+    };
     prepare_non_machine_predicates(roots, resolved, typed, @empty_syms[..], 0, prepared);
 
     machine prepare_non_machine_predicates(
@@ -135,12 +139,12 @@ machine prepare_page(
             // a constant declared on another page.
             prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
         },
-        Pass::Constants { allow_wait } ->
-            match has_constant_root(roots, 0u64, roots.count) {
-                false -> {},
-                true -> {
-                    mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
-                    let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
+        Pass::Constants { allow_wait } -> {
+            mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
+            let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
+            match count == 0u64 {
+                true -> {},
+                false ->
                     match count <= constants.length {
                         true -> {
                             let outcome: |stage04_prepare|::ConstPassOutcome = |stage04_prepare|::prepare_constants_pass(
@@ -155,9 +159,9 @@ machine prepare_page(
                             progress.waiting = progress.waiting || outcome.waiting;
                         },
                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
-                    };
-                }
-            },
+                    }
+            };
+        },
         _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |pside|::MAX_PREPARED_SYMS)
     }
 
@@ -180,23 +184,6 @@ machine prepare_page(
         match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
             true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, prepared, fuel - 1),
             false -> {}
-        }
-    }
-
-    machine has_constant_root(
-        roots: @|parser|::ParsedRootItems,
-        index: u64,
-        limit: u64
-    ) -> bool8
-        requires index <= limit && limit <= roots.items.length
-        terminates by limit - index {
-        transition index < limit {
-            false -> false,
-            true ->
-                match roots.items[index] {
-                    |parser|::Root::Constant { .. } -> true,
-                    _ -> has_constant_root(roots, index + 1u64, limit)
-                }
         }
     }
 

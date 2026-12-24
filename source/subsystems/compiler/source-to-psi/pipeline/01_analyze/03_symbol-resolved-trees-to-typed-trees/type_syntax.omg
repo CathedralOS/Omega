@@ -40,12 +40,21 @@ public machine complete_stored_fields(
     let count: u64 = resolved.symbol_count as u64;
     let limit: u64 = typed.pool.count as u64;
     transition {
-        !|tside|::is_ok(typed) -> {},
+        !|tside|::is_ok(typed) || (typed.symbol_dirty & |tside|::COLD_DATA_PARAMETERS) == 0u32 -> {},
         count > |rside|::MAX_SYMBOLS || limit > |tside|::MAX_TYPES -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
-        _ -> {
-            mutable closure: |tside|::StoredArgumentClosure;
-            apply(resolved, typed, @mutable closure, 0, limit, 0u64)
-        }
+        _ -> apply_with_closure(resolved, typed, limit)
+    }
+
+    // Isolate the 64 KiB `StoredArgumentClosure` frame so files without
+    // generic `data` declarations never probe or zero it on the stack.
+    machine apply_with_closure(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        limit: u64
+    )
+        requires limit <= |tside|::MAX_TYPES {
+        mutable closure: |tside|::StoredArgumentClosure;
+        apply(resolved, typed, @mutable closure, 0, limit, 0u64)
     }
 
     machine apply(
@@ -487,8 +496,6 @@ public machine type_const_declaration_reusing(
                 true -> {
                     let parameters: [|machines|::StateParameterNode; 0] = [];
                     scratch.stack.len = 0u64;
-                    scratch.locals.in_const_declaration = false;
-                    |work|::init_local_type_context(@mutable scratch.locals);
                     let infer: bool8 = declaration.type_reference.arena_index == 0 && declared_type == |tside|::TYPE_NONE;
                     match !infer {
                         true -> |work|::push_expr_work(@mutable scratch.stack, |work|::WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
