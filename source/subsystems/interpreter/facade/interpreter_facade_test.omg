@@ -357,32 +357,28 @@ machine valid_block_terminator_request(
         param_membership_mask: 3u64,
         exit_kind: |bbind_clean|::EXIT_RETURN,
         returned_place: 10u64,
-        frontier_table: |bbind_clean|::FrontierTable {
-            len: 0u64,
-            entries: [
-                empty_frontier,
-                empty_frontier,
-                empty_frontier,
-                empty_frontier,
-                empty_frontier,
-                empty_frontier,
-                empty_frontier,
-                empty_frontier
-            ]
-        },
-        claim_table: |bbind_clean|::ClaimTable {
-            len: 0u64,
-            entries: [
-                empty_claim,
-                empty_claim,
-                empty_claim,
-                empty_claim,
-                empty_claim,
-                empty_claim,
-                empty_claim,
-                empty_claim
-            ]
-        },
+        frontier_len: 0u64,
+        frontier_entries: [
+            empty_frontier,
+            empty_frontier,
+            empty_frontier,
+            empty_frontier,
+            empty_frontier,
+            empty_frontier,
+            empty_frontier,
+            empty_frontier
+        ],
+        claim_len: 0u64,
+        claim_entries: [
+            empty_claim,
+            empty_claim,
+            empty_claim,
+            empty_claim,
+            empty_claim,
+            empty_claim,
+            empty_claim,
+            empty_claim
+        ],
         caller_kind: |term_ret|::CALLER_STRUCTURAL,
         returned_kind: |term_ret|::RET_VAL_STRUCTURAL,
         live_affine_count: 0u64,
@@ -973,8 +969,8 @@ public machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins(
 
     // Negative twin 5: unsettled block cleanup frontier fails closed.
     mutable unsettled: |disp|::BlockAndTerminatorRequest = term_req;
-    unsettled.frontier_table.len = 1u64;
-    unsettled.frontier_table.entries[0u64] = |bbind_clean|::FrontierEntry { place: 99u64, path_len: 0u64 };
+    unsettled.frontier_len = 1u64;
+    unsettled.frontier_entries[0u64] = |bbind_clean|::FrontierEntry { place: 99u64, path_len: 0u64 };
     assert_true(|disp|::transition_block_and_terminate(@unsettled).status == |disp|::DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED);
 
     // Negative twin 6: overlapping linear and structural homes fail closed.

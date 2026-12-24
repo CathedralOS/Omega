@@ -34,24 +34,6 @@ public machine borrowed_argument_source_check(
     )
 }
 
-public machine frontier_has_place(
-    table: @|bc|::FrontierTable,
-    place: u64
-) -> bool8
-    requires table.len <= 8u64 {
-    |bc|::frontier_has_place(table, place)
-}
-
-public machine check_block_entry_claims(
-    arrived: @|bc|::ClaimTable,
-    specs: @|bc|::EntryClaimList,
-    param_place: u64
-) -> bool8
-    requires arrived.len <= 8u64
-    requires specs.len <= 8u64 {
-    |bc|::check_block_entry_claims(arrived, specs, param_place)
-}
-
 public machine present_arrival_memberships_slice(
     rows: @[|am|::QualificationChangeRow],
     machine_id: u64,

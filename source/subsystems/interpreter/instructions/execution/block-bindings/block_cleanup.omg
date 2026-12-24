@@ -11,11 +11,6 @@ public data FrontierEntry [copy] {
     path_len: u64;
 }
 
-public data FrontierTable [copy] {
-    len: u64;
-    entries: [FrontierEntry; 8];
-}
-
 public data ClaimEntry [copy] {
     claim_id: u64;
     place: u64;
@@ -24,21 +19,11 @@ public data ClaimEntry [copy] {
     kept: bool8;
 }
 
-public data ClaimTable [copy] {
-    len: u64;
-    entries: [ClaimEntry; 8];
-}
-
 public data EntryClaimSpec [copy] {
     claim_id: u64;
     path_tag: u64;
     expected_multiplicity: u64;
     active: bool8;
-}
-
-public data EntryClaimList [copy] {
-    len: u64;
-    specs: [EntryClaimSpec; 8];
 }
 
 machine search_place(
@@ -84,14 +69,6 @@ public machine frontier_has_place_slice(
     start < entries.length && entries[start].place == place
 }
 
-public machine frontier_has_place(
-    table: @FrontierTable,
-    place: u64
-) -> bool8
-    requires table.len <= 8u64 {
-    frontier_has_place_slice(@table.entries[..table.len], place)
-}
-
 // Only place order is required here. Check all paths of that place.
 machine scan_projected_from(
     entries: @[FrontierEntry],
@@ -113,14 +90,6 @@ public machine frontier_has_projected_place_slice(
 ) -> bool8 {
     let start: u64 = lower_bound_place(entries, place);
     start < entries.length && scan_projected_from(entries, place, start)
-}
-
-public machine frontier_has_projected_place(
-    table: @FrontierTable,
-    place: u64
-) -> bool8
-    requires table.len <= 8u64 {
-    frontier_has_projected_place_slice(@table.entries[..table.len], place)
 }
 
 // Each set bit names an active declaration that still needs one arrival (fast path for <= 64 specs).
@@ -281,18 +250,6 @@ public machine check_block_entry_claims_with_scratch(
     }
 }
 
-// No declarations preserve incoming identities. Inactive declarations still
-// constrain the parameter and cannot accept an arriving claim.
-public machine check_block_entry_claims(
-    arrived: @ClaimTable,
-    specs: @EntryClaimList,
-    param_place: u64
-) -> bool8
-    requires arrived.len <= 8u64
-    requires specs.len <= 8u64 {
-    check_block_entry_claims_slice(@arrived.entries[..arrived.len], @specs.specs[..specs.len], param_place)
-}
-
 machine unsettled_frontier_step(
     entries: @[FrontierEntry],
     returned_place: u64,
@@ -337,16 +294,4 @@ public machine check_cleanup_exit_settled_slice(
         unsettled_frontier_step(frontier, returned_place, 0u64) -> false,
         _ -> !unsettled_claims_step(claims, has_returned, returned_place, 0u64)
     }
-}
-
-// Only a structural return may carry ownership out of the block.
-public machine check_cleanup_exit_settled(
-    exit_kind: u64,
-    returned_place: u64,
-    frontier: @FrontierTable,
-    claims: @ClaimTable
-) -> bool8
-    requires frontier.len <= 8u64
-    requires claims.len <= 8u64 {
-    check_cleanup_exit_settled_slice(exit_kind, returned_place, @frontier.entries[..frontier.len], @claims.entries[..claims.len])
 }
