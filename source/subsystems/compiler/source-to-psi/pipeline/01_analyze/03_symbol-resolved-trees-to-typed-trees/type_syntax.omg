@@ -3,11 +3,11 @@ use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
 // The batch driver enters here. The worklist schedules statements and finishes expressions.
 
 use declarations/contract_facts.omg as contracts;
-use expressions/expression_queries.omg as queries;
-use expressions/member_resolution.omg as members;
-use types/record_fields.omg as records;
-use expressions/statement_and_expression_worklist.omg as driver;
-use expressions/work_stack.omg as work;
+use expressions/walk/expression_queries.omg as queries;
+use expressions/walk/member_resolution.omg as members;
+use types/values/record_fields.omg as records;
+use expressions/walk/statement_and_expression_worklist.omg as driver;
+use expressions/walk/work_stack.omg as work;
 use types/type_declarations.omg;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;

@@ -1,10 +1,10 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use expressions/expression_queries.omg as queries;
-use expressions/member_resolution.omg as members;
-use types/value_destinations.omg as destinations;
+use expressions/walk/expression_queries.omg as queries;
+use expressions/walk/member_resolution.omg as members;
+use types/values/value_destinations.omg as destinations;
 use declarations/policy_casts.omg;
 use declarations/record_casts.omg;
-use types/input_indices.omg;
+use types/values/input_indices.omg;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;

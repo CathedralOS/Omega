@@ -1,7 +1,7 @@
-use expressions/expression_queries.omg as queries;
-use types/type_compatibility.omg as compatibility;
+use expressions/walk/expression_queries.omg as queries;
+use types/checks/type_compatibility.omg as compatibility;
 use types/type_declarations.omg;
-use types/type_domains_and_patterns.omg as dom_pat;
+use types/domains/type_domains_and_patterns.omg as dom_pat;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;

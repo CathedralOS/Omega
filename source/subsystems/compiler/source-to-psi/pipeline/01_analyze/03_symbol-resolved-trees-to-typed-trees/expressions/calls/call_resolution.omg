@@ -1,10 +1,10 @@
-use expressions/expression_queries.omg as queries;
-use expressions/inferred_call_types.omg;
-use expressions/member_resolution.omg as members;
-use types/input_indices.omg;
-use types/type_compatibility.omg as compatibility;
+use expressions/walk/expression_queries.omg as queries;
+use expressions/calls/inferred_call_types.omg;
+use expressions/walk/member_resolution.omg as members;
+use types/values/input_indices.omg;
+use types/checks/type_compatibility.omg as compatibility;
 use types/type_declarations.omg;
-use types/value_destinations.omg as destinations;
+use types/values/value_destinations.omg as destinations;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;

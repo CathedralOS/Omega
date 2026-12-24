@@ -1,5 +1,5 @@
 use {syntax_trees_text}/storage/spelling_fixtures.omg as fixtures;
-use expressions/const_implementation_arguments.omg as static_values;
+use expressions/calls/const_implementation_arguments.omg as static_values;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -8,7 +8,7 @@ use type_syntax.omg as typer;
 use build_root_operands.omg as operands;
 use {domain_casts_and_queries}/domain_casts_and_queries.omg as casts;
 use types/type_declarations.omg as declarations;
-use types/input_indices.omg;
+use types/values/input_indices.omg;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/expressions/values.omg as expressions;

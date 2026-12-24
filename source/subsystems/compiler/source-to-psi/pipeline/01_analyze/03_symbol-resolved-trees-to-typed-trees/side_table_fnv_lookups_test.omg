@@ -3,7 +3,7 @@
 
 use {wire}/hashes/fnv_table.omg as fnv;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
-use types/side_table_fnv_lookups.omg as lookups;
+use types/checks/side_table_fnv_lookups.omg as lookups;
 
 public trait SideTableFnvLookupTests {
     machine run()

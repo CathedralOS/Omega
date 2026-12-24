@@ -1,5 +1,5 @@
 use {syntax_trees_text}/storage/string_pool.omg as spelling_pool;
-use expressions/expression_queries.omg as queries;
+use expressions/walk/expression_queries.omg as queries;
 use types/type_declarations.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;

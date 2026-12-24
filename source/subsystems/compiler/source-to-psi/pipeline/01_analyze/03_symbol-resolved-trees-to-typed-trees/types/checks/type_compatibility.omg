@@ -1,5 +1,5 @@
-use expressions/expression_queries.omg as queries;
-use expressions/member_resolution.omg as members;
+use expressions/walk/expression_queries.omg as queries;
+use expressions/walk/member_resolution.omg as members;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;

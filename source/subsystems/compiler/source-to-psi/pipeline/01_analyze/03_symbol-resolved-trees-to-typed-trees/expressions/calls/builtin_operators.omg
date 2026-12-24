@@ -1,6 +1,6 @@
 use types/type_declarations.omg;
-use types/value_destinations.omg as destinations;
-use expressions/expression_queries.omg as queries;
+use types/values/value_destinations.omg as destinations;
+use expressions/walk/expression_queries.omg as queries;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -15,7 +15,7 @@ use {typed_trees_primitive_operators_and_visibility}/primitive_operators.omg as 
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_selections}/equality_preparation.omg as sel_eq;
 use {stage03_selections}/operator_calls.omg as sel_op;
-use types/type_calls_and_items.omg as call_item;
+use types/checks/type_calls_and_items.omg as call_item;
 
 // Lowering a constrained type returns its carrier. Check the actual binding
 // before making a new builtin selection, without admitting aliases or an
