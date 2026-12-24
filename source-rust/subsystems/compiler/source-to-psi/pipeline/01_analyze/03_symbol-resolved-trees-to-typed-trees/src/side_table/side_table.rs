@@ -67,6 +67,9 @@ use typed_trees::side_table::{
 /// Shared by direct initializer checks and queries reached during Psi execution.
 pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
 
+/// Scope key for unqualified global data names in `data_symbols_by_name`.
+const GLOBAL_DATA_NAME_SCOPE: u32 = 0;
+
 #[path = "expressions/bodies.rs"]
 mod bodies;
 #[path = "declarations/build_prelude.rs"]
@@ -1375,9 +1378,13 @@ impl<'input> SideTableTyper<'input> {
     // or within a source file), overwrite the slot with `None` so unqualified lookup fails closed.
     fn record_data_name(&mut self, symbol_id: u32, name: &'input str, source: Option<SourceId>) {
         if self.data_names.insert(symbol_id, name).is_none() {
-            match self.data_symbols_by_name.get_mut(0, name) {
+            match self
+                .data_symbols_by_name
+                .get_mut(GLOBAL_DATA_NAME_SCOPE, name)
+            {
                 None => {
-                    self.data_symbols_by_name.insert(0, name, Some(symbol_id));
+                    self.data_symbols_by_name
+                        .insert(GLOBAL_DATA_NAME_SCOPE, name, Some(symbol_id));
                 }
                 Some(slot) => {
                     if *slot != Some(symbol_id) {
