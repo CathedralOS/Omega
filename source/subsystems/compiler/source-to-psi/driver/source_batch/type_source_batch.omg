@@ -2541,6 +2541,12 @@ public machine type_imports(
                                                     |rside|::lookup_name_id(@resolved.names, "IntervalSet"),
                                                     |rside|::KIND_DATA
                                                 );
+                                                typed.projection.quantity = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "Quantity"),
+                                                    |rside|::KIND_DATA
+                                                );
                                             },
                                             false ->
                                                 match (|installed|::is_nat(bytes, |packed|::source_file(additional, index))) {

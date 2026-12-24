@@ -26,7 +26,7 @@ public machine subject(
     let core: |side|::ProjectionSymbols = typed.projection;
     transition {
         clause == 0 || clause >(clauses.realization_count as u64) || clause > clauses.realizations.length -> 0,
-        core.content == 0 || core.interval == 0 || core.natural == 0 || declaration.parameters.count != 1 -> 0,
+        core.content == 0 || (core.interval == 0 && core.quantity == 0) || core.natural == 0 || declaration.parameters.count != 1 -> 0,
         declaration.statements.count != 1 || declaration.nested_machines.count != 0 || declaration.clauses.count != 0 -> 0,
         _ -> {
             let target: u64 = clauses.realizations[clause - 1].trait_reference.arena_index as u64;
@@ -72,23 +72,31 @@ machine applied_subject(
     let start: u64 = |side|::type_data_a(@typed.pool, signature) as u64;
     let result: u32 = |side|::type_data_c(@typed.pool, signature);
     let index: u64 = |side|::type_data_b(@typed.pool, result) as u64;
+    let algebra: u32 = |side|::type_data_a(@typed.pool, result);
+    let algebra_ok: bool8 = (typed.projection.interval != 0 && algebra == typed.projection.interval) || (typed.projection.quantity != 0 && algebra == typed.projection.quantity);
     transition {
         arguments.count != 2 || first == 0 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> 0,
         |side|::type_kind(@typed.pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(@typed.pool, signature) != 1 || start >= typed.pool.args.length ->
             0,
-        |side|::type_kind(@typed.pool, result) != |side|::TY_KIND_GENERIC_INSTANCE || |side|::type_data_a(@typed.pool, result) != typed.projection.interval || |side|::type_data_c(@typed.pool, result) != 1 || index >= typed.pool.args.length ->
+        |side|::type_kind(@typed.pool, result) != |side|::TY_KIND_GENERIC_INSTANCE || !algebra_ok || |side|::type_data_c(@typed.pool, result) != 1 || index >= typed.pool.args.length ->
             0,
         _ -> {
             let parameter: u32 = typed.pool.args[start];
-            let natural: u32 = typed.pool.args[index];
+            let space: u32 = typed.pool.args[index];
             let carrier: u32 = |side|::type_data_a(@typed.pool, parameter);
+            let carrier_kind: u8 = |side|::type_kind(@typed.pool, carrier);
+            let carrier_sym: u32 = |side|::type_data_a(@typed.pool, carrier);
+            let carrier_is_data: bool8 = carrier_kind == |side|::TY_KIND_DATA || (carrier_kind == |side|::TY_KIND_GENERIC_INSTANCE && |declared|::lookup_symbol_kind(
+                resolved,
+                carrier_sym
+            ) == |symbols|::KIND_DATA);
             transition {
                 |side|::type_kind(@typed.pool, parameter) != |side|::TY_KIND_REFERENCE || |side|::type_data_b(@typed.pool, parameter) != |side|::REF_ACCESS_SHARED ->
                     0,
-                |side|::type_kind(@typed.pool, carrier) != |side|::TY_KIND_DATA || !is_natural(typed, natural) -> 0,
+                !carrier_is_data || space == |side|::TYPE_NONE -> 0,
                 |declared|::lower_type_reference(tables, resolved, tables.type_references.arguments[first - 1], typed) != carrier -> 0,
                 |declared|::lower_type_reference(tables, resolved, tables.type_references.arguments[first], typed) != result -> 0,
-                _ -> |side|::type_data_a(@typed.pool, carrier)
+                _ -> carrier_sym
             }
         }
     }
@@ -282,8 +290,28 @@ machine subject_field(
                         true -> parameter(resolved, resolved.expr_syms[root - 1], typed.projection.machine_symbol)
                     }
                 },
+                |exprs|::ExpressionNode::Name { members,.. } if members.count == 1 -> {
+                    match unsigned && id <= resolved.expr_syms.length {
+                        false -> false,
+                        true -> generic_value_parameter(resolved, resolved.expr_syms[id - 1], typed.projection.machine_symbol)
+                    }
+                },
                 _ -> false
             }
+        }
+    }
+}
+
+machine generic_value_parameter(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    owner: u32
+) -> bool8 {
+    transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            resolved.symbol_kind[slot] == |symbols|::KIND_GENERIC_PARAM && resolved.symbol_parent[slot] == owner
         }
     }
 }
