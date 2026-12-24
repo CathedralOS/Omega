@@ -203,7 +203,7 @@ machine lower_compare_scalar_op(
     transition dest_cursor < OP_CAPACITY && left.tag != 0 && right.tag != 0 {
         false -> failed_scalar_op(dest_cursor),
         true -> {
-            let predicate: u64 = match op.kind {
+            let predicate: u8 = match op.kind {
                 |scalar_body|::INTEGER_LESS_THAN -> |abstract_ir|::COMPARE_LESS_THAN,
                 |scalar_body|::INTEGER_LESS_OR_EQUAL -> |abstract_ir|::COMPARE_LESS_OR_EQUAL,
                 _ -> |abstract_ir|::COMPARE_EQUAL
@@ -571,7 +571,7 @@ machine lower_one_scalar_op(
                                 result_scalar_type: res_ty,
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                                 call_target_id: ext_idx,
-                                arguments: |abstract_ir|::CallArgumentSpan { start: start, count: arg_count },
+                                arguments: |abstract_ir|::CallArgumentSpan { start: start as u32, count: arg_count as u32 },
                                 ..
                             };
                             mutable next: u64 = emit_at + 1u64;
@@ -794,13 +794,20 @@ machine append_scalars(
         at >= rows.rows.length -> false,
         _ -> {
             let param: |scalar_body|::ScalarValue = params[index];
-            rows.rows[at] = |abstract_ir|::ScalarBinding {
-                argument: args[index],
-                parameter: param.id,
-                scalar_type: map_scalar_type(param.scalar_type)
-            };
-            rows.count = at + 1;
-            append_scalars(params, args, rows, index + 1)
+            let arg_v: u64 = args[index];
+            let par_v: u64 = param.id;
+            transition arg_v > 4294967295u64 || par_v > 4294967295u64 {
+                true -> false,
+                false -> {
+                    rows.rows[at] = |abstract_ir|::ScalarBinding {
+                        argument: arg_v as u32,
+                        parameter: par_v as u32,
+                        scalar_type: map_scalar_type(param.scalar_type)
+                    };
+                    rows.count = at + 1;
+                    append_scalars(params, args, rows, index + 1)
+                }
+            }
         }
     }
 }
@@ -841,7 +848,11 @@ machine case_blocks(
             let ok: bool8 = payload_bindings(table, first, count, source, current, locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings);
             let other: u64 = out.bindings.count;
             row.true_target_block = current.target;
-            row.scalar_edges.taken = |abstract_ir|::ScalarEdge { start: start, count: other -| start };
+            let taken_len: u64 = other -| start;
+            row.scalar_edges.taken = match start <= 4294967295u64 && taken_len <= 4294967295u64 {
+                true -> |abstract_ir|::ScalarEdge { start: start as u32, count: taken_len as u32 },
+                false -> |abstract_ir|::ScalarEdge { .. }
+            };
             row.terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
             let next_id: u64 = max_id +| at +| 1;
             match remaining > 1 {
@@ -862,7 +873,11 @@ machine case_blocks(
                     match remaining == 2 && arm + 1 < table.cases.arms.length {
                         true -> {
                             row.false_target_block = table.cases.arms[arm + 1].target;
-                            row.scalar_edges.other = |abstract_ir|::ScalarEdge { start: other, count: out.bindings.count -| other };
+                            let other_len: u64 = out.bindings.count -| other;
+                            row.scalar_edges.other = match other <= 4294967295u64 && other_len <= 4294967295u64 {
+                                true -> |abstract_ir|::ScalarEdge { start: other as u32, count: other_len as u32 },
+                                false -> |abstract_ir|::ScalarEdge { .. }
+                            };
                         },
                         false -> {}
                     };
@@ -1005,7 +1020,7 @@ machine lower_block_exit(
                         result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         call_target_id: external_imports.process_exit_import_index,
-                        arguments: |abstract_ir|::CallArgumentSpan { start: arg_slot, count: 1u64 },
+                        arguments: |abstract_ir|::CallArgumentSpan { start: arg_slot as u32, count: 1u32 },
                         ..
                     };
                     $cursor = at + 1u64;
@@ -1021,7 +1036,10 @@ machine lower_block_exit(
                         terminator_kind: |abstract_ir|::ADMIT_TERM_JUMP,
                         true_target_block: successor.target,
                         scalar_edges: |abstract_ir|::ScalarSuccessors {
-                            taken: |abstract_ir|::ScalarEdge { start: start, count: bindings.count -| start },
+                            taken: match start <= 4294967295u64 && (bindings.count -| start) <= 4294967295u64 {
+                                true -> |abstract_ir|::ScalarEdge { start: start as u32, count: (bindings.count -| start) as u32 },
+                                false -> |abstract_ir|::ScalarEdge { .. }
+                            },
                             ..
                         },
                         ..
@@ -1041,8 +1059,14 @@ machine lower_block_exit(
                                 true_target_block: when_true.target,
                                 false_target_block: when_false.target,
                                 scalar_edges: |abstract_ir|::ScalarSuccessors {
-                                    taken: |abstract_ir|::ScalarEdge { start: start, count: other -| start },
-                                    other: |abstract_ir|::ScalarEdge { start: other, count: bindings.count -| other }
+                                    taken: match start <= 4294967295u64 && (other -| start) <= 4294967295u64 {
+                                        true -> |abstract_ir|::ScalarEdge { start: start as u32, count: (other -| start) as u32 },
+                                        false -> |abstract_ir|::ScalarEdge { .. }
+                                    },
+                                    other: match other <= 4294967295u64 && (bindings.count -| other) <= 4294967295u64 {
+                                        true -> |abstract_ir|::ScalarEdge { start: other as u32, count: (bindings.count -| other) as u32 },
+                                        false -> |abstract_ir|::ScalarEdge { .. }
+                                    }
                                 },
                                 ..
                             }
@@ -1459,8 +1483,16 @@ machine translate_machines(
                                                 blocks_start: block_cursor,
                                                 blocks_len: translated.total_blocks - block_cursor
                                             };
-                                            plan.rows[machine_index].group = machine_summary.recursive_group;
-                                            plan.rows[machine_index].registers = locals.next_register -| 1;
+                                            let group_u64: u64 = machine_summary.recursive_group;
+                                            let regs_u64: u64 = locals.next_register -| 1;
+                                            plan.rows[machine_index].group = match group_u64 <= 4294967295u64 {
+                                                true -> group_u64 as u32,
+                                                false -> 0u32
+                                            };
+                                            plan.rows[machine_index].registers = match regs_u64 <= 4294967295u64 {
+                                                true -> regs_u64 as u32,
+                                                false -> 0u32
+                                            };
                                             plan.active = plan.active || machine_summary.recursive_group != 0;
                                             translate_machines(
                                                 plan,

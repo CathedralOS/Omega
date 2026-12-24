@@ -3206,13 +3206,13 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[2u64].arithmetic.operator = |ia|::OP_SUBTRACT;
     operations[2u64].arithmetic.policy = |ia|::OVERFLOW_EXACT;
     bindings[0u64] = |ir|::ScalarBinding {
-        argument: 200u64,
-        parameter: 300u64,
+        argument: 200u32,
+        parameter: 300u32,
         scalar_type: |ir|::SCALAR_TYPE_U16
     };
     terminators[1u64].terminator_kind = |ir|::ADMIT_TERM_JUMP;
     terminators[1u64].true_target_block = 4u64;
-    terminators[1u64].scalar_edges.taken = |ir|::ScalarEdge { start: 0u64, count: 1u64 };
+    terminators[1u64].scalar_edges.taken = |ir|::ScalarEdge { start: 0u32, count: 1u32 };
 
     // Block 2 (id=3, lt arm): op 3 = sub_exact(201, 2, 1), jump -> 4 with binding(param=300, arg=201)
     blocks[2u64].row.block_id = 3u64;
@@ -3226,13 +3226,13 @@ public machine test_wasm_vectorize_diff_diamond(
     operations[3u64].arithmetic.operator = |ia|::OP_SUBTRACT;
     operations[3u64].arithmetic.policy = |ia|::OVERFLOW_EXACT;
     bindings[1u64] = |ir|::ScalarBinding {
-        argument: 201u64,
-        parameter: 300u64,
+        argument: 201u32,
+        parameter: 300u32,
         scalar_type: |ir|::SCALAR_TYPE_U16
     };
     terminators[2u64].terminator_kind = |ir|::ADMIT_TERM_JUMP;
     terminators[2u64].true_target_block = 4u64;
-    terminators[2u64].scalar_edges.taken = |ir|::ScalarEdge { start: 1u64, count: 1u64 };
+    terminators[2u64].scalar_edges.taken = |ir|::ScalarEdge { start: 1u32, count: 1u32 };
 
     // Block 3 (id=4, merge): 1 scalar param
     blocks[3u64].row.block_id = 4u64;
@@ -3292,8 +3292,8 @@ public machine test_wasm_vectorize_diff_diamond(
     blocks[2u64].operations_start = 4u64;
     blocks[2u64].operations_len = 0u64;
     bindings[1u64] = |ir|::ScalarBinding {
-        argument: 1u64,
-        parameter: 300u64,
+        argument: 1u32,
+        parameter: 300u32,
         scalar_type: |ir|::SCALAR_TYPE_I16
     };
 

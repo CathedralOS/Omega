@@ -349,7 +349,7 @@ machine match_subtract_arm(
                             transition block.operations_len <= op_count - block.operations_start {
                                 false -> no_subtract_arm(),
                                 true -> {
-                                    let bind_idx: u64 = term.scalar_edges.taken.start;
+                                    let bind_idx: u64 = term.scalar_edges.taken.start as u64;
                                     transition bind_idx < binding_count {
                                         false -> no_subtract_arm(),
                                         true -> {
@@ -360,7 +360,7 @@ machine match_subtract_arm(
                                             let sub_op: |ir|::AbstractOperationEntry = arm_ops[prefix_len];
                                             let sub_ok: bool8 = sub_op.operation_kind == |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && sub_op.arithmetic.operator == |integer|::OP_SUBTRACT
                                                 && (sub_op.arithmetic.policy == |integer|::OVERFLOW_EXACT || sub_op.arithmetic.policy == |integer|::OVERFLOW_WRAPPING)
-                                                && binding.argument == sub_op.result_value_id;
+                                                && (binding.argument as u64) == sub_op.result_value_id;
                                             transition sub_ok {
                                                 false -> no_subtract_arm(),
                                                 true -> {
@@ -375,7 +375,7 @@ machine match_subtract_arm(
                                                                 scalar_type: sub_op.result_scalar_type,
                                                                 policy: sub_op.arithmetic.policy,
                                                                 left_is_local_zero: prefix_scan.has_zero && prefix_scan.zero_value_id == sub_op.left_value_id,
-                                                                merge_param: binding.parameter
+                                                                merge_param: binding.parameter as u64
                                                             }
                                                     }
                                                 }
@@ -405,15 +405,15 @@ machine match_identity_arm(
     transition ok {
         false -> IdentityArmMatch { found: false, argument: 0u64, merge_param: 0u64 },
         true -> {
-            let bind_idx: u64 = term.scalar_edges.taken.start;
+            let bind_idx: u64 = term.scalar_edges.taken.start as u64;
             transition bind_idx < binding_count {
                 false -> IdentityArmMatch { found: false, argument: 0u64, merge_param: 0u64 },
                 true -> {
                     let binding: |ir|::ScalarBinding = bindings[bind_idx];
                     IdentityArmMatch {
                         found: true,
-                        argument: binding.argument,
-                        merge_param: binding.parameter
+                        argument: binding.argument as u64,
+                        merge_param: binding.parameter as u64
                     }
                 }
             }

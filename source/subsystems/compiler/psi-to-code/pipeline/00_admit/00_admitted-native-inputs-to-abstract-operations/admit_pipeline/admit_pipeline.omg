@@ -295,10 +295,11 @@ machine admit_arguments(
     span: |abstract_ir|::CallArgumentSpan,
     output: @mutable |abstract_ir|::CallArguments
 ) -> bool8 {
-    let start: u64 = span.start;
-    let count: u64 = span.count;
+    let start: u64 = span.start as u64;
+    let count: u64 = span.count as u64;
     transition {
-        !|abstract_ir|::contains_arguments(source, span) || start != output.count -> false,
+        !|abstract_ir|::contains_arguments(source, span) || start > source.values.length || count > source.values.length - start || start != output.count ->
+            false,
         _ -> {
             let end: u64 = start + count;
             |abstract_ir|::copy_call_arguments(@source.values[start..end], @mutable output.values[start..end], 0);
@@ -756,15 +757,18 @@ machine admit_edge(
     bindings: @mutable |abstract_ir|::ScalarBindings
 ) -> bool8 {
     let end: u64 = input.bindings.count;
+    let edge_start: u64 = edge.start as u64;
+    let edge_count: u64 = edge.count as u64;
     transition {
         target == 0 || target > input.block_count || target > input.blocks.length -> false,
-        |scalar_lower|::check_successor_edge_arity(true, input.blocks[target -1].scalar_param_count, edge.count, input.blocks[target -1].structural_param_count, structural_count) != |scalar_lower|::TERMINATOR_OK ->
+        |scalar_lower|::check_successor_edge_arity(true, input.blocks[target -1].scalar_param_count, edge_count, input.blocks[target -1].structural_param_count, structural_count) != |scalar_lower|::TERMINATOR_OK ->
             false,
-        edge.count == 0 -> true,
-        end > input.bindings.rows.length || edge.start > end || edge.count > end - edge.start -> false,
-        edge.start != bindings.count || edge.count >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
+        edge_count == 0 -> true,
+        end > input.bindings.rows.length || edge_start > end || edge_count > end - edge_start || edge_start > input.bindings.rows.length || edge_count > input.bindings.rows.length - edge_start ->
+            false,
+        edge_start != bindings.count || edge_count >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
         _ -> {
-            let rows: @[|abstract_ir|::ScalarBinding] = @input.bindings.rows[edge.start..edge.start + edge.count];
+            let rows: @[|abstract_ir|::ScalarBinding] = @input.bindings.rows[edge_start..edge_start + edge_count];
             // Edges normally list parameters in order, which already rules out
             // a repeat. Only the other edges pay for the assignment table.
             (ascending(rows, 0, 0) || distinct(rows)) && append(rows, bindings, 0)
@@ -780,8 +784,8 @@ machine admit_edge(
         terminates by rows.length - index {
         transition {
             index == rows.length -> true,
-            rows[index].parameter <= previous -> false,
-            _ -> ascending(rows, rows[index].parameter, index + 1u64)
+            (rows[index].parameter as u64) <= previous -> false,
+            _ -> ascending(rows, rows[index].parameter as u64, index + 1u64)
         }
     }
 
@@ -801,7 +805,7 @@ machine admit_edge(
             transition index < rows.length {
                 false -> true,
                 true -> {
-                    let parameter: u64 = rows[index].parameter;
+                    let parameter: u64 = rows[index].parameter as u64;
                     transition {
                         parameter >= assigned.length || assigned[parameter] -> false,
                         _ -> {
@@ -826,7 +830,7 @@ machine admit_edge(
             true -> {
                 let row: |abstract_ir|::ScalarBinding = rows[i];
                 let at: u64 = out.count;
-                let dst: u64 = row.parameter;
+                let dst: u64 = row.parameter as u64;
                 transition {
                     at >= out.rows.length || dst == 0 || dst >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
@@ -872,7 +876,7 @@ machine validate_and_lower_terminator(
     let multi: bool8 = kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && result_fields > 1;
     let verdict_ok: bool8 = match {
         !multi && fields.count != 0 -> false,
-        multi && (fields.count != result_fields || block_input.terminator_value_id != 0 || !admit_arguments(@input.arguments, fields, @mutable out_program.arguments)) ->
+        multi && ((fields.count as u64) != result_fields || block_input.terminator_value_id != 0 || !admit_arguments(@input.arguments, fields, @mutable out_program.arguments)) ->
             false,
         kind == |abstract_ir|::ADMIT_TERM_JUMP -> edges.other.count == 0 && admit_edge(input, taken, edges.taken, structural, @mutable out_program.bindings),
         kind == |abstract_ir|::ADMIT_TERM_BRANCH ->

@@ -17,9 +17,9 @@ public const SCALAR_BOOL: u64 = 0u64;
 public const SCALAR_INT: u64 = 1u64;
 public const SCALAR_OTHER: u64 = 2u64;
 
-public const PRED_EQUAL: u64 = |ir|::COMPARE_EQUAL;
-public const PRED_LESS_THAN: u64 = |ir|::COMPARE_LESS_THAN;
-public const PRED_LESS_OR_EQUAL: u64 = |ir|::COMPARE_LESS_OR_EQUAL;
+public const PRED_EQUAL: u64 = |ir|::COMPARE_EQUAL as u64;
+public const PRED_LESS_THAN: u64 = |ir|::COMPARE_LESS_THAN as u64;
+public const PRED_LESS_OR_EQUAL: u64 = |ir|::COMPARE_LESS_OR_EQUAL as u64;
 
 public const MAT_EQ: u64 = 0u64;
 public const MAT_I64_LT: u64 = 1u64;

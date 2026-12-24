@@ -625,7 +625,7 @@ public machine test_refuses_storage_access_and_unsupported_op(
     };
     bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
     bufs.input_program.blocks[0u64].true_target_block = 20u64;
-    bufs.input_program.blocks[0u64].scalar_edges.taken.count = 1u64;
+    bufs.input_program.blocks[0u64].scalar_edges.taken.count = 1u32;
     let cross_fn_jump: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(cross_fn_jump == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(!bufs.abstract_program.admitted);
@@ -698,7 +698,7 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     bufs.input_program.blocks[0u64].terminator_return_kind = 0u8;
     bufs.input_program.blocks[0u64].true_target_block = 0u64;
     bufs.input_program.blocks[0u64].false_target_block = 0u64;
-    bufs.input_program.blocks[0u64].scalar_edges.taken.count = 0u64;
+    bufs.input_program.blocks[0u64].scalar_edges.taken.count = 0u32;
     bufs.input_program.blocks[0u64].edge_structural_arg_count = 0u64;
     let ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
@@ -1121,23 +1121,23 @@ public machine test_edge_parameters_accept_any_order_and_refuse_repeats(
     require_ok(admit_parameters(6, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(admit_parameters(0, 5, 6, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(admit_parameters(6, 0, 5, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(5, 6, |abstract_ir|::MAX_ABSTRACT_VREGS, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
-    require_ok(admit_parameters(6, 5, |abstract_ir|::MAX_ABSTRACT_VREGS, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(5, 6, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    require_ok(admit_parameters(6, 5, |abstract_ir|::MAX_ABSTRACT_VREGS as u32, bufs) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
 
     machine binding(
-        parameter: u64
+        parameter: u32
     ) -> |abstract_ir|::ScalarBinding {
         |abstract_ir|::ScalarBinding {
-            argument: 2,
+            argument: 2u32,
             parameter: parameter,
             scalar_type: |abstract_ir|::SCALAR_TYPE_U64
         }
     }
 
     machine admit_parameters(
-        first: u64,
-        second: u64,
-        third: u64,
+        first: u32,
+        second: u32,
+        third: u32,
         bufs: @mutable AdmitTestBufs
     ) -> u32 {
         bufs.input_program.bindings.rows[0] = binding(first);

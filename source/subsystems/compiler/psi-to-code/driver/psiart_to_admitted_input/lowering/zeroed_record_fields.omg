@@ -1179,7 +1179,7 @@ public machine return_fields(
                     |ir|::AdmittedBlockInput {
                         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
                         terminator_return_kind: |calls|::RESULT_STRUCTURAL,
-                        returned_fields: |ir|::CallArgumentSpan { start: start, count: count },
+                        returned_fields: |ir|::CallArgumentSpan { start: start as u32, count: count as u32 },
                         ..
                     }
                 }
@@ -1702,8 +1702,14 @@ public machine edge_bindings(
                 |ir|::ScalarBinding { .. },
             _ ->
                 |ir|::ScalarBinding {
-                    parameter: locals.homes[to.place - 1].address,
-                    argument: locals.homes[from.place - 1].address,
+                    parameter: match locals.homes[to.place - 1].address <= 4294967295u64 {
+                        true -> locals.homes[to.place - 1].address as u32,
+                        false -> 0u32
+                    },
+                    argument: match locals.homes[from.place - 1].address <= 4294967295u64 {
+                        true -> locals.homes[from.place - 1].address as u32,
+                        false -> 0u32
+                    },
                     scalar_type: |ir|::SCALAR_TYPE_U64
                 }
         }
@@ -1737,12 +1743,18 @@ public machine edge_bindings(
                         let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, param);
                         let arg: LocalField = field_at(locals, from.place, field);
                         match field < to.count && param.written && hit.found {
-                            true ->
+                            true -> {
+                                let arg_id: u64 = operand(locals, arg, operations, cursor);
+                                let arg_u32: u32 = match arg_id <= 4294967295u64 {
+                                    true -> arg_id as u32,
+                                    false -> 0u32
+                                };
                                 |ir|::ScalarBinding {
-                                    parameter: hit.value_register as u64,
-                                    argument: operand(locals, arg, operations, cursor),
+                                    parameter: hit.value_register,
+                                    argument: arg_u32,
                                     scalar_type: field_type(|body|::local_field_type(@locals.layout, to.place, field))
-                                },
+                                }
+                            },
                             false -> |ir|::ScalarBinding { .. }
                         }
                     }
