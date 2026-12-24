@@ -26,6 +26,10 @@ use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_requirements.omg as requirements;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as decl_fields;
+use {psi_declaration_encoding}/terms/integer_term_leaves.omg as int_leaves;
+use {psi_declaration_encoding}/terms/integer_values.omg as int_values;
+use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/terms/integer_types.omg;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
@@ -651,6 +655,745 @@ public machine push_structural_requirements(
                             input.requirement_lists[count] = StructuralRequirementList { owner: owner, end: written.next_pos };
                             input.requirement_list_count = count + 1;
                             true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One retained alternative or scalar payload bound for a sum declaration.
+// `bare_case` encodes `self in Case`; otherwise `lower`/`upper` encode
+// bounds against `self.<case>.<field>` (one-based Psi IDs).
+public machine fixed_integer_bound_from_field(
+    case_id: u64,
+    field_id: u64,
+    field_type: |sfield|::FieldType,
+    lower: bool8,
+    upper: bool8,
+    strict: bool8,
+    endpoint: u64,
+    out: @mutable StructuralFieldBoundSpec
+) -> bool8 {
+    match field_type {
+        |sfield|::FieldType::Scalar { value as scalar } if scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag >= |places|::INT_WIRE_SIGNED && scalar.sub_tag <= |places|::INT_WIRE_ADDRESS -> {
+            $out = StructuralFieldBoundSpec {
+                case_id: case_id,
+                field_id: field_id,
+                scalar_type: scalar,
+                bare_case: false,
+                lower: lower,
+                upper: upper,
+                strict: strict,
+                endpoint: endpoint
+            };
+            true
+        },
+        _ -> false
+    }
+}
+
+// One retained alternative or scalar payload bound for a sum declaration.
+// `bare_case` encodes `self in Case`; otherwise `lower`/`upper` encode
+// bounds against `self.<case>.<field>` (one-based Psi IDs).
+public data StructuralFieldBoundSpec [copy] {
+    case_id: u64;
+    field_id: u64;
+    scalar_type: |places|::ScalarTypeWire;
+    bare_case: bool8;
+    lower: bool8;
+    upper: bool8;
+    strict: bool8;
+    endpoint: u64;
+}
+
+const SUM_REQ_MAX_DISJUNCTS: u64 = 64u64;
+const SUM_REQ_MAX_CONJUNCTS: u64 = 64u64;
+const SUM_REQ_SCRATCH_BYTES: u64 = 8192u64;
+const SUM_REQ_MAX_U32: u64 = 4294967295u64;
+
+data SumReqSpan [copy] {
+    start: u64;
+    end: u64;
+    rows: u64;
+}
+
+machine sum_req_compare_bytes(
+    left: @[u8],
+    right: @[u8],
+    offset: u64
+) -> i8
+    requires offset <= left.length
+    terminates by left.length - offset {
+    transition {
+        offset == left.length && offset >= right.length -> 0i8,
+        offset == left.length -> -1i8,
+        offset >= right.length -> 1i8,
+        left[offset] < right[offset] -> -1i8,
+        left[offset] > right[offset] -> 1i8,
+        _ -> sum_req_compare_bytes(left, right, offset + 1u64)
+    }
+}
+
+machine sum_req_compare_spans(
+    bytes: @[u8],
+    left: SumReqSpan,
+    right: SumReqSpan
+) -> i8 {
+    transition {
+        left.rows < right.rows -> -1i8,
+        left.rows > right.rows -> 1i8,
+        left.start <= left.end && left.end <= bytes.length && right.start <= right.end && right.end <= bytes.length ->
+            sum_req_compare_bytes(@bytes[left.start..left.end], @bytes[right.start..right.end], 0u64),
+        _ -> 0i8
+    }
+}
+
+machine sum_req_write_case_membership(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    case_id: u64
+) -> bool8 {
+    case_id != 0u64 && |decl_wire|::write_u8(writer, bytes, |prop_table|::CASE_MEMBERSHIP) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, 1u64) == |decl_err|::CODEC_OK
+        && |decl_wire|::write_len(writer, bytes, 0u64) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, case_id) == |decl_err|::CODEC_OK
+}
+
+machine sum_req_write_int_literal(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    scalar: |places|::ScalarTypeWire,
+    endpoint: u64
+) -> bool8 {
+    let sign_tag: u8 = match scalar.sub_tag == |places|::INT_WIRE_SIGNED {
+        true -> |places|::INT_WIRE_SIGNED,
+        false -> |places|::INT_WIRE_UNSIGNED
+    };
+    |decl_wire|::write_len(writer, bytes, 1u64) == |decl_err|::CODEC_OK && |decl_wire|::write_u8(writer, bytes, |int_leaves|::LITERAL) == |decl_err|::CODEC_OK
+        && |places|::encode_integer_type_wire(writer, bytes, scalar) == |decl_err|::CODEC_OK && |int_values|::write_value(
+        writer,
+        bytes,
+        |int_values|::IntegerValue { sign_tag: sign_tag, low: endpoint, high: 0u64 }
+    ) == |decl_err|::CODEC_OK
+}
+
+machine sum_req_write_case_field(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    case_id: u64,
+    field_id: u64,
+    scalar: |places|::ScalarTypeWire
+) -> bool8 {
+    mutable path: [|decl_fields|::CanonicalStructuralSegment; 2];
+    path[0] = |decl_fields|::CanonicalStructuralSegment { tag: |decl_fields|::SEG_CASE, value: case_id };
+    path[1] = |decl_fields|::CanonicalStructuralSegment { tag: |decl_fields|::SEG_FIELD, value: field_id };
+    case_id != 0u64 && field_id != 0u64 && |decl_wire|::write_len(writer, bytes, 1u64) == |decl_err|::CODEC_OK && |decl_wire|::write_u8(
+        writer,
+        bytes,
+        |int_leaves|::CURRENT_FIELD
+    ) == |decl_err|::CODEC_OK && |decl_wire|::write_id(writer, bytes, 1u64) == |decl_err|::CODEC_OK && |decl_fields|::encode_canonical_structural_path(
+        writer,
+        bytes,
+        @path[..],
+        2u64
+    ) == |decl_err|::CODEC_OK && |places|::encode_integer_type_wire(writer, bytes, scalar) == |decl_err|::CODEC_OK
+}
+
+machine sum_req_write_bound_atom(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    bound: StructuralFieldBoundSpec,
+    is_lower: bool8
+) -> bool8 {
+    let op_tag: u8 = match bound.strict {
+        true -> |prop_table|::LESS,
+        false -> |prop_table|::LESS_OR_EQUAL
+    };
+    transition |decl_wire|::write_u8(writer, bytes, op_tag) != |decl_err|::CODEC_OK {
+        true -> false,
+        false ->
+            match is_lower {
+                true ->
+                    sum_req_write_int_literal(writer, bytes, bound.scalar_type, bound.endpoint) && sum_req_write_case_field(
+                        writer,
+                        bytes,
+                        bound.case_id,
+                        bound.field_id,
+                        bound.scalar_type
+                    ),
+                false ->
+                    sum_req_write_case_field(writer, bytes, bound.case_id, bound.field_id, bound.scalar_type) && sum_req_write_int_literal(
+                        writer,
+                        bytes,
+                        bound.scalar_type,
+                        bound.endpoint
+                    )
+            }
+    }
+}
+
+machine sum_req_sort_and_dedup_spans(
+    bytes: @[u8],
+    spans: @mutable [SumReqSpan],
+    count: u64
+) -> u64 {
+    transition count == 0u64 || count > spans.length {
+        true -> 0u64,
+        false -> {
+            sort_loop(bytes, spans, count, 1u64);
+            dedup_loop(bytes, spans, count, 0u64, 0u64)
+        }
+    }
+
+    machine insert_back(
+        bytes: @[u8],
+        spans: @mutable [SumReqSpan],
+        index: u64
+    )
+        terminates by index {
+        transition index == 0u64 || index >= spans.length {
+            true -> {},
+            false ->
+                match sum_req_compare_spans(bytes, spans[index], spans[index - 1u64]) < 0i8 {
+                    false -> {},
+                    true -> {
+                        let tmp: SumReqSpan = spans[index];
+                        spans[index] = spans[index - 1u64];
+                        spans[index - 1u64] = tmp;
+                        insert_back(bytes, spans, index - 1u64)
+                    }
+                }
+        }
+    }
+
+    machine sort_loop(
+        bytes: @[u8],
+        spans: @mutable [SumReqSpan],
+        count: u64,
+        index: u64
+    )
+        requires index <= count
+        terminates by count - index {
+        transition index >= count || index >= spans.length {
+            true -> {},
+            false -> {
+                insert_back(bytes, spans, index);
+                sort_loop(bytes, spans, count, index + 1u64)
+            }
+        }
+    }
+
+    machine dedup_loop(
+        bytes: @[u8],
+        spans: @mutable [SumReqSpan],
+        count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires read_index <= count && write_index <= read_index
+        terminates by count - read_index {
+        transition read_index >= count || read_index >= spans.length || write_index >= spans.length {
+            true -> write_index,
+            false ->
+                match write_index > 0u64 && sum_req_compare_spans(bytes, spans[write_index - 1u64], spans[read_index]) == 0i8 {
+                    true -> dedup_loop(bytes, spans, count, read_index + 1u64, write_index),
+                    false -> {
+                        spans[write_index] = spans[read_index];
+                        dedup_loop(bytes, spans, count, read_index + 1u64, write_index + 1u64)
+                    }
+                }
+        }
+    }
+}
+
+machine sum_req_append_conjunct_atoms(
+    bounds: @[StructuralFieldBoundSpec],
+    case_id: u64,
+    index: u64,
+    atom_buf: @mutable [u8],
+    atom_writer: @mutable |decl_wire|::WireWriter,
+    atoms: @mutable [SumReqSpan],
+    atom_count: @mutable u64
+) -> bool8
+    requires index <= bounds.length
+    terminates by bounds.length - index {
+    transition index == bounds.length {
+        true -> true,
+        false -> {
+            let bound: StructuralFieldBoundSpec = bounds[index];
+            transition bound.case_id != case_id || bound.bare_case {
+                true -> sum_req_append_conjunct_atoms(bounds, case_id, index + 1u64, atom_buf, atom_writer, atoms, atom_count),
+                false -> {
+                    let ok_lower: bool8 = match bound.lower {
+                        false -> true,
+                        true -> {
+                            let start: u64 = atom_writer.offset;
+                            match $atom_count >= atoms.length || !sum_req_write_bound_atom(atom_writer, atom_buf, bound, true) {
+                                true -> false,
+                                false -> {
+                                    atoms[$atom_count] = SumReqSpan { start: start, end: atom_writer.offset, rows: 1u64 };
+                                    $atom_count = $atom_count + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    let ok_upper: bool8 = match ok_lower && bound.upper {
+                        false -> ok_lower,
+                        true -> {
+                            let start: u64 = atom_writer.offset;
+                            match $atom_count >= atoms.length || !sum_req_write_bound_atom(atom_writer, atom_buf, bound, false) {
+                                true -> false,
+                                false -> {
+                                    atoms[$atom_count] = SumReqSpan { start: start, end: atom_writer.offset, rows: 1u64 };
+                                    $atom_count = $atom_count + 1u64;
+                                    true
+                                }
+                            }
+                        }
+                    };
+                    match ok_upper {
+                        true -> sum_req_append_conjunct_atoms(bounds, case_id, index + 1u64, atom_buf, atom_writer, atoms, atom_count),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sum_req_copy_spans(
+    src: @[u8],
+    spans: @[SumReqSpan],
+    index: u64,
+    count: u64,
+    dst: @mutable [u8],
+    writer: @mutable |decl_wire|::WireWriter
+) -> bool8
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        index >= spans.length -> false,
+        _ -> {
+            let span: SumReqSpan = spans[index];
+            transition span.start > span.end || span.end > src.length {
+                true -> false,
+                false -> {
+                    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(dst, writer.offset, @src[span.start..span.end]);
+                    transition written.ok {
+                        false -> false,
+                        true -> {
+                            writer.offset = written.next_pos;
+                            sum_req_copy_spans(src, spans, index + 1u64, count, dst, writer)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sum_req_write_child_indices(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    indices: @[u32],
+    index: u64,
+    count: u64
+) -> bool8
+    requires index <= count
+    terminates by count - index {
+    transition {
+        index == count -> true,
+        index >= indices.length -> false,
+        _ ->
+            match |decl_wire|::write_u32(writer, bytes, indices[index]) == |decl_err|::CODEC_OK {
+                true -> sum_req_write_child_indices(writer, bytes, indices, index + 1u64, count),
+                false -> false
+            }
+    }
+}
+
+// Encode a sum declaration's complete retained disjunction into canonical
+// postorder `List<Proposition>` bytes and attach it to `owner`.
+// Returns false without pushing if the input is malformed, unsupported, or full.
+public machine publish_sum_field_bounds(
+    input: @mutable CanonicalPublishInput,
+    owner: u64,
+    bounds: @[StructuralFieldBoundSpec],
+    out_full: @mutable bool8
+) -> bool8 {
+    mutable case_ids: [u64; SUM_REQ_MAX_DISJUNCTS];
+    mutable case_bare: [bool8; SUM_REQ_MAX_DISJUNCTS];
+    mutable case_count: u64 = 0u64;
+    $out_full = false;
+    transition bounds.length == 0u64 || owner == 0u64 {
+        true -> false,
+        false ->
+            match collect_cases(bounds, 0u64, @mutable case_ids[..], @mutable case_bare[..], @mutable case_count) && case_count > 0u64 {
+                false -> false,
+                true -> emit_disjunction(input, owner, bounds, @case_ids[..], @case_bare[..], case_count, out_full)
+            }
+    }
+
+    machine find_case(
+        ids: @[u64],
+        count: u64,
+        target: u64,
+        index: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index == count || index >= ids.length -> count,
+            ids[index] == target -> index,
+            _ -> find_case(ids, count, target, index + 1u64)
+        }
+    }
+
+    machine collect_cases(
+        bounds: @[StructuralFieldBoundSpec],
+        index: u64,
+        ids: @mutable [u64],
+        bare: @mutable [bool8],
+        count: @mutable u64
+    ) -> bool8
+        requires index <= bounds.length
+        terminates by bounds.length - index {
+        transition index == bounds.length {
+            true -> true,
+            false -> {
+                let row: StructuralFieldBoundSpec = bounds[index];
+                transition row.case_id == 0u64 {
+                    true -> false,
+                    false -> {
+                        let existing: u64 = find_case(@ids[..], $count, row.case_id, 0u64);
+                        transition existing < $count {
+                            true -> {
+                                match row.bare_case && existing < bare.length {
+                                    true -> {
+                                        bare[existing] = true;
+                                    },
+                                    false -> {}
+                                };
+                                collect_cases(bounds, index + 1u64, ids, bare, count)
+                            },
+                            false ->
+                                match $count >= ids.length || $count >= bare.length {
+                                    true -> false,
+                                    false -> {
+                                        ids[$count] = row.case_id;
+                                        bare[$count] = row.bare_case;
+                                        $count = $count + 1u64;
+                                        collect_cases(bounds, index + 1u64, ids, bare, count)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_one_case(
+        bounds: @[StructuralFieldBoundSpec],
+        case_id: u64,
+        is_bare: bool8,
+        out_buf: @mutable [u8],
+        out_writer: @mutable |decl_wire|::WireWriter,
+        out_rows: @mutable u64
+    ) -> bool8 {
+        transition is_bare {
+            true -> {
+                $out_rows = 1u64;
+                sum_req_write_case_membership(out_writer, out_buf, case_id)
+            },
+            false -> {
+                mutable atom_buf: [u8; SUM_REQ_SCRATCH_BYTES];
+                mutable atom_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+                mutable atoms: [SumReqSpan; SUM_REQ_MAX_CONJUNCTS];
+                mutable atom_count: u64 = 0u64;
+                let mem_start: u64 = atom_writer.offset;
+                transition !sum_req_write_case_membership(@mutable atom_writer, @mutable atom_buf[..], case_id) {
+                    true -> false,
+                    false -> {
+                        atoms[0] = SumReqSpan { start: mem_start, end: atom_writer.offset, rows: 1u64 };
+                        atom_count = 1u64;
+                        transition !sum_req_append_conjunct_atoms(
+                                bounds,
+                                case_id,
+                                0u64,
+                                @mutable atom_buf[..],
+                                @mutable atom_writer,
+                                @mutable atoms[..],
+                                @mutable atom_count
+                            ) {
+                            true -> false,
+                            false -> {
+                                let unique_count: u64 = sum_req_sort_and_dedup_spans(@atom_buf[..], @mutable atoms[..], atom_count);
+                                transition unique_count == 1u64 {
+                                    true -> {
+                                        $out_rows = 1u64;
+                                        sum_req_copy_spans(@atom_buf[..], @atoms[..], 0u64, 1u64, out_buf, out_writer)
+                                    },
+                                    false -> {
+                                        mutable kids: [u32; SUM_REQ_MAX_CONJUNCTS];
+                                        transition unique_count == 0u64 || unique_count > kids.length {
+                                            true -> false,
+                                            false -> {
+                                                fill_sequential(@mutable kids[..], 0u64, unique_count);
+                                                $out_rows = unique_count + 1u64;
+                                                sum_req_copy_spans(@atom_buf[..], @atoms[..], 0u64, unique_count, out_buf, out_writer) && |decl_wire|::write_u8(
+                                                    out_writer,
+                                                    out_buf,
+                                                    |prop_table|::CONJUNCTION
+                                                ) == |decl_err|::CODEC_OK && |decl_wire|::write_len(out_writer, out_buf, unique_count) == |decl_err|::CODEC_OK
+                                                    && sum_req_write_child_indices(out_writer, out_buf, @kids[..], 0u64, unique_count)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_sequential(
+        kids: @mutable [u32],
+        index: u64,
+        count: u64
+    )
+        requires index <= count
+        terminates by count - index {
+        transition index == count || index >= kids.length || index > SUM_REQ_MAX_U32 {
+            true -> {},
+            false -> {
+                kids[index] = index as u32;
+                fill_sequential(kids, index + 1u64, count)
+            }
+        }
+    }
+
+    machine build_disjuncts(
+        bounds: @[StructuralFieldBoundSpec],
+        ids: @[u64],
+        bare: @[bool8],
+        case_count: u64,
+        index: u64,
+        buf: @mutable [u8],
+        writer: @mutable |decl_wire|::WireWriter,
+        spans: @mutable [SumReqSpan]
+    ) -> bool8
+        requires index <= case_count
+        terminates by case_count - index {
+        transition {
+            index == case_count -> true,
+            index >= ids.length || index >= bare.length || index >= spans.length -> false,
+            _ -> {
+                let start: u64 = writer.offset;
+                mutable row_count: u64 = 0u64;
+                transition !emit_one_case(bounds, ids[index], bare[index], buf, writer, @mutable row_count) {
+                    true -> false,
+                    false -> {
+                        spans[index] = SumReqSpan { start: start, end: writer.offset, rows: row_count };
+                        build_disjuncts(bounds, ids, bare, case_count, index + 1u64, buf, writer, spans)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_disjunct_relocated(
+        src: @[u8],
+        span: SumReqSpan,
+        base_row: u64,
+        dst: @mutable [u8],
+        writer: @mutable |decl_wire|::WireWriter
+    ) -> bool8 {
+        transition {
+            span.start > span.end || span.end > src.length -> false,
+            span.rows == 1u64 -> {
+                let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(dst, writer.offset, @src[span.start..span.end]);
+                match written.ok {
+                    true -> {
+                        writer.offset = written.next_pos;
+                        true
+                    },
+                    false -> false
+                }
+            },
+            span.rows == 0u64 -> false,
+            _ -> {
+                let child_count: u64 = span.rows - 1u64;
+                mutable kids: [u32; SUM_REQ_MAX_CONJUNCTS];
+                transition child_count > kids.length {
+                    true -> false,
+                    false -> {
+                        let tail_bytes: u64 = 5u64 + (child_count * 4u64);
+                        transition span.end - span.start < tail_bytes {
+                            true -> false,
+                            false -> {
+                                let atoms_end: u64 = span.end - tail_bytes;
+                                let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(dst, writer.offset, @src[span.start..atoms_end]);
+                                transition !written.ok {
+                                    true -> false,
+                                    false -> {
+                                        writer.offset = written.next_pos;
+                                        fill_relocated(@mutable kids[..], 0u64, child_count, base_row);
+                                        |decl_wire|::write_u8(writer, dst, |prop_table|::CONJUNCTION) == |decl_err|::CODEC_OK && |decl_wire|::write_len(
+                                            writer,
+                                            dst,
+                                            child_count
+                                        ) == |decl_err|::CODEC_OK && sum_req_write_child_indices(writer, dst, @kids[..], 0u64, child_count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_relocated(
+        kids: @mutable [u32],
+        index: u64,
+        count: u64,
+        base_row: u64
+    )
+        requires index <= count
+        terminates by count - index {
+        transition index == count || index >= kids.length || base_row > SUM_REQ_MAX_U32 || index > SUM_REQ_MAX_U32 - base_row {
+            true -> {},
+            false -> {
+                kids[index] = (base_row + index) as u32;
+                fill_relocated(kids, index + 1u64, count, base_row)
+            }
+        }
+    }
+
+    machine assemble_disjunction(
+        src: @[u8],
+        spans: @[SumReqSpan],
+        index: u64,
+        count: u64,
+        next_row: u64,
+        roots: @mutable [u32],
+        dst: @mutable [u8],
+        writer: @mutable |decl_wire|::WireWriter
+    ) -> bool8
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index == count -> true,
+            index >= spans.length || index >= roots.length -> false,
+            _ -> {
+                let span: SumReqSpan = spans[index];
+                transition span.rows == 0u64 || next_row > SUM_REQ_MAX_U32 || span.rows > SUM_REQ_MAX_U32 - next_row {
+                    true -> false,
+                    false ->
+                        match copy_disjunct_relocated(src, span, next_row, dst, writer) {
+                            false -> false,
+                            true -> {
+                                let root_index: u64 = next_row + span.rows - 1u64;
+                                roots[index] = root_index as u32;
+                                assemble_disjunction(src, spans, index + 1u64, count, next_row + span.rows, roots, dst, writer)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sum_rows(
+        spans: @[SumReqSpan],
+        index: u64,
+        count: u64,
+        acc: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index {
+        transition index == count || index >= spans.length {
+            true -> acc,
+            false -> sum_rows(spans, index + 1u64, count, acc +| spans[index].rows)
+        }
+    }
+
+    machine emit_disjunction(
+        input: @mutable CanonicalPublishInput,
+        owner: u64,
+        bounds: @[StructuralFieldBoundSpec],
+        ids: @[u64],
+        bare: @[bool8],
+        case_count: u64,
+        out_full: @mutable bool8
+    ) -> bool8 {
+        mutable disj_buf: [u8; SUM_REQ_SCRATCH_BYTES];
+        mutable disj_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+        mutable spans: [SumReqSpan; SUM_REQ_MAX_DISJUNCTS];
+        transition !build_disjuncts(bounds, ids, bare, case_count, 0u64, @mutable disj_buf[..], @mutable disj_writer, @mutable spans[..]) {
+            true -> false,
+            false -> {
+                let unique_count: u64 = sum_req_sort_and_dedup_spans(@disj_buf[..], @mutable spans[..], case_count);
+                let body_rows: u64 = sum_rows(@spans[..], 0u64, unique_count, 0u64);
+                let total_rows: u64 = match unique_count == 1u64 {
+                    true -> body_rows,
+                    false -> body_rows +| 1u64
+                };
+                mutable final_buf: [u8; SUM_REQ_SCRATCH_BYTES];
+                mutable final_writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
+                mutable roots: [u32; SUM_REQ_MAX_DISJUNCTS];
+                transition |decl_wire|::write_len(@mutable final_writer, @mutable final_buf[..], 1u64) != |decl_err|::CODEC_OK || |decl_wire|::write_len(
+                        @mutable final_writer,
+                        @mutable final_buf[..],
+                        total_rows
+                    ) != |decl_err|::CODEC_OK || !assemble_disjunction(
+                        @disj_buf[..],
+                        @spans[..],
+                        0u64,
+                        unique_count,
+                        0u64,
+                        @mutable roots[..],
+                        @mutable final_buf[..],
+                        @mutable final_writer
+                    ) {
+                    true -> false,
+                    false -> {
+                        let ok_tail: bool8 = match unique_count == 1u64 {
+                            true -> true,
+                            false ->
+                                |decl_wire|::write_u8(@mutable final_writer, @mutable final_buf[..], |prop_table|::DISJUNCTION) == |decl_err|::CODEC_OK
+                                    && |decl_wire|::write_len(@mutable final_writer, @mutable final_buf[..], unique_count) == |decl_err|::CODEC_OK
+                                    && sum_req_write_child_indices(@mutable final_writer, @mutable final_buf[..], @roots[..], 0u64, unique_count)
+                        };
+                        transition !ok_tail {
+                            true -> false,
+                            false -> {
+                                let written: u64 = final_writer.offset;
+                                let list_count: u64 = input.requirement_list_count;
+                                transition list_count >= input.requirement_lists.length {
+                                    true -> {
+                                        $out_full = true;
+                                        false
+                                    },
+                                    false -> {
+                                        let start: u64 = match list_count == 0u64 {
+                                            true -> 0u64,
+                                            false -> input.requirement_lists[list_count - 1u64].end
+                                        };
+                                        transition written > final_buf.length || start > input.requirement_bytes.length || written > input.requirement_bytes.length - start {
+                                            true -> {
+                                                $out_full = true;
+                                                false
+                                            },
+                                            false -> push_structural_requirements(input, owner, @final_buf[..written])
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
