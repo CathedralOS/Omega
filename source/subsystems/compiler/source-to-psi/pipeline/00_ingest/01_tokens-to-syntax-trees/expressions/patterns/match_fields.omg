@@ -107,7 +107,7 @@ machine field(
                     transition |input|::take_identifier(stream, target, generation) {
                         |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
                         |input|::IdentifierResult::Taken { member as binding, rest as after } -> {
-                            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
+                            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, (target.pos as u64));
                             let waive: bool8 = |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
                             let action: |values|::MatchFieldAction = match waive {
                                 true -> |values|::MatchFieldAction::Waive,
@@ -133,7 +133,7 @@ machine finish_binding(
     rest: |input|::ParserCursor
 ) -> Result {
     transition {
-        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, site.pos)), "case") -> Result::RetiredCase { site: site },
+        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (site.pos as u64))), "case") -> Result::RetiredCase { site: site },
         append(pending, member, action) -> Result::Parsed { rest: rest },
         _ -> Result::Incomplete
     }

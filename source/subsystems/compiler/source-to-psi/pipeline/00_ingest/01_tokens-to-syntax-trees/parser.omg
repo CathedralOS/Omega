@@ -128,7 +128,7 @@ public machine parse_into_reusing(
         true -> {
             roots.tables.spellings.length = source.length;
             mutable cursor: |input|::ParserCursor = |input|::cursor_new(stream, source_id);
-            cursor.source_owner = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
+            let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             scratch.pending.count = 0;
             scratch.seq_stack.depth = 0;
             let result: ParseResult = parse_input_items(
@@ -341,7 +341,7 @@ machine parse_input_items(
         false -> cursor
     };
     let duplicate_public: bool8 = has_public && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword.pos as u64));
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {
         cursor.pos == cursor.end && roots.import_count == 0 -> ParseResult::Complete,
@@ -361,7 +361,7 @@ machine parse_input_items(
             let boundary: bool8 = word == |items|::ITEM_WORD_BOUNDARY;
             let is_name: bool8 = code == |tokens|::KIND_IDENTIFIER && (word == |items|::ITEM_WORD_OTHER || word == |items|::ITEM_WORD_ASM || word == |items|::ITEM_WORD_RETIRED_SATISFIES
                 || word == |items|::ITEM_WORD_RETIRED_MODULE);
-            let next_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, after.pos);
+            let next_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (after.pos as u64));
             let next_word: @[u8] = |text|::spelling(source, next_span);
             let kind: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), next_word);
             let boundary_trait: bool8 = boundary && kind == |items|::BOUNDARY_ITEM_TRAIT && |keywords|::lexeme_equals(next_word, "trait");

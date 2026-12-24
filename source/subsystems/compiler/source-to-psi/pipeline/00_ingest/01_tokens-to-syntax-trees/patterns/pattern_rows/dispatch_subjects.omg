@@ -48,10 +48,10 @@ public machine accept_dispatch_subject(
     used: u32,
     generation: u32
 ) -> SubjectStep {
-    let end: u64 = frame.cursor.end;
+    let end: u64 = (frame.cursor.end as u64);
     transition {
         value.arena_index == 0u32 || next_pos <= frame.cursor.pos || next_pos > end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS ->
-            SubjectStep::ExpectedSubject { pos: frame.cursor.pos },
+            SubjectStep::ExpectedSubject { pos: (frame.cursor.pos as u64) },
         !frame.list && next_pos != end -> SubjectStep::ExpectedSubject { pos: next_pos },
         !frame.list -> {
             let single: [|rel|::PageHandle; 1] = [value];
@@ -60,13 +60,13 @@ public machine accept_dispatch_subject(
         frame.count >= pending.length -> SubjectStep::Full,
         _ -> {
             mutable rest: |input|::ParserCursor = frame.cursor;
-            rest.pos = next_pos;
+            rest.pos = (next_pos) as u32;
             let comma: bool8 = next_pos < end && stream.kinds[next_pos] == |input|::PUNCT_COMMA;
             let tail: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
-            let closes: bool8 = tail.pos < end && stream.kinds[tail.pos] == |input|::PUNCT_RIGHT_PAREN;
+            let closes: bool8 = tail.pos < end && (tail.pos as u64) < stream.kinds.length && stream.kinds[tail.pos as u64] == |input|::PUNCT_RIGHT_PAREN;
             pending[frame.count] = value;
             let count: u64 = frame.count + 1u64;
             transition {
@@ -75,12 +75,12 @@ public machine accept_dispatch_subject(
                         frame: SubjectFrame { cursor: tail, list: true, count: count },
                         context: |input|::CTX_NO_STRUCT_LITERAL
                     },
-                !closes -> SubjectStep::ExpectedRightParen { pos: tail.pos },
+                !closes -> SubjectStep::ExpectedRightParen { pos: (tail.pos as u64) },
                 _ -> {
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, tail);
                     transition after.pos == end {
                         true -> publish(@pending[..count], captures, used, generation, end),
-                        false -> SubjectStep::ExpectedSubject { pos: after.pos }
+                        false -> SubjectStep::ExpectedSubject { pos: (after.pos as u64) }
                     }
                 }
             }

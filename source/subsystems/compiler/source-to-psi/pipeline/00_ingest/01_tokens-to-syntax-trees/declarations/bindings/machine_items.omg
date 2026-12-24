@@ -214,7 +214,7 @@ machine close_body(
     cursor: |input|::ParserCursor,
     item: @mutable |declarations|::Machine
 ) -> |input|::ParserCursor {
-    item.span.span.end = |tokens|::stream_span(stream, cursor.pos).end as u64;
+    item.span.span.end = |tokens|::stream_span(stream, (cursor.pos as u64)).end as u64;
     |input|::cursor_advance(stream, cursor)
 }
 
@@ -285,8 +285,8 @@ machine parse_children(
                 _ -> Result::Incomplete
             }
         },
-        !|bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], cursor.pos) -> {
-            let kind: u8 = |bodies|::classify_machine_body_member_start(source, stream, cursor.pos, cursor.end);
+        !|bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], (cursor.pos as u64)) -> {
+            let kind: u8 = |bodies|::classify_machine_body_member_start(source, stream, (cursor.pos as u64), (cursor.end as u64));
             let issue: |expected|::MemberError = match {
                 kind == |bodies|::BODY_MEMBER_REFUSE_RETIRED_STATE -> |expected|::MemberError::State,
                 current + 1 < limit -> |expected|::MemberError::Resumed,
@@ -305,13 +305,13 @@ machine parse_children(
             };
             transition visible && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
                 true -> {
-                    let dup_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
+                    let dup_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword.pos as u64));
                     Result::Refused {
                         error: |expected|::duplicate_public(dup_span.start as u64, dup_span.end as u64)
                     }
                 },
                 false -> {
-                    let assembly_body: bool8 = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], keyword.pos);
+                    let assembly_body: bool8 = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], (keyword.pos as u64));
                     let boundary: bool8 = !assembly_body && |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
                     let introducer: |input|::ParserCursor = match boundary || assembly_body {
                         true -> |input|::cursor_advance(stream, keyword),

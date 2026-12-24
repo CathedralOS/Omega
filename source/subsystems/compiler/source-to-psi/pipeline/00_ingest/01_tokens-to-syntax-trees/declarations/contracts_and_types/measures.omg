@@ -34,11 +34,11 @@ public machine parse_measure_definition(
         |paths|::PathResult::Expected { expected as code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },
         |paths|::PathResult::Parsed { members, rest,.. } -> {
             mutable item: |decl|::MeasureDefinition = |decl|::MeasureDefinition { name: members, .. };
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
             transition |keywords|::lexeme_equals(word, "lexicographic") {
                 true -> {
                     item.lexicographic = true;
-                    body(source, stream, cursor.pos, |input|::cursor_advance(stream, rest), generation, tables, stack, item)
+                    body(source, stream, (cursor.pos as u64), |input|::cursor_advance(stream, rest), generation, tables, stack, item)
                 },
                 false -> {
                     let empty: |machines|::Machine = |machines|::Machine { .. };
@@ -54,7 +54,7 @@ public machine parse_measure_definition(
                                 false -> {}
                             };
                             item.return_type = declaration.return_type;
-                            body(source, stream, cursor.pos, after_signature, generation, tables, stack, item)
+                            body(source, stream, (cursor.pos as u64), after_signature, generation, tables, stack, item)
                         }
                     }
                 }
@@ -83,7 +83,7 @@ machine body(
                 true -> {
                     mutable item: |decl|::MeasureDefinition = header;
                     item.body = span;
-                    item.token_count = rest.pos - start;
+                    item.token_count = (rest.pos as u64) - start;
                     Result::Parsed { declaration: item, rest: rest }
                 },
                 false -> Result::Incomplete

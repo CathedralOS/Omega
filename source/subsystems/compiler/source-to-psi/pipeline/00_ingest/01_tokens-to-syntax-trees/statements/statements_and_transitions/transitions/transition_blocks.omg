@@ -153,7 +153,7 @@ machine header_operand(
         true -> {
             parser.expressions.goal = goal;
             mutable rest: |input|::ParserCursor = cursor;
-            rest.pos = parser.expressions.fast_pos;
+            rest.pos = |input|::bounded_pos(parser.expressions.fast_pos);
             |expressions|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
         },
         false -> {
@@ -161,13 +161,13 @@ machine header_operand(
                 |expressions|::FAST_EXPECTED -> {
                     parser.expressions.goal = goal;
                     mutable site: |input|::ParserCursor = cursor;
-                    site.pos = parser.expressions.fast_pos;
+                    site.pos = |input|::bounded_pos(parser.expressions.fast_pos);
                     |expressions|::ExpressionResult::Expected { code: parser.expressions.fast_expected_code, site: site }
                 },
                 |expressions|::FAST_REFUSED -> {
                     parser.expressions.goal = goal;
                     mutable site: |input|::ParserCursor = cursor;
-                    site.pos = parser.expressions.fast_pos;
+                    site.pos = |input|::bounded_pos(parser.expressions.fast_pos);
                     |expressions|::ExpressionResult::Refused { error: parser.expressions.fast_error, site: site }
                 },
                 |expressions|::FAST_INCOMPLETE -> {
@@ -179,7 +179,7 @@ machine header_operand(
                         true -> |refs|::statement_operand_handoff(source, stream, generation, tables, parser),
                         false -> {
                             mutable rest: |input|::ParserCursor = cursor;
-                            rest.pos = parser.expressions.fast_pos;
+                            rest.pos = |input|::bounded_pos(parser.expressions.fast_pos);
                             let stop_step: |expressions|::Step = |expressions|::Step::Stop {
                                 result: |expressions|::ExpressionResult::Parsed { handle: parser.expressions.fast_handle, rest: rest }
                             };
@@ -221,7 +221,7 @@ public machine resume_header(
                         stream,
                         frame,
                         handle,
-                        rest.pos,
+                        (rest.pos as u64),
                         @mutable pending.subjects[base..],
                         @mutable tables.expressions.subjects[..],
                         tables.expressions.subject_count,
@@ -253,12 +253,12 @@ machine subjects_step(
         |subjects|::SubjectStep::ExpectedBlock -> Result::Invalid { issue: Issue::MissingBlock, site: first },
         |subjects|::SubjectStep::ExpectedSubject { pos } -> {
             mutable site: |input|::ParserCursor = first;
-            site.pos = pos;
+            site.pos = |input|::bounded_pos(pos);
             Result::Invalid { issue: Issue::Subject, site: site }
         },
         |subjects|::SubjectStep::ExpectedRightParen { pos } -> {
             mutable site: |input|::ParserCursor = first;
-            site.pos = pos;
+            site.pos = |input|::bounded_pos(pos);
             Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: site }
         },
         |subjects|::SubjectStep::Expression { frame,.. } -> {
@@ -277,7 +277,7 @@ machine subjects_step(
         },
         |subjects|::SubjectStep::Ready { captures, block_pos } -> {
             mutable brace: |input|::ParserCursor = first;
-            brace.pos = block_pos;
+            brace.pos = |input|::bounded_pos(block_pos);
             let used: u32 = tables.expressions.subject_count;
             let offset: u32 = tables.statements.dispatches.used.subjects;
             let count: u64 = captures.count as u64;
@@ -394,7 +394,10 @@ machine next_arm(
             let arrow_code: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
             let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let arrow: |input|::OptionalTokenOffset = match |input|::cursor_code(stream, after_first) == arrow_code && after_first.pos >= cursor.pos {
-                true -> |input|::OptionalTokenOffset { found: true, offset: after_first.pos - cursor.pos },
+                true -> |input|::OptionalTokenOffset {
+                        found: true,
+                        offset: (after_first.pos as u64) - (cursor.pos as u64)
+                    },
                 false -> |input|::find_top_level_punctuation(stream, cursor, arrow_code)
             };
             transition {
@@ -404,8 +407,11 @@ machine next_arm(
                     },
                 cursor.pos > cursor.end || arrow.offset >= cursor.end - cursor.pos || cursor.end > stream.kinds.length -> Result::Incomplete,
                 _ -> {
+                    let cur_pos: u64 = cursor.pos as u64;
+                    let cur_end: u64 = cursor.end as u64;
+                    let arrow_pos: u64 = cur_pos +% arrow.offset;
                     mutable at: |input|::ParserCursor = cursor;
-                    at.pos = cursor.pos + arrow.offset;
+                    at.pos = |input|::bounded_pos(arrow_pos);
                     let head: |input|::ParserCursor = |input|::cursor_slice_before(cursor, at);
                     pending.arm_row.count = 0;
                     pending.arm_row.bound = 0;
@@ -436,7 +442,10 @@ machine next_arm(
                                     // can append their own patterns without moving this row.
                                     finish_arm(
                                         source,
-                                        @stream.kinds[cursor.pos..at.pos],
+                                        match cur_pos <= arrow_pos && arrow_pos <= stream.kinds.length {
+                                            true -> @stream.kinds[cur_pos..arrow_pos],
+                                            false -> @stream.kinds[..0]
+                                        },
                                         head,
                                         frame,
                                         @mutable tables.statements.dispatches,
@@ -499,7 +508,7 @@ machine read_row(
     transition {
         // A subjectless condition owns the entire head. Reserve a guard-only
         // arm, exactly as for a wildcard, and read the condition in sequence.
-        count == 0 && !list && head.pos < head.end && !|keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, head.pos)), "_") -> {
+        count == 0 && !list && head.pos < head.end && !|keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (head.pos as u64))), "_") -> {
             row.fields[0] = |rows|::value_pattern(|spans|::PageHandle { .. });
             row.count = 1;
             Result::Parsed { rest: head }
@@ -652,7 +661,7 @@ machine named_or_value(
             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && |records|::is_head(
                     @tables.expressions,
                     handle,
-                    |tokens|::stream_span(stream, cursor.pos).start as u64
+                    |tokens|::stream_span(stream, (cursor.pos as u64)).start as u64
                 ) {
                 false -> operand,
                 true -> {
@@ -746,7 +755,7 @@ machine read_fields(
             let test: |expressions|::ExpressionResult = header_operand(source, stream, start, generation, tables, parser);
             transition test {
                 |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, field.site.pos));
+                    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64)));
                     transition {
                         |keywords|::lexeme_equals(word, "case") ->
                             |expressions|::ExpressionResult::Refused {
@@ -817,7 +826,7 @@ machine components(
     let count: u64 = captures.count as u64;
     let offset: u64 = row.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let wildcard: bool8 = |keywords|::lexeme_equals(word, "_");
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let next: u8 = |input|::cursor_code(stream, after);
@@ -853,7 +862,7 @@ machine components(
                     match {
                         wildcard -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after },
                         (code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE) && (after.pos == cursor.end || next == |tokens|::KEYWORD_BASE + |keywords|::KW_IF || (list && (next == |input|::PUNCT_COMMA || next == |input|::PUNCT_RIGHT_PAREN))) -> {
-                            let b_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                            let b_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
                             let b_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                                 source_id: cursor.source_id as u64,
                                 span: |spans|::SyntaxSpan { start: b_span.start as u64, end: b_span.end as u64 }

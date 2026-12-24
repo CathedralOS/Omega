@@ -151,7 +151,7 @@ machine segment(
                                 generation,
                                 declaration,
                                 target,
-                                cursor.pos,
+                                (cursor.pos as u64),
                                 arguments,
                                 clauses,
                                 tables,
@@ -357,7 +357,7 @@ machine copy_parents(
         index >= members.length -> false,
         _ -> {
             mutable position: |input|::ParserCursor = cursor;
-            position.pos = parents[index] as u64;
+            position.pos = (parents[index] as u64) as u32;
             transition |input|::take_identifier(stream, position, generation) {
                 |input|::IdentifierResult::Refused { .. } -> false,
                 |input|::IdentifierResult::Taken { member,.. } -> {
@@ -621,7 +621,7 @@ machine classification(
 ) -> Result
     crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     transition {
         code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
@@ -632,13 +632,13 @@ machine classification(
             transition |input|::take_identifier(stream, start, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    let name: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, start.pos));
+                    let name: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (start.pos as u64)));
                     transition {
                         |domains|::classify_domain_classification_word(name) != |domains|::DOMAIN_CLASSIFICATION_PROGRESS_PROFILE ->
                             Result::Refused {
                                 error: |expected|::domain_error(stream, rest, |expected|::DomainError::UnknownClassification { name: member.source_span.span })
                             },
-                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "satisfies") ->
+                        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "satisfies") ->
                             Result::Refused {
                                 error: |expected|::domain_error(stream, rest, |expected|::DomainError::DuplicateClassification)
                             },
@@ -671,7 +671,7 @@ machine alias_or_predicate(
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RefinementAlias)
             },
         |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL ->
-            parse_alias_targets(source, stream, |input|::cursor_advance(stream, cursor), generation, declaration, tables, stack, cursor.end),
+            parse_alias_targets(source, stream, |input|::cursor_advance(stream, cursor), generation, declaration, tables, stack, (cursor.end as u64)),
         _ -> predicate(source, stream, cursor, generation, declaration, clauses, tables, stack)
     }
 }
@@ -693,7 +693,7 @@ public machine parse_data_access_policy(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Selection {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     transition {
         !|keywords|::lexeme_equals(word, "access") -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
         _ -> {
@@ -795,8 +795,8 @@ machine finish(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result {
-    let first: u64 = cursor.pos;
-    let end: u64 = cursor.end;
+    let first: u64 = (cursor.pos as u64);
+    let end: u64 = (cursor.end as u64);
     transition {
         !stream.finished || first > end || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > stream.kinds.length ->
             Result::Incomplete,

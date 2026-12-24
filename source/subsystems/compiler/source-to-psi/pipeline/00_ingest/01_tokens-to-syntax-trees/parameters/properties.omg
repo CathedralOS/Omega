@@ -51,7 +51,7 @@ public machine parse_property_brackets(
 ) -> PropertyResult {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
         false -> finish(cursor, |rules|::MULTIPLICITY_UNSET, false),
-        true -> parse_property(source, stream, |input|::cursor_advance(stream, cursor), |rules|::MULTIPLICITY_UNSET, false, cursor.end)
+        true -> parse_property(source, stream, |input|::cursor_advance(stream, cursor), |rules|::MULTIPLICITY_UNSET, false, (cursor.end as u64))
     }
 }
 
@@ -69,7 +69,7 @@ machine parse_property(
     terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let kind: u32 = |rules|::classify_type_property_word(|text|::spelling(source, span));
     transition {
         code == |input|::PUNCT_RIGHT_BRACKET -> finish(next, state, erased),

@@ -34,7 +34,7 @@ machine word(
     spelling: @[u8]
 ) -> bool8 {
     |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
-        |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))),
         spelling
     )
 }

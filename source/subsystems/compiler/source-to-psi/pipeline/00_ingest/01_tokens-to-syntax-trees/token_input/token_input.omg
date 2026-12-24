@@ -14,7 +14,6 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/delimiters.omg;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/names/identifiers.omg;
-use {syntax_trees_text}/storage/owner.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 
 // A dispatch subject leaves the opening block brace for its caller.
@@ -39,12 +38,11 @@ public const REFUSAL_INVALID_SYNTAX: u8 = 2u8;
 public const REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED: u8 = 3u8;
 
 public data ParserCursor [copy] {
-    source_owner: |owner|::RetainedSourceHandle;
+    pos: u32;
+    end: u32;
     source_id: u32;
     depth: u16;
     constant_position: bool8;
-    pos: u64;
-    end: u64;
 }
 
 public data OptionalTokenOffset [copy] {
@@ -75,6 +73,17 @@ public machine skip_trivia_within(
     ensures result >= pos
     ensures result <= limit {
     |cm|::next_semantic(@stream.kinds[0u64..limit], pos)
+}
+
+// Matches `token_limit`: any cursor offset beyond COMPACT_MAX_TOKENS is already past EOF.
+public machine bounded_pos(
+    pos: u64
+) -> u32
+    ensures (result as u64) <= |cm|::COMPACT_MAX_TOKENS {
+    match pos <= |cm|::COMPACT_MAX_TOKENS {
+        true -> pos as u32,
+        false -> |cm|::COMPACT_MAX_TOKENS as u32
+    }
 }
 
 machine token_limit(
@@ -110,10 +119,9 @@ public machine cursor_new(
 ) -> ParserCursor {
     let end: u64 = token_limit(stream, stream.token_len);
     ParserCursor {
-        source_owner: |owner|::RetainedSourceHandle { .. },
         source_id: source_id,
-        pos: skip_trivia_within(stream, 0u64, end),
-        end: end,
+        pos: skip_trivia_within(stream, 0u64, end) as u32,
+        end: end as u32,
         depth: 0u16,
         constant_position: false
     }
@@ -125,9 +133,7 @@ public machine cursor_slice_before(
 ) -> ParserCursor
     crashes? Trap {
     transition cursor.source_id == rest.source_id && cursor.pos <= rest.pos && rest.pos <= cursor.end {
-        true ->
-            ParserCursor {
-                source_owner: cursor.source_owner,
+        true -> ParserCursor {
                 source_id: cursor.source_id,
                 pos: cursor.pos,
                 end: rest.pos,
@@ -145,12 +151,9 @@ public machine cursor_advance(
     cursor: ParserCursor
 ) -> ParserCursor {
     let stream_len: u64 = stream.token_len;
-    let cur_end: u64 = cursor.end;
-    let cur_pos: u64 = cursor.pos;
-    let limit: u64 = match cur_end <= stream_len && stream_len <= |cm|::COMPACT_MAX_TOKENS {
-        true -> cur_end,
-        false -> token_limit(stream, cur_end)
-    };
+    let cur_end: u64 = cursor.end as u64;
+    let cur_pos: u64 = cursor.pos as u64;
+    let limit: u64 = token_limit(stream, cur_end);
     let next_position: u64 = match cur_pos < limit {
         false -> limit,
         true -> {
@@ -180,10 +183,9 @@ public machine cursor_advance(
         }
     };
     ParserCursor {
-        source_owner: cursor.source_owner,
         source_id: cursor.source_id,
-        pos: next_position,
-        end: limit,
+        pos: next_position as u32,
+        end: limit as u32,
         depth: cursor.depth,
         constant_position: cursor.constant_position
     }
@@ -202,7 +204,6 @@ public machine cursor_deepen(
         true ->
             DeepenResult::Deepened {
                 cursor: ParserCursor {
-                    source_owner: cursor.source_owner,
                     source_id: cursor.source_id,
                     pos: cursor.pos,
                     end: cursor.end,
@@ -230,13 +231,13 @@ public machine cursor_source_span_until(
             crash Trap;
         },
         true -> {
-            let first_token: u64 = skip_trivia_within(stream, start_cursor.pos, rest_cursor.pos);
+            let first_token: u64 = skip_trivia_within(stream, (start_cursor.pos as u64), (rest_cursor.pos as u64));
             transition first_token < rest_cursor.pos {
                 false -> {
                     crash Trap;
                 },
                 true -> {
-                    let semantic_end: u64 = trim_trailing_trivia(stream, first_token, rest_cursor.pos);
+                    let semantic_end: u64 = trim_trailing_trivia(stream, first_token, (rest_cursor.pos as u64));
                     SourceSpan {
                         source_id: start_cursor.source_id,
                         start: stream.starts[first_token],
@@ -271,9 +272,9 @@ public machine compact_kinds(
     stream: @|cm|::CompactTokenStream,
     cursor: ParserCursor
 ) -> @[u8] {
-    let limit: u64 = token_limit(stream, cursor.end);
+    let limit: u64 = token_limit(stream, (cursor.end as u64));
     match cursor.pos < limit {
-        true -> @stream.kinds[cursor.pos..limit],
+        true -> @stream.kinds[(cursor.pos as u64)..limit],
         false -> @stream.kinds[..0]
     }
 }
@@ -309,7 +310,7 @@ public machine after_static_argument_list_with_brace_mode(
     cursor: ParserCursor,
     allow_operand_braces: bool8
 ) -> StaticArgumentEnd {
-    let limit: u64 = token_limit(stream, cursor.end);
+    let limit: u64 = token_limit(stream, (cursor.end as u64));
     transition cursor.pos < limit && stream.kinds[cursor.pos] == |cm|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
         false -> StaticArgumentEnd::Unclosed,
         true -> {
@@ -318,12 +319,12 @@ public machine after_static_argument_list_with_brace_mode(
                 true -> |delimiters|::BraceRole::OperandGroup,
                 false -> |delimiters|::BraceRole::BodyBoundary
             };
-            let closing: u64 = |delimiters|::closing_angle(kinds, cursor.pos, braces);
+            let closing: u64 = |delimiters|::closing_angle(kinds, (cursor.pos as u64), braces);
             transition closing < limit {
                 false -> StaticArgumentEnd::Unclosed,
                 true -> {
                     mutable last: ParserCursor = cursor;
-                    last.pos = closing;
+                    last.pos = (closing) as u32;
                     StaticArgumentEnd::Closed { closing: closing, rest: cursor_advance(stream, last) }
                 }
             }
@@ -367,10 +368,10 @@ machine refusal_here(
     token_refusal_kind: u8,
     expected_count: u8
 ) -> ParseRefusal {
-    let limit: u64 = token_limit(stream, cursor.end);
+    let limit: u64 = token_limit(stream, (cursor.end as u64));
     match cursor.pos < limit {
         true -> {
-            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
             ParseRefusal {
                 kind: token_refusal_kind,
                 source_span: SourceSpan {
@@ -418,7 +419,7 @@ public machine current_word_span(
 ) -> |cm|::TokenSpan {
     let code: u8 = cursor_code(stream, cursor);
     match code == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(code) {
-        true -> |cm|::stream_span(stream, cursor.pos),
+        true -> |cm|::stream_span(stream, (cursor.pos as u64)),
         false -> |cm|::TokenSpan { .. }
     }
 }
@@ -433,7 +434,7 @@ public machine at_contextual(
     match word.length != 0u64 && (code == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(code)) {
         false -> false,
         true -> {
-            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
             let end_offset: u64 = token_span.end as u64;
             end_offset >= start_offset && end_offset - start_offset == word.length && end_offset <= source.length && |keywords|::lexeme_equals(
@@ -466,7 +467,7 @@ public machine take_identifier(
     transition |cm|::compact_is_identifier_for_parser(cursor_code(stream, cursor)) {
         false -> IdentifierResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
         true -> {
-            let span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            let span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
@@ -522,13 +523,14 @@ public machine take_optional_file_qualifier(
                 rest: cursor
             },
         true -> {
-            let limit: u64 = token_limit(stream, cursor.end);
+            let limit: u64 = token_limit(stream, (cursor.end as u64));
             // Fast path for contiguous `|alias|::` with no internal trivia.
-            transition cursor.pos < |cm|::COMPACT_MAX_TOKENS - 3u64 && cursor.pos + 3u64 < limit {
+            let cur_pos: u64 = cursor.pos as u64;
+            transition cur_pos < |cm|::COMPACT_MAX_TOKENS - 3u64 && cur_pos + 3u64 < limit {
                 true -> {
-                    let alias_pos: u64 = cursor.pos + 1u64;
-                    let close_pipe_pos: u64 = cursor.pos + 2u64;
-                    let sep_pos: u64 = cursor.pos + 3u64;
+                    let alias_pos: u64 = cur_pos + 1u64;
+                    let close_pipe_pos: u64 = cur_pos + 2u64;
+                    let sep_pos: u64 = cur_pos + 3u64;
                     transition |cm|::compact_is_identifier_for_parser(stream.kinds[alias_pos]) && stream.kinds[close_pipe_pos] == PUNCT_PIPE && stream.kinds[sep_pos] == PUNCT_COLON_COLON {
                         true -> {
                             let alias_span: |cm|::TokenSpan = |cm|::stream_span(stream, alias_pos);
@@ -537,10 +539,10 @@ public machine take_optional_file_qualifier(
                                 span: |spans|::SyntaxSpan { start: alias_span.start as u64, end: alias_span.end as u64 }
                             };
                             mutable separator_cursor: ParserCursor = cursor;
-                            separator_cursor.pos = sep_pos;
+                            separator_cursor.pos = (sep_pos) as u32;
                             FileQualifierResult::Taken {
                                 qualifier: |identifiers|::ident_source_backed(generation, alias_location),
-                                offset: |cm|::stream_span(stream, cursor.pos).start as u64,
+                                offset: |cm|::stream_span(stream, (cursor.pos as u64)).start as u64,
                                 rest: cursor_advance(stream, separator_cursor)
                             }
                         },
@@ -569,7 +571,7 @@ machine take_optional_file_qualifier_slow(
                 _ ->
                     FileQualifierResult::Taken {
                         qualifier: member,
-                        offset: |cm|::stream_span(stream, cursor.pos).start as u64,
+                        offset: |cm|::stream_span(stream, (cursor.pos as u64)).start as u64,
                         rest: cursor_advance(stream, separator)
                     }
             }
@@ -607,7 +609,7 @@ machine take_literal(
     transition cursor.pos < cursor.end {
         false -> StringResult::Refused { refusal: expected_one_of_here(stream, cursor, 1u8) },
         true -> {
-            let literal: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(stream, cursor.pos);
+            let literal: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(stream, (cursor.pos as u64));
             let start: u64 = literal.byte_start as u64;
             let end: u64 = literal.byte_end as u64;
             transition {
@@ -639,7 +641,7 @@ public machine take_reference_access(
     transition cursor_code(stream, cursor) == |cm|::KIND_IDENTIFIER {
         false -> ReferenceAccess { mode: |semantics|::REF_SHARED, rest: cursor },
         true -> {
-            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+            let token_span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
             let end_offset: u64 = token_span.end as u64;
             let byte_length: u64 = match end_offset >= start_offset {

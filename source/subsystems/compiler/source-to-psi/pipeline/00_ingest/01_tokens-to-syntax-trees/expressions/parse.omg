@@ -1,5 +1,6 @@
 // expressions/parse.rs. Each expression publishes one handle and the
 // remaining cursor. Preserve source spans independently of the value.
+use {syntax_trees_text}/storage/owner.omg;
 use operators/operators.omg;
 use operators/membership.omg;
 use operators/unary.omg;
@@ -341,19 +342,19 @@ public machine parse_expr_fast(
     let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         true ->
             match cursor.end < stream.token_len {
-                true -> cursor.end,
+                true -> (cursor.end as u64),
                 false -> stream.token_len
             },
         false ->
             match cursor.end < |tokens|::COMPACT_MAX_TOKENS {
-                true -> cursor.end,
+                true -> (cursor.end as u64),
                 false -> |tokens|::COMPACT_MAX_TOKENS
             }
     };
     stack.fast_cursor = cursor;
-    stack.fast_cursor.end = limit;
+    stack.fast_cursor.end = (limit) as u32;
     let start_pos: u64 = match cursor.pos <= limit {
-        true -> cursor.pos,
+        true -> (cursor.pos as u64),
         false -> limit
     };
     fast_operand(
@@ -644,21 +645,21 @@ machine fast_status_to_step(
     transition {
         status == FAST_PARSED -> {
             mutable rest: |input|::ParserCursor = cursor;
-            rest.pos = stack.fast_pos;
+            rest.pos = |input|::bounded_pos(stack.fast_pos);
             Step::Stop {
                 result: ExpressionResult::Parsed { handle: stack.fast_handle, rest: rest }
             }
         },
         status == FAST_EXPECTED -> {
             mutable site: |input|::ParserCursor = cursor;
-            site.pos = stack.fast_pos;
+            site.pos = |input|::bounded_pos(stack.fast_pos);
             Step::Stop {
                 result: ExpressionResult::Expected { code: stack.fast_expected_code, site: site }
             }
         },
         status == FAST_REFUSED -> {
             mutable site: |input|::ParserCursor = cursor;
-            site.pos = stack.fast_pos;
+            site.pos = |input|::bounded_pos(stack.fast_pos);
             Step::Stop {
                 result: ExpressionResult::Refused { error: stack.fast_error, site: site }
             }
@@ -1217,7 +1218,7 @@ machine fast_match_close_leaf(
         },
         _ -> {
             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-            rest_cursor.pos = pos;
+            rest_cursor.pos = (pos) as u32;
             transition |arms|::push(stream, table, @mutable stack.matches, @stack.match_frames[parent_depth], handle, rest_cursor) {
                 false -> FAST_LEAF_INCOMPLETE,
                 true -> {
@@ -1271,7 +1272,7 @@ machine fast_unary_word_leaf(
 ) -> u8
     requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-    cursor.pos = pos;
+    cursor.pos = (pos) as u32;
     transition |unary|::take_unary_prefix(source, stream, cursor, (stack.goal in Goal::ProofFact) || equality_operand(stream, stack, depth, cursor)) {
         |unary|::Take::Taken { prefix, location, rest } -> {
             transition depth < stack.frames.length {
@@ -1280,7 +1281,7 @@ machine fast_unary_word_leaf(
                     stack.prefix_frames[depth] = PrefixFrame { prefix: prefix, location: location };
                     stack.frames[depth] = Frame::Prefix;
                     stack.fast_pos = match rest.pos <= limit {
-                        true -> rest.pos,
+                        true -> (rest.pos as u64),
                         false -> limit
                     };
                     FAST_LEAF_OPERAND
@@ -1289,7 +1290,7 @@ machine fast_unary_word_leaf(
         },
         |unary|::Take::Refused { issue, site } -> {
             stack.fast_error = ExpressionError::Unary { issue: issue };
-            stack.fast_pos = site.pos;
+            stack.fast_pos = (site.pos as u64);
             FAST_LEAF_REFUSED
         },
         |unary|::Take::Absent -> FAST_LEAF_FALLBACK
@@ -1608,7 +1609,7 @@ machine fast_integer_general_leaf(
 ) -> u8
     requires code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
     mutable after: |input|::ParserCursor = stack.fast_cursor;
-    after.pos = next_pos;
+    after.pos = |input|::bounded_pos(next_pos);
     transition |literals|::parse_integer_literal(
             source,
             |tokens|::TokenSpan { start: tok_start_u32, end: tok_end_u32 },
@@ -1789,24 +1790,24 @@ machine fast_member_leaf(
         },
         false -> {
             mutable dot_cursor: |input|::ParserCursor = stack.fast_cursor;
-            dot_cursor.pos = pos;
+            dot_cursor.pos = (pos) as u32;
             transition member(source, stream, table, handle, dot_cursor) {
                 ExpressionResult::Parsed { handle as next_handle, rest as next_rest } -> {
                     stack.fast_handle = next_handle;
                     stack.fast_pos = match next_rest.pos <= limit {
-                        true -> next_rest.pos,
+                        true -> (next_rest.pos as u64),
                         false -> limit
                     };
                     FAST_LEAF_VALUE
                 },
                 ExpressionResult::Expected { code as exp_code, site } -> {
                     stack.fast_expected_code = exp_code;
-                    stack.fast_pos = site.pos;
+                    stack.fast_pos = (site.pos as u64);
                     FAST_LEAF_EXPECTED
                 },
                 ExpressionResult::Refused { error, site } -> {
                     stack.fast_error = error;
-                    stack.fast_pos = site.pos;
+                    stack.fast_pos = (site.pos as u64);
                     FAST_LEAF_REFUSED
                 },
                 ExpressionResult::Incomplete -> FAST_LEAF_INCOMPLETE
@@ -1836,7 +1837,7 @@ machine fast_cast_leaf(
     transition target_code == |tokens|::KIND_IDENTIFIER && target_pos < limit && pos < limit {
         false -> {
             mutable as_cursor: |input|::ParserCursor = stack.fast_cursor;
-            as_cursor.pos = pos;
+            as_cursor.pos = (pos) as u32;
             stack.handoff = Step::Cast { value: handle, cursor: as_cursor, depth: depth };
             FAST_LEAF_HANDOFF
         },
@@ -1879,7 +1880,7 @@ machine fast_cast_leaf(
             transition simple_after {
                 false -> {
                     mutable as_cursor: |input|::ParserCursor = stack.fast_cursor;
-                    as_cursor.pos = pos;
+                    as_cursor.pos = (pos) as u32;
                     stack.handoff = Step::Cast { value: handle, cursor: as_cursor, depth: depth };
                     FAST_LEAF_HANDOFF
                 },
@@ -2025,7 +2026,7 @@ machine fast_simple_prefix_frame_leaf(
             transition |unary|::apply_unary_prefix(source, table, |unary|::Prefix::Negate, location, handle) {
                 |unary|::Applied::Refused { issue, site } -> {
                     stack.fast_error = ExpressionError::Unary { issue: issue };
-                    stack.fast_pos = site.pos;
+                    stack.fast_pos = (site.pos as u64);
                     FAST_LEAF_REFUSED
                 },
                 |unary|::Applied::Incomplete -> FAST_LEAF_INCOMPLETE,
@@ -2100,7 +2101,7 @@ machine fast_prefix_frame_leaf(
             transition |unary|::apply_unary_prefix(source, table, saved_prefix.prefix, saved_prefix.location, handle) {
                 |unary|::Applied::Refused { issue, site } -> {
                     stack.fast_error = ExpressionError::Unary { issue: issue };
-                    stack.fast_pos = site.pos;
+                    stack.fast_pos = (site.pos as u64);
                     FAST_LEAF_REFUSED
                 },
                 |unary|::Applied::Incomplete -> FAST_LEAF_INCOMPLETE,
@@ -2691,7 +2692,7 @@ machine fast_dispatch_step(
             transition stack.handoff {
                 Step::Operand { cursor, depth } -> {
                     let next_pos: u64 = match cursor.pos <= limit {
-                        true -> cursor.pos,
+                        true -> (cursor.pos as u64),
                         false -> limit
                     };
                     fast_operand(source, stream, limit, source_id, constant_position, generation, table, types, stack, next_pos, depth, remaining - 1u64)
@@ -2700,7 +2701,7 @@ machine fast_dispatch_step(
                     transition value_result {
                         ExpressionResult::Parsed { handle, rest } -> {
                             let next_pos: u64 = match rest.pos <= limit {
-                                true -> rest.pos,
+                                true -> (rest.pos as u64),
                                 false -> limit
                             };
                             fast_value(
@@ -2721,12 +2722,12 @@ machine fast_dispatch_step(
                         },
                         ExpressionResult::Expected { code, site } -> {
                             stack.fast_expected_code = code;
-                            stack.fast_pos = site.pos;
+                            stack.fast_pos = (site.pos as u64);
                             FAST_EXPECTED
                         },
                         ExpressionResult::Refused { error, site } -> {
                             stack.fast_error = error;
-                            stack.fast_pos = site.pos;
+                            stack.fast_pos = (site.pos as u64);
                             FAST_REFUSED
                         },
                         ExpressionResult::Incomplete -> FAST_INCOMPLETE
@@ -2736,17 +2737,17 @@ machine fast_dispatch_step(
                     transition stop_result {
                         ExpressionResult::Parsed { handle, rest } -> {
                             stack.fast_handle = handle;
-                            stack.fast_pos = rest.pos;
+                            stack.fast_pos = (rest.pos as u64);
                             FAST_PARSED
                         },
                         ExpressionResult::Expected { code, site } -> {
                             stack.fast_expected_code = code;
-                            stack.fast_pos = site.pos;
+                            stack.fast_pos = (site.pos as u64);
                             FAST_EXPECTED
                         },
                         ExpressionResult::Refused { error, site } -> {
                             stack.fast_error = error;
-                            stack.fast_pos = site.pos;
+                            stack.fast_pos = (site.pos as u64);
                             FAST_REFUSED
                         },
                         ExpressionResult::Incomplete -> FAST_INCOMPLETE
@@ -2805,7 +2806,7 @@ machine fast_dispatch_step(
                         |membership|::Action::Full -> FAST_INCOMPLETE,
                         |membership|::Action::Expected { code, site } -> {
                             stack.fast_expected_code = code;
-                            stack.fast_pos = site.pos;
+                            stack.fast_pos = (site.pos as u64);
                             FAST_EXPECTED
                         }
                     }
@@ -2915,7 +2916,7 @@ machine fast_operand(
                         id_status == FAST_LEAF_INCOMPLETE -> FAST_INCOMPLETE,
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = pos;
+                            cursor.pos = (pos) as u32;
                             stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -2959,7 +2960,7 @@ machine fast_operand(
                         q_status == FAST_LEAF_INCOMPLETE -> FAST_INCOMPLETE,
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = pos;
+                            cursor.pos = (pos) as u32;
                             stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -3058,7 +3059,7 @@ machine fast_operand(
                         at_status == FAST_LEAF_INCOMPLETE -> FAST_INCOMPLETE,
                         _ -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = pos;
+                            cursor.pos = (pos) as u32;
                             stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -3123,7 +3124,7 @@ machine fast_operand(
                 // Fast path 7: string literal.
                 code == |tokens|::KIND_STRING_LITERAL -> {
                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                    cursor.pos = pos;
+                    cursor.pos = (pos) as u32;
                     transition |input|::take_string_bytes(stream, cursor) {
                         |input|::StringResult::Refused { .. } -> FAST_INCOMPLETE,
                         |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
@@ -3142,7 +3143,7 @@ machine fast_operand(
                                         generation: generation
                                     };
                                     let next_pos: u64 = match rest.pos <= limit {
-                                        true -> rest.pos,
+                                        true -> (rest.pos as u64),
                                         false -> limit
                                     };
                                     fast_value(
@@ -3198,7 +3199,7 @@ machine fast_operand(
                         },
                         false -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                            cursor.pos = pos;
+                            cursor.pos = (pos) as u32;
                             stack.handoff = begin_match(source, stream, generation, table, stack, depth, cursor);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -3206,13 +3207,13 @@ machine fast_operand(
                 },
                 code == |input|::PUNCT_LEFT_BRACKET -> {
                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                    cursor.pos = pos;
+                    cursor.pos = (pos) as u32;
                     stack.handoff = begin_array(stream, generation, table, stack, depth, cursor);
                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                 },
                 _ -> {
                     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-                    cursor.pos = pos;
+                    cursor.pos = (pos) as u32;
                     stack.handoff = begin_primary(source, stream, cursor, generation, table, stack, depth);
                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                 }
@@ -3361,7 +3362,7 @@ machine fast_value(
                         },
                         _ -> {
                             mutable arg_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            arg_cursor.pos = first_arg;
+                            arg_cursor.pos = (first_arg) as u32;
                             stack.handoff = finish_arguments(
                                 source,
                                 stream,
@@ -3422,7 +3423,7 @@ machine fast_value(
                         },
                         false -> {
                             mutable open_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            open_cursor.pos = pos;
+                            open_cursor.pos = (pos) as u32;
                             stack.handoff = begin_index(stream, table, stack, depth, handle, open_cursor);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -3467,14 +3468,14 @@ machine fast_value(
                         },
                         false -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            rest_cursor.pos = pos;
+                            rest_cursor.pos = (pos) as u32;
                             stack.handoff = begin_named_pattern(source, stream, rest_cursor, table, types, stack, depth, handle);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
                     },
                 code == |input|::PUNCT_COLON_COLON && pos < limit && fast_has_generic_arguments(stream, pos, limit) -> {
                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                    rest_cursor.pos = pos;
+                    rest_cursor.pos = (pos) as u32;
                     let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
                         source,
                         stream,
@@ -3631,7 +3632,7 @@ machine fast_value(
                                 enc_status == FAST_LEAF_INCOMPLETE -> FAST_INCOMPLETE,
                                 enc_status == FAST_LEAF_FALLBACK_ARGS -> {
                                     mutable after_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    after_cursor.pos = stack.fast_pos;
+                                    after_cursor.pos = |input|::bounded_pos(stack.fast_pos);
                                     let fb_step: Step = match stack.frames[depth - 1u64] {
                                         Frame::SimpleCall { callee, value_base } ->
                                             finish_arguments(
@@ -3666,20 +3667,20 @@ machine fast_value(
                                 enc_status == FAST_LEAF_FALLBACK_STRUCT -> {
                                     let literal_frame: |constructors|::StructLiteralFrame = stack.struct_frames[depth - 1u64];
                                     mutable nf_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    nf_cursor.pos = stack.fast_pos;
+                                    nf_cursor.pos = |input|::bounded_pos(stack.fast_pos);
                                     stack.handoff = constructor_fields(source, stream, nf_cursor, generation, table, stack, depth - 1u64, literal_frame);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 },
                                 enc_status == FAST_LEAF_FALLBACK_MATCH -> {
                                     let m_frame: |arms|::Frame = stack.match_frames[depth - 1u64];
                                     mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    next_arm_cursor.pos = stack.fast_pos;
+                                    next_arm_cursor.pos = |input|::bounded_pos(stack.fast_pos);
                                     stack.handoff = match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 },
                                 _ -> {
                                     mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    rest_cursor.pos = pos;
+                                    rest_cursor.pos = (pos) as u32;
                                     stack.handoff = chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
                                     fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                                 }
@@ -3687,7 +3688,7 @@ machine fast_value(
                         },
                         _ -> {
                             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-                            rest_cursor.pos = pos;
+                            rest_cursor.pos = (pos) as u32;
                             stack.handoff = chain_operand(source, stream, generation, table, stack, depth, handle, rest_cursor);
                             fast_dispatch_step(source, stream, limit, source_id, constant_position, generation, table, types, stack, remaining - 1u64)
                         }
@@ -3717,19 +3718,19 @@ public machine run_until_handoff(
                     let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                         true ->
                             match cursor.end < stream.token_len {
-                                true -> cursor.end,
+                                true -> (cursor.end as u64),
                                 false -> stream.token_len
                             },
                         false ->
                             match cursor.end < |tokens|::COMPACT_MAX_TOKENS {
-                                true -> cursor.end,
+                                true -> (cursor.end as u64),
                                 false -> |tokens|::COMPACT_MAX_TOKENS
                             }
                     };
                     stack.fast_cursor = cursor;
-                    stack.fast_cursor.end = limit;
+                    stack.fast_cursor.end = (limit) as u32;
                     let start_pos: u64 = match cursor.pos <= limit {
-                        true -> cursor.pos,
+                        true -> (cursor.pos as u64),
                         false -> limit
                     };
                     let status: u8 = fast_operand(
@@ -3754,19 +3755,19 @@ public machine run_until_handoff(
                             let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                                 true ->
                                     match rest.end < stream.token_len {
-                                        true -> rest.end,
+                                        true -> (rest.end as u64),
                                         false -> stream.token_len
                                     },
                                 false ->
                                     match rest.end < |tokens|::COMPACT_MAX_TOKENS {
-                                        true -> rest.end,
+                                        true -> (rest.end as u64),
                                         false -> |tokens|::COMPACT_MAX_TOKENS
                                     }
                             };
                             stack.fast_cursor = rest;
-                            stack.fast_cursor.end = limit;
+                            stack.fast_cursor.end = (limit) as u32;
                             let start_pos: u64 = match rest.pos <= limit {
-                                true -> rest.pos,
+                                true -> (rest.pos as u64),
                                 false -> limit
                             };
                             let status: u8 = fast_value(
@@ -3890,7 +3891,7 @@ public machine advance(
             let depth: u64 = operand_depth;
             match depth < stack.starts.length {
                 true -> {
-                    stack.starts[depth] = |tokens|::stream_span(stream, cursor.pos).start as u64;
+                    stack.starts[depth] = |tokens|::stream_span(stream, (cursor.pos as u64)).start as u64;
                 },
                 false -> {}
             };
@@ -4212,7 +4213,7 @@ machine chain_operand(
     };
     let code: u8 = |input|::cursor_code(stream, rest);
     transition {
-        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") && accepts_membership(stack, depth) -> {
+        code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64))), "in") && accepts_membership(stack, depth) -> {
             stack.pending_membership = |membership|::begin(stream, rest, right, stack.base, depth, |membership|::Form::Expression);
             Step::Membership
         },
@@ -4262,7 +4263,7 @@ machine chain_operand(
                             let state: |arms|::Frame = stack.match_frames[depth - 1];
                             let field: |named_fields|::TestField = stack.field_value_frames[depth - 1];
                             transition {
-                                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, field.site.pos)), "case") ->
+                                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (field.site.pos as u64))), "case") ->
                                     refuse(ExpressionError::RetiredCaseSelector, field.site),
                                 !|named_fields|::append(@mutable stack.match_fields, field.member, |values|::MatchFieldAction::Equal { value: right }) ->
                                     Step::Stop { result: ExpressionResult::Incomplete },
@@ -4448,13 +4449,13 @@ machine begin_array(
     depth: u64,
     opening: |input|::ParserCursor
 ) -> Step {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, opening.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (opening.pos as u64));
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let base: u64 = stack.lists.pending_count;
     transition {
         // A static value probe cannot start a type expression. Let its
         // array parser reject a semicolon so the enclosing list can rewind.
-        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], opening.pos) -> {
+        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], (opening.pos as u64)) -> {
             stack.pending_type_cursor = opening;
             stack.pending_type_depth = depth;
             stack.pending_type_fallback = TypeFallback::Required;
@@ -4541,7 +4542,7 @@ machine list_span(
     byte_start: u64,
     closing: |input|::ParserCursor
 ) -> |rel|::SyntaxSourceSpan {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, closing.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (closing.pos as u64));
     |rel|::SyntaxSourceSpan {
         source_id: closing.source_id as u64,
         span: |rel|::SyntaxSpan { start: byte_start, end: span.end as u64 }
@@ -4601,7 +4602,11 @@ public machine begin_applied_requirement(
     transition depth < stack.starts.length && closing < |tokens|::COMPACT_MAX_TOKENS {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            let location: |rel|::SyntaxSourceSpan = list_span(stream, stack.starts[depth], |input|::ParserCursor { source_id: rest.source_id, pos: closing,.. });
+            let location: |rel|::SyntaxSourceSpan = list_span(
+                stream,
+                stack.starts[depth],
+                |input|::ParserCursor { source_id: rest.source_id, pos: (closing) as u32, .. }
+            );
             let receiver: |rel|::PageHandle = |values|::insert(
                 table,
                 type_reference.generation,
@@ -4625,7 +4630,7 @@ public machine begin_applied_requirement(
                     );
                     // A rejected method list abandons the receiver probe.
                     mutable fallback: |input|::ParserCursor = rest;
-                    fallback.pos = separator;
+                    fallback.pos = |input|::bounded_pos(separator);
                     let head: StaticHead = StaticHead::Published { purpose: purpose };
                     finish_static_arguments(source, stream, type_reference.generation, table, types, stack, depth, head, fallback, parsed)
                 }
@@ -4732,7 +4737,7 @@ machine finish_static_arguments(
         |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
         |generic|::Result::InvalidMember { separator as position } -> {
             mutable site: |input|::ParserCursor = separator;
-            site.pos = position;
+            site.pos = |input|::bounded_pos(position);
             refuse(ExpressionError::ExplicitArguments, site)
         },
         |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, separator)
@@ -4844,7 +4849,7 @@ machine begin_index(
     collection: |rel|::PageHandle,
     opening: |input|::ParserCursor
 ) -> Step {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, opening.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (opening.pos as u64));
     let site: IndexSite = IndexSite {
         collection: collection,
         source_id: opening.source_id,
@@ -4936,7 +4941,7 @@ machine begin_primary(
     };
     transition head {
         |lookahead|::PRIMARY_DISPATCH_SELF -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
@@ -4962,7 +4967,7 @@ machine begin_primary(
         |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |generic|::at_expression_arguments(stream, after)
-                    && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "zero_value") {
+                    && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "zero_value") {
                 true -> Step::ZeroValue {
                         cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, after)),
                         depth: depth
@@ -4971,7 +4976,7 @@ machine begin_primary(
                     match |generic|::try_applied_requirement_head(stream, cursor, generation) {
                         |generic|::RequirementHead::Called { separator, head_end, receiver_end, target, rest } -> {
                             mutable receiver: |input|::ParserCursor = cursor;
-                            receiver.end = receiver_end;
+                            receiver.end = |input|::bounded_pos(receiver_end);
                             stack.pending_applied_cursor = receiver;
                             stack.pending_applied_separator = separator;
                             stack.pending_applied_head_end = head_end;
@@ -5009,7 +5014,7 @@ machine primary(
     head: u32
 ) -> ExpressionResult {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
         source_id: cursor.source_id as u64,
         span: |rel|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
@@ -5030,7 +5035,15 @@ machine primary(
             }
         },
         head == |lookahead|::PRIMARY_DISPATCH_FLOAT -> {
-            transition |literals|::take_float_text(source, stream, cursor) {
+            transition |literals|::take_float_text(
+                    source,
+                    stream,
+                    cursor,
+                    |owner|::RetainedSourceHandle {
+                        arena_index: |owner|::RETAINED_SOURCE_ARENA_INDEX,
+                        generation: generation
+                    }
+                ) {
                 |literals|::FloatResult::Taken { spelling, rest } -> {
                     let h: |rel|::PageHandle = |values|::insert_float(table, generation, location, spelling);
                     match h.arena_index == 0u32 {
@@ -5093,7 +5106,7 @@ machine utf16_literal(
                         source_id: quoted.source_id as u64,
                         span: |rel|::SyntaxSpan {
                             start: start,
-                            end: |tokens|::stream_span(stream, quoted.pos).end as u64
+                            end: |tokens|::stream_span(stream, (quoted.pos as u64)).end as u64
                         }
                     };
                     insert(table, generation, location, |values|::ExpressionNode::ArrayLiteral { elements: elements }, rest)
@@ -5230,7 +5243,7 @@ machine primary_identifier_head(
         |input|::IdentifierResult::Refused { .. } -> refuse(ExpressionError::ExpectedExpression, cursor),
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             transition {
                 code == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") ->
                     Step::Value {
@@ -5338,7 +5351,7 @@ public machine accepts_type_operand(
         rest.pos >= rest.end -> true,
         code == |input|::PUNCT_LEFT_BRACE -> !allows_constructor(stack, depth),
         |tokens|::compact_is_identifier_for_parser(code) -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
             match word.length {
                 6u64 -> |keywords|::lexeme_equals(word, "blocks"),
                 7u64 ->
@@ -5369,9 +5382,9 @@ public machine finish_type_operand(
     transition rest.pos > start.pos && rest.pos <= |tokens|::COMPACT_MAX_TOKENS {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, start.pos);
+            let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, (start.pos as u64));
             mutable closing: |input|::ParserCursor = rest;
-            closing.pos = |input|::trim_trailing_trivia(stream, start.pos, rest.pos) - 1;
+            closing.pos = (|input|::trim_trailing_trivia(stream, (start.pos as u64), (rest.pos as u64)) - 1) as u32;
             let location: |rel|::SyntaxSourceSpan = list_span(stream, first.start as u64, closing);
             let node: |values|::ExpressionNode = |values|::ExpressionNode::TypeExpression { type_reference: type_reference };
             Step::Value {
@@ -5675,20 +5688,28 @@ machine constructor_fields(
             let step: |constructors|::StructLiteralStep = |constructors|::fields(frame, @stream.kinds[cursor.pos..cursor.end], table, generation);
             transition step {
                 |constructors|::StructLiteralStep::Closed { literal, closing } -> {
-                    transition closing < cursor.end - cursor.pos {
+                    let cur_pos: u64 = cursor.pos as u64;
+                    let cur_end: u64 = cursor.end as u64;
+                    transition cur_pos <= cur_end && cur_end <= 4294967295u64 && closing < cur_end - cur_pos {
                         false -> Step::Stop { result: ExpressionResult::Incomplete },
                         true -> {
-                            mutable end: |input|::ParserCursor = cursor;
-                            end.pos = cursor.pos + closing;
-                            mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
-                            location.span.end = |tokens|::stream_span(stream, end.pos).end as u64;
-                            let h: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
-                            Step::Value {
-                                result: match h.arena_index == 0u32 {
-                                    true -> ExpressionResult::Incomplete,
-                                    false -> ExpressionResult::Parsed { handle: h, rest: |input|::cursor_advance(stream, end) }
-                                },
-                                depth: depth
+                            let end_pos: u64 = cur_pos +% closing;
+                            transition end_pos < cur_end {
+                                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                                true -> {
+                                    mutable end: |input|::ParserCursor = cursor;
+                                    end.pos = |input|::bounded_pos(end_pos);
+                                    mutable location: |rel|::SyntaxSourceSpan = frame.constructor_name.source_span;
+                                    location.span.end = |tokens|::stream_span(stream, end_pos).end as u64;
+                                    let h: |rel|::PageHandle = |values|::insert_struct_literal(table, generation, location, literal);
+                                    Step::Value {
+                                        result: match h.arena_index == 0u32 {
+                                            true -> ExpressionResult::Incomplete,
+                                            false -> ExpressionResult::Parsed { handle: h, rest: |input|::cursor_advance(stream, end) }
+                                        },
+                                        depth: depth
+                                    }
+                                }
                             }
                         }
                     }
@@ -5758,7 +5779,7 @@ machine begin_match(
     start: |input|::ParserCursor
 ) -> Step {
     let frame: |arms|::Frame = |arms|::Frame {
-        match_start_token: start.pos,
+        match_start_token: (start.pos as u64),
         arm_base: table.pending_arms,
         phase: |arms|::Phase::Subject,
         ..
@@ -5843,15 +5864,15 @@ machine match_arms(
             }
         },
         _ -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             mutable next: |arms|::Frame = |arms|::Frame {
                 phase: |arms|::Phase::Condition,
                 match_start_token: frame.match_start_token,
                 subjects: frame.subjects,
                 arm_base: frame.arm_base,
-                arm_start_token: cursor.pos,
+                arm_start_token: (cursor.pos as u64),
                 binding_base: stack.matches.bound,
-                input_end: cursor.end,
+                input_end: (cursor.end as u64),
                 ..
             };
             // patterns/rows.rs splits a subject row at its top-level arrow.
@@ -5860,7 +5881,10 @@ machine match_arms(
             let split: |input|::OptionalTokenOffset = match frame.subjects.count > 0u32 {
                 true ->
                     match |input|::cursor_code(stream, after) == ARROW && after.pos >= cursor.pos {
-                        true -> |input|::OptionalTokenOffset { found: true, offset: after.pos - cursor.pos },
+                        true -> |input|::OptionalTokenOffset {
+                                found: true,
+                                offset: (after.pos as u64) - (cursor.pos as u64)
+                            },
                         false -> |input|::find_top_level_punctuation(stream, cursor, ARROW)
                     },
                 false -> |input|::OptionalTokenOffset { .. }
@@ -5870,7 +5894,7 @@ machine match_arms(
                 _ -> {
                     match split.found && cursor.pos <= cursor.end && split.offset < cursor.end - cursor.pos {
                         true -> {
-                            row.end = cursor.pos + split.offset;
+                            row.end = |input|::bounded_pos((cursor.pos as u64) +% split.offset);
                         },
                         false -> {}
                     };
@@ -5932,14 +5956,14 @@ public machine read_positional_pattern(
     let parsed: |positional|::PositionalPatternResult = |positional|::append_positional_pattern(
         stream,
         source,
-        opening.pos,
-        opening.end,
+        (opening.pos as u64),
+        (opening.end as u64),
         opening.source_id,
         generation,
         table
     );
     mutable rest: |input|::ParserCursor = opening;
-    rest.pos = parsed.next_pos;
+    rest.pos = |input|::bounded_pos(parsed.next_pos);
     transition {
         parsed.status == |positional|::POS_ERR_TOO_MANY_COMPONENTS || parsed.row_len > 4294967295u64 - (first as u64) -> ExpressionResult::Incomplete,
         parsed.status != |positional|::POS_OK -> ExpressionResult::Refused {
@@ -6021,7 +6045,7 @@ machine tuple_components(
             },
         code == |input|::PUNCT_RIGHT_PAREN -> {
             mutable site: |input|::ParserCursor = rest;
-            site.pos = frame.arm_start_token;
+            site.pos = |input|::bounded_pos(frame.arm_start_token);
             transition {
                 offset != count -> refuse(ExpressionError::TupleArity { expected: count, actual: offset }, site),
                 !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) -> Step::Stop { result: ExpressionResult::Incomplete },
@@ -6035,7 +6059,7 @@ machine tuple_components(
         slot == 0 || slot - 1 >= table.patterns.length || cursor.pos >= cursor.end || cursor.end > stream.kinds.length || cursor.pos > 4294967295 ->
             Step::Stop { result: ExpressionResult::Incomplete },
         _ -> {
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
             transition {
                 |keywords|::lexeme_equals(word, "_") -> {
                     table.patterns[slot - 1] = |values|::MatchPattern::Wildcard;
@@ -6116,7 +6140,7 @@ machine finish_named_pattern(
         |arms|::Phase::TuplePattern { offset, start_token } -> {
             let slot: u64 = (frame.row_start as u64) + (offset as u64);
             mutable site: |input|::ParserCursor = rest;
-            site.pos = start_token as u64;
+            site.pos = (start_token as u64) as u32;
             // Sibling tests must see only the enclosing bindings.
             stack.matches.bound = frame.binding_base;
             transition {
@@ -6178,14 +6202,14 @@ machine match_after_pattern(
     rest: |input|::ParserCursor
 ) -> Step {
     mutable boundary: |input|::ParserCursor = rest;
-    boundary.end = frame.input_end;
+    boundary.end = |input|::bounded_pos(frame.input_end);
     let code: u8 = |input|::cursor_code(stream, boundary);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, boundary);
     mutable next: |arms|::Frame = frame;
     transition {
         code == ARROW && frame.duplicate.end > frame.duplicate.start -> {
             mutable site: |input|::ParserCursor = boundary;
-            site.pos = frame.arm_start_token;
+            site.pos = |input|::bounded_pos(frame.arm_start_token);
             refuse(ExpressionError::DuplicateArmBinding { name: frame.duplicate }, site)
         },
         code == ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE && depth < stack.frames.length -> {
@@ -6234,19 +6258,19 @@ public machine resume_match_fast(
                     let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                         true ->
                             match rest.end < stream.token_len {
-                                true -> rest.end,
+                                true -> (rest.end as u64),
                                 false -> stream.token_len
                             },
                         false ->
                             match rest.end < |tokens|::COMPACT_MAX_TOKENS {
-                                true -> rest.end,
+                                true -> (rest.end as u64),
                                 false -> |tokens|::COMPACT_MAX_TOKENS
                             }
                     };
                     stack.fast_cursor = rest;
-                    stack.fast_cursor.end = limit;
+                    stack.fast_cursor.end = (limit) as u32;
                     let start_pos: u64 = match rest.pos <= limit {
-                        true -> rest.pos,
+                        true -> (rest.pos as u64),
                         false -> limit
                     };
                     let m_frame: |arms|::Frame = stack.match_frames[depth - 1u64];
@@ -6316,7 +6340,7 @@ public machine resume_match_fast(
                                 },
                                 _ -> {
                                     mutable next_arm_cursor: |input|::ParserCursor = stack.fast_cursor;
-                                    next_arm_cursor.pos = after_pos;
+                                    next_arm_cursor.pos = (after_pos) as u32;
                                     stack.handoff = match_arms(source, stream, generation, table, stack, depth - 1u64, m_frame, next_arm_cursor);
                                     fast_dispatch_step(
                                         source,

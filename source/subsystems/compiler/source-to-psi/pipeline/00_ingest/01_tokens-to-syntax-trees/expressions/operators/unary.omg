@@ -55,7 +55,7 @@ public machine starts_named_transition_target(
     cursor: |input|::ParserCursor
 ) -> bool8
     requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
-    let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, cursor.pos, cursor.end, false);
+    let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64), false);
     prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= cursor.end && |classifier|::starts_named_transition_target(
         @stream.kinds[..cursor.end],
         prefix
@@ -79,7 +79,7 @@ public machine may_start_unary_prefix(
     let code: u8 = |input|::cursor_code(stream, cursor);
     match code == |tokens|::KIND_IDENTIFIER {
         true -> {
-            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
             let end_offset: u64 = token_span.end as u64;
             match end_offset > start_offset && end_offset <= source.length {
@@ -106,9 +106,15 @@ public machine take_unary_prefix(
             && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> Take::Absent,
         true -> {
-            let found: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, cursor.pos, cursor.end, allows_type_expression);
+            let found: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(
+                source,
+                stream,
+                (cursor.pos as u64),
+                (cursor.end as u64),
+                allows_type_expression
+            );
             mutable rest: |input|::ParserCursor = cursor;
-            rest.pos = found.next_index;
+            rest.pos = |input|::bounded_pos(found.next_index);
             transition found.status {
                 |classifier|::PREFIX_OK -> take(stream, cursor, rest, found),
                 |classifier|::PREFIX_ERR_RETIRED_ACK -> Take::Refused { issue: Issue::Retired, site: rest },
@@ -129,7 +135,7 @@ machine take(
     transition found.prefix_kind {
         |classifier|::PREFIX_NONE -> Take::Absent,
         _ -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }

@@ -348,7 +348,7 @@ machine starts_machine(
 ) -> bool8 {
     transition cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
-        true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], cursor.pos)
+        true -> |bodies|::starts_machine_declaration(source, stream, @stream.kinds[0..cursor.end], (cursor.pos as u64))
     }
 }
 
@@ -367,7 +367,7 @@ machine at_member(
         code == |input|::PUNCT_RIGHT_BRACE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC || code == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE ->
             true,
         code == |tokens|::KIND_IDENTIFIER -> {
-            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
             let end_offset: u64 = token_span.end as u64;
             match end_offset > start_offset && end_offset <= source.length {
@@ -385,7 +385,7 @@ machine at_member(
     transition may_start_member && stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true -> {
-            let member: u8 = |bodies|::classify_machine_body_member_start(source, stream, cursor.pos, cursor.end);
+            let member: u8 = |bodies|::classify_machine_body_member_start(source, stream, (cursor.pos as u64), (cursor.end as u64));
             let end: u64 = statements.count as u64;
             transition {
                 member == |bodies|::BODY_MEMBER_STATEMENT -> false,
@@ -492,7 +492,7 @@ machine finish_fast_operand(
         true -> {
             stack.parser.expressions.goal = goal;
             mutable rest: |input|::ParserCursor = start;
-            rest.pos = stack.parser.expressions.fast_pos;
+            rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             dispatch_parsed_operand(source, stream, generation, table, stack, stack.parser.expressions.fast_handle, rest)
         },
         false -> handle_non_parsed_operand_with_goal(source, stream, start, generation, table, stack, goal, status)
@@ -540,13 +540,13 @@ machine handle_non_parsed_operand_with_goal(
         |expressions|::FAST_EXPECTED -> {
             stack.parser.expressions.goal = goal;
             mutable site: |input|::ParserCursor = start;
-            site.pos = stack.parser.expressions.fast_pos;
+            site.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             set_refused(stack, Issue::Expected { code: stack.parser.expressions.fast_expected_code }, site)
         },
         |expressions|::FAST_REFUSED -> {
             stack.parser.expressions.goal = goal;
             mutable site: |input|::ParserCursor = start;
-            site.pos = stack.parser.expressions.fast_pos;
+            site.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             set_refused(stack, Issue::Expression { error: stack.parser.expressions.fast_error }, site)
         },
         |expressions|::FAST_INCOMPLETE -> {
@@ -588,7 +588,7 @@ machine handle_operand_handoff(
                 true -> |refs|::statement_operand_handoff(source, stream, generation, table, @mutable stack.parser),
                 false -> {
                     mutable rest: |input|::ParserCursor = start;
-                    rest.pos = stack.parser.expressions.fast_pos;
+                    rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
                     let stop_step: |expressions|::Step = |expressions|::Step::Stop {
                         result: |expressions|::ExpressionResult::Parsed { handle: stack.parser.expressions.fast_handle, rest: rest }
                     };
@@ -917,8 +917,8 @@ machine finish_block(
                     let span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                         source_id: cursor.source_id as u64,
                         span: |spans|::SyntaxSpan {
-                            start: |tokens|::stream_span(stream, frame.opening.pos).start as u64,
-                            end: |tokens|::stream_span(stream, cursor.pos).end as u64
+                            start: |tokens|::stream_span(stream, (frame.opening.pos as u64)).start as u64,
+                            end: |tokens|::stream_span(stream, (cursor.pos as u64)).end as u64
                         }
                     };
                     transition block.statements.count <= 4294967295u32 - used {
@@ -957,7 +957,7 @@ machine statement_with_code(
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF -> set_refused(stack, Issue::RetiredIf, cursor),
         code != |tokens|::KIND_IDENTIFIER -> parse_expression_statement_fast(source, stream, cursor, generation, table, stack),
         _ -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = span.start as u64;
             let end_offset: u64 = span.end as u64;
             let byte_length: u64 = match end_offset >= start_offset {
@@ -1044,7 +1044,7 @@ machine parse_expression_statement_fast(
     transition status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             mutable rest: |input|::ParserCursor = cursor;
-            rest.pos = stack.parser.expressions.fast_pos;
+            rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             finish_fast_expression_statement(source, stream, cursor, generation, table, stack, stack.parser.expressions.fast_handle, rest)
         },
         false -> {
@@ -1143,7 +1143,7 @@ machine fast_emit_assign_statement(
     transition rhs_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             mutable rhs_rest: |input|::ParserCursor = rhs_start;
-            rhs_rest.pos = stack.parser.expressions.fast_pos;
+            rhs_rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             let rhs_handle: |spans|::PageHandle = stack.parser.expressions.fast_handle;
             let row: u32 = table.statements.count;
             let h_idx: u32 = table.statements.handle_count;
@@ -1248,7 +1248,7 @@ machine local_or_expression_fast(
     let is_plain_ident_colon: bool8 = match name_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_name) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
         false -> false,
         true -> {
-            let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+            let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (name.pos as u64));
             let n_start: u64 = n_span.start as u64;
             let n_end: u64 = n_span.end as u64;
             !(n_end == n_start + 7u64 && n_end <= source.length && source[n_start] == 109u8 && source[n_start + 1u64] == 117u8 && source[n_start + 2u64] == 116u8
@@ -1271,7 +1271,7 @@ machine local_or_expression_fast(
                 true -> {
                     let handle: |spans|::PageHandle = simple_type.handle;
                     let after: |input|::ParserCursor = simple_type.rest;
-                    let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+                    let n_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (name.pos as u64));
                     let member: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                         source_id: name.source_id as u64,
                         span: |spans|::SyntaxSpan { start: n_span.start as u64, end: n_span.end as u64 }
@@ -1285,7 +1285,7 @@ machine local_or_expression_fast(
                         ..
                     };
                     transition |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
-                        true -> fast_init_local(source, stream, after, generation, table, stack, name.pos, name.source_id, handle, writable),
+                        true -> fast_init_local(source, stream, after, generation, table, stack, (name.pos as u64), name.source_id, handle, writable),
                         false -> terminated_local_data(stream, after, @mutable table.statements, stack, binding)
                     }
                 },
@@ -1335,7 +1335,7 @@ machine fast_init_local(
     transition init_status == |expressions|::FAST_PARSED && stack.parser.depth == 0u64 {
         true -> {
             mutable init_rest: |input|::ParserCursor = init_start;
-            init_rest.pos = stack.parser.expressions.fast_pos;
+            init_rest.pos = |input|::bounded_pos(stack.parser.expressions.fast_pos);
             binding.initial_value = stack.parser.expressions.fast_handle;
             let row: u32 = table.statements.count;
             let h_idx: u32 = table.statements.handle_count;
@@ -1423,7 +1423,7 @@ machine parse_crash(
                 site: name
             },
         |input|::IdentifierResult::Taken { rest,.. } -> {
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, name.pos);
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (name.pos as u64));
             let cause: u32 = |effects|::classify_crash_cause(|text|::spelling(source, span));
             transition {
                 cause == |effects|::CRASH_CAUSE_UNKNOWN -> CrashStep::Invalid { issue: Issue::UnknownCause { name: span }, site: rest },
@@ -1466,7 +1466,7 @@ machine local_or_expression(
         false -> set_incomplete(stack),
         true -> {
             let name: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let form: u8 = |locals|::classify_let_statement_head(source, stream, cursor.pos, cursor.end);
+            let form: u8 = |locals|::classify_let_statement_head(source, stream, (cursor.pos as u64), (cursor.end as u64));
             transition form {
                 |locals|::LET_FORM_NONE -> set_need(stack, cursor, |spans|::PageHandle { .. }, Assignment::Statement),
                 |locals|::LET_FORM_RETIRED_PROOF_PACKAGE -> set_refused(stack, Issue::RetiredProofPackage, cursor),
@@ -1734,7 +1734,7 @@ machine assignment(
         _ -> {
             let value: |spans|::PageHandle = match form {
                 Assignment::Compound { left, infix } -> {
-                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, equal.pos);
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (equal.pos as u64));
                     let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                         source_id: equal.source_id as u64,
                         span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }

@@ -205,7 +205,7 @@ public machine parse_bare_decomposition(
     capture: |relocation|::PageHandle,
     table: @mutable |values|::ExpressionTable
 ) -> BareDecomposition {
-    let span: |cm|::TokenSpan = |cm|::stream_span(stream, cursor.pos);
+    let span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
     let first: u64 = span.start as u64;
     let last: u64 = span.end as u64;
     transition {
@@ -223,7 +223,7 @@ public machine parse_bare_decomposition(
                             pattern: |values|::MatchPattern::Destructure { pattern: pattern }
                         },
                         field: BindingSubjectEntry { subject: pair.saved, name: span, .. },
-                        next_pos: |input|::cursor_advance(stream, cursor).pos
+                        next_pos: |input|::cursor_advance(stream, cursor).pos as u64
                     }
                 }
             }

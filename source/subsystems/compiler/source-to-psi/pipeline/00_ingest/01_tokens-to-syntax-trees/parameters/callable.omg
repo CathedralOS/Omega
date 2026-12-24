@@ -269,7 +269,7 @@ machine parse_callback(
                                         binder: member,
                                         native_ordinal: ordinal
                                     };
-                                    append_callback(source, parameters, callbacks, node, |tokens|::stream_span(stream, name.pos), rest)
+                                    append_callback(source, parameters, callbacks, node, |tokens|::stream_span(stream, (name.pos as u64)), rest)
                                 }
                             }
                         }
@@ -343,7 +343,7 @@ machine parse_parameter(
     // Fast path for ordinary `name: Type` parameters (no `const`, `mutable`, `@`, or `[erased]`).
     transition slot < parameters.items.length && first_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_first) == colon_code {
         true -> {
-            let name_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let name_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let name_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |spans|::SyntaxSpan { start: name_span.start as u64, end: name_span.end as u64 }
@@ -533,7 +533,7 @@ public machine parse_relevance(
                 |input|::at_contextual(source, stream, last, "erased") -> Relevance::Refused { error: Error::DuplicateErased, site: rest },
                 |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, last)) ->
                     Relevance::Refused {
-                        error: Error::UnknownProperty { name: |tokens|::stream_span(stream, last.pos) },
+                        error: Error::UnknownProperty { name: |tokens|::stream_span(stream, (last.pos as u64)) },
                         site: rest
                     },
                 _ -> expected_property(last, |tokens|::KIND_IDENTIFIER)

@@ -874,14 +874,14 @@ public machine next_operator(
         true -> Operator { rest: cursor, .. },
         false -> {
             let candidate: Infix = infix_for_code(code);
-            let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |rel|::SyntaxSpan { start: first.start as u64, end: first.end as u64 }
             };
             let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
-            transition code == greater && cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64 && cursor.pos + 1u64 < cursor.end && cursor.pos + 1u64 < stream.token_len
-                    && stream.kinds[cursor.pos + 1u64] == greater {
+            transition code == greater && (cursor.pos as u64) < |tokens|::COMPACT_MAX_TOKENS - 1u64 && (cursor.pos as u64) + 1u64 < (cursor.end as u64)
+                    && (cursor.pos as u64) + 1u64 < stream.token_len && stream.kinds[(cursor.pos as u64) + 1u64] == greater {
                 true -> take_right_shift(stream, cursor, span),
                 false -> Operator {
                         infix: candidate,
@@ -902,7 +902,7 @@ machine take_right_shift(
     first: |rel|::SyntaxSourceSpan
 ) -> Operator
     requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64 {
-    let suffix_pos: u64 = cursor.pos + 2u64;
+    let suffix_pos: u64 = (cursor.pos as u64) + 2u64;
     let suffix_code: u8 = match suffix_pos < cursor.end && suffix_pos < stream.token_len && suffix_pos < |tokens|::COMPACT_MAX_TOKENS {
         true -> stream.kinds[suffix_pos],
         false -> |tokens|::TAG_INVALID
@@ -918,18 +918,18 @@ machine take_right_shift(
             }
     };
     mutable span: |rel|::SyntaxSourceSpan = first;
-    span.span.end = |tokens|::stream_span(stream, cursor.pos + 1u64).end as u64;
+    span.span.end = |tokens|::stream_span(stream, (cursor.pos as u64) + 1u64).end as u64;
     mutable last: |input|::ParserCursor = cursor;
     last.pos = match policy == |domain|::ARITH_EXACT {
-        true -> cursor.pos + 1u64,
-        false -> suffix_pos
+        true -> ((cursor.pos as u64) + 1u64) as u32,
+        false -> suffix_pos as u32
     };
     Operator {
         infix: infix(|values|::BinaryOperator::ShiftRight, SHIFT, policy),
         span: span,
         spelling_end: match policy == |domain|::ARITH_EXACT {
             true -> span.span.end,
-            false -> |tokens|::stream_span(stream, last.pos).end as u64
+            false -> |tokens|::stream_span(stream, (last.pos as u64)).end as u64
         },
         rest: |input|::cursor_advance(stream, last)
     }

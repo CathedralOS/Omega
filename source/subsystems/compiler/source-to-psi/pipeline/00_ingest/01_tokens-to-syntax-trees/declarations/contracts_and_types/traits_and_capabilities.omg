@@ -71,7 +71,7 @@ public machine parse_trait(
                     let code: u8 = |input|::cursor_code(stream, after_header);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, after_header);
                     let spelling: @[u8] = match after_header.pos < after_header.end {
-                        true -> |text|::spelling(source, |tokens|::stream_span(stream, after_header.pos)),
+                        true -> |text|::spelling(source, |tokens|::stream_span(stream, (after_header.pos as u64))),
                         false -> ""
                     };
                     transition {
@@ -259,7 +259,7 @@ machine trait_body(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let word: @[u8] = match cursor.pos < cursor.end {
-        true -> |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)),
+        true -> |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))),
         false -> ""
     };
     let head: u32 = |traits|::classify_trait_body_word(word);
@@ -595,7 +595,7 @@ machine state_contracts(
 ) -> MemberResult
     terminates by 4294967295u32 - index
     crashes? Trap {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let word: @[u8] = |text|::spelling(source, span);
     let head: |rules|::CapabilityContractHead = |rules|::classify_capability_contract(|input|::cursor_code(stream, cursor), word);
     transition {

@@ -96,13 +96,13 @@ public machine publish(
     transition first.pos < rest.pos && rest.pos <= |tokens|::COMPACT_MAX_TOKENS && rest.pos <= first.end {
         false -> Action::Full,
         true -> {
-            let end: u64 = |input|::trim_trailing_trivia(stream, first.pos, rest.pos);
+            let end: u64 = |input|::trim_trailing_trivia(stream, (first.pos as u64), (rest.pos as u64));
             let location: |rel|::SyntaxSourceSpan = match test.form {
                 Form::Expression ->
                     |rel|::SyntaxSourceSpan {
                         source_id: first.source_id as u64,
                         span: |rel|::SyntaxSpan {
-                            start: |tokens|::stream_span(stream, first.pos).start as u64,
+                            start: |tokens|::stream_span(stream, (first.pos as u64)).start as u64,
                             end: |tokens|::stream_span(stream, end - 1).end as u64
                         }
                     },

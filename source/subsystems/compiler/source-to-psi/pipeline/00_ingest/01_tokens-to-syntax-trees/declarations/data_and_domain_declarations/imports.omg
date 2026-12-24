@@ -248,7 +248,7 @@ machine component_end(
 ) -> |input|::ParserCursor
     requires at.pos <= at.end
     terminates by at.end - at.pos {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (at.pos as u64));
     let start: u64 = span.start as u64;
     let end: u64 = span.end as u64;
     transition {
@@ -270,7 +270,7 @@ machine contextual(
     at: |input|::ParserCursor,
     word: @[u8]
 ) -> bool8 {
-    at.pos < at.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, at.pos)), word)
+    at.pos < at.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (at.pos as u64))), word)
 }
 
 machine finish_import(
@@ -323,7 +323,7 @@ machine parse_extension(
                         }
                     }
                 },
-                |input|::cursor_code(stream, stem_start) == |tokens|::KIND_IDENTIFIER && stem.source_span.span.end == (|tokens|::stream_span(stream, stem_start.pos).end as u64) ->
+                |input|::cursor_code(stream, stem_start) == |tokens|::KIND_IDENTIFIER && stem.source_span.span.end == (|tokens|::stream_span(stream, (stem_start.pos as u64)).end as u64) ->
                     finish_import(stream, first, rest, item, stem),
                 _ -> refuse(stream, rest, ImportStatus::ExplicitAliasRequired)
             }
@@ -345,7 +345,7 @@ machine parse_components(
     requires at.pos <= at.end
     terminates by at.end - at.pos
     crashes? Trap {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, at.pos);
+    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (at.pos as u64));
     let rest: |input|::ParserCursor = component_end(source, stream, at, span.start);
     let index: u64 = used as u64;
     transition {
