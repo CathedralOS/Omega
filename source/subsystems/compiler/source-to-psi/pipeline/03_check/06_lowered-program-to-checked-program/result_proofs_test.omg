@@ -3963,3 +3963,188 @@ public machine test_inline_window_only_loose_diff_bound_refuses()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
+
+// Paired ResultFieldIdentity forwarding for result peer ordering across OP_CALL:
+// mode 0: positive (`cursor_fail` preserves both `cursor` and `section_end`, caller has `state.cursor <= state.section_end`)
+// mode 1: negative (caller lacks `state.cursor <= state.section_end` entry guard -> CHECK_REFUSAL_POSTCONDITION)
+// mode 2: negative (`cursor_fail` lacks `result.section_end == state.section_end` identity -> CHECK_REFUSAL_POSTCONDITION)
+// mode 3: negative (caller requires strict `result.cursor < result.section_end` with non-strict entry guard -> CHECK_REFUSAL_POSTCONDITION)
+machine build_peer_identity_forwarding_program(
+    program: @mutable |ir|::LoweredProgram,
+    mode: u8
+)
+    crashes? Trap {
+    |fixture_types|::seed(@mutable program.types);
+    let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 60u32, 0u32, 0u32);
+    |ir|::init_lowered_program(program);
+    |ir|::set_record_at(program, 59u64, |ir|::SourceRecord::Fields { first: 0u32, count: 3u32 });
+    program.types.sym_types[160] = test_type_u16(|types|::TYPE_BOOL);
+    program.types.sym_types[161] = test_type_u16(|types|::TYPE_U64);
+    program.types.sym_types[162] = test_type_u16(|types|::TYPE_U64);
+    program.fields[0] = |ir|::SourceField { symbol: 161u32, type_id: |types|::TYPE_BOOL, .. };
+    program.fields[1] = |ir|::SourceField { symbol: 162u32, type_id: |types|::TYPE_U64, .. };
+    program.fields[2] = |ir|::SourceField { symbol: 163u32, type_id: |types|::TYPE_U64, .. };
+    program.field_count = 3u64;
+
+    // Machine 0 (`cursor_fail`): (state: CursorState) -> CursorState
+    // returns CursorState { ok: false, cursor: state.cursor, section_end: state.section_end }
+    let m0_state: u32 = |ir|::append_local(program, 601u32, state_ty, true, false);
+    let b0: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, state_ty, m0_state, 0u32, 0u64);
+    let m0_s0: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, state_ty, m0_state, 0u32, 0u64);
+    let m0_cur: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, m0_s0, 1u32, 0u64);
+    let m0_s1: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, state_ty, m0_state, 0u32, 0u64);
+    let m0_end: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, m0_s1, 2u32, 0u64);
+    let m0_false: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_BOOL, |types|::TYPE_BOOL, 0u32, 0u32, 0u64);
+    let m0_base: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, m0_false) && |ir|::append_arg(program, m0_cur) && |ir|::append_arg(program, m0_end));
+    let m0_ret: u32 = |ir|::append_inst(program, b0, |ir|::OP_STRUCT_INIT, state_ty, m0_base, 3u32, 0u64);
+    |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, m0_ret, 0u32, 0u32, 0u32);
+
+    // Machine 1 (`take`): (state: CursorState) -> CursorState
+    // requires state.cursor <= state.section_end (omitted in mode 1)
+    // ensures result.cursor <= result.section_end (strict `<` in mode 3)
+    let m1_state: u32 = |ir|::append_local(program, 602u32, state_ty, true, false);
+    let b1_entry: u32 = |ir|::append_block(program);
+    _ = |ir|::append_inst(program, b1_entry, |ir|::OP_PARAM, state_ty, m1_state, 0u32, 0u64);
+    let m1_s0: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_LOAD_LOCAL, state_ty, m1_state, 0u32, 0u64);
+    let m1_ok: u32 = |ir|::append_inst(program, b1_entry, |ir|::OP_FIELD_READ, |types|::TYPE_BOOL, m1_s0, 0u32, 0u64);
+
+    let b1_pass: u32 = |ir|::append_block(program);
+    let m1_s_pass: u32 = |ir|::append_inst(program, b1_pass, |ir|::OP_LOAD_LOCAL, state_ty, m1_state, 0u32, 0u64);
+
+    let b1_fail: u32 = |ir|::append_block(program);
+    let m1_s_fail: u32 = |ir|::append_inst(program, b1_fail, |ir|::OP_LOAD_LOCAL, state_ty, m1_state, 0u32, 0u64);
+    let m1_cbase: u32 = program.arg_count;
+    require_ok(|ir|::append_arg(program, m1_s_fail));
+    let m1_call: u32 = |ir|::append_inst(program, b1_fail, |ir|::OP_CALL, state_ty, 801u32, m1_cbase, 1u64);
+
+    let b1_join: u32 = |ir|::append_block(program);
+    let m1_phi: u32 = |ir|::append_inst(program, b1_join, |ir|::OP_BLOCK_PARAM, state_ty, 0u32, 0u32, 0u64);
+
+    |ir|::set_block_terminator(program, b1_entry, |ir|::TERM_BRANCH, m1_ok, 0u32, b1_fail, b1_pass);
+    |ir|::set_block_terminator(program, b1_pass, |ir|::TERM_JUMP, m1_s_pass, 0u32, b1_join, 0u32);
+    |ir|::set_block_terminator(program, b1_fail, |ir|::TERM_JUMP, m1_call, 0u32, b1_join, 0u32);
+    |ir|::set_block_terminator(program, b1_join, |ir|::TERM_RETURN, m1_phi, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 801u32,
+        spec_id: 801u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: state_ty,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |ir|::LoweredMachine {
+        sym_id: 802u32,
+        spec_id: 802u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32,
+        return_type: state_ty,
+        entry_block: b1_entry,
+        block_start: 1u32,
+        block_count: 4u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    program.result_field_identities[0] = |ir|::ResultFieldIdentity {
+        owner: 0u64,
+        position: 1u32,
+        result_is_length: false,
+        parameter: m0_state,
+        source_has_field: true,
+        source_position: 1u32
+    };
+    match mode == 2u8 {
+        true -> {
+            program.result_field_identity_count = 1u64;
+        },
+        false -> {
+            program.result_field_identities[1] = |ir|::ResultFieldIdentity {
+                owner: 0u64,
+                position: 2u32,
+                result_is_length: false,
+                parameter: m0_state,
+                source_has_field: true,
+                source_position: 2u32
+            };
+            program.result_field_identity_count = 2u64;
+        }
+    };
+
+    match mode == 1u8 {
+        true -> {},
+        false -> {
+            program.guards[0] = |ir|::EntryGuard {
+                machine_id: 2u32,
+                carrier: |types|::TYPE_U64,
+                predicate: |ir|::ScalarGuard::Ordered {
+                    lower: |ir|::GuardSubject { local: m1_state, field: 2u32, is_length: false },
+                    upper: |ir|::GuardSubject { local: m1_state, field: 3u32, is_length: false },
+                    upper_prefix: 0u32
+                }
+            };
+            program.guard_count = 1u64;
+        }
+    };
+
+    mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+        owner: 1u64,
+        prefix_depth: 1u64,
+        result_peer: 3u32,
+        upper: true,
+        strict: mode == 3u8,
+        ..
+    };
+    bound.prefix_offsets[0] = 1u32;
+    program.ensures_field_bounds[0] = bound;
+    program.ensures_field_bound_count = 1u64;
+}
+
+public machine test_peer_identity_call_forwarding_admits()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_peer_identity_forwarding_program(@mutable program, 0u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
+public machine test_peer_identity_call_forwarding_missing_guard_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_peer_identity_forwarding_program(@mutable program, 1u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_peer_identity_call_forwarding_missing_peer_identity_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_peer_identity_forwarding_program(@mutable program, 2u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_peer_identity_call_forwarding_strict_goal_refuses()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    build_peer_identity_forwarding_program(@mutable program, 3u8);
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
