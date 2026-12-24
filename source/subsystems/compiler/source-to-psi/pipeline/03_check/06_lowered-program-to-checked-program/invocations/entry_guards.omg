@@ -1127,9 +1127,20 @@ public machine admits(
                 let offset: |bounds|::Operand = |bounds|::affine_operand(program, facts, verdict, index);
                 let end: |bounds|::Operand = |bounds|::Operand { local: collection, delta: 0i128 - (count as i128), .. };
                 let edge: |bounds|::Order = |bounds|::relative(branches, positive, negative, offset, end);
+                let len_iv: |checks|::Interval = match receiver != 0u32 {
+                    true -> |flow|::collection_length_at(workspace, (receiver as u64) - 1u64),
+                    false -> |checks|::Interval { .. }
+                };
+                let range_fits: bool8 = len_iv.known && len_iv.minimum >= (count as i128) && len_iv.minimum <= 18446744073709551615i128 && offset.range.known
+                    && offset.range.minimum >= 0i128 && offset.range.maximum <= len_iv.minimum - (count as i128);
                 guard.carrier == |types|::TYPE_U64 && index != 0 && receiver != 0 && collection != 0 && count > 0 && instruction(program, index).type_id == |types|::TYPE_U64
-                    && ((!edge.greater && (edge.less || edge.equal)) || |collection_bounds|::fits_window(program, caller_machine_idx, offset, collection, count)
-                    || field_window_guard_holds(program, facts, history, verdict, caller_machine_idx, index, collection, count, branches, positive, negative))
+                    && (range_fits || (!edge.greater && (edge.less || edge.equal)) || |collection_bounds|::fits_window(
+                    program,
+                    caller_machine_idx,
+                    offset,
+                    collection,
+                    count
+                ) || field_window_guard_holds(program, facts, history, verdict, caller_machine_idx, index, collection, count, branches, positive, negative))
             },
             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if value.field != 0 -> {
                 let upper_id: u32 = actual(program, call, upper);
