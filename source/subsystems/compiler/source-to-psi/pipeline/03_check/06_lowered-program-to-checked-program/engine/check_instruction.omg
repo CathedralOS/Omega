@@ -2704,19 +2704,98 @@ machine direct_nonzero_guard(
         true -> program.guard_count,
         false -> program.guards.length
     };
-    let by_branch: bool8 = scan_nz_branches(program, facts, verdict, divisor_val, is_signed, branches, dominators, 0u64);
-    let by_guard: bool8 = !by_branch && machine_idx != 0u32 && div_local != 0u32 && scan_nz_guards(program, machine_idx, div_local, 0u64, glim);
-    let by_col_guard: bool8 = !by_branch && !by_guard && machine_idx != 0u32 && col_length_nonzero_by_guard(program, machine_idx, divisor_val, glim);
-    by_branch || by_guard || by_col_guard
+    let dslot: u64 = (div_local as u64) -| 1u64;
+    let by_entry_range: bool8 = div_local != 0u32 && dslot < program.locals.length && match |lpir|::local_entry_range_at(program, dslot) {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum >= 1i128 || (is_signed && maximum < 0i128),
+        |lpir|::EntryRange::Unrestricted -> false
+    };
+    let by_branch: bool8 = !by_entry_range && scan_nz_branches(program, facts, verdict, divisor_val, is_signed, branches, dominators, 0u64);
+    let by_guard: bool8 = !by_entry_range && !by_branch && machine_idx != 0u32 && div_local != 0u32 && scan_nz_guards(
+        program,
+        machine_idx,
+        div_local,
+        0u64,
+        glim
+    );
+    let by_col_guard: bool8 = !by_entry_range && !by_branch && !by_guard && machine_idx != 0u32 && col_length_nonzero_by_guard(
+        program,
+        machine_idx,
+        divisor_val,
+        glim
+    );
+    by_entry_range || by_branch || by_guard || by_col_guard
 
-    machine is_zero_const(
+    machine const_iv_of(
         program: @|lpir|::LoweredProgram,
         val_id: u32
-    ) -> bool8 {
+    ) -> |cverdict|::Interval {
         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
         let vid: u64 = unwrapped as u64;
-        vid > 0u64 && vid <= program.insts.length && (program.insts[vid - 1u64].op == |lpir|::OP_CONST_UINT || program.insts[vid - 1u64].op == |lpir|::OP_CONST_INT)
-            && program.insts[vid - 1u64].imm_u64 == 0u64
+        transition vid == 0u64 || vid > program.insts.length {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[vid - 1u64];
+                match row.op {
+                    |lpir|::OP_CONST_UINT -> |cverdict|::Interval {
+                            known: true,
+                            minimum: row.imm_u64 as i128,
+                            maximum: row.imm_u64 as i128
+                        },
+                    |lpir|::OP_CONST_INT -> {
+                        let sval: i128 = match row.imm_u64 <= 9223372036854775807u64 {
+                            true -> row.imm_u64 as i128,
+                            false -> (row.imm_u64 as i128) -% 18446744073709551616i128
+                        };
+                        |cverdict|::Interval { known: true, minimum: sval, maximum: sval }
+                    },
+                    _ -> |cverdict|::Interval { .. }
+                }
+            }
+        }
+    }
+
+    machine nz_matches_base(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        divisor_val: u32,
+        candidate: u32
+    ) -> bool8 {
+        match same_step_base(program, facts, verdict, divisor_val, candidate) {
+            true -> true,
+            false -> {
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, divisor_val);
+                let did: u64 = unwrapped as u64;
+                transition did == 0u64 || did > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let drow: |lpir|::LoweredInst = program.insts[did - 1u64];
+                        transition drow.op == |lpir|::OP_CAST && drow.imm_u64 == 0u64 && drow.arg_b == 0u32 {
+                            false -> false,
+                            true -> {
+                                let aid: u64 = drow.arg_a as u64;
+                                let from_ty: u32 = match aid > 0u64 && aid <= program.insts.length {
+                                    true -> |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[aid - 1u64].type_id as u32),
+                                    false -> 0u32
+                                };
+                                let to_ty: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, drow.type_id as u32);
+                                let from_w: u32 = |lowered_types|::type_data_b(@facts.pool, from_ty);
+                                let to_w: u32 = |lowered_types|::type_data_b(@facts.pool, to_ty);
+                                let from_unsigned: bool8 = |lowered_types|::type_kind(@facts.pool, from_ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+                                    @facts.pool,
+                                    from_ty
+                                ) == 0u32 && from_w > 0u32 && from_w <= 64u32;
+                                let to_unsigned: bool8 = |lowered_types|::type_kind(@facts.pool, to_ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(
+                                    @facts.pool,
+                                    to_ty
+                                ) == 0u32 && to_w > 0u32 && to_w <= 64u32;
+                                from_unsigned && to_unsigned && from_w <= to_w && same_step_base(program, facts, verdict, drow.arg_a, candidate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine cmp_proves_nz(
@@ -2734,14 +2813,22 @@ machine direct_nonzero_guard(
         transition yes == no {
             true -> false,
             false -> {
-                let l_div: bool8 = same_step_base(program, facts, verdict, divisor_val, lhs);
-                let r_div: bool8 = same_step_base(program, facts, verdict, divisor_val, rhs);
-                let l_zero: bool8 = is_zero_const(program, lhs);
-                let r_zero: bool8 = is_zero_const(program, rhs);
+                let l_div: bool8 = nz_matches_base(program, facts, verdict, divisor_val, lhs);
+                let r_div: bool8 = nz_matches_base(program, facts, verdict, divisor_val, rhs);
+                let l_iv: |cverdict|::Interval = const_iv_of(program, lhs);
+                let r_iv: |cverdict|::Interval = const_iv_of(program, rhs);
                 let div_ne: bool8 = (yes && op == |lpir|::OP_NE) || (no && op == |lpir|::OP_EQ);
                 let div_gt: bool8 = (yes && op == |lpir|::OP_GT) || (no && op == |lpir|::OP_LE);
+                let div_ge: bool8 = (yes && op == |lpir|::OP_GE) || (no && op == |lpir|::OP_LT);
                 let div_lt: bool8 = (yes && op == |lpir|::OP_LT) || (no && op == |lpir|::OP_GE);
-                (l_div && r_zero && (div_ne || div_gt || (is_signed && div_lt))) || (r_div && l_zero && (div_ne || div_lt || (is_signed && div_gt)))
+                let div_le: bool8 = (yes && op == |lpir|::OP_LE) || (no && op == |lpir|::OP_GT);
+                let lhs_ok: bool8 = l_div && r_iv.known && ((r_iv.minimum == 0i128 && r_iv.maximum == 0i128 && (div_ne || div_gt || (is_signed && div_lt)))
+                    || (r_iv.minimum >= 0i128 && div_gt) || (r_iv.minimum >= 1i128 && div_ge) || (is_signed && r_iv.maximum <= 0i128 && div_lt)
+                    || (is_signed && r_iv.maximum <= -1i128 && div_le));
+                let rhs_ok: bool8 = r_div && l_iv.known && ((l_iv.minimum == 0i128 && l_iv.maximum == 0i128 && (div_ne || div_lt || (is_signed && div_gt)))
+                    || (l_iv.minimum >= 0i128 && div_lt) || (l_iv.minimum >= 1i128 && div_le) || (is_signed && l_iv.maximum <= 0i128 && div_gt)
+                    || (is_signed && l_iv.maximum <= -1i128 && div_ge));
+                lhs_ok || rhs_ok
             }
         }
     }
@@ -2880,7 +2967,14 @@ machine direct_nonzero_guard(
                 |lpir|::EntryRange::Bounded { minimum,.. } -> minimum >= 1i128,
                 |lpir|::EntryRange::Unrestricted -> false
             };
-            transition by_entry {
+            let by_param_cmp: bool8 = !by_entry && target_local != 0u32 && machine_idx != 0u32 && scan_strictly_pos_cmp(
+                program,
+                (machine_idx as u64) - 1u64,
+                target_local,
+                0u64,
+                program.comparison_count
+            );
+            transition by_entry || by_param_cmp {
                 true -> true,
                 false -> {
                     transition slot == limit {
@@ -2900,6 +2994,29 @@ machine direct_nonzero_guard(
                                 false -> local_strictly_positive_by_guard(program, machine_idx, target_local, slot + 1u64, limit)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        machine scan_strictly_pos_cmp(
+            program: @|lpir|::LoweredProgram,
+            owner: u64,
+            target_local: u32,
+            idx: u64,
+            limit: u64
+        ) -> bool8
+            requires idx <= limit
+            terminates by limit - idx {
+            transition idx >= limit || idx >= program.comparisons.length {
+                true -> false,
+                false -> {
+                    let cmp: |lpir|::ParameterComparison = program.comparisons[idx];
+                    let hit: bool8 = cmp.owner == owner && cmp.relation in |lpir|::ParameterRelation::Less && cmp.right == target_local && !cmp.right_length
+                        && !cmp.left_length && cmp.left != 0u32;
+                    transition hit {
+                        true -> true,
+                        false -> scan_strictly_pos_cmp(program, owner, target_local, idx + 1u64, limit)
                     }
                 }
             }
@@ -3408,7 +3525,7 @@ machine check_instruction(
     match {
         (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !|instruction_shapes|::valid_record_projection(block_idx, inst_id, program, facts, inst) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
-        inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL && op != |lpir|::OP_FLOAT_OPERATION ->
+        inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL && op != |lpir|::OP_FLOAT_OPERATION && op != |lpir|::OP_AUTHORED_ASSEMBLY ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
         op == |lpir|::OP_CONST_UINT || (op == |lpir|::OP_CONST_INT && is_signed) -> {
             match (is_signed && inst.op == |lpir|::OP_CONST_INT && carrier.known) {
@@ -3869,12 +3986,22 @@ machine check_instruction(
                         is_signed,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot]
-                    );
+                    ) || phi_nonzero_by_edge(program, facts, verdict, machine_idx, inst.arg_b, is_signed, workspace);
                     let exact: bool8 = inst.imm_u64 == 0;
                     let trapping: bool8 = inst.imm_u64 == 3;
                     // Signed remainder has the same quotient precondition as division.
-                    let overflow: bool8 = (exact || trapping) && is_signed && divisor.minimum <= -1 && divisor.maximum >= -1 && (!carrier.known
+                    let raw_overflow: bool8 = (exact || trapping) && is_signed && divisor.minimum <= -1 && divisor.maximum >= -1 && (!carrier.known
                         || !dividend.known || dividend.minimum <= carrier.minimum);
+                    let overflow: bool8 = raw_overflow && !(carrier.known && branch_excludes_signed_div_overflow(
+                        program,
+                        facts,
+                        verdict,
+                        inst.arg_a,
+                        inst.arg_b,
+                        carrier.minimum,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot]
+                    ));
                     match {
                         trapping && (!nonzero || overflow) -> {
                             match {
@@ -4102,7 +4229,65 @@ machine check_instruction(
                                 inst.arg_a,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_local_slot]
-                            ) || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
+                            ) || callee_sub_bound_fits_sum(
+                                program,
+                                facts,
+                                verdict,
+                                machine_idx,
+                                inst.type_id as u32,
+                                inst.arg_a,
+                                inst.arg_b,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot]
+                            ) || callee_sub_bound_fits_sum(
+                                program,
+                                facts,
+                                verdict,
+                                machine_idx,
+                                inst.type_id as u32,
+                                inst.arg_b,
+                                inst.arg_a,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot]
+                            ) || (carrier.known && carrier.maximum >= 0i128 && carrier.maximum <= 18446744073709551615i128 && (sub_upper_fits_sum(
+                                program,
+                                facts,
+                                verdict,
+                                inst.type_id as u32,
+                                carrier.maximum as u64,
+                                inst.arg_a,
+                                inst.arg_b,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot]
+                            ) || sub_upper_fits_sum(
+                                program,
+                                facts,
+                                verdict,
+                                inst.type_id as u32,
+                                carrier.maximum as u64,
+                                inst.arg_b,
+                                inst.arg_a,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot]
+                            ))) || (inst.type_id == |lowered_types|::TYPE_U64 && (param_field_diff_fits_sum(
+                                program,
+                                facts,
+                                verdict,
+                                machine_idx,
+                                inst.arg_a,
+                                inst.arg_b,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot]
+                            ) || param_field_diff_fits_sum(
+                                program,
+                                facts,
+                                verdict,
+                                machine_idx,
+                                inst.arg_b,
+                                inst.arg_a,
+                                @workspace.branches[..],
+                                @workspace.dominators[block_local_slot]
+                            ))) || (inst.type_id == |lowered_types|::TYPE_U64 && (|collection_bounds|::window_sum(program, machine_idx, left, b)
                                 || |collection_bounds|::window_sum(program, machine_idx, right, a) || window_field_sum_ok(
                                 program,
                                 facts,
@@ -4255,18 +4440,30 @@ machine check_instruction(
                                     |check_workspace|::record_discharged_obligation(verdict);
                                 },
                                 false ->
-                                    match ((|cverdict|::range_known_at(verdict, lhs_slot) && |cverdict|::range_known_at(verdict, rhs_slot)) || (!is_signed
-                                            && bit_width > 0 && bit_width <= 64)) {
-                                        true ->
-                                            |cverdict|::record_refusal(
-                                                verdict,
-                                                |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
-                                                machine_idx,
-                                                block_idx,
-                                                inst_id,
-                                                inst.arg_b
-                                            ),
-                                        false -> {}
+                                    match op == |lpir|::OP_MUL && inst.imm_u64 == 0u64 && is_signed && bit_width == 128u32 && i128_widened_mul_fits(
+                                            program,
+                                            facts,
+                                            inst.arg_a,
+                                            inst.arg_b
+                                        ) {
+                                        true -> {
+                                            verdict.exact_arithmetic_proved[inst_slot] = true;
+                                            |check_workspace|::record_discharged_obligation(verdict);
+                                        },
+                                        false ->
+                                            match ((|cverdict|::range_known_at(verdict, lhs_slot) && |cverdict|::range_known_at(verdict, rhs_slot))
+                                                    || (!is_signed && bit_width > 0 && bit_width <= 64)) {
+                                                true ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        inst.arg_b
+                                                    ),
+                                                false -> {}
+                                            }
                                     }
                             };
                         },
@@ -5473,7 +5670,7 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_AUTHORED_ASSEMBLY -> {
-            match inst.type_id == |lowered_types|::TYPE_UNIT && inst.arg_a != 0u32 && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
+            match inst.type_id == |lowered_types|::TYPE_UNIT && inst.arg_a != 0u32 && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && inst.selection <= |lpir|::ASM_SEL_INVALIDATES_VECTOR_STATE {
                 true -> |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
@@ -6008,6 +6205,474 @@ machine propagate_boundary_result_length(
 
 // Transitive window field bound: `offset <= peer && peer <= win.length` where
 // `win` is an `OP_COLLECTION_WINDOW` starting at `start_val`.
+// If `addend` is an `OP_CALL` with `ResultUpperBound { sub_param_local != 0 }`
+// (`result <= upper - sub`) where the callee's `sub` arg matches `base` and
+// `base <= upper` (via entry guard, comparison, or dominating branch), then
+// `base + addend <= upper <= carrier::MAX`.
+// Prove unsigned `u64` `base + addend` does not overflow from an entry guard
+// `DifferenceBound { value, lower, upper }` whose `upper` is a `u64` struct
+// field (`upper.field != 0`, e.g., `cnt <= input.count - first` with
+// `idx <= cnt` -> `first + idx <= first + cnt <= input.count <= u64::MAX`).
+machine param_field_diff_fits_sum(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    base: u32,
+    addend: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let glim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    transition machine_idx == 0u32 || glim == 0u64 {
+        true -> false,
+        false -> scan_guards(program, facts, verdict, machine_idx, base, addend, branches, dominators, glim)
+    }
+
+    machine subj_matches(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        subj: |lpir|::GuardSubject,
+        val_id: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
+        let eff: u32 = match unwrapped != 0u32 {
+            true -> unwrapped,
+            false -> val_id
+        };
+        let vid: u64 = eff as u64;
+        transition subj.local == 0u32 || val_id == 0u32 || vid == 0u64 || vid > program.insts.length {
+            true -> false,
+            false ->
+                match {
+                    subj.is_length ->
+                        program.insts[vid - 1u64].op == |lpir|::OP_COLLECTION_LENGTH && |branch_bounds|::stable_collection_local(
+                            program,
+                            facts,
+                            program.insts[vid - 1u64].arg_a
+                        ) == subj.local,
+                    subj.field == 0u32 ->
+                        |branch_bounds|::stable_local(program, eff) == subj.local || |branch_bounds|::stable_local(program, val_id) == subj.local,
+                    _ -> {
+                        let row: |lpir|::LoweredInst = program.insts[vid - 1u64];
+                        row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_b < 4294967295u32 && row.arg_b + 1u32 == subj.field
+                            && |branch_bounds|::stable_local(program, row.arg_a) == subj.local
+                    }
+                }
+        }
+    }
+
+    machine addend_le_subj(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        addend: u32,
+        target: |lpir|::GuardSubject,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators
+    ) -> bool8 {
+        subj_matches(program, facts, target, addend) || scan_br(program, facts, addend, target, branches, dominators, 0u64)
+
+        machine cmp_ok(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            addend: u32,
+            target: |lpir|::GuardSubject,
+            op: u8,
+            lhs: u32,
+            rhs: u32,
+            yes: bool8,
+            no: bool8
+        ) -> bool8 {
+            let ord: |branch_bounds|::Order = |branch_bounds|::order(op, yes, true);
+            yes != no && ((!ord.greater && (ord.less || ord.equal) && (lhs == addend || |branch_bounds|::unique_immutable_init(program, lhs) == |branch_bounds|::unique_immutable_init(
+                program,
+                addend
+            )) && subj_matches(program, facts, target, rhs)) || (!ord.less && (ord.greater || ord.equal) && (rhs == addend || |branch_bounds|::unique_immutable_init(
+                program,
+                rhs
+            ) == |branch_bounds|::unique_immutable_init(program, addend)) && subj_matches(program, facts, target, lhs)))
+        }
+
+        machine drain_br(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            addend: u32,
+            target: |lpir|::GuardSubject,
+            work_ids: @mutable [u32; 16],
+            yes: bool8,
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel {
+            transition count == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_count: u64 = count - 1u64;
+                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
+                    let rid: u64 = raw as u64;
+                    transition rid == 0u64 || rid > program.insts.length {
+                        true -> drain_br(program, facts, addend, target, work_ids, yes, next_count, fuel - 1u64),
+                        false -> {
+                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                            transition {
+                                cmp_ok(program, facts, addend, target, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                    work_ids[next_count] = row.arg_a;
+                                    work_ids[next_count + 1u64] = row.arg_b;
+                                    drain_br(program, facts, addend, target, work_ids, yes, next_count + 2u64, fuel - 1u64)
+                                },
+                                _ -> drain_br(program, facts, addend, target, work_ids, yes, next_count, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine scan_br(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            addend: u32,
+            target: |lpir|::GuardSubject,
+            branches: @[|branch_bounds|::Branch],
+            dominators: @|check_workspace|::Dominators,
+            slot: u64
+        ) -> bool8
+            requires slot <= branches.length
+            terminates by branches.length - slot {
+            transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+                true -> false,
+                false -> {
+                    let br: |branch_bounds|::Branch = branches[slot];
+                    let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                    let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                    let direct: bool8 = cmp_ok(program, facts, addend, target, br.op, br.left_value, br.right_value, yes, no);
+                    let unpacked: bool8 = match !direct && yes != no && ((yes && br.op == |lpir|::OP_LOG_AND) || (no && br.op == |lpir|::OP_LOG_OR)) {
+                        true -> {
+                            mutable work_ids: [u32; 16];
+                            work_ids[0] = br.left_value;
+                            work_ids[1] = br.right_value;
+                            drain_br(program, facts, addend, target, @mutable work_ids, yes, 2u64, 32u64)
+                        },
+                        false -> false
+                    };
+                    transition direct || unpacked {
+                        true -> true,
+                        false -> scan_br(program, facts, addend, target, branches, dominators, slot + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_guards(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        base: u32,
+        addend: u32,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= program.guards.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[remaining - 1u64];
+                let hit: bool8 = g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                    |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                        upper.local != 0u32 && upper.field != 0u32 && !upper.is_length && subj_matches(program, facts, lower, base) && addend_le_subj(
+                            program,
+                            facts,
+                            verdict,
+                            addend,
+                            value,
+                            branches,
+                            dominators
+                        ),
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_guards(program, facts, verdict, machine_idx, base, addend, branches, dominators, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine callee_sub_bound_fits_sum(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    carrier: u32,
+    base: u32,
+    addend: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let add_raw: u32 = |branch_bounds|::unique_immutable_init(program, addend);
+    let aid: u64 = add_raw as u64;
+    transition aid == 0u64 || aid > program.insts.length || program.insts[aid - 1u64].op != |lpir|::OP_CALL || |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT
+            || |scalar_facts|::int_type_is_signed(facts, carrier) || |scalar_facts|::int_type_bit_width(facts, carrier) > 64u32 {
+        true -> false,
+        false -> {
+            let call_inst: |lpir|::LoweredInst = program.insts[aid - 1u64];
+            let cid: u64 = |lpir|::find_machine_by_spec(program, call_inst.arg_a) as u64;
+            let lim: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
+                true -> program.result_upper_bound_count,
+                false -> program.result_upper_bounds.length
+            };
+            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.residual_ensures.length
+                    || program.residual_ensures[cid - 1u64] {
+                true -> false,
+                false ->
+                    scan_sub_bound(
+                        program,
+                        facts,
+                        verdict,
+                        machine_idx,
+                        carrier,
+                        cid - 1u64,
+                        program.machines[cid - 1u64],
+                        call_inst,
+                        base,
+                        branches,
+                        dominators,
+                        0u64,
+                        lim
+                    )
+            }
+        }
+    }
+
+    machine arg_le_upper(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        carrier: u32,
+        base: u32,
+        upper_arg: u32,
+        upper_is_length: bool8,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators
+    ) -> bool8 {
+        |guards|::values_ordered_in_guards(program, facts, machine_idx, carrier, base, false, upper_arg, upper_is_length) || scan_le_upper(
+            program,
+            facts,
+            verdict,
+            base,
+            upper_arg,
+            upper_is_length,
+            branches,
+            dominators,
+            0u64
+        )
+    }
+
+    machine scan_le_upper(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        base: u32,
+        upper_arg: u32,
+        upper_is_length: bool8,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> false,
+            false -> {
+                let branch: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                let direct: bool8 = cmp_le_upper(
+                    program,
+                    facts,
+                    verdict,
+                    base,
+                    upper_arg,
+                    upper_is_length,
+                    branch.op,
+                    branch.left_value,
+                    branch.right_value,
+                    yes,
+                    no
+                );
+                let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                    true -> {
+                        mutable work_ids: [u32; 16];
+                        work_ids[0] = branch.left_value;
+                        work_ids[1] = branch.right_value;
+                        drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, @mutable work_ids, yes, 2u64, 32u64)
+                    },
+                    false -> false
+                };
+                transition direct || unpacked {
+                    true -> true,
+                    false -> scan_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+
+        machine cmp_le_upper(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            base: u32,
+            upper_arg: u32,
+            upper_is_length: bool8,
+            op: u8,
+            lhs: u32,
+            rhs: u32,
+            yes: bool8,
+            no: bool8
+        ) -> bool8 {
+            let ord_fwd: |branch_bounds|::Order = |branch_bounds|::order(op, yes, true);
+            let ord_rev: |branch_bounds|::Order = |branch_bounds|::order(op, yes, false);
+            let upper_col: u32 = match upper_is_length {
+                true -> |branch_bounds|::stable_collection_local(program, facts, upper_arg),
+                false -> 0u32
+            };
+            let fwd_hi: bool8 = match upper_is_length {
+                true -> {
+                    let u: u32 = |branch_bounds|::unique_immutable_init(program, rhs);
+                    let uid: u64 = u as u64;
+                    upper_col != 0u32 && uid > 0u64 && uid <= program.insts.length && program.insts[uid - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
+                        && |branch_bounds|::stable_collection_local(program, facts, program.insts[uid - 1u64].arg_a) == upper_col
+                },
+                false -> same_step_base(program, facts, verdict, rhs, upper_arg)
+            };
+            let rev_hi: bool8 = match upper_is_length {
+                true -> {
+                    let u: u32 = |branch_bounds|::unique_immutable_init(program, lhs);
+                    let uid: u64 = u as u64;
+                    upper_col != 0u32 && uid > 0u64 && uid <= program.insts.length && program.insts[uid - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
+                        && |branch_bounds|::stable_collection_local(program, facts, program.insts[uid - 1u64].arg_a) == upper_col
+                },
+                false -> same_step_base(program, facts, verdict, lhs, upper_arg)
+            };
+            yes != no && ((same_step_base(program, facts, verdict, base, lhs) && !ord_fwd.greater && (ord_fwd.less || ord_fwd.equal) && fwd_hi)
+                || (same_step_base(program, facts, verdict, base, rhs) && !ord_rev.greater && (ord_rev.less || ord_rev.equal) && rev_hi))
+        }
+
+        machine drain_le_upper(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            verdict: @|cverdict|::CheckedProgramVerdict,
+            base: u32,
+            upper_arg: u32,
+            upper_is_length: bool8,
+            work_ids: @mutable [u32; 16],
+            yes: bool8,
+            count: u64,
+            fuel: u64
+        ) -> bool8
+            requires count <= 16u64
+            terminates by fuel {
+            transition count == 0u64 || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let next_count: u64 = count - 1u64;
+                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
+                    let rid: u64 = raw as u64;
+                    transition rid == 0u64 || rid > program.insts.length {
+                        true -> drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, work_ids, yes, next_count, fuel - 1u64),
+                        false -> {
+                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                            transition {
+                                cmp_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                    work_ids[next_count] = row.arg_a;
+                                    work_ids[next_count + 1u64] = row.arg_b;
+                                    drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, work_ids, yes, next_count + 2u64, fuel - 1u64)
+                                },
+                                _ -> drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, work_ids, yes, next_count, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_sub_bound(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        machine_idx: u32,
+        carrier: u32,
+        callee_slot: u64,
+        callee: |lpir|::LoweredMachine,
+        call_inst: |lpir|::LoweredInst,
+        base: u32,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.result_upper_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let row: |lpir|::ResultUpperBound = program.result_upper_bounds[index];
+                let ok_row: bool8 = row.owner == callee_slot && !row.has_sentinel && row.sub_param_local != 0u32 && row.field_offset == 0u32 && row.offset == 0u64
+                    && !row.strict && !row.equal;
+                let hit: bool8 = match ok_row && row.param_local > callee.param_start && row.sub_param_local > callee.param_start {
+                    false -> false,
+                    true -> {
+                        let poff: u64 = ((row.param_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                        let soff: u64 = ((row.sub_param_local as u64) -| (callee.param_start as u64)) -| 1u64;
+                        let apos: u64 = (call_inst.arg_b as u64) +| poff;
+                        let spos: u64 = (call_inst.arg_b as u64) +| soff;
+                        poff < (callee.param_count as u64) && soff < (callee.param_count as u64) && apos < (program.arg_count as u64) && apos < program.args.length
+                            && spos < (program.arg_count as u64) && spos < program.args.length && same_step_base(
+                            program,
+                            facts,
+                            verdict,
+                            base,
+                            program.args[spos]
+                        ) && arg_le_upper(program, facts, verdict, machine_idx, carrier, base, program.args[apos], row.is_length, branches, dominators)
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false ->
+                        scan_sub_bound(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            carrier,
+                            callee_slot,
+                            callee,
+                            call_inst,
+                            base,
+                            branches,
+                            dominators,
+                            index + 1u64,
+                            limit
+                        )
+                }
+            }
+        }
+    }
+}
+
 machine window_field_peer_bound_sum(
     program: @|lpir|::LoweredProgram,
     history: @|projection_bounds|::History,
@@ -6199,6 +6864,727 @@ machine check_float_operation_policy(
                     };
                 },
                 _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a)
+            }
+        }
+    }
+}
+
+// Matches two operands via `same_step_base`, or when both peel exact casts
+// (`imm_u64 == 0 && arg_b == 0`) to identical `OP_FIELD_READ` over matching
+// immutable local/parameter bases (e.g. `(run.base as u64)` vs `(run.base as u64)`).
+machine same_operand_or_field_cast(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    first: u32,
+    second: u32
+) -> bool8 {
+    match same_step_base(program, facts, verdict, first, second) {
+        true -> true,
+        false -> {
+            let u1: u32 = |branch_bounds|::unique_immutable_init(program, first);
+            let u2: u32 = |branch_bounds|::unique_immutable_init(program, second);
+            let id1: u64 = u1 as u64;
+            let id2: u64 = u2 as u64;
+            transition id1 == 0u64 || id2 == 0u64 || id1 > program.insts.length || id2 > program.insts.length {
+                true -> false,
+                false -> {
+                    let r1: |lpir|::LoweredInst = program.insts[id1 - 1u64];
+                    let r2: |lpir|::LoweredInst = program.insts[id2 - 1u64];
+                    match {
+                        r1.op == |lpir|::OP_CAST && r2.op == |lpir|::OP_CAST && r1.imm_u64 == 0u64 && r2.imm_u64 == 0u64 && r1.arg_b == 0u32 && r2.arg_b == 0u32 && r1.type_id == r2.type_id ->
+                            same_field_read_immut(program, facts, verdict, r1.arg_a, r2.arg_a, 8u64),
+                        _ -> same_field_read_immut(program, facts, verdict, u1, u2, 8u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine same_field_read_immut(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        a: u32,
+        b: u32,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        match same_step_base(program, facts, verdict, a, b) {
+            true -> true,
+            false -> {
+                transition fuel == 0u64 {
+                    true -> false,
+                    false -> {
+                        let ua: u32 = |branch_bounds|::unique_immutable_init(program, a);
+                        let ub: u32 = |branch_bounds|::unique_immutable_init(program, b);
+                        let ida: u64 = ua as u64;
+                        let idb: u64 = ub as u64;
+                        transition ida == 0u64 || idb == 0u64 || ida > program.insts.length || idb > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let ra: |lpir|::LoweredInst = program.insts[ida - 1u64];
+                                let rb: |lpir|::LoweredInst = program.insts[idb - 1u64];
+                                let is_fr: bool8 = ra.op == |lpir|::OP_FIELD_READ && rb.op == |lpir|::OP_FIELD_READ && ra.imm_u64 == 0u64 && rb.imm_u64 == 0u64
+                                    && ra.arg_b == rb.arg_b && ra.type_id == rb.type_id;
+                                transition is_fr && is_immutable_root(program, ra.arg_a) {
+                                    true -> same_field_read_immut(program, facts, verdict, ra.arg_a, rb.arg_a, fuel - 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_immutable_root(
+        program: @|lpir|::LoweredProgram,
+        val: u32
+    ) -> bool8 {
+        let loc: u32 = |branch_bounds|::stable_local(program, val);
+        let slot: u64 = (loc as u64) -| 1u64;
+        let by_loc: bool8 = loc != 0u32 && slot < program.locals.length && !program.locals[slot].is_mutable;
+        let uv: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let uid: u64 = uv as u64;
+        by_loc || (uid > 0u64 && uid <= program.insts.length && (program.insts[uid - 1u64].op == |lpir|::OP_PARAM || program.insts[uid - 1u64].op == |lpir|::OP_FIELD_READ))
+    }
+}
+
+// Prove unsigned `base + addend <= upper <= carrier_max` from a dominating
+// branch `base <= upper - addend` (or `<`, or reversed `upper - addend >= base`)
+// where `OP_SUB(upper, addend)` is exact (or `upper` equals `carrier_max`).
+machine sub_upper_fits_sum(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    carrier: u32,
+    carrier_max: u64,
+    base: u32,
+    addend: u32,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    scan_sub_upper(program, facts, verdict, carrier, carrier_max, base, addend, branches, dominators, 0u64)
+
+    machine is_max_const(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32,
+        carrier_max: u64
+    ) -> bool8 {
+        let uv: u32 = |branch_bounds|::unique_immutable_init(program, val);
+        let uid: u64 = uv as u64;
+        transition uid == 0u64 || uid > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[uid - 1u64];
+                (row.op == |lpir|::OP_CONST_UINT && row.imm_u64 == carrier_max) || (uid <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
+                    verdict,
+                    uid - 1u64
+                ) && |cverdict|::value_range_at(verdict, uid - 1u64).minimum == (carrier_max as i128) && |cverdict|::value_range_at(verdict, uid - 1u64).maximum == (carrier_max as i128))
+            }
+        }
+    }
+
+    machine sub_upper_pair(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        carrier_max: u64,
+        base: u32,
+        addend: u32,
+        lhs_val: u32,
+        sub_val: u32
+    ) -> bool8 {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, sub_val);
+        let sid: u64 = unwrapped as u64;
+        transition sid == 0u64 || sid > program.insts.length {
+            true -> false,
+            false -> {
+                let sub_row: |lpir|::LoweredInst = program.insts[sid - 1u64];
+                let exact_sub: bool8 = (sid <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[sid - 1u64]) || is_max_const(
+                    program,
+                    verdict,
+                    sub_row.arg_a,
+                    carrier_max
+                );
+                sub_row.op == |lpir|::OP_SUB && sub_row.imm_u64 == 0u64 && sub_row.type_id == carrier && exact_sub && same_operand_or_field_cast(
+                    program,
+                    facts,
+                    verdict,
+                    base,
+                    lhs_val
+                ) && same_operand_or_field_cast(program, facts, verdict, addend, sub_row.arg_b)
+            }
+        }
+    }
+
+    machine cmp_proves_sub_upper(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        carrier_max: u64,
+        base: u32,
+        addend: u32,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        yes: bool8,
+        no: bool8
+    ) -> bool8 {
+        transition yes == no {
+            true -> false,
+            false -> {
+                let lid: u64 = lhs as u64;
+                let rid: u64 = rhs as u64;
+                transition lid == 0u64 || rid == 0u64 || lid > program.insts.length || rid > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let same_ty: bool8 = program.insts[lid - 1u64].type_id == carrier && program.insts[rid - 1u64].type_id == carrier;
+                        let lhs_le_rhs: bool8 = same_ty && ((yes && (op == |lpir|::OP_LE || op == |lpir|::OP_LT)) || (no && (op == |lpir|::OP_GT
+                            || op == |lpir|::OP_GE)));
+                        let rhs_le_lhs: bool8 = same_ty && ((yes && (op == |lpir|::OP_GE || op == |lpir|::OP_GT)) || (no && (op == |lpir|::OP_LT
+                            || op == |lpir|::OP_LE)));
+                        (lhs_le_rhs && sub_upper_pair(program, facts, verdict, carrier, carrier_max, base, addend, lhs, rhs)) || (rhs_le_lhs && sub_upper_pair(
+                            program,
+                            facts,
+                            verdict,
+                            carrier,
+                            carrier_max,
+                            base,
+                            addend,
+                            rhs,
+                            lhs
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    machine sub_upper_worklist(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        carrier_max: u64,
+        base: u32,
+        addend: u32,
+        ids: @mutable [u32; 16],
+        yes: bool8,
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
+                let rid: u64 = raw as u64;
+                transition rid == 0u64 || rid > program.insts.length {
+                    true -> sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, ids, yes, next_count, fuel - 1u64),
+                    false -> {
+                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                        transition {
+                            cmp_proves_sub_upper(program, facts, verdict, carrier, carrier_max, base, addend, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                ids[next_count] = row.arg_a;
+                                ids[next_count + 1u64] = row.arg_b;
+                                sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, ids, yes, next_count + 2u64, fuel - 1u64)
+                            },
+                            _ -> sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, ids, yes, next_count, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_sub_upper(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        carrier: u32,
+        carrier_max: u64,
+        base: u32,
+        addend: u32,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> false,
+            false -> {
+                let b: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                let direct: bool8 = cmp_proves_sub_upper(
+                    program,
+                    facts,
+                    verdict,
+                    carrier,
+                    carrier_max,
+                    base,
+                    addend,
+                    b.op,
+                    b.left_value,
+                    b.right_value,
+                    yes,
+                    no
+                );
+                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                    true -> {
+                        mutable ids: [u32; 16];
+                        ids[0] = b.left_value;
+                        ids[1] = b.right_value;
+                        sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, @mutable ids, yes, 2u64, 32u64)
+                    },
+                    false -> false
+                };
+                transition direct || unpacked {
+                    true -> true,
+                    false -> scan_sub_upper(program, facts, verdict, carrier, carrier_max, base, addend, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Prove an `OP_BLOCK_PARAM` divisor is nonzero on every normal incoming edge:
+// each edge value is either a known nonzero interval or proved nonzero by
+// its predecessor's conditional branch edge targeting the phi block.
+machine phi_nonzero_by_edge(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    divisor_val: u32,
+    is_signed: bool8,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> bool8 {
+    let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, divisor_val);
+    let pid: u64 = unwrapped as u64;
+    let m_slot: u64 = (machine_idx as u64) -| 1u64;
+    transition machine_idx == 0u32 || m_slot >= program.machines.length || pid == 0u64 || pid > program.insts.length || pid > |cverdict|::MAX_CHECKED_VALUES
+            || program.insts[pid - 1u64].op != |lpir|::OP_BLOCK_PARAM {
+        true -> false,
+        false -> {
+            let owner_row: |lpir|::LoweredMachine = program.machines[m_slot];
+            let def_blk: u64 = |check_workspace|::val_def_block_at(workspace, pid - 1u64) as u64;
+            transition def_blk == 0u64 || def_blk >(owner_row.block_count as u64) || def_blk >= workspace.pred_offsets.length {
+                true -> false,
+                false -> {
+                    let target_abs: u64 = (owner_row.block_start as u64) +| (def_blk -| 1u64);
+                    transition target_abs >= program.blocks.length {
+                        true -> false,
+                        false -> {
+                            let edge_start: u64 = workspace.pred_offsets[def_blk - 1u64];
+                            let edge_end: u64 = workspace.pred_offsets[def_blk];
+                            transition edge_start >= edge_end || edge_end > workspace.pred_sources.length {
+                                true -> false,
+                                false -> scan_phi_edges(program, facts, verdict, owner_row, pid, is_signed, workspace, edge_start, edge_end, false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine arm_nonzero_on_edge(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        arm_val: u32,
+        is_signed: bool8,
+        cond_val: u32,
+        yes: bool8,
+        no: bool8
+    ) -> bool8 {
+        let arm_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, arm_val).range;
+        let iv_nz: bool8 = arm_iv.known && (arm_iv.minimum >= 1i128 || (is_signed && arm_iv.maximum < 0i128));
+        match iv_nz {
+            true -> true,
+            false -> {
+                transition yes == no {
+                    true -> false,
+                    false -> {
+                        let cid: u64 = |branch_bounds|::unique_immutable_init(program, cond_val) as u64;
+                        transition cid == 0u64 || cid > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let crow: |lpir|::LoweredInst = program.insts[cid - 1u64];
+                                let div_ne: bool8 = (yes && crow.op == |lpir|::OP_NE) || (no && crow.op == |lpir|::OP_EQ);
+                                let div_gt: bool8 = (yes && crow.op == |lpir|::OP_GT) || (no && crow.op == |lpir|::OP_LE);
+                                let div_lt: bool8 = (yes && crow.op == |lpir|::OP_LT) || (no && crow.op == |lpir|::OP_GE);
+                                let l_base: bool8 = peel_cast_same(program, facts, verdict, arm_val, crow.arg_a);
+                                let r_base: bool8 = peel_cast_same(program, facts, verdict, arm_val, crow.arg_b);
+                                let l_zero: bool8 = is_zero_lit(program, crow.arg_a);
+                                let r_zero: bool8 = is_zero_lit(program, crow.arg_b);
+                                (l_base && r_zero && (div_ne || div_gt || (is_signed && div_lt))) || (r_base && l_zero && (div_ne || div_lt || (is_signed
+                                    && div_gt)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_zero_lit(
+        program: @|lpir|::LoweredProgram,
+        val: u32
+    ) -> bool8 {
+        let vid: u64 = |branch_bounds|::unique_immutable_init(program, val) as u64;
+        vid > 0u64 && vid <= program.insts.length && (program.insts[vid - 1u64].op == |lpir|::OP_CONST_UINT || program.insts[vid - 1u64].op == |lpir|::OP_CONST_INT)
+            && program.insts[vid - 1u64].imm_u64 == 0u64
+    }
+
+    machine peel_cast_same(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        val: u32,
+        cand: u32
+    ) -> bool8 {
+        match same_step_base(program, facts, verdict, val, cand) {
+            true -> true,
+            false -> {
+                let vid: u64 = |branch_bounds|::unique_immutable_init(program, val) as u64;
+                transition vid == 0u64 || vid > program.insts.length {
+                    true -> false,
+                    false -> {
+                        let vrow: |lpir|::LoweredInst = program.insts[vid - 1u64];
+                        vrow.op == |lpir|::OP_CAST && vrow.imm_u64 == 0u64 && vrow.arg_b == 0u32 && same_step_base(program, facts, verdict, vrow.arg_a, cand)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_phi_edges(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        owner_row: |lpir|::LoweredMachine,
+        pid: u64,
+        is_signed: bool8,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        edge: u64,
+        end: u64,
+        saw_arm: bool8
+    ) -> bool8
+        requires edge <= end && end <= workspace.pred_sources.length
+        terminates by end - edge {
+        transition edge >= end {
+            true -> saw_arm,
+            false -> {
+                let src_local: u64 = workspace.pred_sources[edge];
+                let src_abs: u64 = (owner_row.block_start as u64) +| src_local;
+                transition {
+                    src_local >= (owner_row.block_count as u64) || src_local >= workspace.normal_exit.length || src_abs >= program.blocks.length -> false,
+                    !workspace.normal_exit[src_local] ->
+                        scan_phi_edges(program, facts, verdict, owner_row, pid, is_signed, workspace, edge + 1u64, end, saw_arm),
+                    _ -> {
+                        let jump: |lpir|::LoweredBlock = program.blocks[src_abs];
+                        let src_blk_id: u32 = (src_abs +| 1u64) as u32;
+                        let ok: bool8 = jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < pid
+                            && (arm_nonzero_on_edge(program, facts, verdict, jump.term_val_a, is_signed, 0u32, false, false) || arm_nonzero_via_sole_pred(
+                            program,
+                            facts,
+                            verdict,
+                            owner_row,
+                            src_local,
+                            src_blk_id,
+                            jump,
+                            is_signed,
+                            workspace
+                        ));
+                        transition ok {
+                            false -> false,
+                            true -> scan_phi_edges(program, facts, verdict, owner_row, pid, is_signed, workspace, edge + 1u64, end, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine arm_nonzero_via_sole_pred(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        owner_row: |lpir|::LoweredMachine,
+        src_local: u64,
+        src_blk_id: u32,
+        jump: |lpir|::LoweredBlock,
+        is_signed: bool8,
+        workspace: @|check_workspace|::MachineCheckWorkspace
+    ) -> bool8 {
+        transition src_local < workspace.pred_offsets.length && src_local + 1u64 < workspace.pred_offsets.length {
+            false -> false,
+            true -> {
+                let pe: u64 = workspace.pred_offsets[src_local];
+                let pe_end: u64 = workspace.pred_offsets[src_local + 1u64];
+                transition pe +| 1u64 == pe_end && pe < workspace.pred_sources.length {
+                    false -> false,
+                    true -> {
+                        let g_local: u64 = workspace.pred_sources[pe];
+                        let g_abs: u64 = (owner_row.block_start as u64) +| g_local;
+                        transition g_local < (owner_row.block_count as u64) && g_abs < program.blocks.length && program.blocks[g_abs].terminator_kind == |lpir|::TERM_BRANCH {
+                            false -> false,
+                            true -> {
+                                let br: |lpir|::LoweredBlock = program.blocks[g_abs];
+                                let yes: bool8 = br.term_target_true == src_blk_id;
+                                let no: bool8 = br.term_target_false == src_blk_id;
+                                arm_nonzero_on_edge(program, facts, verdict, jump.term_val_a, is_signed, br.term_val_a, yes, no)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Prove signed division/remainder cannot hit `carrier_min / -1` when a dominating
+// branch excludes `dividend == carrier_min && divisor == -1` (including false arms
+// of `OP_LOG_OR` guards such as `!(b == 0 || (a == I64_MIN && b == -1))`).
+machine branch_excludes_signed_div_overflow(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    dividend: u32,
+    divisor: u32,
+    carrier_min: i128,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    scan_exc(program, facts, verdict, dividend, divisor, carrier_min, branches, dominators, 0u64)
+
+    machine is_i128_const(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        expected: i128
+    ) -> bool8 {
+        let vid: u64 = |branch_bounds|::unique_immutable_init(program, val) as u64;
+        transition vid > 0u64 && vid <= program.insts.length && program.insts[vid - 1u64].op == |lpir|::OP_CONST_INT {
+            false -> false,
+            true -> {
+                let bits: u64 = program.insts[vid - 1u64].imm_u64;
+                let sval: i128 = match bits <= 9223372036854775807u64 {
+                    true -> bits as i128,
+                    false -> (bits as i128) -% 18446744073709551616i128
+                };
+                sval == expected
+            }
+        }
+    }
+
+    machine is_eq_const(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        target: u32,
+        expected: i128,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        want_eq: bool8
+    ) -> bool8 {
+        let op_ok: bool8 = (want_eq && op == |lpir|::OP_EQ) || (!want_eq && op == |lpir|::OP_NE);
+        op_ok && ((same_step_base(program, facts, verdict, target, lhs) && is_i128_const(program, rhs, expected)) || (same_step_base(
+            program,
+            facts,
+            verdict,
+            target,
+            rhs
+        ) && is_i128_const(program, lhs, expected)))
+    }
+
+    machine is_and_min_neg1(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        dividend: u32,
+        divisor: u32,
+        carrier_min: i128,
+        op: u8,
+        lhs: u32,
+        rhs: u32,
+        yes: bool8,
+        no: bool8
+    ) -> bool8 {
+        transition yes == no {
+            true -> false,
+            false -> {
+                let lid: u64 = |branch_bounds|::unique_immutable_init(program, lhs) as u64;
+                let rid: u64 = |branch_bounds|::unique_immutable_init(program, rhs) as u64;
+                let direct_single: bool8 = (yes && (is_eq_const(program, facts, verdict, dividend, carrier_min, op, lhs, rhs, false) || is_eq_const(
+                    program,
+                    facts,
+                    verdict,
+                    divisor,
+                    -1i128,
+                    op,
+                    lhs,
+                    rhs,
+                    false
+                )));
+                let negated_and: bool8 = match no && op == |lpir|::OP_LOG_AND && lid > 0u64 && lid <= program.insts.length && rid > 0u64 && rid <= program.insts.length {
+                    false -> false,
+                    true -> {
+                        let lr: |lpir|::LoweredInst = program.insts[lid - 1u64];
+                        let rr: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                        (is_eq_const(program, facts, verdict, dividend, carrier_min, lr.op, lr.arg_a, lr.arg_b, true) && is_eq_const(
+                            program,
+                            facts,
+                            verdict,
+                            divisor,
+                            -1i128,
+                            rr.op,
+                            rr.arg_a,
+                            rr.arg_b,
+                            true
+                        )) || (is_eq_const(program, facts, verdict, divisor, -1i128, lr.op, lr.arg_a, lr.arg_b, true) && is_eq_const(
+                            program,
+                            facts,
+                            verdict,
+                            dividend,
+                            carrier_min,
+                            rr.op,
+                            rr.arg_a,
+                            rr.arg_b,
+                            true
+                        ))
+                    }
+                };
+                direct_single || negated_and
+            }
+        }
+    }
+
+    machine exc_worklist(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        dividend: u32,
+        divisor: u32,
+        carrier_min: i128,
+        ids: @mutable [u32; 16],
+        yes: bool8,
+        count: u64,
+        fuel: u64
+    ) -> bool8
+        requires count <= 16u64
+        terminates by fuel {
+        transition count == 0u64 || fuel == 0u64 {
+            true -> false,
+            false -> {
+                let next_count: u64 = count - 1u64;
+                let rid: u64 = |branch_bounds|::unique_immutable_init(program, ids[next_count]) as u64;
+                transition rid == 0u64 || rid > program.insts.length {
+                    true -> exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, ids, yes, next_count, fuel - 1u64),
+                    false -> {
+                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
+                        transition {
+                            is_and_min_neg1(program, facts, verdict, dividend, divisor, carrier_min, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
+                                ids[next_count] = row.arg_a;
+                                ids[next_count + 1u64] = row.arg_b;
+                                exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, ids, yes, next_count + 2u64, fuel - 1u64)
+                            },
+                            _ -> exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, ids, yes, next_count, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_exc(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        dividend: u32,
+        divisor: u32,
+        carrier_min: i128,
+        branches: @[|branch_bounds|::Branch],
+        dominators: @|check_workspace|::Dominators,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+            true -> false,
+            false -> {
+                let b: |branch_bounds|::Branch = branches[slot];
+                let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
+                let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
+                let direct: bool8 = is_and_min_neg1(program, facts, verdict, dividend, divisor, carrier_min, b.op, b.left_value, b.right_value, yes, no);
+                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                    true -> {
+                        mutable ids: [u32; 16];
+                        ids[0] = b.left_value;
+                        ids[1] = b.right_value;
+                        exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, @mutable ids, yes, 2u64, 32u64)
+                    },
+                    false -> false
+                };
+                transition direct || unpacked {
+                    true -> true,
+                    false -> scan_exc(program, facts, verdict, dividend, divisor, carrier_min, branches, dominators, slot + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Prove exact `i128` multiplication cannot overflow when both operands are
+// exact widening casts from values with magnitude `<= 2^63` (signed `<= 64`-bit
+// or unsigned `<= 63`-bit, since `2^63 * 2^63 = 2^126 < 2^127 - 1`).
+machine i128_widened_mul_fits(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    lhs: u32,
+    rhs: u32
+) -> bool8 {
+    fits_half_i128(program, facts, lhs) && fits_half_i128(program, facts, rhs)
+
+    machine fits_half_i128(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val: u32
+    ) -> bool8 {
+        let vid: u64 = |branch_bounds|::unique_immutable_init(program, val) as u64;
+        transition vid == 0u64 || vid > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[vid - 1u64];
+                transition row.op == |lpir|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32 {
+                    false -> false,
+                    true -> {
+                        let aid: u64 = row.arg_a as u64;
+                        transition aid == 0u64 || aid > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let from_ty: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[aid - 1u64].type_id as u32);
+                                let is_int: bool8 = |lowered_types|::type_kind(@facts.pool, from_ty) == |lowered_types|::TY_KIND_INT;
+                                let signed_src: bool8 = |lowered_types|::type_data_a(@facts.pool, from_ty) == 1u32;
+                                let w: u32 = |lowered_types|::type_data_b(@facts.pool, from_ty);
+                                is_int && w > 0u32 && ((signed_src && w <= 64u32) || (!signed_src && w <= 63u32))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

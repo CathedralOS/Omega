@@ -6,6 +6,7 @@ use read/proofs/integer_carrier.omg;
 use read/proofs/numeric_policy.omg as policies;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as byte_pred;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -178,7 +179,7 @@ public machine scalar_or_length_subject(
     }
 }
 
-machine unsigned_widening_subject(
+public machine unsigned_widening_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -193,7 +194,6 @@ machine unsigned_widening_subject(
         false -> {
             let inner: u64 = |pb_bool|::unwrap_widening_int_cast(tables, typed, slot);
             transition inner != slot && inner < typed.expr_types.length {
-                false -> |ir|::GuardSubject { .. },
                 true -> {
                     let from_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[inner]);
                     let from_w: u64 = |pb_flt|::integer_bit_width(typed, from_ty);
@@ -201,6 +201,35 @@ machine unsigned_widening_subject(
                             && from_w > 0u64 && from_w < 64u64 {
                         true -> scalar_or_length_subject(tables, resolved, typed, prepared, program, target, inner),
                         false -> |ir|::GuardSubject { .. }
+                    }
+                },
+                false -> {
+                    transition slot < tables.expressions.nodes.length && slot < tables.expressions.count && slot < typed.expr_types.length {
+                        false -> |ir|::GuardSubject { .. },
+                        true ->
+                            match tables.expressions.nodes[slot] {
+                                |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
+                                    match (cast_slot as u64) < tables.expressions.cast_expressions.length {
+                                        false -> |ir|::GuardSubject { .. },
+                                        true -> {
+                                            let cast: |exprs|::TableCastExpression = tables.expressions.cast_expressions[cast_slot as u64];
+                                            let idx: u64 = cast.value.arena_index as u64;
+                                            transition cast.form.tag == |semantics|::CAST_FORM_VALUE && idx > 0u64 && idx <= slot && idx <= typed.expr_types.length {
+                                                false -> |ir|::GuardSubject { .. },
+                                                true -> {
+                                                    let addr_inner: u64 = idx - 1u64;
+                                                    let from_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[addr_inner]);
+                                                    let to_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[slot]);
+                                                    match from_ty == |tside|::TYPE_ADDRESS && to_ty == |tside|::TYPE_U64 {
+                                                        true -> scalar_or_length_subject(tables, resolved, typed, prepared, program, target, addr_inner),
+                                                        false -> |ir|::GuardSubject { .. }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                _ -> |ir|::GuardSubject { .. }
+                            }
                     }
                 }
             }
