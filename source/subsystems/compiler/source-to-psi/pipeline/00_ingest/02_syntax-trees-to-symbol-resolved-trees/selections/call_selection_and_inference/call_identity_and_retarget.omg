@@ -282,6 +282,548 @@ machine compute_drain_step_budget(
     }
 }
 
+machine saturating_inc_u64(
+    value: u64
+) -> u64 {
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine walk_counters(
+    touched_count: u64,
+    visited_count: u64,
+    retargeted_count: u64,
+    overflow: bool8
+) -> WalkCounters {
+    WalkCounters {
+        touched_count: touched_count,
+        visited_count: visited_count,
+        retargeted_count: retargeted_count,
+        overflow: overflow
+    }
+}
+
+machine push_opt_expr(
+    expr_id: u32,
+    stack: @mutable [u32],
+    stack_depth: u64
+) -> ArgPushResult {
+    match expr_id == CALL_SELECTION_ABSENT {
+        true -> ArgPushResult { stack_depth: stack_depth, overflow: false },
+        false ->
+            match stack_depth < stack.length {
+                false -> ArgPushResult { stack_depth: stack_depth, overflow: true },
+                true -> {
+                    stack[stack_depth] = expr_id;
+                    ArgPushResult { stack_depth: stack_depth + 1u64, overflow: false }
+                }
+            }
+    }
+}
+
+machine push_argument_slice(
+    argument_table: @[u32],
+    argument_index: u64,
+    argument_end: u64,
+    stack: @mutable [u32],
+    stack_depth: u64
+) -> ArgPushResult
+    requires argument_index <= argument_end && argument_end <= argument_table.length
+    terminates by argument_end - argument_index {
+    transition argument_index < argument_end {
+        false -> ArgPushResult { stack_depth: stack_depth, overflow: false },
+        true ->
+            match stack_depth < stack.length {
+                false -> ArgPushResult { stack_depth: stack_depth, overflow: true },
+                true -> {
+                    stack[stack_depth] = argument_table[argument_index];
+                    push_argument_slice(argument_table, argument_index + 1u64, argument_end, stack, stack_depth + 1u64)
+                }
+            }
+    }
+}
+
+machine push_expression_children(
+    node: ExpressionRetargetRow,
+    argument_table: @[u32],
+    stack: @mutable [u32],
+    base_depth: u64
+) -> ArgPushResult {
+    let p1: ArgPushResult = push_opt_expr(node.first_child_expression, stack, base_depth);
+    match p1.overflow {
+        true -> p1,
+        false -> {
+            let p2: ArgPushResult = push_opt_expr(node.second_child_expression, stack, p1.stack_depth);
+            match p2.overflow {
+                true -> p2,
+                false -> {
+                    let p3: ArgPushResult = push_opt_expr(node.receiver_expression, stack, p2.stack_depth);
+                    match p3.overflow {
+                        true -> p3,
+                        false -> {
+                            let argument_start: u64 = node.argument_start as u64;
+                            let argument_len: u64 = node.argument_count as u64;
+                            match argument_start <= argument_table.length && argument_len <= argument_table.length - argument_start {
+                                false -> ArgPushResult { stack_depth: p3.stack_depth, overflow: true },
+                                true -> push_argument_slice(argument_table, argument_start, argument_start + argument_len, stack, p3.stack_depth)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retarget_expression_call(
+    expression_table: @mutable [ExpressionRetargetRow],
+    expression_slot: u64,
+    node: ExpressionRetargetRow,
+    rule_table: @[RetargetRuleRow],
+    retargeted_count: u64
+) -> u64
+    requires expression_slot < expression_table.length {
+    match node.expression_kind == EXPRESSION_KIND_CALL {
+        false -> retargeted_count,
+        true -> {
+            let replacement: u32 = find_retarget_replacement(
+                rule_table,
+                0u64,
+                node.target_symbol,
+                node.receiver_symbol,
+                node.member_name_hash,
+                node.receiver_expression == CALL_SELECTION_ABSENT
+            );
+            match replacement != CALL_SELECTION_ABSENT && !node.has_requirement_application {
+                true -> {
+                    expression_table[expression_slot] = ExpressionRetargetRow {
+                        expression_kind: node.expression_kind,
+                        target_symbol: replacement,
+                        receiver_expression: node.receiver_expression,
+                        receiver_symbol: node.receiver_symbol,
+                        member_name_hash: node.member_name_hash,
+                        has_requirement_application: node.has_requirement_application,
+                        first_child_expression: node.first_child_expression,
+                        second_child_expression: node.second_child_expression,
+                        argument_start: node.argument_start,
+                        argument_count: node.argument_count,
+                        block_statement_start: node.block_statement_start,
+                        block_statement_count: node.block_statement_count
+                    };
+                    saturating_inc_u64(retargeted_count)
+                },
+                false -> retargeted_count
+            }
+        }
+    }
+}
+
+data ExpressionPopStep [copy] {
+    done: bool8;
+    overflow: bool8;
+    touched_count: u64;
+    stack_depth: u64;
+    visited_count: u64;
+    retargeted_count: u64;
+}
+
+machine step_drain_expression_slot(
+    expression_slot: u64,
+    expression_table: @mutable [ExpressionRetargetRow],
+    argument_table: @[u32],
+    rule_table: @[RetargetRuleRow],
+    visited: @mutable [u64],
+    touched: @mutable [u32],
+    touched_count: u64,
+    stack: @mutable [u32],
+    top_slot: u64,
+    visited_count: u64,
+    retargeted_count: u64
+) -> ExpressionPopStep {
+    match expression_slot >= expression_table.length {
+        true ->
+            ExpressionPopStep {
+                done: true,
+                overflow: true,
+                touched_count: touched_count,
+                stack_depth: top_slot,
+                visited_count: visited_count,
+                retargeted_count: retargeted_count
+            },
+        false -> {
+            let word_index: u64 = expression_slot >> 6u64;
+            let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
+            match word_index >= visited.length {
+                true ->
+                    ExpressionPopStep {
+                        done: true,
+                        overflow: true,
+                        touched_count: touched_count,
+                        stack_depth: top_slot,
+                        visited_count: visited_count,
+                        retargeted_count: retargeted_count
+                    },
+                false -> {
+                    let already_seen: bool8 = (visited[word_index] & bit_mask) != 0u64;
+                    match already_seen {
+                        true ->
+                            ExpressionPopStep {
+                                done: false,
+                                overflow: false,
+                                touched_count: touched_count,
+                                stack_depth: top_slot,
+                                visited_count: visited_count,
+                                retargeted_count: retargeted_count
+                            },
+                        false ->
+                            match visited[word_index] == 0u64 && touched_count >= touched.length {
+                                true ->
+                                    ExpressionPopStep {
+                                        done: true,
+                                        overflow: true,
+                                        touched_count: touched_count,
+                                        stack_depth: top_slot,
+                                        visited_count: visited_count,
+                                        retargeted_count: retargeted_count
+                                    },
+                                false -> {
+                                    let next_touched: u64 = match visited[word_index] == 0u64 && touched_count < touched.length {
+                                        true -> {
+                                            touched[touched_count] = clamp_u64_to_u32(word_index);
+                                            touched_count + 1u64
+                                        },
+                                        false -> touched_count
+                                    };
+                                    visited[word_index] = visited[word_index] | bit_mask;
+                                    let node: ExpressionRetargetRow = expression_table[expression_slot];
+                                    let next_retargeted: u64 = retarget_expression_call(expression_table, expression_slot, node, rule_table, retargeted_count);
+                                    let next_visited: u64 = saturating_inc_u64(visited_count);
+                                    let pushed: ArgPushResult = push_expression_children(node, argument_table, stack, top_slot);
+                                    ExpressionPopStep {
+                                        done: pushed.overflow,
+                                        overflow: pushed.overflow,
+                                        touched_count: next_touched,
+                                        stack_depth: pushed.stack_depth,
+                                        visited_count: next_visited,
+                                        retargeted_count: next_retargeted
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine drain_expression_stack(
+    expression_table: @mutable [ExpressionRetargetRow],
+    argument_table: @[u32],
+    rule_table: @[RetargetRuleRow],
+    visited: @mutable [u64],
+    touched: @mutable [u32],
+    touched_count: u64,
+    stack: @mutable [u32],
+    stack_depth: u64,
+    visited_count: u64,
+    retargeted_count: u64,
+    remaining_steps: u64
+) -> WalkCounters
+    terminates by remaining_steps {
+    transition stack_depth == 0u64 {
+        true -> walk_counters(touched_count, visited_count, retargeted_count, false),
+        false ->
+            match remaining_steps == 0u64 || stack_depth - 1u64 >= stack.length {
+                true -> walk_counters(touched_count, visited_count, retargeted_count, true),
+                false -> {
+                    let top_slot: u64 = stack_depth - 1u64;
+                    let next_steps: u64 = remaining_steps - 1u64;
+                    let expression_id: u32 = stack[top_slot];
+                    match expression_id == CALL_SELECTION_ABSENT {
+                        true ->
+                            drain_expression_stack(
+                                expression_table,
+                                argument_table,
+                                rule_table,
+                                visited,
+                                touched,
+                                touched_count,
+                                stack,
+                                top_slot,
+                                visited_count,
+                                retargeted_count,
+                                next_steps
+                            ),
+                        false -> {
+                            let step: ExpressionPopStep = step_drain_expression_slot(
+                                expression_id as u64,
+                                expression_table,
+                                argument_table,
+                                rule_table,
+                                visited,
+                                touched,
+                                touched_count,
+                                stack,
+                                top_slot,
+                                visited_count,
+                                retargeted_count
+                            );
+                            match step.done {
+                                true -> walk_counters(step.touched_count, step.visited_count, step.retargeted_count, step.overflow),
+                                false ->
+                                    drain_expression_stack(
+                                        expression_table,
+                                        argument_table,
+                                        rule_table,
+                                        visited,
+                                        touched,
+                                        step.touched_count,
+                                        stack,
+                                        step.stack_depth,
+                                        step.visited_count,
+                                        step.retargeted_count,
+                                        next_steps
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine drain_declaration_expressions(
+    declarations: @[u32],
+    declaration_index: u64,
+    expression_table: @mutable [ExpressionRetargetRow],
+    argument_table: @[u32],
+    rule_table: @[RetargetRuleRow],
+    visited: @mutable [u64],
+    touched: @mutable [u32],
+    touched_count: u64,
+    stack: @mutable [u32],
+    visited_count: u64,
+    retargeted_count: u64
+) -> WalkCounters
+    requires declaration_index <= declarations.length
+    terminates by declarations.length - declaration_index {
+    transition declaration_index < declarations.length {
+        false -> walk_counters(touched_count, visited_count, retargeted_count, false),
+        true -> {
+            let p0: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
+            match p0.overflow {
+                true -> walk_counters(touched_count, visited_count, retargeted_count, true),
+                false -> {
+                    let step_budget: u64 = compute_drain_step_budget(p0.stack_depth, expression_table.length, stack.length);
+                    let step: WalkCounters = drain_expression_stack(
+                        expression_table,
+                        argument_table,
+                        rule_table,
+                        visited,
+                        touched,
+                        touched_count,
+                        stack,
+                        p0.stack_depth,
+                        visited_count,
+                        retargeted_count,
+                        step_budget
+                    );
+                    match step.overflow {
+                        true -> step,
+                        false ->
+                            drain_declaration_expressions(
+                                declarations,
+                                declaration_index + 1u64,
+                                expression_table,
+                                argument_table,
+                                rule_table,
+                                visited,
+                                touched,
+                                step.touched_count,
+                                stack,
+                                step.visited_count,
+                                step.retargeted_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retarget_statement_call(
+    statement_table: @mutable [StatementRetargetRow],
+    statement_index: u64,
+    statement: StatementRetargetRow,
+    rule_table: @[RetargetRuleRow],
+    retargeted_count: u64
+) -> u64
+    requires statement_index < statement_table.length {
+    match statement.statement_kind == STATEMENT_KIND_CALL {
+        false -> retargeted_count,
+        true -> {
+            let replacement: u32 = find_retarget_replacement(
+                rule_table,
+                0u64,
+                statement.target_symbol,
+                statement.receiver_symbol,
+                statement.member_name_hash,
+                statement.local_receiver
+            );
+            match replacement != CALL_SELECTION_ABSENT {
+                true -> {
+                    statement_table[statement_index] = StatementRetargetRow {
+                        statement_kind: statement.statement_kind,
+                        target_symbol: replacement,
+                        receiver_symbol: statement.receiver_symbol,
+                        member_name_hash: statement.member_name_hash,
+                        local_receiver: statement.local_receiver,
+                        argument_count: statement.argument_count,
+                        primary_expression: statement.primary_expression,
+                        secondary_expression: statement.secondary_expression,
+                        transition_target_index: statement.transition_target_index
+                    };
+                    saturating_inc_u64(retargeted_count)
+                },
+                false -> retargeted_count
+            }
+        }
+    }
+}
+
+machine retarget_statement_transition(
+    transition_table: @mutable [TransitionRetargetRow],
+    transition_slot: u64,
+    rule_table: @[RetargetRuleRow],
+    retargeted_count: u64
+) -> u64
+    requires transition_slot < transition_table.length {
+    let target_row: TransitionRetargetRow = transition_table[transition_slot];
+    match target_row.is_named {
+        false -> retargeted_count,
+        true -> {
+            let replacement: u32 = find_retarget_replacement(
+                rule_table,
+                0u64,
+                target_row.symbol,
+                target_row.receiver_symbol,
+                target_row.member_name_hash,
+                target_row.local_receiver
+            );
+            match replacement != CALL_SELECTION_ABSENT {
+                true -> {
+                    let next_head: u32 = match target_row.head_symbol == target_row.symbol {
+                        true -> replacement,
+                        false -> target_row.head_symbol
+                    };
+                    transition_table[transition_slot] = TransitionRetargetRow {
+                        is_named: target_row.is_named,
+                        symbol: replacement,
+                        head_symbol: next_head,
+                        receiver_symbol: target_row.receiver_symbol,
+                        member_name_hash: target_row.member_name_hash,
+                        local_receiver: target_row.local_receiver,
+                        argument_count: target_row.argument_count,
+                        argument_start: target_row.argument_start
+                    };
+                    saturating_inc_u64(retargeted_count)
+                },
+                false -> retargeted_count
+            }
+        }
+    }
+}
+
+machine walk_statements(
+    statement_index: u64,
+    statement_end: u64,
+    statement_table: @mutable [StatementRetargetRow],
+    transition_table: @mutable [TransitionRetargetRow],
+    expression_table: @mutable [ExpressionRetargetRow],
+    argument_table: @[u32],
+    rule_table: @[RetargetRuleRow],
+    visited: @mutable [u64],
+    touched: @mutable [u32],
+    touched_count: u64,
+    stack: @mutable [u32],
+    visited_count: u64,
+    retargeted_count: u64,
+    clear_per_statement: bool8
+) -> WalkCounters
+    requires statement_index <= statement_end && statement_end <= statement_table.length
+    terminates by statement_end - statement_index {
+    transition statement_index < statement_end {
+        false -> walk_counters(touched_count, visited_count, retargeted_count, false),
+        true -> {
+            let active_touched: u64 = match clear_per_statement {
+                true -> {
+                    sparse_visited_clear(visited, touched, 0u64, touched_count);
+                    0u64
+                },
+                false -> touched_count
+            };
+            let statement: StatementRetargetRow = statement_table[statement_index];
+            let after_call_retarget: u64 = retarget_statement_call(statement_table, statement_index, statement, rule_table, retargeted_count);
+            let has_transition_target: bool8 = statement.statement_kind == STATEMENT_KIND_TRANSITION && statement.transition_target_index != CALL_SELECTION_ABSENT;
+            match has_transition_target && (statement.transition_target_index as u64) >= transition_table.length {
+                true -> walk_counters(active_touched, visited_count, after_call_retarget, true),
+                false -> {
+                    let after_transition_retarget: u64 = match has_transition_target && (statement.transition_target_index as u64) < transition_table.length {
+                        true -> retarget_statement_transition(transition_table, statement.transition_target_index as u64, rule_table, after_call_retarget),
+                        false -> after_call_retarget
+                    };
+                    let p_prim: ArgPushResult = push_opt_expr(statement.primary_expression, stack, 0u64);
+                    let p_sec: ArgPushResult = match p_prim.overflow {
+                        true -> p_prim,
+                        false -> push_opt_expr(statement.secondary_expression, stack, p_prim.stack_depth)
+                    };
+                    match p_sec.overflow {
+                        true -> walk_counters(active_touched, visited_count, after_transition_retarget, true),
+                        false -> {
+                            let step_budget: u64 = compute_drain_step_budget(p_sec.stack_depth, expression_table.length, stack.length);
+                            let step: WalkCounters = drain_expression_stack(
+                                expression_table,
+                                argument_table,
+                                rule_table,
+                                visited,
+                                touched,
+                                active_touched,
+                                stack,
+                                p_sec.stack_depth,
+                                visited_count,
+                                after_transition_retarget,
+                                step_budget
+                            );
+                            match step.overflow {
+                                true -> step,
+                                false ->
+                                    walk_statements(
+                                        statement_index + 1u64,
+                                        statement_end,
+                                        statement_table,
+                                        transition_table,
+                                        expression_table,
+                                        argument_table,
+                                        rule_table,
+                                        visited,
+                                        touched,
+                                        step.touched_count,
+                                        stack,
+                                        step.visited_count,
+                                        step.retargeted_count,
+                                        clear_per_statement
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors body_calls.rs::retarget_machine_calls using sparse-cleared visited
 // bitsets and iterative expression/statement work stacks with zero recursion.
 // Sets `overflow = true` on bitmap/touched/stack overflow, budget exhaustion,
@@ -302,8 +844,6 @@ public machine retarget_machine_calls(
     let after_declarations: WalkCounters = drain_declaration_expressions(
         declaration_expressions,
         0u64,
-        statements,
-        transitions,
         expressions,
         argument_expressions,
         rules,
@@ -319,13 +859,7 @@ public machine retarget_machine_calls(
         true -> after_declarations,
         false ->
             match statement_start <= statements.length && statement_count <= statements.length - statement_start {
-                false ->
-                    WalkCounters {
-                        touched_count: after_declarations.touched_count,
-                        visited_count: after_declarations.visited_count,
-                        retargeted_count: after_declarations.retargeted_count,
-                        overflow: true
-                    },
+                false -> walk_counters(after_declarations.touched_count, after_declarations.visited_count, after_declarations.retargeted_count, true),
                 true ->
                     walk_statements(
                         statement_start,
@@ -349,568 +883,5 @@ public machine retarget_machine_calls(
         visited_expression_count: clamp_u64_to_u32(final_counters.visited_count),
         retargeted_site_count: clamp_u64_to_u32(final_counters.retargeted_count),
         overflow: final_counters.overflow || final_counters.visited_count > 4294967295u64 || final_counters.retargeted_count > 4294967295u64
-    }
-
-    machine saturating_inc_u64(
-        value: u64
-    ) -> u64 {
-        match value < 18446744073709551615u64 {
-            true -> value + 1u64,
-            false -> 18446744073709551615u64
-        }
-    }
-
-    machine push_opt_expr(
-        expr_id: u32,
-        stack: @mutable [u32],
-        stack_depth: u64
-    ) -> ArgPushResult {
-        match expr_id == CALL_SELECTION_ABSENT {
-            true -> ArgPushResult { stack_depth: stack_depth, overflow: false },
-            false ->
-                match stack_depth < stack.length {
-                    false -> ArgPushResult { stack_depth: stack_depth, overflow: true },
-                    true -> {
-                        stack[stack_depth] = expr_id;
-                        ArgPushResult { stack_depth: stack_depth + 1u64, overflow: false }
-                    }
-                }
-        }
-    }
-
-    machine push_argument_slice(
-        argument_table: @[u32],
-        argument_index: u64,
-        argument_end: u64,
-        stack: @mutable [u32],
-        stack_depth: u64
-    ) -> ArgPushResult
-        requires argument_index <= argument_end && argument_end <= argument_table.length
-        terminates by argument_end - argument_index {
-        transition argument_index < argument_end {
-            false -> ArgPushResult { stack_depth: stack_depth, overflow: false },
-            true ->
-                match stack_depth < stack.length {
-                    false -> ArgPushResult { stack_depth: stack_depth, overflow: true },
-                    true -> {
-                        stack[stack_depth] = argument_table[argument_index];
-                        push_argument_slice(argument_table, argument_index + 1u64, argument_end, stack, stack_depth + 1u64)
-                    }
-                }
-        }
-    }
-
-    machine drain_expression_stack(
-        statement_table: @mutable [StatementRetargetRow],
-        transition_table: @mutable [TransitionRetargetRow],
-        expression_table: @mutable [ExpressionRetargetRow],
-        argument_table: @[u32],
-        rule_table: @[RetargetRuleRow],
-        visited: @mutable [u64],
-        touched: @mutable [u32],
-        touched_count: u64,
-        stack: @mutable [u32],
-        stack_depth: u64,
-        visited_count: u64,
-        retargeted_count: u64,
-        remaining_steps: u64
-    ) -> WalkCounters
-        terminates by remaining_steps {
-        transition stack_depth == 0u64 {
-            true -> WalkCounters {
-                    touched_count: touched_count,
-                    visited_count: visited_count,
-                    retargeted_count: retargeted_count,
-                    overflow: false
-                },
-            false ->
-                match remaining_steps == 0u64 {
-                    true -> WalkCounters {
-                            touched_count: touched_count,
-                            visited_count: visited_count,
-                            retargeted_count: retargeted_count,
-                            overflow: true
-                        },
-                    false -> {
-                        let top_slot: u64 = stack_depth - 1u64;
-                        let next_steps: u64 = remaining_steps - 1u64;
-                        match top_slot >= stack.length {
-                            true ->
-                                WalkCounters {
-                                    touched_count: touched_count,
-                                    visited_count: visited_count,
-                                    retargeted_count: retargeted_count,
-                                    overflow: true
-                                },
-                            false -> {
-                                let expression_id: u32 = stack[top_slot];
-                                let expression_slot: u64 = expression_id as u64;
-                                match expression_id == CALL_SELECTION_ABSENT {
-                                    true ->
-                                        drain_expression_stack(
-                                            statement_table,
-                                            transition_table,
-                                            expression_table,
-                                            argument_table,
-                                            rule_table,
-                                            visited,
-                                            touched,
-                                            touched_count,
-                                            stack,
-                                            top_slot,
-                                            visited_count,
-                                            retargeted_count,
-                                            next_steps
-                                        ),
-                                    false ->
-                                        match expression_slot >= expression_table.length {
-                                            true ->
-                                                WalkCounters {
-                                                    touched_count: touched_count,
-                                                    visited_count: visited_count,
-                                                    retargeted_count: retargeted_count,
-                                                    overflow: true
-                                                },
-                                            false -> {
-                                                let word_index: u64 = expression_slot >> 6u64;
-                                                let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
-                                                match word_index >= visited.length {
-                                                    true ->
-                                                        WalkCounters {
-                                                            touched_count: touched_count,
-                                                            visited_count: visited_count,
-                                                            retargeted_count: retargeted_count,
-                                                            overflow: true
-                                                        },
-                                                    false -> {
-                                                        let already_seen: bool8 = (visited[word_index] & bit_mask) != 0u64;
-                                                        match already_seen {
-                                                            true ->
-                                                                drain_expression_stack(
-                                                                    statement_table,
-                                                                    transition_table,
-                                                                    expression_table,
-                                                                    argument_table,
-                                                                    rule_table,
-                                                                    visited,
-                                                                    touched,
-                                                                    touched_count,
-                                                                    stack,
-                                                                    top_slot,
-                                                                    visited_count,
-                                                                    retargeted_count,
-                                                                    next_steps
-                                                                ),
-                                                            false ->
-                                                                match visited[word_index] == 0u64 && touched_count >= touched.length {
-                                                                    true ->
-                                                                        WalkCounters {
-                                                                            touched_count: touched_count,
-                                                                            visited_count: visited_count,
-                                                                            retargeted_count: retargeted_count,
-                                                                            overflow: true
-                                                                        },
-                                                                    false -> {
-                                                                        let next_touched: u64 = match visited[word_index] == 0u64 && touched_count < touched.length {
-                                                                            true -> {
-                                                                                touched[touched_count] = clamp_u64_to_u32(word_index);
-                                                                                touched_count + 1u64
-                                                                            },
-                                                                            false -> touched_count
-                                                                        };
-                                                                        visited[word_index] = visited[word_index] | bit_mask;
-                                                                        let node: ExpressionRetargetRow = expression_table[expression_slot];
-                                                                        let next_retargeted: u64 = match node.expression_kind == EXPRESSION_KIND_CALL {
-                                                                            false -> retargeted_count,
-                                                                            true -> {
-                                                                                let replacement: u32 = find_retarget_replacement(
-                                                                                    rule_table,
-                                                                                    0u64,
-                                                                                    node.target_symbol,
-                                                                                    node.receiver_symbol,
-                                                                                    node.member_name_hash,
-                                                                                    node.receiver_expression == CALL_SELECTION_ABSENT
-                                                                                );
-                                                                                match replacement != CALL_SELECTION_ABSENT && !node.has_requirement_application {
-                                                                                    true -> {
-                                                                                        expression_table[expression_slot] = ExpressionRetargetRow {
-                                                                                            expression_kind: node.expression_kind,
-                                                                                            target_symbol: replacement,
-                                                                                            receiver_expression: node.receiver_expression,
-                                                                                            receiver_symbol: node.receiver_symbol,
-                                                                                            member_name_hash: node.member_name_hash,
-                                                                                            has_requirement_application: node.has_requirement_application,
-                                                                                            first_child_expression: node.first_child_expression,
-                                                                                            second_child_expression: node.second_child_expression,
-                                                                                            argument_start: node.argument_start,
-                                                                                            argument_count: node.argument_count,
-                                                                                            block_statement_start: node.block_statement_start,
-                                                                                            block_statement_count: node.block_statement_count
-                                                                                        };
-                                                                                        saturating_inc_u64(retargeted_count)
-                                                                                    },
-                                                                                    false -> retargeted_count
-                                                                                }
-                                                                            }
-                                                                        };
-                                                                        let p1: ArgPushResult = push_opt_expr(node.first_child_expression, stack, top_slot);
-                                                                        match p1.overflow {
-                                                                            true ->
-                                                                                WalkCounters {
-                                                                                    touched_count: next_touched,
-                                                                                    visited_count: saturating_inc_u64(visited_count),
-                                                                                    retargeted_count: next_retargeted,
-                                                                                    overflow: true
-                                                                                },
-                                                                            false -> {
-                                                                                let p2: ArgPushResult = push_opt_expr(
-                                                                                    node.second_child_expression,
-                                                                                    stack,
-                                                                                    p1.stack_depth
-                                                                                );
-                                                                                match p2.overflow {
-                                                                                    true ->
-                                                                                        WalkCounters {
-                                                                                            touched_count: next_touched,
-                                                                                            visited_count: saturating_inc_u64(visited_count),
-                                                                                            retargeted_count: next_retargeted,
-                                                                                            overflow: true
-                                                                                        },
-                                                                                    false -> {
-                                                                                        let p3: ArgPushResult = push_opt_expr(
-                                                                                            node.receiver_expression,
-                                                                                            stack,
-                                                                                            p2.stack_depth
-                                                                                        );
-                                                                                        match p3.overflow {
-                                                                                            true ->
-                                                                                                WalkCounters {
-                                                                                                    touched_count: next_touched,
-                                                                                                    visited_count: saturating_inc_u64(visited_count),
-                                                                                                    retargeted_count: next_retargeted,
-                                                                                                    overflow: true
-                                                                                                },
-                                                                                            false -> {
-                                                                                                let argument_start: u64 = node.argument_start as u64;
-                                                                                                let argument_len: u64 = node.argument_count as u64;
-                                                                                                match argument_start <= argument_table.length
-                                                                                                        && argument_len <= argument_table.length - argument_start {
-                                                                                                    false ->
-                                                                                                        WalkCounters {
-                                                                                                            touched_count: next_touched,
-                                                                                                            visited_count: saturating_inc_u64(visited_count),
-                                                                                                            retargeted_count: next_retargeted,
-                                                                                                            overflow: true
-                                                                                                        },
-                                                                                                    true -> {
-                                                                                                        let p4: ArgPushResult = push_argument_slice(
-                                                                                                            argument_table,
-                                                                                                            argument_start,
-                                                                                                            argument_start + argument_len,
-                                                                                                            stack,
-                                                                                                            p3.stack_depth
-                                                                                                        );
-                                                                                                        match p4.overflow {
-                                                                                                            true ->
-                                                                                                                WalkCounters {
-                                                                                                                    touched_count: next_touched,
-                                                                                                                    visited_count: saturating_inc_u64(visited_count),
-                                                                                                                    retargeted_count: next_retargeted,
-                                                                                                                    overflow: true
-                                                                                                                },
-                                                                                                            false ->
-                                                                                                                drain_expression_stack(
-                                                                                                                    statement_table,
-                                                                                                                    transition_table,
-                                                                                                                    expression_table,
-                                                                                                                    argument_table,
-                                                                                                                    rule_table,
-                                                                                                                    visited,
-                                                                                                                    touched,
-                                                                                                                    next_touched,
-                                                                                                                    stack,
-                                                                                                                    p4.stack_depth,
-                                                                                                                    saturating_inc_u64(visited_count),
-                                                                                                                    next_retargeted,
-                                                                                                                    next_steps
-                                                                                                                )
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-        }
-    }
-
-    machine drain_declaration_expressions(
-        declarations: @[u32],
-        declaration_index: u64,
-        statement_table: @mutable [StatementRetargetRow],
-        transition_table: @mutable [TransitionRetargetRow],
-        expression_table: @mutable [ExpressionRetargetRow],
-        argument_table: @[u32],
-        rule_table: @[RetargetRuleRow],
-        visited: @mutable [u64],
-        touched: @mutable [u32],
-        touched_count: u64,
-        stack: @mutable [u32],
-        visited_count: u64,
-        retargeted_count: u64
-    ) -> WalkCounters
-        requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index {
-        transition declaration_index < declarations.length {
-            false -> WalkCounters {
-                    touched_count: touched_count,
-                    visited_count: visited_count,
-                    retargeted_count: retargeted_count,
-                    overflow: false
-                },
-            true -> {
-                let p0: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
-                match p0.overflow {
-                    true -> WalkCounters {
-                            touched_count: touched_count,
-                            visited_count: visited_count,
-                            retargeted_count: retargeted_count,
-                            overflow: true
-                        },
-                    false -> {
-                        let step_budget: u64 = compute_drain_step_budget(p0.stack_depth, expression_table.length, stack.length);
-                        let step: WalkCounters = drain_expression_stack(
-                            statement_table,
-                            transition_table,
-                            expression_table,
-                            argument_table,
-                            rule_table,
-                            visited,
-                            touched,
-                            touched_count,
-                            stack,
-                            p0.stack_depth,
-                            visited_count,
-                            retargeted_count,
-                            step_budget
-                        );
-                        match step.overflow {
-                            true -> step,
-                            false ->
-                                drain_declaration_expressions(
-                                    declarations,
-                                    declaration_index + 1u64,
-                                    statement_table,
-                                    transition_table,
-                                    expression_table,
-                                    argument_table,
-                                    rule_table,
-                                    visited,
-                                    touched,
-                                    step.touched_count,
-                                    stack,
-                                    step.visited_count,
-                                    step.retargeted_count
-                                )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine walk_statements(
-        statement_index: u64,
-        statement_end: u64,
-        statement_table: @mutable [StatementRetargetRow],
-        transition_table: @mutable [TransitionRetargetRow],
-        expression_table: @mutable [ExpressionRetargetRow],
-        argument_table: @[u32],
-        rule_table: @[RetargetRuleRow],
-        visited: @mutable [u64],
-        touched: @mutable [u32],
-        touched_count: u64,
-        stack: @mutable [u32],
-        visited_count: u64,
-        retargeted_count: u64,
-        clear_per_statement: bool8
-    ) -> WalkCounters
-        requires statement_index <= statement_end && statement_end <= statement_table.length
-        terminates by statement_end - statement_index {
-        transition statement_index < statement_end {
-            false -> WalkCounters {
-                    touched_count: touched_count,
-                    visited_count: visited_count,
-                    retargeted_count: retargeted_count,
-                    overflow: false
-                },
-            true -> {
-                let active_touched: u64 = match clear_per_statement {
-                    true -> {
-                        sparse_visited_clear(visited, touched, 0u64, touched_count);
-                        0u64
-                    },
-                    false -> touched_count
-                };
-                let statement: StatementRetargetRow = statement_table[statement_index];
-                let after_call_retarget: u64 = match statement.statement_kind == STATEMENT_KIND_CALL {
-                    false -> retargeted_count,
-                    true -> {
-                        let replacement: u32 = find_retarget_replacement(
-                            rule_table,
-                            0u64,
-                            statement.target_symbol,
-                            statement.receiver_symbol,
-                            statement.member_name_hash,
-                            statement.local_receiver
-                        );
-                        match replacement != CALL_SELECTION_ABSENT {
-                            true -> {
-                                statement_table[statement_index] = StatementRetargetRow {
-                                    statement_kind: statement.statement_kind,
-                                    target_symbol: replacement,
-                                    receiver_symbol: statement.receiver_symbol,
-                                    member_name_hash: statement.member_name_hash,
-                                    local_receiver: statement.local_receiver,
-                                    argument_count: statement.argument_count,
-                                    primary_expression: statement.primary_expression,
-                                    secondary_expression: statement.secondary_expression,
-                                    transition_target_index: statement.transition_target_index
-                                };
-                                saturating_inc_u64(retargeted_count)
-                            },
-                            false -> retargeted_count
-                        }
-                    }
-                };
-                let transition_oob: bool8 = statement.statement_kind == STATEMENT_KIND_TRANSITION && statement.transition_target_index != CALL_SELECTION_ABSENT
-                    && (statement.transition_target_index as u64) >= transition_table.length;
-                match transition_oob {
-                    true -> WalkCounters {
-                            touched_count: active_touched,
-                            visited_count: visited_count,
-                            retargeted_count: after_call_retarget,
-                            overflow: true
-                        },
-                    false -> {
-                        let after_transition_retarget: u64 = match statement.statement_kind == STATEMENT_KIND_TRANSITION && statement.transition_target_index != CALL_SELECTION_ABSENT
-                                && (statement.transition_target_index as u64) < transition_table.length {
-                            false -> after_call_retarget,
-                            true -> {
-                                let transition_slot: u64 = statement.transition_target_index as u64;
-                                let target_row: TransitionRetargetRow = transition_table[transition_slot];
-                                match target_row.is_named {
-                                    false -> after_call_retarget,
-                                    true -> {
-                                        let replacement: u32 = find_retarget_replacement(
-                                            rule_table,
-                                            0u64,
-                                            target_row.symbol,
-                                            target_row.receiver_symbol,
-                                            target_row.member_name_hash,
-                                            target_row.local_receiver
-                                        );
-                                        match replacement != CALL_SELECTION_ABSENT {
-                                            true -> {
-                                                let next_head: u32 = match target_row.head_symbol == target_row.symbol {
-                                                    true -> replacement,
-                                                    false -> target_row.head_symbol
-                                                };
-                                                transition_table[transition_slot] = TransitionRetargetRow {
-                                                    is_named: target_row.is_named,
-                                                    symbol: replacement,
-                                                    head_symbol: next_head,
-                                                    receiver_symbol: target_row.receiver_symbol,
-                                                    member_name_hash: target_row.member_name_hash,
-                                                    local_receiver: target_row.local_receiver,
-                                                    argument_count: target_row.argument_count,
-                                                    argument_start: target_row.argument_start
-                                                };
-                                                saturating_inc_u64(after_call_retarget)
-                                            },
-                                            false -> after_call_retarget
-                                        }
-                                    }
-                                }
-                            }
-                        };
-                        let p_prim: ArgPushResult = push_opt_expr(statement.primary_expression, stack, 0u64);
-                        match p_prim.overflow {
-                            true ->
-                                WalkCounters {
-                                    touched_count: active_touched,
-                                    visited_count: visited_count,
-                                    retargeted_count: after_transition_retarget,
-                                    overflow: true
-                                },
-                            false -> {
-                                let p_sec: ArgPushResult = push_opt_expr(statement.secondary_expression, stack, p_prim.stack_depth);
-                                match p_sec.overflow {
-                                    true ->
-                                        WalkCounters {
-                                            touched_count: active_touched,
-                                            visited_count: visited_count,
-                                            retargeted_count: after_transition_retarget,
-                                            overflow: true
-                                        },
-                                    false -> {
-                                        let step_budget: u64 = compute_drain_step_budget(p_sec.stack_depth, expression_table.length, stack.length);
-                                        let step: WalkCounters = drain_expression_stack(
-                                            statement_table,
-                                            transition_table,
-                                            expression_table,
-                                            argument_table,
-                                            rule_table,
-                                            visited,
-                                            touched,
-                                            active_touched,
-                                            stack,
-                                            p_sec.stack_depth,
-                                            visited_count,
-                                            after_transition_retarget,
-                                            step_budget
-                                        );
-                                        match step.overflow {
-                                            true -> step,
-                                            false ->
-                                                walk_statements(
-                                                    statement_index + 1u64,
-                                                    statement_end,
-                                                    statement_table,
-                                                    transition_table,
-                                                    expression_table,
-                                                    argument_table,
-                                                    rule_table,
-                                                    visited,
-                                                    touched,
-                                                    step.touched_count,
-                                                    stack,
-                                                    step.visited_count,
-                                                    step.retargeted_count,
-                                                    clear_per_statement
-                                                )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
