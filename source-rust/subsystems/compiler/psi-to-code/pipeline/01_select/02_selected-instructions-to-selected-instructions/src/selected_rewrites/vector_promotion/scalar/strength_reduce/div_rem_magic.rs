@@ -179,7 +179,7 @@ pub(super) fn fold(
         let idx = reg.0 as usize;
         defs.get(idx) == Some(&1)
             && uses.get(idx) == Some(&1)
-            && !pinned_or_tied.get(idx).copied().unwrap_or(true)
+            && pinned_or_tied.get(idx) == Some(&false)
     };
     let operands_unpinned = |inst: &SelectedInstruction| {
         inst.operands

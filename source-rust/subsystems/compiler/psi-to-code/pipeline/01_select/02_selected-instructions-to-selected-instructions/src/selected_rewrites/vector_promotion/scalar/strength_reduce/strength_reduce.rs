@@ -2221,14 +2221,8 @@ fn fold_branch_range_checks(
                         || !same_edge_bindings(&shared1.bindings, &shared2.bindings)
                         || shared2.structural_bindings != shared1.structural_bindings
                         || shared2.structural_case != shared1.structural_case
-                        || flags_live_on_entry
-                            .get(shared1.block.0 as usize)
-                            .copied()
-                            .unwrap_or(true)
-                        || flags_live_on_entry
-                            .get(other2.block.0 as usize)
-                            .copied()
-                            .unwrap_or(true)
+                        || flags_live_on_entry.get(shared1.block.0 as usize) != Some(&false)
+                        || flags_live_on_entry.get(other2.block.0 as usize) != Some(&false)
                     {
                         continue;
                     }
@@ -2536,12 +2530,9 @@ pub(super) fn flags_dead_into_successors(
     terminator: &SelectedTerminator,
     flags_live_on_entry: &[bool],
 ) -> bool {
-    terminator_successors(terminator).into_iter().all(|succ| {
-        !flags_live_on_entry
-            .get(succ.block.0 as usize)
-            .copied()
-            .unwrap_or(true)
-    })
+    terminator_successors(terminator)
+        .into_iter()
+        .all(|succ| flags_live_on_entry.get(succ.block.0 as usize) == Some(&false))
 }
 
 fn flags_dead_after(

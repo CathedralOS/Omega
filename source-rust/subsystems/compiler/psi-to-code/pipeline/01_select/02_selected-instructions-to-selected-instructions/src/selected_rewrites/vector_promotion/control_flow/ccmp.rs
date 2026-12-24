@@ -380,7 +380,7 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
 // are never treated as single-def or dead.
 #[inline]
 fn is_multi_def_vreg(is_multi_def: &[bool], vreg: VirtualRegisterId) -> bool {
-    is_multi_def.get(vreg.0 as usize).copied().unwrap_or(true)
+    is_multi_def.get(vreg.0 as usize) != Some(&false)
 }
 
 #[derive(Clone, Copy, Default)]

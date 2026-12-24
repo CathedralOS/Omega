@@ -2339,7 +2339,7 @@ fn wide_vector_operation(kind: SelectedInstructionKind) -> bool {
 fn instruction_dirties_upper_ymm(
     inst: &SelectedInstruction,
     vec256_vregs: &[bool],
-    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+    direct_callee_dirty: &impl Fn(semantic_vocabulary::MachineId) -> bool,
 ) -> bool {
     if wide_vector_operation(inst.kind) {
         return true;
@@ -2376,7 +2376,7 @@ fn compute_upper_ymm_states(
     function: &SelectedFunction,
     entry_state: UpperYmmState,
     vec256_vregs: &[bool],
-    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+    direct_callee_dirty: &impl Fn(semantic_vocabulary::MachineId) -> bool,
 ) -> (Vec<Option<UpperYmmState>>, Vec<Option<UpperYmmState>>) {
     let block_count = function.blocks.len();
     let block_index_by_id = build_block_index_map(function);
@@ -2448,8 +2448,8 @@ pub(crate) fn verify_path_sensitive_vzeroupper(
     entry_state: UpperYmmState,
     vec256_class: RegisterClassId,
     emit_before_return: bool,
-    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
-    call_needs_vzeroupper: &dyn Fn(&SelectedInstructionKind) -> bool,
+    direct_callee_dirty: &impl Fn(semantic_vocabulary::MachineId) -> bool,
+    call_needs_vzeroupper: &impl Fn(&SelectedInstructionKind) -> bool,
 ) -> Result<(), VZeroUpperVerificationError> {
     let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
     let block_count = function.blocks.len();
@@ -2921,8 +2921,8 @@ fn insert_late_vzeroupper(
     vzeroupper_row: &RegisterInstructionConstraint,
     jump_key: RegisterConstraintKey,
     emit_before_return: bool,
-    direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
-    call_needs_vzeroupper: &dyn Fn(&SelectedInstructionKind) -> bool,
+    direct_callee_dirty: &impl Fn(semantic_vocabulary::MachineId) -> bool,
+    call_needs_vzeroupper: &impl Fn(&SelectedInstructionKind) -> bool,
 ) -> bool {
     let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
     let mut next_inst_id = function
@@ -3573,7 +3573,7 @@ mod flag_reuse;
 mod flat_collections;
 #[path = "control_flow/if_convert.rs"]
 mod if_convert;
-#[path = "cleanup/licm.rs"]
+#[path = "cleanup/licm/licm.rs"]
 mod licm;
 #[path = "control_flow/literal_speculation.rs"]
 mod literal_speculation;

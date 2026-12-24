@@ -646,7 +646,16 @@ impl<'a> BlockDisjointInfo<'a> {
                 // A non-escaping local or pre-call outgoing slot is disjoint from any
                 // access whose base pointer is not derived from that same slot.
                 (_, SlotOriginLookup::Overflow) => false,
-                _ => true,
+                (
+                    SlotAccessOrigin::NonEscapingLocal(_, _),
+                    SlotOriginLookup::None
+                    | SlotOriginLookup::Known(SlotAccessOrigin::PreCallOutgoing(_, _)),
+                )
+                | (
+                    SlotAccessOrigin::PreCallOutgoing(_, _),
+                    SlotOriginLookup::None
+                    | SlotOriginLookup::Known(SlotAccessOrigin::NonEscapingLocal(_, _)),
+                ) => true,
             };
         }
 
