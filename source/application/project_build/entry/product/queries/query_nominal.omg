@@ -117,6 +117,11 @@ machine filename(
 
 // Only a direct monomorphic data declaration can use this encoding.
 // An alias or a constrained type must retain its full application.
+public data ParamResult [copy] {
+    span: |records|::ByteSpan;
+    err: u8;
+}
+
 public machine parameter(
     file: @|custody|::SourceFile,
     reference: |syntax|::PageHandle,
@@ -129,30 +134,257 @@ public machine parameter(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> |records|::ByteSpan {
+    parameter_reason(file, reference, generation, qualified, tables, product, typed, expected, output, writer).span
+}
+
+public machine parameter_reason(
+    file: @|custody|::SourceFile,
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> ParamResult {
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     let index: u64 = (reference.arena_index as u64) -| 1;
+    let kind: u8 = |typing|::type_kind(@typed.pool, expected);
     transition {
-        |typing|::type_kind(@typed.pool, expected) != |typing|::TY_KIND_DATA ->
-            builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer),
+        kind == |typing|::TY_KIND_ARRAY -> fixed_array(file, reference, generation, qualified, tables, product, typed, expected, output, writer),
+        _ -> non_array_parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer)
+    }
+}
+
+machine non_array_parameter(
+    file: @|custody|::SourceFile,
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> ParamResult {
+    let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    let index: u64 = (reference.arena_index as u64) -| 1;
+    let kind: u8 = |typing|::type_kind(@typed.pool, expected);
+    transition {
+        kind != |typing|::TY_KIND_DATA -> {
+            let b: |records|::ByteSpan = builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer);
+            match b.len == 0 {
+                true -> ParamResult { span: empty, err: 10u8 +| kind },
+                false -> ParamResult { span: b, err: 0u8 }
+            }
+        },
         !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
-            empty,
+            ParamResult { span: empty, err: 1u8 },
         reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
-            empty,
-        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) -> empty,
-        index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> empty,
+            ParamResult { span: empty, err: 2u8 },
+        !(tables.type_references.nodes[index] in |types|::TypeReferenceNode::Named) -> ParamResult { span: empty, err: 3u8 },
+        index >= product.type_syms.length || index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected ->
+            ParamResult { span: empty, err: 4u8 },
         _ -> {
             let symbol: u32 = product.type_syms[index];
             let slot: u64 = (symbol as u64) -| 1;
             transition {
                 symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
-                    empty,
-                product.symbol_kind[slot] != |symbols|::KIND_DATA || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION -> empty,
+                    ParamResult { span: empty, err: 5u8 },
+                product.symbol_kind[slot] != |symbols|::KIND_DATA || product.symbol_decl_index[slot] == |symbols|::NO_ROOT_DECLARATION ->
+                    ParamResult { span: empty, err: 6u8 },
                 product.data_lifetime_count[slot] != 0 || product.type_parameters[slot].count != 0 || typed.data_parameters[slot].arguments != 0 || typed.data_parameters[slot].lifetimes != 0 ->
-                    empty,
-                typed.sym_types[slot] != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> empty,
+                    ParamResult { span: empty, err: 7u8 },
+                typed.sym_types[slot] != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> ParamResult { span: empty, err: 8u8 },
                 _ -> {
                     let id: u32 = filename(file, product, product.symbol_parent[slot]);
-                    write_name(file, |executed|::path(@product.names, id), |executed|::path(@product.names, product.symbol_name[slot]), output, writer)
+                    let w: |records|::ByteSpan = write_name(
+                        file,
+                        |executed|::path(@product.names, id),
+                        |executed|::path(@product.names, product.symbol_name[slot]),
+                        output,
+                        writer
+                    );
+                    match w.len == 0 {
+                        true -> ParamResult { span: empty, err: 9u8 },
+                        false -> ParamResult { span: w, err: 0u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fixed_array(
+    file: @|custody|::SourceFile,
+    reference: |syntax|::PageHandle,
+    generation: u32,
+    qualified: bool8,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> ParamResult {
+    mutable lengths: [u64; 16];
+    let start: u64 = writer.length;
+    unwrap_array(file, reference, generation, qualified, tables, product, typed, expected, output, writer, @mutable lengths[..], 0, start)
+
+    machine unwrap_array(
+        file: @|custody|::SourceFile,
+        reference: |syntax|::PageHandle,
+        generation: u32,
+        qualified: bool8,
+        tables: @|trees|::SyntaxTreeTables,
+        product: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|typing|::TypedSyntaxSideTable,
+        expected: u32,
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer,
+        lengths: @mutable [u64],
+        depth: u64,
+        start: u64
+    ) -> ParamResult
+        requires lengths.length >= 16 && depth <= 16
+        terminates by 16 - depth {
+        let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+        let index: u64 = (reference.arena_index as u64) -| 1;
+        transition {
+            depth == 16 || reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
+                ParamResult { span: empty, err: 2u8 },
+            index >= typed.type_ref_types.length || typed.type_ref_types[index] != expected -> ParamResult { span: empty, err: 4u8 },
+            _ ->
+                match tables.type_references.nodes[index] {
+                    |types|::TypeReferenceNode::FixedArray { element_type, length } ->
+                        match length {
+                            |types|::FixedArrayLength::Literal { value } -> {
+                                let matches_length: bool8 = match |typing|::array_length(@typed.pool, expected) {
+                                    |typing|::FixedArrayLength::Literal { value as actual } -> actual == value,
+                                    _ -> false
+                                };
+                                match !matches_length {
+                                    true -> ParamResult { span: empty, err: 4u8 },
+                                    false -> {
+                                        let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
+                                        lengths[depth] = value;
+                                        |encoding|::append(output, writer, "array(");
+                                        transition |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
+                                            true ->
+                                                unwrap_array(
+                                                    file,
+                                                    element_type,
+                                                    generation,
+                                                    qualified,
+                                                    tables,
+                                                    product,
+                                                    typed,
+                                                    elem_ty,
+                                                    output,
+                                                    writer,
+                                                    lengths,
+                                                    depth + 1,
+                                                    start
+                                                ),
+                                            false -> {
+                                                let elem: ParamResult = non_array_parameter(
+                                                    file,
+                                                    element_type,
+                                                    generation,
+                                                    qualified,
+                                                    tables,
+                                                    product,
+                                                    typed,
+                                                    elem_ty,
+                                                    output,
+                                                    writer
+                                                );
+                                                close_arrays(output, writer, @lengths[..depth + 1], depth + 1);
+                                                transition elem.span.len == 0 || !writer.ok {
+                                                    true -> ParamResult { span: empty, err: elem.err },
+                                                    false -> ParamResult {
+                                                            span: |records|::ByteSpan { start: start, len: writer.length -| start },
+                                                            err: 0u8
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> ParamResult { span: empty, err: 3u8 }
+                        },
+                    _ -> ParamResult { span: empty, err: 3u8 }
+                }
+        }
+    }
+
+    machine close_arrays(
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer,
+        lengths: @[u64],
+        remaining: u64
+    )
+        requires remaining <= lengths.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                |encoding|::append(output, writer, ",literal(");
+                append_decimal(output, writer, lengths[remaining - 1]);
+                |encoding|::append(output, writer, "))");
+                close_arrays(output, writer, lengths, remaining - 1)
+            }
+        }
+    }
+
+    machine append_decimal(
+        output: @mutable [u8],
+        writer: @mutable |encoding|::Writer,
+        value: u64
+    ) {
+        mutable digits: [u8; 20];
+        let used: u64 = fill_digits(value, @mutable digits[..], 0);
+        write_reversed(@digits[..used], output, writer, used);
+
+        machine fill_digits(
+            remaining: u64,
+            buf: @mutable [u8],
+            count: u64
+        ) -> u64
+            requires buf.length >= 20 && count <= 20
+            ensures result <= 20
+            terminates by 20 - count {
+            transition count == 20 {
+                true -> count,
+                false -> {
+                    let digit: u8 = 48u8 +| ((remaining % 10u64) as u8);
+                    buf[count] = digit;
+                    let next: u64 = remaining / 10u64;
+                    transition next == 0u64 {
+                        true -> count + 1,
+                        false -> fill_digits(next, buf, count + 1)
+                    }
+                }
+            }
+        }
+
+        machine write_reversed(
+            buf: @[u8],
+            output: @mutable [u8],
+            writer: @mutable |encoding|::Writer,
+            left: u64
+        )
+            requires left <= buf.length
+            terminates by left {
+            transition left == 0 {
+                true -> {},
+                false -> {
+                    |encoding|::append(output, writer, @buf[left - 1..left]);
+                    write_reversed(buf, output, writer, left - 1)
                 }
             }
         }

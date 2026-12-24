@@ -29,6 +29,7 @@ public data Status [copy] {
 // carries verified PM keys and member-relative inventory ranges.
 public data Issuer<'input> [copy] {
     case Local(directory: @'input [u8]);
+    case Installed(directory: u64, package_key: [u8; 32], text: @'input [u8]);
     case Request(bytes: @'input [u8], count: u64, member: |children|::Member);
 }
 
@@ -512,6 +513,11 @@ machine requester<'input>(
                 Package::Unavailable -> Status::Unavailable,
                 Package::Found { key, root, text } -> remember(result, key, root, text)
             },
+        Issuer::Installed { directory, package_key, text } ->
+            match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: package_key }) && text.length != 0 {
+                false -> Status::Invalid,
+                true -> remember(result, |graph|::PackageKeyDigest { bytes: package_key }, Root::Bundled { directory: directory }, text)
+            },
         Issuer::Local { directory } ->
             match directory.length == 0 || |paths|::root_prefix_length(directory) == 0 {
                 true -> Status::Unavailable,
@@ -575,6 +581,24 @@ machine bind<'input>(
                         Package::Invalid -> Connect::Invalid
                     }
                 },
+                Issuer::Installed { .. } ->
+                    match source {
+                        |children|::Captured::Bundled { member } ->
+                            match member {
+                                |children|::Member::Installed { directory, package_key,.. } -> {
+                                    let start: u64 = declared.offset;
+                                    let size: u64 = declared.length;
+                                    transition {
+                                        size == 0 || start >= names.length || size > names.length - start -> Connect::Invalid,
+                                        !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) ->
+                                            Connect::Invalid,
+                                        _ -> connect(result, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
+                                    }
+                                },
+                                _ -> Connect::Unavailable
+                            },
+                        |children|::Captured::Path { .. } -> Connect::Invalid
+                    },
                 Issuer::Local { .. } ->
                     match source {
                         |children|::Captured::Bundled { member } ->

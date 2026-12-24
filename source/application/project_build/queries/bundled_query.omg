@@ -184,7 +184,7 @@ machine populate_deps<'bytes, 'members>(
                 transition {
                     at >= limit -> false,
                     limit == count -> true,
-                    count >= closure.locations.length || at > count -> false,
+                    count >= closure.locations.length -> false,
                     _ -> {
                         shift_locations(@mutable closure.locations[..], at, count);
                         closure.locations[at] = |packages|::Location { root: root, text: |views|::FieldSpan { .. } };

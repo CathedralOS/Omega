@@ -167,10 +167,20 @@ machine select(
     let at: u64 = path.start.arena_index as u64;
     let count: u64 = product.file_alias_count;
     transition {
-        domain.arguments.count != 0 || path.count != 1 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
+        domain.arguments.count != 0 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
+        path.count != 1 && path.count != 2 -> false,
+        path.count == 2 && (domain.name.qualifier.kind != |ids|::IDENT_KIND_MISSING || at >= table.used || at >= table.names.length) -> false,
         carrier == 0 || (carrier as u64) > product.symbol_name.length || count > product.file_aliases.length -> false,
         _ -> {
-            let leaf: u32 = name(table.names[at - 1], generation, file, source, product);
+            let owner_name: u32 = product.symbol_name[(carrier - 1) as u64];
+            let leaf: u32 = match path.count == 2 {
+                true ->
+                    match name(table.names[at - 1], generation, file, source, product) == owner_name {
+                        true -> name(table.names[at], generation, file, source, product),
+                        false -> 0
+                    },
+                false -> name(table.names[at - 1], generation, file, source, product)
+            };
             // A local domain can attach to an imported carrier. Only an
             // absent qualifier selects this page. A rejected import stays rejected.
             let scope: u32 = match domain.name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
@@ -187,7 +197,7 @@ machine select(
                     encode(
                         file,
                         |executed|::path(@product.names, filename),
-                        |executed|::path(@product.names, product.symbol_name[(carrier - 1) as u64]),
+                        |executed|::path(@product.names, owner_name),
                         |executed|::path(@product.names, leaf),
                         qualified,
                         output,

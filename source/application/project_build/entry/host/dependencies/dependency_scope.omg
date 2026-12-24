@@ -27,6 +27,9 @@ public data Frame [copy] {
     directory: |views|::FieldSpan;
     package: |views|::FieldSpan;
     result: |receiver|::Invocation;
+    bundled: bool8;
+    bundled_directory: u64;
+    bundled_key: [u8; 32];
 }
 
 public data Row [copy] {
@@ -94,6 +97,36 @@ public machine enter(
     stack: @mutable Stack,
     packages: @mutable |closure|::Closure
 ) -> Step {
+    mutable empty_key: [u8; 32];
+    enter_frame(issuer, directory, false, 0, empty_key, result, product, siblings, stack, packages)
+}
+
+public machine enter_bundled(
+    issuer: @|requests|::Host,
+    directory: @[u8],
+    bundled_directory: u64,
+    bundled_key: [u8; 32],
+    result: |receiver|::Invocation,
+    product: @[u8],
+    siblings: @mutable |children|::Workspace,
+    stack: @mutable Stack,
+    packages: @mutable |closure|::Closure
+) -> Step {
+    enter_frame(issuer, directory, true, bundled_directory, bundled_key, result, product, siblings, stack, packages)
+}
+
+machine enter_frame(
+    issuer: @|requests|::Host,
+    directory: @[u8],
+    bundled: bool8,
+    bundled_directory: u64,
+    bundled_key: [u8; 32],
+    result: |receiver|::Invocation,
+    product: @[u8],
+    siblings: @mutable |children|::Workspace,
+    stack: @mutable Stack,
+    packages: @mutable |closure|::Closure
+) -> Step {
     let count: u64 = issuer.registrations.count;
     let prior: u64 = siblings.pending;
     let name: u64 = |children|::package_length(result);
@@ -133,7 +166,10 @@ public machine enter(
                                 requests: |views|::FieldSpan { offset: names.next_pos, length: issuer.used },
                                 directory: |views|::FieldSpan { offset: issued.next_pos, length: directory.length },
                                 package: |views|::FieldSpan { offset: root.next_pos, length: name },
-                                result: result
+                                result: result,
+                                bundled: bundled,
+                                bundled_directory: bundled_directory,
+                                bundled_key: bundled_key
                             };
                             stack.depth = depth + 1;
                             stack.count = first + prior + count;
@@ -281,14 +317,30 @@ public machine leave(
                     let root: u64 = frame.directory.offset;
                     match base <= stack.used && stack.used <= stack.text.length && root < base && frame.directory.length == base - root {
                         true ->
-                            |closure|::retain(
-                                packages,
-                                @stack.text[base..stack.used],
-                                |closure|::Issuer::Local { directory: @stack.text[root..base] },
-                                issuer,
-                                siblings,
-                                frame.ceilings
-                            ),
+                            match frame.bundled {
+                                true ->
+                                    |closure|::retain(
+                                        packages,
+                                        @stack.text[base..stack.used],
+                                        |closure|::Issuer::Installed {
+                                            directory: frame.bundled_directory,
+                                            package_key: frame.bundled_key,
+                                            text: @stack.text[base..stack.used]
+                                        },
+                                        issuer,
+                                        siblings,
+                                        frame.ceilings
+                                    ),
+                                false ->
+                                    |closure|::retain(
+                                        packages,
+                                        @stack.text[base..stack.used],
+                                        |closure|::Issuer::Local { directory: @stack.text[root..base] },
+                                        issuer,
+                                        siblings,
+                                        frame.ceilings
+                                    )
+                            },
                         false -> {
                             packages.status = |closure|::Status::Invalid;
                         }

@@ -3750,7 +3750,7 @@ machine accept_child(
                             transition {
                                 length == 0 -> refuse_non_package(command),
                                 pending == 0 -> finish_child(command, path, host, result, pending, child.execution.product_text.length, child),
-                                !(child.cursors[depth].selected in |requests|::Source::Path) ->
+                                !(child.cursors[depth].selected in |requests|::Source::Path) && !(child.cursors[depth].selected in |requests|::Source::Bundled) ->
                                     fail_child(command, name, "bundled dependency requires catalog-relative inputs"),
                                 child.execution.dependencies.last_activation != child.execution.dependencies.host.registrations.owner.activation_id ->
                                     fail_child(command, name, "invalid nested dependency owner"),

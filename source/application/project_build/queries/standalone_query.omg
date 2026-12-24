@@ -29,7 +29,6 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
-use {omega_interpreter}/engine.omg;
 
 // Use page-backed command storage. The Build's own bindings and syntax
 // must remain live while the Product gets checked in its own scope.
@@ -739,7 +738,7 @@ machine reply_with_typed_pages(
             source.length = execution.dependencies.query_length;
             source.name = execution.dependencies.query_name;
             let serial: u64 = execution.dependencies.query_serial;
-            let step: |engine|::RecordStart = |queried|::resume(
+            let outcome: |queried|::Outcome = |queried|::resume_checked(
                 @source,
                 artifact,
                 entry,
@@ -755,18 +754,22 @@ machine reply_with_typed_pages(
                 @mutable work.payload[..],
                 execution
             );
-            |receiver|::after_query(
-                artifact,
-                |build_publication|::sites(publication),
-                @mutable execution.dependencies,
-                source.activation,
-                serial,
-                step,
-                @execution.identities[..],
-                @execution.tables,
-                @mutable execution.vm,
-                @mutable execution.product_text[..]
-            )
+            transition outcome.reason != 0u8 {
+                true -> stop(execution, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
+                false ->
+                    |receiver|::after_query(
+                        artifact,
+                        |build_publication|::sites(publication),
+                        @mutable execution.dependencies,
+                        source.activation,
+                        serial,
+                        outcome.step,
+                        @execution.identities[..],
+                        @execution.tables,
+                        @mutable execution.vm,
+                        @mutable execution.product_text[..]
+                    )
+            }
         }
     }
 }
