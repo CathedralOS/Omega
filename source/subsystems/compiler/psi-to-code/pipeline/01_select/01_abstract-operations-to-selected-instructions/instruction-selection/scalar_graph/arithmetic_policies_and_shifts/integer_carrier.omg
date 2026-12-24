@@ -107,6 +107,16 @@ public machine append(
         true -> {
             program.instructions[at] = instruction;
             program.instruction_count = at + 1;
+            let op_bit: u8 = match {
+                instruction.opcode == |selected|::SEL_OP_CALL_DIRECT -> |selected|::SEL_BATCH_FLAG_DIRECT_CALL,
+                instruction.opcode == |selected|::SEL_OP_STORE_MEM -> |selected|::SEL_BATCH_FLAG_STORE_MEM,
+                _ -> 0u8
+            };
+            let flag_bit: u8 = match instruction.writes_flags || instruction.reads_flags {
+                true -> |selected|::SEL_BATCH_FLAG_FLAGS,
+                false -> 0u8
+            };
+            program.batch_op_flags = program.batch_op_flags | op_bit | flag_bit;
             match program.vreg_count <= dst {
                 true -> {
                     program.vreg_count = dst + 1;

@@ -112,6 +112,8 @@ machine clear_selection(
     out_selected.function_count = 0u64;
     out_selected.block_count = 0u64;
     out_selected.instruction_count = 0u64;
+    out_selected.batch_op_flags = 0u8;
+    out_selected.op_flags_valid = true;
     out_selected.trapping_count = 0u64;
     out_selected.arguments.count = 0;
     out_selected.literals.count = 0;

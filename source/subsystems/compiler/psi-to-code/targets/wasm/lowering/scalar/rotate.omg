@@ -5,6 +5,7 @@
 // rejecting unsafe matches.
 
 use lowering/atomics_and_memory64.omg as am;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // Rotate operation kinds matching `rotate.rs::Kind`.
 public const ROT_KIND_NONE: u8 = 0u8;
@@ -430,12 +431,19 @@ machine zero_u8_loop(
 )
     requires count <= buf.length && idx <= count
     terminates by count - idx {
-    transition idx >= count {
-        true -> {},
-        false -> {
-            buf[idx] = 0u8;
-            zero_u8_loop(buf, idx + 1u64, count)
-        }
+    transition count >= 8u64 && idx <= count - 8u64 {
+        true -> {
+            |byte_obs|::store_u64_le(buf, idx, 0u64);
+            zero_u8_loop(buf, idx + 8u64, count)
+        },
+        false ->
+            match idx >= count {
+                true -> {},
+                false -> {
+                    buf[idx] = 0u8;
+                    zero_u8_loop(buf, idx + 1u64, count)
+                }
+            }
     }
 }
 
