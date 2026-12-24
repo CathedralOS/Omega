@@ -21,5 +21,6 @@ use source_parser as parsing;
 #[path = "../../../../../../../../tests/support/frontend_operations.rs"]
 mod frontend_fixture;
 
+#[path = "side_table/side_table.rs"]
 pub mod side_table;
 pub use side_table::*;
