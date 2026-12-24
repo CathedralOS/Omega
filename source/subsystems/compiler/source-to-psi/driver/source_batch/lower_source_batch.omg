@@ -691,7 +691,7 @@ machine emit(
                     member == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     _ ->
                         |stage05|::lower_machine_with_core(
-                            |stage05|::CoreRankings { .. },
+                            |stage05|::CoreRankings { implicit: true, qualified: false },
                             decoded,
                             @roots.tables,
                             resolved,
@@ -753,7 +753,7 @@ machine emit(
                                     _ -> {
                                         let before: u32 = program.machine_count;
                                         |stage05|::lower_machine_with_core(
-                                            |stage05|::CoreRankings { .. },
+                                            |stage05|::CoreRankings { implicit: true, qualified: false },
                                             decoded,
                                             @roots.tables,
                                             resolved,
@@ -1063,7 +1063,7 @@ public machine lower_single_machine(
                 true -> {},
                 false ->
                     |stage05|::lower_machine_with_core(
-                        |stage05|::CoreRankings { .. },
+                        |stage05|::CoreRankings { implicit: true, qualified: false },
                         @parsed.tokens.decoded_bytes[..used],
                         @parsed.roots.tables,
                         resolved,

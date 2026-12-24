@@ -5414,17 +5414,65 @@ machine drain_worklist(
                                     },
                                     _ -> {
                                         let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
-                                        let selected: u32 = |declarations|::resolve_named_path(
-                                            resolved,
-                                            scope_symbol,
-                                            id,
-                                            name.source_span.source_id as u64,
-                                            match role == WORK_VALUE_PATTERN {
-                                                true -> |declarations|::PathRole::ValuePattern,
-                                                false -> |declarations|::PathRole::Constructor
+                                        let selected: u32 = match application.member.arena_index != 0u32 {
+                                            false ->
+                                                |declarations|::resolve_named_path(
+                                                    resolved,
+                                                    scope_symbol,
+                                                    id,
+                                                    name.source_span.source_id as u64,
+                                                    match role == WORK_VALUE_PATTERN {
+                                                        true -> |declarations|::PathRole::ValuePattern,
+                                                        false -> |declarations|::PathRole::Constructor
+                                                    }
+                                                ),
+                                            true -> {
+                                                let member_index: u64 = application.member.arena_index as u64;
+                                                match member_index > 0u64 && member_index <= tables.expressions.static_arguments.length && member_index <= (tables.expressions.static_count as u64)
+                                                        && application.member.generation == handle.generation {
+                                                    false -> {
+                                                        record_refusal(
+                                                            resolved,
+                                                            REFUSAL_INVALID_HANDLE,
+                                                            name.source_span.span.start as u64,
+                                                            name.source_span.span.end as u64,
+                                                            0u32,
+                                                            0u32
+                                                        );
+                                                        SYMBOL_NONE
+                                                    },
+                                                    true ->
+                                                        match tables.expressions.static_arguments[member_index - 1u64] {
+                                                            |exprs|::StaticMachineArgument::Name { path,.. } -> {
+                                                                let first: u64 = path.start.arena_index as u64;
+                                                                match path.count == 1u32 && first > 0u64 && first <= tables.expressions.path_members.length {
+                                                                    false -> SYMBOL_NONE,
+                                                                    true -> {
+                                                                        let member_ident: |ids|::Identifier = tables.expressions.path_members[first - 1u64];
+                                                                        let leaf: u32 = |declarations|::identifier_name(
+                                                                            source,
+                                                                            @tables.expressions.path_text,
+                                                                            member_ident,
+                                                                            false,
+                                                                            resolved
+                                                                        );
+                                                                        let owner: u32 = |declarations|::resolve_named_path(
+                                                                            resolved,
+                                                                            scope_symbol,
+                                                                            id,
+                                                                            name.source_span.source_id as u64,
+                                                                            |declarations|::PathRole::StaticType
+                                                                        );
+                                                                        |declarations|::membership_variant(resolved, owner, leaf, |rside|::MAX_WALK_DEPTH)
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> SYMBOL_NONE
+                                                        }
+                                                }
                                             }
-                                        );
-                                        match selected == SYMBOL_NONE {
+                                        };
+                                        match selected == SYMBOL_NONE && is_ok(resolved) {
                                             true ->
                                                 record_refusal(
                                                     resolved,
