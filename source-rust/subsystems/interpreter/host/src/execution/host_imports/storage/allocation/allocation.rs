@@ -168,17 +168,37 @@ impl AllocationValues {
         width: u64,
         issuer: u64,
     ) -> Result<u64, TerminalEffectRejection> {
+        self.allocate_aligned(count, width, 16, issuer)
+    }
+
+    pub(in crate::execution::host_imports) fn allocate_aligned(
+        &mut self,
+        count: u64,
+        width: u64,
+        align: u64,
+        issuer: u64,
+    ) -> Result<u64, TerminalEffectRejection> {
         let Some(length) = count.checked_mul(width) else {
             return Ok(0);
         };
         let Ok(capacity) = usize::try_from(length) else {
             return Ok(0);
         };
-        let address = self.next_address.max(16);
+        let align = align.max(16);
+        debug_assert!(align.is_power_of_two());
+        let mask = align - 1;
+        let Some(address) = self
+            .next_address
+            .max(align)
+            .checked_add(mask)
+            .map(|start| start & !mask)
+        else {
+            return Ok(0);
+        };
         let Some(next) = address
             .checked_add(length.max(1))
-            .and_then(|end| end.checked_add(15))
-            .map(|end| end & !15)
+            .and_then(|end| end.checked_add(mask))
+            .map(|end| end & !mask)
         else {
             return Ok(0);
         };
