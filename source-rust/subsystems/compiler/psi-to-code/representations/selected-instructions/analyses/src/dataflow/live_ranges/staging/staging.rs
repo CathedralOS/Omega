@@ -47,6 +47,7 @@ pub fn admit_optimized_live_ranges(
         liveness,
         ranges,
         custody,
+        compact_flows: None,
     })
 }
 
@@ -72,7 +73,30 @@ pub fn stage_optimized_live_ranges(
         liveness,
         ranges,
         custody,
+        compact_flows: None,
     })
+}
+
+/// Retained compact `FunctionFlow` snapshots produced by
+/// `stage_optimized_live_ranges_compact` so downstream fixed-occurrence
+/// materialization can reuse block-boundary liveness without re-running dataflow.
+#[derive(Clone)]
+pub struct CompactFlows(std::sync::Arc<[std::sync::Arc<crate::liveness::compute::FunctionFlow>]>);
+
+impl std::fmt::Debug for CompactFlows {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CompactFlows")
+            .field("functions", &self.0.len())
+            .finish()
+    }
+}
+
+impl CompactFlows {
+    #[inline]
+    pub(crate) fn get(&self, index: usize) -> Option<&crate::liveness::compute::FunctionFlow> {
+        self.0.get(index).map(std::sync::Arc::as_ref)
+    }
 }
 
 /// Compute and stage validated live ranges directly from compact bitset
@@ -98,6 +122,7 @@ pub fn stage_optimized_live_ranges_compact(
         (
             std::sync::Arc<selected_instructions::FunctionLiveness>,
             std::sync::Arc<selected_instructions::FunctionLiveRanges>,
+            std::sync::Arc<crate::liveness::compute::FunctionFlow>,
         ),
         CompactLiveRangeStageError,
     > {
@@ -114,15 +139,14 @@ pub fn stage_optimized_live_ranges_compact(
         .map_err(|error| {
             CompactLiveRangeStageError::Liveness(OptimizedLivenessCustodyError::Analysis(error))
         })?;
-        let ranges_result = crate::live_ranges::compute::compute_function_from_flow_with_scratch(
+        let ranges = crate::live_ranges::compute::compute_function_from_flow_with_scratch(
             function_index,
             function,
             &flow,
             abi,
             from_flow_scratch,
-        );
-        crate::liveness::compute::recycle_function_flow(flow_scratch, flow);
-        let ranges = ranges_result.map_err(|error| {
+        )
+        .map_err(|error| {
             CompactLiveRangeStageError::LiveRanges(OptimizedLiveRangeCustodyError::Analysis(error))
         })?;
         let placeholder = selected_instructions::FunctionLiveness {
@@ -134,6 +158,7 @@ pub fn stage_optimized_live_ranges_compact(
         Ok((
             std::sync::Arc::new(placeholder),
             std::sync::Arc::new(ranges),
+            std::sync::Arc::new(flow),
         ))
     };
     let mut scratches = (
@@ -145,10 +170,12 @@ pub fn stage_optimized_live_ranges_compact(
         .collect();
     let mut liveness_functions = Vec::with_capacity(function_count);
     let mut range_functions = Vec::with_capacity(function_count);
+    let mut flow_functions = Vec::with_capacity(function_count);
     for result in computed {
-        let (function_liveness, function_ranges) = result?;
+        let (function_liveness, function_ranges, function_flow) = result?;
         liveness_functions.push(function_liveness);
         range_functions.push(function_ranges);
+        flow_functions.push(function_flow);
     }
     let shared_plan = selected_view.shared_selected_plan();
     let optimization_unit = selected_view.optimization_unit_identity();
@@ -175,8 +202,10 @@ pub fn stage_optimized_live_ranges_compact(
     );
     let staged_liveness = admit_optimized_liveness(selected, liveness)
         .map_err(CompactLiveRangeStageError::Liveness)?;
-    admit_optimized_live_ranges(staged_liveness, ranges)
-        .map_err(CompactLiveRangeStageError::LiveRanges)
+    let mut staged = admit_optimized_live_ranges(staged_liveness, ranges)
+        .map_err(CompactLiveRangeStageError::LiveRanges)?;
+    staged.compact_flows = Some(CompactFlows(flow_functions.into()));
+    Ok(staged)
 }
 
 #[derive(Debug)]
@@ -184,14 +213,19 @@ pub struct StagedOptimizedLiveRanges {
     liveness: StagedOptimizedLiveness,
     ranges: ValidatedLiveRanges,
     custody: StagedOptimizedLiveRangeCustodyReceipt,
+    compact_flows: Option<CompactFlows>,
 }
 
 impl StagedOptimizedLiveRanges {
     /// Drop retained live ranges and upstream liveness.
     pub fn parallel_drop(self) {
         let Self {
-            liveness, ranges, ..
+            liveness,
+            ranges,
+            compact_flows,
+            ..
         } = self;
+        drop(compact_flows);
         drop(ranges);
         drop(liveness);
     }
@@ -210,6 +244,7 @@ impl StagedOptimizedLiveRanges {
             liveness,
             ranges,
             custody,
+            compact_flows: None,
         }
     }
     staged_producer_accessors!(
@@ -218,6 +253,10 @@ impl StagedOptimizedLiveRanges {
 
     pub const fn ranges(&self) -> &ValidatedLiveRanges {
         &self.ranges
+    }
+
+    pub fn compact_flows(&self) -> Option<&CompactFlows> {
+        self.compact_flows.as_ref()
     }
 
     receipt_accessor_rows!(ref StagedOptimizedLiveRanges {
