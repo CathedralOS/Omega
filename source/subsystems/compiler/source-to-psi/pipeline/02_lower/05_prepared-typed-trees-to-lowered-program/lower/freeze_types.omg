@@ -42,11 +42,8 @@ public machine freeze(
             selections_into(input, output, 0, input.selection_count);
             output.erased_data_count = input.erased_data_count;
             erased_data_into(input, output, 0, input.erased_data_count);
-            !|publication|::publication_sparse_overflowed(@output.publication) && !output.boundary_types.methods.overflowed && freeze_publication(
-                resolved,
-                input,
-                output
-            )
+            !|publication|::publication_sparse_overflowed(@output.publication) && !|frozen|::lowered_types_sparse_overflowed(output) && !output.boundary_types.methods.overflowed
+                && freeze_publication(resolved, input, output)
         }
     }
 }
@@ -161,20 +158,8 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            let fm: u32 = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
-            match fm != 0u32 {
-                true -> {
-                    _ = |publication|::set_first_member(@mutable output.publication, index, fm);
-                },
-                false -> {}
-            };
-            let nm: u32 = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
-            match nm != 0u32 {
-                true -> {
-                    _ = |publication|::set_next_member(@mutable output.publication, index, nm);
-                },
-                false -> {}
-            };
+            output.publication.first_member[index] = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
+            output.publication.next_member[index] = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
             let ps: u32 = resolved.type_parameters[index].start.arena_index;
             match ps != 0u32 {
                 true -> {
@@ -444,6 +429,8 @@ machine clear_tail(
     transition index < count {
         false -> {},
         true -> {
+            output.publication.first_member[index] = 0u32;
+            output.publication.next_member[index] = 0u32;
             output.declarations[index] = |frozen|::Declaration { .. };
             output.sym_types[index] = 0;
             output.boundary_owner[index] = 0;

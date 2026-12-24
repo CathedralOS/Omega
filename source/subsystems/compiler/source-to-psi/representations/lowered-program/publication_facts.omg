@@ -266,10 +266,10 @@ public data Prefix [copy] {
 // clearing without faulting unused pages, and sets `overflowed` on saturation.
 public const MAX_SPARSE_MACHINE_ORIGINS: u64 = 131072u64;
 public const MACHINE_ORIGIN_BUCKETS: u64 = 262144u64;
-public const MAX_SPARSE_PREFIXES: u64 = 8192u64;
-public const PREFIX_BUCKETS: u64 = 16384u64;
-public const MAX_SPARSE_CORE_VOCAB: u64 = 8192u64;
-public const CORE_VOCAB_BUCKETS: u64 = 16384u64;
+public const MAX_SPARSE_PREFIXES: u64 = 32768u64;
+public const PREFIX_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_CORE_VOCAB: u64 = 16384u64;
+public const CORE_VOCAB_BUCKETS: u64 = 32768u64;
 
 public data SparseOriginTable {
     count: u64;
@@ -304,25 +304,12 @@ public data SparseIndexInsert [copy] {
     ok: bool8;
 }
 
-public const MAX_SPARSE_FIRST_MEMBERS: u64 = 32768u64;
-public const SPARSE_FIRST_MEMBER_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_NEXT_MEMBERS: u64 = 32768u64;
-public const SPARSE_NEXT_MEMBER_BUCKETS: u64 = 65536u64;
-public const MAX_SPARSE_PARAMETER_STARTS: u64 = 8192u64;
-public const SPARSE_PARAMETER_START_BUCKETS: u64 = 16384u64;
-public const MAX_SPARSE_LIFETIME_COUNTS: u64 = 8192u64;
-public const SPARSE_LIFETIME_COUNT_BUCKETS: u64 = 16384u64;
-public const MAX_SPARSE_STORED_VIEW_OWNERS: u64 = 4096u64;
-public const SPARSE_STORED_VIEW_OWNER_BUCKETS: u64 = 8192u64;
-
-public data SparseU32LargeTable {
-    count: u64;
-    overflowed: bool8;
-    buckets: [u16; SPARSE_FIRST_MEMBER_BUCKETS];
-    keys: [u32; MAX_SPARSE_FIRST_MEMBERS];
-    entry_buckets: [u16; MAX_SPARSE_FIRST_MEMBERS];
-    values: [u32; MAX_SPARSE_FIRST_MEMBERS];
-}
+public const MAX_SPARSE_PARAMETER_STARTS: u64 = 32768u64;
+public const SPARSE_PARAMETER_START_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_LIFETIME_COUNTS: u64 = 32768u64;
+public const SPARSE_LIFETIME_COUNT_BUCKETS: u64 = 65536u64;
+public const MAX_SPARSE_STORED_VIEW_OWNERS: u64 = 16384u64;
+public const SPARSE_STORED_VIEW_OWNER_BUCKETS: u64 = 32768u64;
 
 public data SparseU32MediumTable {
     count: u64;
@@ -354,8 +341,8 @@ public data Publication {
     product_package: |provenance|::PackageKeyIdentity;
     imported_files: [ModuleFile; 4096];
     imported_file_count: u64;
-    first_member: SparseU32LargeTable;
-    next_member: SparseU32LargeTable;
+    first_member: [u32; MAX_SYMBOLS];
+    next_member: [u32; MAX_SYMBOLS];
     parameter_start: SparseU32MediumTable;
     parameter_count: [u32; MAX_SYMBOLS];
     lifetime_count: SparseU32MediumTable;
@@ -888,30 +875,11 @@ public machine clear_publication_sparse_tables(
             facts.core_vocabulary.overflowed = false;
         }
     };
-    clear_u32_large(@mutable facts.first_member);
-    clear_u32_large(@mutable facts.next_member);
     clear_u32_medium(@mutable facts.parameter_start);
     clear_u32_medium(@mutable facts.lifetime_count);
     clear_u32_small(@mutable facts.stored_view_owner);
     clear_u32_medium(@mutable facts.data_lifetime_count);
     clear_u32_medium(@mutable facts.machine_attached_data);
-
-    machine clear_u32_large(
-        table: @mutable SparseU32LargeTable
-    ) {
-        match table.count == 0u64 && !table.overflowed {
-            true -> {},
-            false -> {
-                let limit: u64 = match table.count <= MAX_SPARSE_FIRST_MEMBERS {
-                    true -> table.count,
-                    false -> MAX_SPARSE_FIRST_MEMBERS
-                };
-                pub_clear_sparse_index(@mutable table.buckets[..], @mutable table.keys[..], @mutable table.entry_buckets[..], 0u64, limit);
-                table.count = 0u64;
-                table.overflowed = false;
-            }
-        }
-    }
 
     machine clear_u32_medium(
         table: @mutable SparseU32MediumTable
@@ -951,9 +919,8 @@ public machine clear_publication_sparse_tables(
 public machine publication_sparse_overflowed(
     facts: @Publication
 ) -> bool8 {
-    facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed || facts.first_member.overflowed || facts.next_member.overflowed
-        || facts.parameter_start.overflowed || facts.lifetime_count.overflowed || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed
-        || facts.machine_attached_data.overflowed
+    facts.machine_origin.overflowed || facts.prefix.overflowed || facts.core_vocabulary.overflowed || facts.parameter_start.overflowed || facts.lifetime_count.overflowed
+        || facts.stored_view_owner.overflowed || facts.data_lifetime_count.overflowed || facts.machine_attached_data.overflowed
 }
 
 public machine pub_u32_table_at(
@@ -1054,7 +1021,10 @@ public machine first_member_at(
     facts: @Publication,
     slot: u64
 ) -> u32 {
-    pub_u32_table_at(@facts.first_member.buckets[..], @facts.first_member.keys[..], @facts.first_member.values[..], facts.first_member.count, slot)
+    match slot < MAX_SYMBOLS {
+        true -> facts.first_member[slot],
+        false -> 0u32
+    }
 }
 
 public machine set_first_member(
@@ -1062,29 +1032,12 @@ public machine set_first_member(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.first_member.buckets[..],
-        @mutable facts.first_member.keys[..],
-        @mutable facts.first_member.entry_buckets[..],
-        @mutable facts.first_member.values[..],
-        facts.first_member.count,
-        slot,
-        value
-    );
-    match res.ok {
+    match slot < MAX_SYMBOLS {
         true -> {
-            match res.inserted && facts.first_member.count < MAX_SPARSE_FIRST_MEMBERS {
-                true -> {
-                    facts.first_member.count = facts.first_member.count + 1u64;
-                },
-                false -> {}
-            };
+            facts.first_member[slot] = value;
             true
         },
-        false -> {
-            facts.first_member.overflowed = true;
-            false
-        }
+        false -> false
     }
 }
 
@@ -1092,7 +1045,10 @@ public machine next_member_at(
     facts: @Publication,
     slot: u64
 ) -> u32 {
-    pub_u32_table_at(@facts.next_member.buckets[..], @facts.next_member.keys[..], @facts.next_member.values[..], facts.next_member.count, slot)
+    match slot < MAX_SYMBOLS {
+        true -> facts.next_member[slot],
+        false -> 0u32
+    }
 }
 
 public machine set_next_member(
@@ -1100,29 +1056,12 @@ public machine set_next_member(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
-        @mutable facts.next_member.buckets[..],
-        @mutable facts.next_member.keys[..],
-        @mutable facts.next_member.entry_buckets[..],
-        @mutable facts.next_member.values[..],
-        facts.next_member.count,
-        slot,
-        value
-    );
-    match res.ok {
+    match slot < MAX_SYMBOLS {
         true -> {
-            match res.inserted && facts.next_member.count < MAX_SPARSE_NEXT_MEMBERS {
-                true -> {
-                    facts.next_member.count = facts.next_member.count + 1u64;
-                },
-                false -> {}
-            };
+            facts.next_member[slot] = value;
             true
         },
-        false -> {
-            facts.next_member.overflowed = true;
-            false
-        }
+        false -> false
     }
 }
 
