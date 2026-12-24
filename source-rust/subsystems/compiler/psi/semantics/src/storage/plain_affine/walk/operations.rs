@@ -1239,18 +1239,33 @@ impl<'a> Analysis<'a> {
         }))
     }
 
+    #[cfg(test)]
     pub(super) fn dispose(
         &mut self,
         place: PlaceId,
         region: &Region,
         max_residuals: usize,
     ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
+        self.dispose_with_known_need(place, region, max_residuals, None)
+    }
+
+    pub(super) fn dispose_with_known_need(
+        &mut self,
+        place: PlaceId,
+        region: &Region,
+        max_residuals: usize,
+        known_need: Option<bool>,
+    ) -> Result<Vec<TerminalAffineCleanupAction>, Error> {
         let info = self
             .root(place)?
             .cloned()
             .ok_or(Error::malformed("missing affine owner"))?;
         let declaration = &self.types[index(info.structural_type.get())?];
-        if self.needs_explicit_disposition(place, region)? {
+        let needs_explicit = match known_need {
+            Some(known) => known,
+            None => self.needs_explicit_disposition(place, region)?,
+        };
+        if needs_explicit {
             if self.holds_live_linear(info.structural_type, region)? {
                 return Err(Error::Unconsumed {
                     place,

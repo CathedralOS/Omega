@@ -542,6 +542,7 @@ struct Analysis<'a> {
     index_relations: Option<IndexRelations>,
     assembly_disposed_parameters: IdSet<PlaceId>,
     must_effect_out: Vec<bool>,
+    scratch_selectors: Vec<semantic_vocabulary::ValueId>,
 }
 
 #[path = "walk/access.rs"]
