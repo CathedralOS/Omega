@@ -1474,7 +1474,7 @@ machine translate_machines(
                         scratch.prev_places,
                         scratch.prev_registers,
                         scratch.prev_incoming,
-                        machine_summary.body.layout,
+                        @machine_summary.body.layout,
                         next_register
                     );
                     let prev_type_limit: u64 = scratch.prev_registers;

@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/layout/native_record_places.omg as local_records;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use lowering/dense_values.omg as dense;
 use {backend_calling_conventions}/vocabulary.omg as abi;
@@ -97,7 +98,7 @@ public machine reset_for_machine(
     prev_places: u64,
     prev_registers: u64,
     prev_incoming: u64,
-    layout: |body|::FieldLayout,
+    layout: @|body|::FieldLayout,
     next_register: u64
 ) {
     let incoming_limit: u64 = match prev_incoming <= locals.incoming.length {
@@ -123,7 +124,7 @@ public machine reset_for_machine(
         },
         false -> {}
     };
-    locals.layout = layout;
+    copy_field_layout_prefix(@mutable locals.layout, layout);
     locals.next_register = next_register;
 
     machine clear_incoming(
@@ -187,6 +188,186 @@ public machine reset_for_machine(
                 clear_homes(rows, index + 1u64, limit)
             },
             false -> {}
+        }
+    }
+
+    // Copy only the active place/field prefixes of the ~115 KiB FieldLayout
+    // instead of copying all 512 FieldKey rows (72 KiB) and 256 place slots on
+    // every machine.
+    machine copy_field_layout_prefix(
+        dst: @mutable |body|::FieldLayout,
+        src: @|body|::FieldLayout
+    ) {
+        let place_count: u64 = src.place_count;
+        let field_count: u64 = src.field_count;
+        transition place_count > dst.first.length || place_count > src.first.length || place_count > dst.array_elements.length || place_count > src.array_elements.length
+                || place_count > dst.frame_required.length || place_count > src.frame_required.length || place_count > dst.place_requirements.length
+                || place_count > src.place_requirements.length || field_count > dst.fields.length || field_count > src.fields.length || field_count > dst.field_keys.length
+                || field_count > src.field_keys.length || field_count > dst.field_cases.length || field_count > src.field_cases.length || field_count > dst.element_sources.length
+                || field_count > src.element_sources.length {
+            true -> {
+                dst.place_count = place_count;
+                dst.field_count = field_count;
+                dst.domains = src.domains;
+                dst.parameters = src.parameters;
+                dst.byte_views = src.byte_views;
+                dst.first = src.first;
+                dst.array_elements = src.array_elements;
+                dst.frame_required = src.frame_required;
+                dst.place_requirements = src.place_requirements;
+                dst.fields = src.fields;
+                dst.field_keys = src.field_keys;
+                dst.field_cases = src.field_cases;
+                dst.element_sources = src.element_sources;
+            },
+            false -> {
+                dst.place_count = place_count;
+                dst.field_count = field_count;
+                copy_domains(@mutable dst.domains, @src.domains);
+                dst.parameters = src.parameters;
+                dst.byte_views = src.byte_views;
+                copy_u16(@mutable dst.first[..], @src.first[..], 0u64, place_count);
+                copy_scalar_types(@mutable dst.array_elements[..], @src.array_elements[..], 0u64, place_count);
+                copy_bool8(@mutable dst.frame_required[..], @src.frame_required[..], 0u64, place_count);
+                copy_req_spans(@mutable dst.place_requirements[..], @src.place_requirements[..], 0u64, place_count);
+                copy_scalar_types(@mutable dst.fields[..], @src.fields[..], 0u64, field_count);
+                copy_field_keys(@mutable dst.field_keys[..], @src.field_keys[..], 0u64, field_count);
+                copy_u64(@mutable dst.field_cases[..], @src.field_cases[..], 0u64, field_count);
+                copy_u16(@mutable dst.element_sources[..], @src.element_sources[..], 0u64, field_count);
+            }
+        }
+
+        machine copy_domains(
+            dst_dom: @mutable |local_records|::Domains,
+            src_dom: @|local_records|::Domains
+        ) {
+            let count: u64 = src_dom.count;
+            dst_dom.count = count;
+            transition count <= dst_dom.rows.length && count <= src_dom.rows.length {
+                true -> copy_domain_rows(@mutable dst_dom.rows[..], @src_dom.rows[..], 0u64, count),
+                false -> {
+                    dst_dom.rows = src_dom.rows;
+                }
+            }
+
+            machine copy_domain_rows(
+                dst_rows: @mutable [|local_records|::Domain],
+                src_rows: @[|local_records|::Domain],
+                index: u64,
+                limit: u64
+            )
+                requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+                terminates by limit - index {
+                transition index < limit {
+                    true -> {
+                        dst_rows[index] = src_rows[index];
+                        copy_domain_rows(dst_rows, src_rows, index + 1u64, limit)
+                    },
+                    false -> {}
+                }
+            }
+        }
+
+        machine copy_u16(
+            dst_rows: @mutable [u16],
+            src_rows: @[u16],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst_rows[index] = src_rows[index];
+                    copy_u16(dst_rows, src_rows, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
+
+        machine copy_u64(
+            dst_rows: @mutable [u64],
+            src_rows: @[u64],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst_rows[index] = src_rows[index];
+                    copy_u64(dst_rows, src_rows, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
+
+        machine copy_bool8(
+            dst_rows: @mutable [bool8],
+            src_rows: @[bool8],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst_rows[index] = src_rows[index];
+                    copy_bool8(dst_rows, src_rows, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
+
+        machine copy_scalar_types(
+            dst_rows: @mutable [|body|::ScalarType],
+            src_rows: @[|body|::ScalarType],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst_rows[index] = src_rows[index];
+                    copy_scalar_types(dst_rows, src_rows, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
+
+        machine copy_req_spans(
+            dst_rows: @mutable [|inputs|::RequirementSpan],
+            src_rows: @[|inputs|::RequirementSpan],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst_rows[index] = src_rows[index];
+                    copy_req_spans(dst_rows, src_rows, index + 1u64, limit)
+                },
+                false -> {}
+            }
+        }
+
+        machine copy_field_keys(
+            dst_rows: @mutable [|local_records|::FieldKey],
+            src_rows: @[|local_records|::FieldKey],
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= dst_rows.length && limit <= src_rows.length
+            terminates by limit - index {
+            transition index < limit {
+                true -> {
+                    dst_rows[index] = src_rows[index];
+                    copy_field_keys(dst_rows, src_rows, index + 1u64, limit)
+                },
+                false -> {}
+            }
         }
     }
 
