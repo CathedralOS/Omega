@@ -329,54 +329,52 @@ machine check_permissions_slice_loop(
     }
 }
 
+machine check_one_binding_slice(
+    binding: SemanticBindingRow,
+    perms: @[PermissionRow],
+    text_len: u64,
+    budget: @mutable CompBudget
+) -> u64 {
+    let perm_count: u64 = binding.perm_count;
+    match {
+        binding.role_tag > MAX_BINDING_ROLE_TAG || (binding.owner_hi == 0u64 && binding.owner_lo == 0u64) -> ERR_INVALID_FRAMING,
+        perm_count > budget.remaining_elements -> ERR_COUNT_LIMIT,
+        perm_count > text_len / 32u64 || binding.perm_offset > perms.length || perm_count > perms.length - binding.perm_offset -> ERR_INVALID_FRAMING,
+        _ -> {
+            let elem_status: u64 = comp_budget_elements(budget, perm_count);
+            match elem_status != COMP_OK {
+                true -> elem_status,
+                false -> {
+                    let entry_status: u64 = comp_budget_entries(budget, perm_count, PERMISSION_ENTRY_BYTES);
+                    match entry_status != COMP_OK {
+                        true -> entry_status,
+                        false -> check_permissions_slice_loop(perms, binding.perm_offset, 0u64, perm_count, budget)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine check_bindings_slice_loop(
     bindings: @[SemanticBindingRow],
     perms: @[PermissionRow],
-    idx: u64,
+    binding_index: u64,
     count: u64,
     text_len: u64,
     budget: @mutable CompBudget
 ) -> u64
-    requires count <= bindings.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
-        true -> {
-            let b: SemanticBindingRow = bindings[idx];
-            transition (b.role_tag > MAX_BINDING_ROLE_TAG || (b.owner_hi == 0u64 && b.owner_lo == 0u64)) {
-                true -> ERR_INVALID_FRAMING,
-                false -> {
-                    let pc: u64 = b.perm_count;
-                    transition (pc > budget.remaining_elements) {
-                        true -> ERR_COUNT_LIMIT,
-                        false -> {
-                            transition (pc > text_len / 32u64 || b.perm_offset > perms.length || pc > perms.length - b.perm_offset) {
-                                true -> ERR_INVALID_FRAMING,
-                                false -> {
-                                    let r0: u64 = comp_budget_elements(budget, pc);
-                                    transition (r0 != COMP_OK) {
-                                        true -> r0,
-                                        false -> {
-                                            let r1: u64 = comp_budget_entries(budget, pc, PERMISSION_ENTRY_BYTES);
-                                            transition (r1 != COMP_OK) {
-                                                true -> r1,
-                                                false -> {
-                                                    let rp: u64 = check_permissions_slice_loop(perms, b.perm_offset, 0u64, pc, budget);
-                                                    transition (rp != COMP_OK) {
-                                                        true -> rp,
-                                                        false -> check_bindings_slice_loop(bindings, perms, idx + 1u64, count, text_len, budget)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    requires count <= bindings.length && binding_index <= count
+    terminates by count - binding_index {
+    match binding_index >= count {
+        true -> COMP_OK,
+        false -> {
+            let binding_status: u64 = check_one_binding_slice(bindings[binding_index], perms, text_len, budget);
+            match binding_status != COMP_OK {
+                true -> binding_status,
+                false -> check_bindings_slice_loop(bindings, perms, binding_index + 1u64, count, text_len, budget)
             }
-        },
-        false -> COMP_OK
+        }
     }
 }
 
@@ -389,6 +387,66 @@ machine restore_budget_fail(
     budget.remaining_owned_bytes = orig_owned;
     budget.remaining_elements = orig_elems;
     CompReadOutcome { status: status, binding_count: 0u64, native_byte_count: 0u64 }
+}
+
+machine validate_native_row_in_slice(
+    binding_count: u64,
+    native_hex: @[u8],
+    native_decoded_nonempty: bool8,
+    native_out: @mutable [u8],
+    budget: @mutable CompBudget,
+    orig_owned: u64,
+    orig_elems: u64
+) -> CompReadOutcome {
+    let invalid_hex: bool8 = native_hex.length == 0u64 || (native_hex.length & 1u64) != 0u64 || !check_lower_hex_slice_loop(native_hex, 0u64);
+    match {
+        invalid_hex -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_INVALID_FRAMING),
+        !native_decoded_nonempty -> {
+            let byte_len: u64 = native_hex.length / 2u64;
+            let owned_status: u64 = comp_budget_owned(budget, byte_len);
+            match owned_status != COMP_OK {
+                true -> restore_budget_fail(budget, orig_owned, orig_elems, owned_status),
+                false -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_INVALID_FRAMING)
+            }
+        },
+        _ -> {
+            let decoded: DecodeHexOutcome = decode_lower_hex_bytes_into(native_hex, native_out, budget);
+            match decoded.status != COMP_OK {
+                true -> restore_budget_fail(budget, orig_owned, orig_elems, decoded.status),
+                false -> CompReadOutcome {
+                        status: COMP_OK,
+                        binding_count: binding_count,
+                        native_byte_count: decoded.byte_count
+                    }
+            }
+        }
+    }
+}
+
+machine validate_compilation_bindings_in_slice(
+    text_len: u64,
+    bindings: @[SemanticBindingRow],
+    binding_count: u64,
+    perms: @[PermissionRow],
+    budget: @mutable CompBudget
+) -> u64 {
+    match {
+        binding_count > budget.remaining_elements || binding_count > bindings.length -> ERR_COUNT_LIMIT,
+        binding_count > text_len / 32u64 -> ERR_INVALID_FRAMING,
+        _ -> {
+            let elem_status: u64 = comp_budget_elements(budget, binding_count);
+            match elem_status != COMP_OK {
+                true -> elem_status,
+                false -> {
+                    let entry_status: u64 = comp_budget_entries(budget, binding_count, BINDING_ENTRY_BYTES);
+                    match entry_status != COMP_OK {
+                        true -> entry_status,
+                        false -> check_bindings_slice_loop(bindings, perms, 0u64, binding_count, text_len, budget)
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine validate_compilation_record_in_slice(
@@ -408,108 +466,22 @@ public machine validate_compilation_record_in_slice(
 ) -> CompReadOutcome {
     let orig_owned: u64 = budget.remaining_owned_bytes;
     let orig_elems: u64 = budget.remaining_elements;
-    let r_own: u64 = comp_budget_owned(budget, text_len);
-    transition (r_own != COMP_OK) {
-        true -> restore_budget_fail(budget, orig_owned, orig_elems, r_own),
-        false -> {
-            let r_cid: u64 = validate_compiler_identity(compiler_hi, compiler_lo);
-            transition (r_cid != COMP_OK) {
-                true -> restore_budget_fail(budget, orig_owned, orig_elems, r_cid),
-                false -> {
-                    transition (!coords_equal(parsed_coords, expected_coords)) {
-                        true -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_OCCURRENCE_COVERAGE),
-                        false -> {
-                            transition (binding_count > budget.remaining_elements || binding_count > bindings.length) {
-                                true -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_COUNT_LIMIT),
-                                false -> {
-                                    transition (binding_count > text_len / 32u64) {
-                                        true -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_INVALID_FRAMING),
-                                        false -> {
-                                            let r_be: u64 = comp_budget_elements(budget, binding_count);
-                                            transition (r_be != COMP_OK) {
-                                                true -> restore_budget_fail(budget, orig_owned, orig_elems, r_be),
-                                                false -> {
-                                                    let r_ba: u64 = comp_budget_entries(budget, binding_count, BINDING_ENTRY_BYTES);
-                                                    transition (r_ba != COMP_OK) {
-                                                        true -> restore_budget_fail(budget, orig_owned, orig_elems, r_ba),
-                                                        false -> {
-                                                            let rb: u64 = check_bindings_slice_loop(bindings, perms, 0u64, binding_count, text_len, budget);
-                                                            transition (rb != COMP_OK) {
-                                                                true -> restore_budget_fail(budget, orig_owned, orig_elems, rb),
-                                                                false -> {
-                                                                    transition (has_native_row) {
-                                                                        true -> {
-                                                                            transition (native_hex.length == 0u64 || (native_hex.length & 1u64) != 0u64
-                                                                                    || !check_lower_hex_slice_loop(native_hex, 0u64)) {
-                                                                                true -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_INVALID_FRAMING),
-                                                                                false -> {
-                                                                                    transition (!native_decoded_nonempty) {
-                                                                                        true -> {
-                                                                                            let byte_len: u64 = native_hex.length / 2u64;
-                                                                                            let r_nat_own: u64 = comp_budget_owned(budget, byte_len);
-                                                                                            transition (r_nat_own != COMP_OK) {
-                                                                                                true ->
-                                                                                                    restore_budget_fail(
-                                                                                                        budget,
-                                                                                                        orig_owned,
-                                                                                                        orig_elems,
-                                                                                                        r_nat_own
-                                                                                                    ),
-                                                                                                false ->
-                                                                                                    restore_budget_fail(
-                                                                                                        budget,
-                                                                                                        orig_owned,
-                                                                                                        orig_elems,
-                                                                                                        ERR_INVALID_FRAMING
-                                                                                                    )
-                                                                                            }
-                                                                                        },
-                                                                                        false -> {
-                                                                                            let dec: DecodeHexOutcome = decode_lower_hex_bytes_into(
-                                                                                                native_hex,
-                                                                                                native_out,
-                                                                                                budget
-                                                                                            );
-                                                                                            transition (dec.status != COMP_OK) {
-                                                                                                true ->
-                                                                                                    restore_budget_fail(
-                                                                                                        budget,
-                                                                                                        orig_owned,
-                                                                                                        orig_elems,
-                                                                                                        dec.status
-                                                                                                    ),
-                                                                                                false ->
-                                                                                                    CompReadOutcome {
-                                                                                                        status: COMP_OK,
-                                                                                                        binding_count: binding_count,
-                                                                                                        native_byte_count: dec.byte_count
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            CompReadOutcome {
-                                                                                status: COMP_OK,
-                                                                                binding_count: binding_count,
-                                                                                native_byte_count: 0u64
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    let owned_status: u64 = comp_budget_owned(budget, text_len);
+    let compiler_status: u64 = validate_compiler_identity(compiler_hi, compiler_lo);
+    match {
+        owned_status != COMP_OK -> restore_budget_fail(budget, orig_owned, orig_elems, owned_status),
+        compiler_status != COMP_OK -> restore_budget_fail(budget, orig_owned, orig_elems, compiler_status),
+        !coords_equal(parsed_coords, expected_coords) -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_OCCURRENCE_COVERAGE),
+        _ -> {
+            let bindings_status: u64 = validate_compilation_bindings_in_slice(text_len, bindings, binding_count, perms, budget);
+            match {
+                bindings_status != COMP_OK -> restore_budget_fail(budget, orig_owned, orig_elems, bindings_status),
+                has_native_row -> validate_native_row_in_slice(binding_count, native_hex, native_decoded_nonempty, native_out, budget, orig_owned, orig_elems),
+                _ -> CompReadOutcome {
+                        status: COMP_OK,
+                        binding_count: binding_count,
+                        native_byte_count: 0u64
                     }
-                }
             }
         }
     }
