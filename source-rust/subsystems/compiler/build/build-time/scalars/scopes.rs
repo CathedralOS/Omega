@@ -12,7 +12,7 @@ pub struct ScalarScopeEvaluation<R = NoImportRealizations> {
     /// at their actual demand rather than suppressing pure conditions.
     pub targets: Option<psi_target_layouts::TerminalTargetContext>,
     pub providers: psi_provider_selections::AdmittedProviderSelections,
-    pub address_model: Result<Option<semantic_vocabulary::ScalarAddressModel>, String>,
+    pub address_model: Result<Option<semantic_vocabulary::ScalarAddressModel>, Box<str>>,
     pub carrier_layout: Option<semantic_vocabulary::TargetCarrierLayout>,
     pub layout_target: Option<psi_target_layouts::LayoutTargetFacts>,
     /// `None` leaves every bodyless import unavailable to evaluation.
@@ -25,7 +25,7 @@ pub struct ScalarScopeEvaluation<R = NoImportRealizations> {
 /// import adapters, physical layout, address model or sponsored work account.
 pub struct ScalarApplicationCompletion<R = NoImportRealizations> {
     artifact: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-    primary: Option<String>, // Primary deployment target; only this scope receives `requested` demands.
+    primary: Option<Box<str>>, // Primary deployment target; only this scope receives `requested` demands.
     completed: psi_scalar_applications::AdmittedScalarApplications,
     scopes: Vec<ScalarScopeEvaluation<R>>, // Retained per-scope inputs reused verbatim by `extend`.
     sponsor: Option<build_model::accounting::EvaluationInvocationAccount>,
@@ -121,7 +121,7 @@ pub fn prepare_scalar_applications<'scope, R: TargetImportRealizations>(
     )?;
     Ok(ScalarApplicationCompletion {
         artifact: std::sync::Arc::clone(artifact),
-        primary: primary.map(str::to_owned),
+        primary: primary.map(Box::from),
         completed,
         scopes,
         sponsor: sponsor.cloned(),
@@ -169,7 +169,8 @@ fn complete_scopes<R: TargetImportRealizations>(
         .with_target_carriers(selected.carrier_layout)?
         .with_application_roots(selected.application_roots.as_deref())?;
         if let Some(previous) = previous {
-            observations = observations.with_completed_scope(previous, &selected.address_model)?;
+            let address_model = selected.address_model.clone().map_err(String::from);
+            observations = observations.with_completed_scope(previous, &address_model)?;
         }
         let demand = if scope == primary { requested } else { &[] };
         let (conditions, executions) = crate::scalars::evaluate_accounted_scope(
@@ -215,10 +216,18 @@ fn complete_scopes<R: TargetImportRealizations>(
         }
         let conditions = conditions?;
         if let Some(retained) = completed_scopes.as_deref_mut() {
-            closure.close_scope(observations, conditions, selected.address_model.clone())?;
+            closure.close_scope(
+                observations,
+                conditions,
+                selected.address_model.clone().map_err(String::from),
+            )?;
             retained.push(selected);
         } else {
-            closure.close_scope(observations, conditions, selected.address_model)?;
+            closure.close_scope(
+                observations,
+                conditions,
+                selected.address_model.map_err(String::from),
+            )?;
         }
     }
     closure.finish()

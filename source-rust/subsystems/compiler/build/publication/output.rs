@@ -142,7 +142,7 @@ impl RetainedPsiProgram {
                     std::fs::write(&path, component.artifact().to_bytes()).map_err(|error| {
                         format!("cannot write temporary component Psi artifact: {error}")
                     })?;
-                    spilled_components.push((component.to_spilled(), path));
+                    spilled_components.push((component.to_spilled(), path.into_boxed_path()));
                 }
                 Some(SpilledRuntimeProvisions {
                     plan,
@@ -153,7 +153,7 @@ impl RetainedPsiProgram {
 
         Ok(SpilledPsiProgram {
             _directory: directory,
-            psi_path,
+            psi_path: psi_path.into_boxed_path(),
             expected_identity,
             expected_semantic,
             provisions,
@@ -166,17 +166,14 @@ struct SpilledRuntimeProvisions {
     plan: published_runtime_input::runtime_provisions::NativeRuntimePlan<
         published_runtime_input::RuntimeAdapterIdentity,
     >,
-    components: Vec<(
-        published_runtime_input::SpilledRuntimeComponent,
-        std::path::PathBuf,
-    )>,
+    components: Vec<(published_runtime_input::SpilledRuntimeComponent, Box<Path>)>,
 }
 
 /// Disk-spilled Psi program retaining only lightweight host execution metadata
 /// and temporary `.psi` paths until the test executes.
 pub struct SpilledPsiProgram {
     _directory: platform_custody::temporary_directory::TemporaryDirectory, // Held for RAII cleanup of the spilled `.psi` files on drop.
-    psi_path: std::path::PathBuf, // Path to the spilled root `program.psi` inside `_directory`.
+    psi_path: Box<Path>, // Path to the spilled root `program.psi` inside `_directory`.
     expected_identity: terminal_codec::TerminalArtifactIdentity, // Manifest identity checked on reload to catch on-disk substitution.
     expected_semantic: terminal_codec::TerminalPsiIdentity, // Semantic module identity checked on reload alongside the manifest.
     provisions: Option<SpilledRuntimeProvisions>, // Spilled component `.psi` paths and runtime plan, if any.
@@ -327,7 +324,7 @@ enum CompileProduct {
     DynamicElfExecutable(Box<PublishedNativeProduct<DynamicElfPublicationReceipt, ()>>),
     RetainedAlphaTape(Box<NativeProduct<AlphaTape>>),
     RetainedRiscv64(Box<NativeProduct<Riscv64Executable>>),
-    PublishedStandalone(Box<PublishedNativeProduct<std::path::PathBuf, ()>>),
+    PublishedStandalone(Box<PublishedNativeProduct<Box<Path>, ()>>),
     RetainedWasmArtifact(Box<NativeProduct<RetainedWasmArtifact>>),
     WasmExecutable(Box<PublishedNativeProduct<WasmPublicationReceipt, ()>>),
 }
@@ -1088,7 +1085,8 @@ impl CompletedProduct {
         }
         if let CompileProduct::RetainedAlphaTape(product) = self.product {
             let path = crate::publish_alpha_tape(&product.artifact, build_dir)?;
-            self.product = CompileProduct::PublishedStandalone(product.published(path, ()));
+            self.product =
+                CompileProduct::PublishedStandalone(product.published(path.into_boxed_path(), ()));
             self.wrote_output = true;
             return Ok(self);
         }
@@ -1105,7 +1103,8 @@ impl CompletedProduct {
                 );
             }
             let path = crate::publish_riscv64(&product.artifact, build_dir)?;
-            self.product = CompileProduct::PublishedStandalone(product.published(path, ()));
+            self.product =
+                CompileProduct::PublishedStandalone(product.published(path.into_boxed_path(), ()));
             self.wrote_output = true;
             return Ok(self);
         }

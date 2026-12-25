@@ -49,24 +49,24 @@ pub fn base(root: &Path, requested: Option<&Path>) -> PathBuf {
 #[derive(Debug, PartialEq, Eq)]
 pub enum BuildDirConflict {
     AliasedRoot {
-        build_dir: PathBuf,
-        recorded: String,
-        requested: String,
+        build_dir: Box<Path>,
+        recorded: Box<str>,
+        requested: Box<str>,
     },
     InvalidOwner {
-        build_dir: PathBuf,
+        build_dir: Box<Path>,
     },
     Occupied {
-        build_dir: PathBuf,
-        detail: String,
+        build_dir: Box<Path>,
+        detail: Box<str>,
     },
     IdentityUnavailable {
-        build_dir: PathBuf,
-        detail: String,
+        build_dir: Box<Path>,
+        detail: Box<str>,
     },
     MovedDuringAdmission {
-        build_dir: PathBuf,
-        observed: PathBuf,
+        build_dir: Box<Path>,
+        observed: Box<Path>,
     },
 }
 
@@ -120,8 +120,8 @@ impl std::error::Error for BuildDirConflict {}
 
 #[derive(Debug)]
 pub struct BuildDirOccupancy {
-    occupant: PathBuf,  // Path to `.omega-occupant`, unlinked on `Drop`.
-    directory: PathBuf, // Canonical directory path that records and downstream artifact writes bind to.
+    occupant: Box<Path>,  // Path to `.omega-occupant`, unlinked on `Drop`.
+    directory: Box<Path>, // Canonical directory path that records and downstream artifact writes bind to.
 }
 
 impl BuildDirOccupancy {
@@ -160,7 +160,7 @@ pub fn acquire(build_dir: &Path, root_path: &Path) -> Result<BuildDirOccupancy, 
                 return Err(conflict);
             }
             let occupancy = BuildDirOccupancy {
-                occupant,
+                occupant: occupant.into_boxed_path(),
                 directory: admitted.canonical,
             };
             check_owner(occupancy.directory(), &root)?;
@@ -176,9 +176,9 @@ pub fn acquire(build_dir: &Path, root_path: &Path) -> Result<BuildDirOccupancy, 
                         }
                         joined.push_str(line);
                     }
-                    joined
+                    joined.into_boxed_str()
                 })
-                .unwrap_or_else(|_| "unreadable occupant record".to_owned());
+                .unwrap_or_else(|_| Box::from("unreadable occupant record"));
             Err(BuildDirConflict::Occupied {
                 build_dir: admitted.canonical,
                 detail,
@@ -190,18 +190,21 @@ pub fn acquire(build_dir: &Path, root_path: &Path) -> Result<BuildDirOccupancy, 
 
 #[derive(Debug, PartialEq, Eq)]
 struct DirectoryIdentity {
-    canonical: PathBuf, // Canonicalized path spelling at admission time.
+    canonical: Box<Path>, // Canonicalized path spelling at admission time.
     object: (u64, u64), // OS filesystem identity `(dev, ino)` / file index to detect directory replacement.
 }
 
 fn directory_identity(spelled: &Path) -> Result<DirectoryIdentity, BuildDirConflict> {
     let unavailable = |error: io::Error| BuildDirConflict::IdentityUnavailable {
-        build_dir: spelled.to_path_buf(),
-        detail: error.to_string(),
+        build_dir: Box::from(spelled),
+        detail: error.to_string().into_boxed_str(),
     };
     let canonical = fs::canonicalize(spelled).map_err(unavailable)?;
     let object = platform_custody::filesystem_object_identity(&canonical).map_err(unavailable)?;
-    Ok(DirectoryIdentity { canonical, object })
+    Ok(DirectoryIdentity {
+        canonical: canonical.into_boxed_path(),
+        object,
+    })
 }
 
 fn confirm_admitted(spelled: &Path, admitted: &DirectoryIdentity) -> Result<(), BuildDirConflict> {
@@ -218,7 +221,7 @@ fn confirm_admitted(spelled: &Path, admitted: &DirectoryIdentity) -> Result<(), 
 fn check_owner(build_dir: &Path, root: &str) -> Result<(), BuildDirConflict> {
     let owner = build_dir.join(OWNER_FILE);
     let invalid = || BuildDirConflict::InvalidOwner {
-        build_dir: build_dir.to_owned(),
+        build_dir: Box::from(build_dir),
     };
     let mut expected = String::with_capacity(OWNER_MAGIC.len() + 7 + root.len());
     expected.push_str(OWNER_MAGIC);
@@ -235,9 +238,9 @@ fn check_owner(build_dir: &Path, root: &str) -> Result<(), BuildDirConflict> {
                 .filter(|path| !path.is_empty())
                 .ok_or_else(invalid)?;
             Err(BuildDirConflict::AliasedRoot {
-                build_dir: build_dir.to_owned(),
-                recorded: recorded.to_owned(),
-                requested: root.to_owned(),
+                build_dir: Box::from(build_dir),
+                recorded: Box::from(recorded),
+                requested: Box::from(root),
             })
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -250,8 +253,8 @@ fn check_owner(build_dir: &Path, root: &str) -> Result<(), BuildDirConflict> {
 
 fn occupied_io(build_dir: &Path) -> BuildDirConflict {
     BuildDirConflict::Occupied {
-        build_dir: build_dir.to_path_buf(),
-        detail: "cannot create the occupancy record".to_owned(),
+        build_dir: Box::from(build_dir),
+        detail: Box::from("cannot create the occupancy record"),
     }
 }
 
@@ -309,7 +312,7 @@ mod tests {
         let missing = temp.path().join("missing");
         assert!(matches!(
             directory_identity(&missing),
-            Err(BuildDirConflict::IdentityUnavailable { build_dir, .. }) if build_dir == missing
+            Err(BuildDirConflict::IdentityUnavailable { build_dir, .. }) if build_dir.as_ref() == missing.as_path()
         ));
     }
 

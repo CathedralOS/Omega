@@ -16,7 +16,7 @@ pub enum PureTerminalEvaluationOutcome {
         usage: build_model::contracts::BuildEvaluationUsage,
     },
     Failed {
-        reason: String,
+        reason: Box<str>,
     },
 }
 
@@ -50,7 +50,7 @@ mod canonical_scalar {
         artifact: RecordedArtifact,
         // Replay must preserve unscoped evaluation instead of substituting
         // whichever deployment happens to host the reader.
-        target: Option<String>,
+        target: Option<Box<str>>,
         providers: Vec<ProviderInstallationSelection>,
         carrier_layout: Option<semantic_vocabulary::TargetCarrierLayout>,
     }
@@ -98,7 +98,7 @@ mod canonical_scalar {
             }
             Ok(Arc::new(Self {
                 artifact: RecordedArtifact(Arc::clone(artifact)),
-                target: target.map(str::to_owned),
+                target: target.map(Box::from),
                 providers: selections,
                 carrier_layout,
             }))

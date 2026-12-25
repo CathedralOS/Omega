@@ -41,7 +41,7 @@ pub struct InvocationReceipt {
     code: terminal_codec::TerminalExecutionIdentity,
     requester: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
     entry: terminal_psi::TargetMachineCallable,
-    target: Option<String>,
+    target: Option<Box<str>>,
     arguments: Arc<[BuildTimeValue]>, // Checked by `Arc::ptr_eq` in `require_inputs` so callers cannot swap equal-looking slices.
     inputs: Arc<[BuildTimeValue]>,    // Same pointer-identity check as `arguments`.
     account: Option<EvaluationInvocationAccount>,
@@ -97,7 +97,7 @@ impl InvocationReceipt {
 
 /// A failed execution returns its actual charges and the same bound invocation.
 pub struct InvocationOutcome {
-    value: Result<InvocationValue, String>,
+    value: Result<InvocationValue, Box<str>>,
     receipt: InvocationReceipt,
 }
 
@@ -107,7 +107,7 @@ pub type InvocationValue = (
 );
 
 impl InvocationOutcome {
-    pub fn value(&self) -> &Result<InvocationValue, String> {
+    pub fn value(&self) -> &Result<InvocationValue, Box<str>> {
         &self.value
     }
 
@@ -115,7 +115,7 @@ impl InvocationOutcome {
         &self.receipt
     }
 
-    pub fn into_parts(self) -> (Result<InvocationValue, String>, InvocationReceipt) {
+    pub fn into_parts(self) -> (Result<InvocationValue, Box<str>>, InvocationReceipt) {
         (self.value, self.receipt)
     }
 }
@@ -196,7 +196,7 @@ impl<'input> ArtifactInvocation<'input> {
     }
 
     pub fn execute(mut self) -> InvocationOutcome {
-        let value = self.run();
+        let value = self.run().map_err(String::into_boxed_str);
         let input = &self.input;
         // bind established the entry; execution cannot change this immutable code.
         let entry = self.entry;
@@ -204,7 +204,7 @@ impl<'input> ArtifactInvocation<'input> {
             code: input.code.custody_identity(),
             requester: input.admission.requester(),
             entry,
-            target: input.target.map(str::to_owned),
+            target: input.target.map(Box::from),
             arguments: Arc::clone(input.arguments),
             inputs: Arc::clone(input.inputs),
             account: self.meter.payment().invocation().cloned(),
@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn layout_arguments_retain_structural_positions() {
         let layout = facts();
-        let target = Some(layout.profile.as_str());
+        let target = Some(layout.profile.as_ref());
         let inputs = [
             BuildTimeValue::Unit,
             BuildTimeValue::LayoutTarget(layout.clone()),
@@ -418,7 +418,7 @@ mod tests {
     #[test]
     fn issued_layout_checks_the_profile_and_all_geometry() {
         let layout = facts();
-        let target = Some(layout.profile.as_str());
+        let target = Some(layout.profile.as_ref());
         let issued = BuildTimeValue::LayoutTarget(layout.clone());
         let inputs = std::slice::from_ref(&issued);
         assert_eq!(

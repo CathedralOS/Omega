@@ -97,7 +97,7 @@ pub struct SourceFreeInvocationInputs<'a> {
 
 /// The interpreter's result and the evidence of the work it actually performed.
 pub struct RecordedSourceInvocation {
-    value: Result<build_time_evaluation::invocations::InvocationValue, String>,
+    value: Result<build_time_evaluation::invocations::InvocationValue, Box<str>>,
     receipt: PureTerminalEvaluationReceipt,
 }
 
@@ -123,7 +123,7 @@ impl RecordedSourceInvocation {
                 let (value, receipt) = run.into_parts();
                 (value, Some(receipt))
             }
-            Err(reason) => (Err(reason), None),
+            Err(reason) => (Err(reason.into_boxed_str()), None),
         };
         let outcome = match &value {
             Ok((value, _)) => {
@@ -184,10 +184,10 @@ impl RecordedSourceInvocation {
         accounting: &mut SourceCompletionAccounting,
         complete: impl FnOnce(build_time_evaluation::invocations::InvocationValue) -> Result<T, String>,
     ) -> Result<T, String> {
-        let result = self.value.and_then(complete);
+        let result = self.value.map_err(String::from).and_then(complete);
         if let Err(reason) = &result {
             self.receipt.outcome = PureTerminalEvaluationOutcome::Failed {
-                reason: reason.clone(),
+                reason: Box::from(reason.as_str()),
             };
         }
         Arc::make_mut(&mut accounting.receipts)
