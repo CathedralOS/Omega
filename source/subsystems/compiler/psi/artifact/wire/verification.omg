@@ -140,31 +140,21 @@ public machine validate_identity_formation_rows(
         transition row_index < rows.length {
             true -> {
                 let row: IdentityFormationRow = rows[row_index];
-                match has_prev && prev_decl >= row.declaration {
-                    true -> VERIFY_ERR_UNORDERED_DECLARATIONS,
-                    false ->
-                        match row.origins_len != row.carriers_len {
-                            true -> VERIFY_ERR_INVALID_ORIGINS,
-                            false -> {
-                                let ostart: u64 = row.origins_start as u64;
-                                let olen: u64 = row.origins_len as u64;
-                                match ostart > origins.length || olen > origins.length - ostart {
-                                    true -> VERIFY_ERR_INVALID_ORIGINS,
-                                    false ->
-                                        match !check_origins(origins, ostart, olen, 0u64) {
-                                            true -> VERIFY_ERR_INVALID_ORIGINS,
-                                            false ->
-                                                match !row.has_owner_identity || !row.has_carrier_identity {
-                                                    true -> VERIFY_ERR_EMPTY_IDENTITY,
-                                                    false ->
-                                                        match (row.declaration as u64) >= signature_len {
-                                                            true -> VERIFY_ERR_DECLARATION_OUT_OF_RANGE,
-                                                            false -> check_row(rows, origins, signature_len, row_index + 1u64, true, row.declaration)
-                                                        }
-                                                }
-                                        }
+                let ostart: u64 = row.origins_start as u64;
+                let olen: u64 = row.origins_len as u64;
+                match {
+                    has_prev && prev_decl >= row.declaration -> VERIFY_ERR_UNORDERED_DECLARATIONS,
+                    row.origins_len != row.carriers_len -> VERIFY_ERR_INVALID_ORIGINS,
+                    _ ->
+                        match ostart <= origins.length && olen <= origins.length - ostart {
+                            false -> VERIFY_ERR_INVALID_ORIGINS,
+                            true ->
+                                match {
+                                    !check_origins(origins, ostart, olen, 0u64) -> VERIFY_ERR_INVALID_ORIGINS,
+                                    !row.has_owner_identity || !row.has_carrier_identity -> VERIFY_ERR_EMPTY_IDENTITY,
+                                    (row.declaration as u64) >= signature_len -> VERIFY_ERR_DECLARATION_OUT_OF_RANGE,
+                                    _ -> check_row(rows, origins, signature_len, row_index + 1u64, true, row.declaration)
                                 }
-                            }
                         }
                 }
             },
@@ -253,83 +243,90 @@ public machine citation_range_for_site(
 ) -> CitationRange {
     match keys.length == 0u64 {
         true -> CitationRange { start: 0u64, end: 0u64 },
-        false ->
-            match target_lt_key(machine_id, site_op_id, keys[0]) {
-                true -> CitationRange { start: 0u64, end: 0u64 },
-                false -> {
-                    let last_index: u64 = keys.length - 1u64;
-                    match site_lt(keys[last_index], machine_id, site_op_id) {
-                        true -> CitationRange { start: keys.length, end: keys.length },
-                        false ->
-                            match last_index == 0u64 {
-                                true -> CitationRange { start: 0u64, end: 1u64 },
-                                false ->
-                                    match site_eq(keys[0], machine_id, site_op_id) {
-                                        true ->
-                                            match site_eq(keys[last_index], machine_id, site_op_id) {
-                                                true -> CitationRange { start: 0u64, end: keys.length },
-                                                false ->
-                                                    match site_eq(keys[1], machine_id, site_op_id) {
-                                                        false -> CitationRange { start: 0u64, end: 1u64 },
-                                                        true ->
-                                                            match last_index <= 2u64 {
-                                                                true -> CitationRange { start: 0u64, end: 2u64 },
-                                                                false -> {
-                                                                    let high_index: u64 = upper_bound(keys, machine_id, site_op_id, 2u64, last_index - 2u64);
-                                                                    CitationRange { start: 0u64, end: high_index }
-                                                                }
-                                                            }
-                                                    }
-                                            },
-                                        false ->
-                                            match last_index <= 1u64 {
-                                                true ->
-                                                    match site_eq(keys[1], machine_id, site_op_id) {
-                                                        true -> CitationRange { start: 1u64, end: 2u64 },
-                                                        false -> CitationRange { start: 1u64, end: 1u64 }
-                                                    },
-                                                false -> {
-                                                    let low_index: u64 = lower_bound(keys, machine_id, site_op_id, 1u64, last_index - 1u64);
-                                                    match site_eq(keys[last_index], machine_id, site_op_id) {
-                                                        true -> CitationRange { start: low_index, end: keys.length },
-                                                        false ->
-                                                            match low_index < last_index {
-                                                                false -> CitationRange { start: low_index, end: low_index },
-                                                                true ->
-                                                                    match site_eq(keys[low_index], machine_id, site_op_id) {
-                                                                        false -> CitationRange { start: low_index, end: low_index },
-                                                                        true -> {
-                                                                            let next_index: u64 = low_index + 1u64;
-                                                                            match site_eq(keys[next_index], machine_id, site_op_id) {
-                                                                                false -> CitationRange { start: low_index, end: next_index },
-                                                                                true -> {
-                                                                                    let after_next: u64 = next_index + 1u64;
-                                                                                    match after_next < last_index {
-                                                                                        false -> CitationRange { start: low_index, end: after_next },
-                                                                                        true -> {
-                                                                                            let high_index: u64 = upper_bound(
-                                                                                                keys,
-                                                                                                machine_id,
-                                                                                                site_op_id,
-                                                                                                after_next,
-                                                                                                last_index - after_next
-                                                                                            );
-                                                                                            CitationRange { start: low_index, end: high_index }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
+        false -> {
+            let last_index: u64 = keys.length - 1u64;
+            match {
+                target_lt_key(machine_id, site_op_id, keys[0]) -> CitationRange { start: 0u64, end: 0u64 },
+                site_lt(keys[last_index], machine_id, site_op_id) -> CitationRange { start: keys.length, end: keys.length },
+                last_index == 0u64 -> CitationRange { start: 0u64, end: 1u64 },
+                site_eq(keys[0], machine_id, site_op_id) -> citation_range_from_start(keys, machine_id, site_op_id, last_index),
+                _ -> citation_range_interior(keys, machine_id, site_op_id, last_index)
+            }
+        }
+    }
+
+    machine citation_range_from_start(
+        keys: @[TheoremCitationKey],
+        machine_id: u64,
+        site_op_id: u64,
+        last_index: u64
+    ) -> CitationRange
+        requires last_index >= 1u64 && last_index < keys.length {
+        match {
+            site_eq(keys[last_index], machine_id, site_op_id) -> CitationRange { start: 0u64, end: keys.length },
+            !site_eq(keys[1], machine_id, site_op_id) -> CitationRange { start: 0u64, end: 1u64 },
+            last_index <= 2u64 -> CitationRange { start: 0u64, end: 2u64 },
+            _ -> {
+                let high_index: u64 = upper_bound(keys, machine_id, site_op_id, 2u64, last_index - 2u64);
+                CitationRange { start: 0u64, end: high_index }
+            }
+        }
+    }
+
+    machine citation_range_interior(
+        keys: @[TheoremCitationKey],
+        machine_id: u64,
+        site_op_id: u64,
+        last_index: u64
+    ) -> CitationRange
+        requires last_index >= 1u64 && last_index < keys.length {
+        match last_index <= 1u64 {
+            true ->
+                match site_eq(keys[1], machine_id, site_op_id) {
+                    true -> CitationRange { start: 1u64, end: 2u64 },
+                    false -> CitationRange { start: 1u64, end: 1u64 }
+                },
+            false -> {
+                let low_index: u64 = lower_bound(keys, machine_id, site_op_id, 1u64, last_index - 1u64);
+                match site_eq(keys[last_index], machine_id, site_op_id) {
+                    true -> CitationRange { start: low_index, end: keys.length },
+                    false ->
+                        match low_index < last_index {
+                            false -> CitationRange { start: low_index, end: low_index },
+                            true -> citation_range_after_low(keys, machine_id, site_op_id, low_index, last_index)
+                        }
+                }
+            }
+        }
+    }
+
+    machine citation_range_after_low(
+        keys: @[TheoremCitationKey],
+        machine_id: u64,
+        site_op_id: u64,
+        low_index: u64,
+        last_index: u64
+    ) -> CitationRange
+        requires low_index < last_index && last_index < keys.length {
+        match site_eq(keys[low_index], machine_id, site_op_id) {
+            false -> CitationRange { start: low_index, end: low_index },
+            true -> {
+                let next_index: u64 = low_index + 1u64;
+                match site_eq(keys[next_index], machine_id, site_op_id) {
+                    false -> CitationRange { start: low_index, end: next_index },
+                    true -> {
+                        let after_next: u64 = next_index + 1u64;
+                        match after_next < last_index {
+                            false -> CitationRange { start: low_index, end: after_next },
+                            true -> {
+                                let high_index: u64 = upper_bound(keys, machine_id, site_op_id, after_next, last_index - after_next);
+                                CitationRange { start: low_index, end: high_index }
                             }
+                        }
                     }
                 }
             }
+        }
     }
 
     machine site_eq(
