@@ -80,12 +80,13 @@ pub(super) fn build_plan_with_deferral(
         target.target,
     )
     .map_err(|_| SelectedInstructionError::custody())?;
+    let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
+    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
     let backings_result = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
         target,
         legalized.callable_invocations(),
+        &external_entries,
     );
-    let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
-    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
     let contracts_result = selected_instructions::SelectedProgramContracts::new(
         target.borrowed_storage_layouts.clone(),
         target.profile,
