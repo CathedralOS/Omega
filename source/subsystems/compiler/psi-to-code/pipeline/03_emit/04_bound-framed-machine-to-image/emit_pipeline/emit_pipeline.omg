@@ -26,6 +26,234 @@ public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 // Two outgoing edges per block plus the transfer from the prologue.
 public const DEFAULT_BLOCK_SCRATCH_CAPACITY: u64 = |bound_ir|::MAX_BOUND_BLOCKS;
 public const DEFAULT_BRANCH_PATCH_CAPACITY: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
+const ALPHA_LABELS_SMALL: u64 = 64u64;
+const ALPHA_LABELS_MEDIUM: u64 = 512u64;
+const ALPHA_FUNCTIONS_SMALL: u64 = 16u64;
+
+machine encode_alpha_with_scratch(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    image_output: @mutable [u8],
+    alpha_labels: @mutable [u64],
+    alpha_functions: @mutable [u64]
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    match |alpha|::encode(
+            bound,
+            bf_functions,
+            bf_parameter_moves,
+            bf_blocks,
+            bf_instructions,
+            bf_terminators,
+            bf_trapping,
+            bf_arg_rows,
+            image_output,
+            alpha_labels,
+            alpha_functions
+        ) {
+        |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
+        |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
+        |alpha|::Outcome::Ready { length } ->
+            EmittedNativeImage {
+                admitted: true,
+                status: EMIT_OK,
+                target_profile: selected_profile,
+                object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
+                architecture: |target_profile_mod|::ARCH_ALPHA,
+                encoded_instruction_count: bound.instruction_count,
+                text_byte_length: length,
+                image_byte_length: length,
+                ..
+            }
+    }
+}
+
+machine encode_alpha_small(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
+    mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
+    encode_alpha_with_scratch(
+        bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        selected_profile,
+        image_output,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
+    )
+}
+
+machine encode_alpha_medium(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
+    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    encode_alpha_with_scratch(
+        bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        selected_profile,
+        image_output,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
+    )
+}
+
+machine encode_alpha_large(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
+    mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
+    encode_alpha_with_scratch(
+        bound,
+        bf_functions,
+        bf_parameter_moves,
+        bf_blocks,
+        bf_instructions,
+        bf_terminators,
+        bf_trapping,
+        bf_arg_rows,
+        selected_profile,
+        image_output,
+        @mutable alpha_labels[..],
+        @mutable alpha_functions[..]
+    )
+}
+
+machine encode_alpha_tiered(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    bf_functions: @[|bound_ir|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound_ir|::ParameterMove],
+    bf_blocks: @[|bound_ir|::BoundBlockEntry],
+    bf_instructions: @[|bound_ir|::BoundInstructionEntry],
+    bf_terminators: @[|bound_ir|::BoundTerminatorEntry],
+    bf_trapping: @[|bound_ir|::TrappingInteger],
+    bf_arg_rows: @[|bound_ir|::CallArgument],
+    selected_profile: u8,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
+    requires bf_parameter_moves.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS
+    requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+    requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    transition {
+        bound.block_count <= ALPHA_LABELS_SMALL && bound.function_count <= ALPHA_FUNCTIONS_SMALL ->
+            encode_alpha_small(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                image_output
+            ),
+        bound.block_count <= ALPHA_LABELS_MEDIUM ->
+            encode_alpha_medium(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                image_output
+            ),
+        _ ->
+            encode_alpha_large(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                image_output
+            )
+    }
+}
+
 public const DEFAULT_SIGNATURE_SCRATCH_CAPACITY: u64 = 1024u64;
 public const DEFAULT_CONTAINER_SCRATCH_CAPACITY: u64 = 8192u64;
 // Calls and stack walks span every batch in the admitted program.
@@ -226,38 +454,19 @@ public machine emit_batch(
             ),
         bound.target_arch != |bound_ir|::BOUND_ARCH_ALPHA || bound.abi != |bound_ir|::BOUND_ABI_ALPHA || bound.frame_protocol_codec != |bound_ir|::BOUND_CODEC_ALPHA ->
             failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
-        first == 0 && total == bound.function_count -> {
-            mutable alpha_labels: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
-            mutable alpha_functions: [u64; |bound_ir|::MAX_BOUND_FUNCTIONS];
-            match |alpha|::encode(
-                    bound,
-                    bf_functions,
-                    bf_parameter_moves,
-                    bf_blocks,
-                    bf_instructions,
-                    bf_terminators,
-                    bf_trapping,
-                    bf_arg_rows,
-                    image_output,
-                    @mutable alpha_labels[..],
-                    @mutable alpha_functions[..]
-                ) {
-                |alpha|::Outcome::Unsupported -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_OP, 0, selected_profile),
-                |alpha|::Outcome::BufferTooSmall -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
-                |alpha|::Outcome::Ready { length } ->
-                    EmittedNativeImage {
-                        admitted: true,
-                        status: EMIT_OK,
-                        target_profile: selected_profile,
-                        object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
-                        architecture: |target_profile_mod|::ARCH_ALPHA,
-                        encoded_instruction_count: bound.instruction_count,
-                        text_byte_length: length,
-                        image_byte_length: length,
-                        ..
-                    }
-            }
-        },
+        first == 0 && total == bound.function_count ->
+            encode_alpha_tiered(
+                bound,
+                bf_functions,
+                bf_parameter_moves,
+                bf_blocks,
+                bf_instructions,
+                bf_terminators,
+                bf_trapping,
+                bf_arg_rows,
+                selected_profile,
+                image_output
+            ),
         _ -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile)
     }
 }
