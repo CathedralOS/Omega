@@ -10,7 +10,7 @@ pub enum CodecError {
     Leb128Overflow,
     InvalidUtf8,
     NonCanonicalLeb128,
-    UnsupportedFeature(String),
+    UnsupportedFeature(std::sync::Arc<str>),
 }
 
 impl fmt::Display for CodecError {

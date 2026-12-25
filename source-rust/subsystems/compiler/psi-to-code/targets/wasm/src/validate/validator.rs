@@ -14,8 +14,8 @@ use crate::wasm::codec::{
 /// Import expectation derived from `AdmittedNativeProviders`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ExpectedWasmImport {
-    pub module: String,
-    pub name: String,
+    pub module: std::sync::Arc<str>,
+    pub name: std::sync::Arc<str>,
     pub params: Vec<ValType>,
     pub results: Vec<ValType>,
 }
@@ -30,11 +30,11 @@ pub struct ValidationContract {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
     pub offset: usize,
-    pub message: String,
+    pub message: std::sync::Arc<str>,
 }
 
 impl ValidationError {
-    pub(crate) fn new(offset: usize, message: impl Into<String>) -> Self {
+    pub(crate) fn new(offset: usize, message: impl Into<std::sync::Arc<str>>) -> Self {
         Self {
             offset,
             message: message.into(),
@@ -58,7 +58,7 @@ impl From<CodecError> for ValidationError {
     fn from(err: CodecError) -> Self {
         Self {
             offset: 0,
-            message: err.to_string(),
+            message: err.to_string().into(),
         }
     }
 }
@@ -476,8 +476,8 @@ fn decode_import_section(
                 })?;
                 module.imported_func_types.push(type_idx);
                 module.imported_funcs.push(ExpectedWasmImport {
-                    module: mod_name,
-                    name: field_name,
+                    module: mod_name.into(),
+                    name: field_name.into(),
                     params: ft.params.clone(),
                     results: ft.results.clone(),
                 });
@@ -2499,7 +2499,7 @@ mod tests {
         });
         for export_index in 0..24 {
             module.exports.push(Export {
-                name: format!("export_{export_index:02}"),
+                name: format!("export_{export_index:02}").into(),
                 kind: ExportKind::Func,
                 index: 0,
             });
@@ -2508,7 +2508,7 @@ mod tests {
             .expect("24 unique exports should validate cleanly");
 
         module.exports.push(Export {
-            name: "export_07".to_string(),
+            name: "export_07".into(),
             kind: ExportKind::Func,
             index: 0,
         });

@@ -389,7 +389,7 @@ fn build_fixture() -> Fixture {
             trait_name: "PhysicalFixture".into(),
             method: "register".into(),
             requirement_identity: REGISTRAR.into(),
-            provider_type,
+            provider_type: provider_type.into(),
             calling_applications: vec![registrar.clone()],
             binding: ExternalBindingKind::Import { locator },
         }],

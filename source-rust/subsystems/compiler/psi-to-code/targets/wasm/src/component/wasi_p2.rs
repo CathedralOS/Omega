@@ -105,8 +105,8 @@ pub enum LoweringKind {
 #[derive(Debug, Clone)]
 pub struct PlannedLoweredImport {
     pub core_import_idx: usize, // Position in the core module's import list.
-    pub module: String,         // Core import module name (WASI interface or custom module).
-    pub name: String,           // Core import field name.
+    pub module: std::sync::Arc<str>, // Core import module name (WASI interface or custom module).
+    pub name: std::sync::Arc<str>, // Core import field name.
     pub core_sig: FuncType,
     pub kind: LoweringKind,
     /// Component-level function index (or resource type index for `ResourceDrop`).
@@ -154,9 +154,9 @@ pub fn collect_required_interfaces(core_imports: &[Import]) -> WasiP2InterfaceSe
 pub struct WasiP2Registry {
     pub instance_by_iface: [Option<u32>; WasiP2Interface::COUNT],
     pub types_by_name: FlatMap<(WasiP2Interface, &'static str), u32>,
-    pub funcs_by_iface: [FlatMap<String, u32>; WasiP2Interface::COUNT],
+    pub funcs_by_iface: [FlatMap<std::sync::Arc<str>, u32>; WasiP2Interface::COUNT],
     /// Custom non-WASI component imports (from explicit `Build::bind_native`).
-    pub custom_funcs: FlatMap<String, FlatMap<String, u32>>,
+    pub custom_funcs: FlatMap<std::sync::Arc<str>, FlatMap<std::sync::Arc<str>, u32>>,
 }
 
 struct UsedFuncsByInterface<'a> {
@@ -209,11 +209,11 @@ pub fn emit_component_imports(
             )
         })?;
         if let Some(iface) = imp.provider.interface {
-            used_funcs_by_iface.insert(iface, imp.name.as_str());
+            used_funcs_by_iface.insert(iface, &imp.name);
         } else {
             custom_by_module
-                .or_insert_with(imp.module.as_str(), Vec::new)
-                .push((imp.name.as_str(), sig));
+                .or_insert_with(&*imp.module, Vec::new)
+                .push((&*imp.name, sig));
         }
     }
 
@@ -266,7 +266,7 @@ pub fn emit_component_imports(
                 .params
                 .iter()
                 .enumerate()
-                .map(|(param_index, vt)| (format!("p{param_index}"), core_val_to_comp(*vt)))
+                .map(|(param_index, vt)| (format!("p{param_index}").into(), core_val_to_comp(*vt)))
                 .collect();
             let result = sig.results.first().map(|vt| core_val_to_comp(*vt));
             decls.push(InstanceDecl::Type(ComponentTypeDef::Func(
@@ -285,16 +285,17 @@ pub fn emit_component_imports(
         });
         let module_funcs = reg
             .custom_funcs
-            .or_insert_with(module.to_owned(), FlatMap::new);
+            .or_insert_with(std::sync::Arc::from(module), FlatMap::new);
         for fname in func_names {
+            let fname_arc: std::sync::Arc<str> = std::sync::Arc::from(fname);
             let fn_idx = builder.push_alias(ComponentAlias {
                 sort: ComponentSort::Func,
                 target: AliasTarget::Export {
                     instance: inst_idx,
-                    name: fname.to_owned(),
+                    name: std::sync::Arc::clone(&fname_arc),
                 },
             });
-            module_funcs.insert(fname.to_owned(), fn_idx);
+            module_funcs.insert(fname_arc, fn_idx);
         }
     }
 
@@ -321,7 +322,7 @@ pub fn emit_component_imports(
                 });
             } else {
                 let fn_idx = *reg.funcs_by_iface[iface.index()]
-                    .get(imp.name.as_str())
+                    .get(&*imp.name)
                     .ok_or_else(|| {
                         format!(
                             "unsupported WASI 0.2.0 import `{}` in `{}`",
@@ -341,8 +342,8 @@ pub fn emit_component_imports(
         } else {
             let fn_idx = *reg
                 .custom_funcs
-                .get(imp.module.as_str())
-                .and_then(|module_funcs| module_funcs.get(imp.name.as_str()))
+                .get(&*imp.module)
+                .and_then(|module_funcs| module_funcs.get(&*imp.name))
                 .ok_or_else(|| {
                     format!(
                         "missing custom component import `{}`.`{}`",
@@ -569,7 +570,7 @@ impl InstBuilder {
                 sort: ComponentSort::Type,
                 target: AliasTarget::Export {
                     instance: inst_idx,
-                    name: tname.to_owned(),
+                    name: std::sync::Arc::from(tname),
                 },
             });
             reg.types_by_name.insert((iface, tname), aliased);
@@ -578,14 +579,15 @@ impl InstBuilder {
         let iface_funcs = &mut reg.funcs_by_iface[iface.index()];
         for &fname in used_funcs.get(iface) {
             if self.exported_funcs.contains(fname) {
+                let fname_arc: std::sync::Arc<str> = std::sync::Arc::from(fname);
                 let aliased = builder.push_alias(ComponentAlias {
                     sort: ComponentSort::Func,
                     target: AliasTarget::Export {
                         instance: inst_idx,
-                        name: fname.to_owned(),
+                        name: std::sync::Arc::clone(&fname_arc),
                     },
                 });
-                iface_funcs.insert(fname.to_owned(), aliased);
+                iface_funcs.insert(fname_arc, aliased);
             }
         }
     }
@@ -1016,7 +1018,7 @@ fn emit_filesystem_types(
                 "cross-device",
             ]
             .into_iter()
-            .map(str::to_owned)
+            .map(std::sync::Arc::from)
             .collect(),
         )),
     );
@@ -1396,8 +1398,8 @@ mod tests {
     fn func_import(module: &str, name: &str, type_index: u32) -> Import {
         Import {
             provider: host_provider_inputs::wasm::WasmProvider::for_import(module, name),
-            module: module.to_owned(),
-            name: name.to_owned(),
+            module: module.into(),
+            name: name.into(),
             desc: ImportDesc::Func(type_index),
         }
     }

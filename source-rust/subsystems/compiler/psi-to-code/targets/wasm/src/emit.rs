@@ -33,10 +33,10 @@ pub struct WasmEmitRequest<'a> {
 #[derive(Debug, Clone)]
 pub struct WasmEmittedOutput {
     pub wasm_bytes: Vec<u8>, // Validated core `.wasm` or Component Model binary when `is_component` is true.
-    pub wit_text: Option<String>, // Companion `.wit` document; `Some` iff `is_component` is true.
+    pub wit_text: Option<std::sync::Arc<str>>, // Companion `.wit` document; `Some` iff `is_component` is true.
     pub is_component: bool,
     pub expected_imports: Vec<ExpectedWasmImport>, // Exact core import contract verified by the validator.
-    pub exported_symbols: Vec<String>,
+    pub exported_symbols: Vec<std::sync::Arc<str>>,
     pub memory_layout: MemoryLayout,
     pub is_memory64: bool,
 }
@@ -81,7 +81,7 @@ pub(crate) fn emit_wasm_module(
     let mut exported_symbols = Vec::with_capacity(foreign_exports.len() + 2);
 
     exports.push(Export {
-        name: "memory".to_string(),
+        name: "memory".into(),
         kind: ExportKind::Memory,
         index: 0,
     });
@@ -91,7 +91,7 @@ pub(crate) fn emit_wasm_module(
     let is_component_target = request.target_profile == TargetProfile::Wasm32WasiP2;
     for spec in &foreign_exports {
         if let Some(meta) = fn_metas.get(&spec.machine_id) {
-            if !exported_names.insert(spec.export_name.clone()) {
+            if !exported_names.insert(spec.export_name.to_string()) {
                 return Err(vec![Diagnostic::error(format!(
                     "duplicate WebAssembly export name `{}`",
                     spec.export_name
@@ -121,11 +121,11 @@ pub(crate) fn emit_wasm_module(
                     )
                 });
             exports.push(Export {
-                name: spec.export_name.clone(),
+                name: std::sync::Arc::clone(&spec.export_name),
                 kind: ExportKind::Func,
                 index: exported_func_idx,
             });
-            exported_symbols.push(spec.export_name.clone());
+            exported_symbols.push(std::sync::Arc::clone(&spec.export_name));
         }
     }
 
@@ -171,9 +171,10 @@ pub(crate) fn emit_wasm_module(
             emit_component_run_epilogue(entry_meta.sig.results.first().copied(), &mut body);
 
             let run_func_idx = imported_count + functions.len() as u32;
+            let run_name: std::sync::Arc<str> = "wasi:cli/run@0.2.0#run".into();
             functions.push(DefinedFunction {
                 type_idx: run_type_idx,
-                name: Some("wasi:cli/run@0.2.0#run".to_string()),
+                name: Some(std::sync::Arc::clone(&run_name)),
                 locals,
                 body,
             });
@@ -183,11 +184,11 @@ pub(crate) fn emit_wasm_module(
                 )]);
             }
             exports.push(Export {
-                name: "wasi:cli/run@0.2.0#run".to_string(),
+                name: std::sync::Arc::clone(&run_name),
                 kind: ExportKind::Func,
                 index: run_func_idx,
             });
-            exported_symbols.push("wasi:cli/run@0.2.0#run".to_string());
+            exported_symbols.push(run_name);
             has_run_export = true;
         } else {
             let start_type_idx = intern_type_vec(
@@ -213,9 +214,10 @@ pub(crate) fn emit_wasm_module(
                 &mut body,
             );
             let start_func_idx = imported_count + functions.len() as u32;
+            let start_name: std::sync::Arc<str> = "_start".into();
             functions.push(DefinedFunction {
                 type_idx: start_type_idx,
-                name: Some("_start".to_string()),
+                name: Some(std::sync::Arc::clone(&start_name)),
                 locals,
                 body,
             });
@@ -225,11 +227,11 @@ pub(crate) fn emit_wasm_module(
                 )]);
             }
             exports.push(Export {
-                name: "_start".to_string(),
+                name: std::sync::Arc::clone(&start_name),
                 kind: ExportKind::Func,
                 index: start_func_idx,
             });
-            exported_symbols.push("_start".to_string());
+            exported_symbols.push(start_name);
         }
     }
 
@@ -248,12 +250,13 @@ pub(crate) fn emit_wasm_module(
                 "duplicate WebAssembly export name `cabi_realloc`",
             )]);
         }
+        let cabi_name: std::sync::Arc<str> = "cabi_realloc".into();
         exports.push(Export {
-            name: "cabi_realloc".to_string(),
+            name: std::sync::Arc::clone(&cabi_name),
             kind: ExportKind::Func,
             index: cabi_func_idx,
         });
-        exported_symbols.push("cabi_realloc".to_string());
+        exported_symbols.push(cabi_name);
         crate::wasm::component::wit::prepare_wit_exports(
             &foreign_exports,
             request.plan,
@@ -313,7 +316,7 @@ pub(crate) fn emit_wasm_module(
         let func_idx = (import_plan.imports.len() + functions.len()) as u32;
         functions.push(crate::wasm::codec::module::DefinedFunction {
             type_idx: init_type_idx,
-            name: Some("__wasm_init_memory".to_owned()),
+            name: Some("__wasm_init_memory".into()),
             locals: vec![ValType::I32],
             body: init_body,
         });
@@ -374,19 +377,18 @@ pub(crate) fn emit_wasm_module(
             ))]
         })?;
 
-        let mut allowed_component_imports: Vec<String> =
+        let mut allowed_component_imports: Vec<std::sync::Arc<str>> =
             crate::wasm::component::wasi_p2::collect_required_interfaces(&wasm_module.imports)
                 .into_iter()
-                .map(|iface| iface.interface_name().to_owned())
+                .map(|iface| std::sync::Arc::from(iface.interface_name()))
                 .collect();
         for imp in &wasm_module.imports {
-            if imp.module != crate::wasm::component::OMEGA_CABI_MEM_MODULE
+            if &*imp.module != crate::wasm::component::OMEGA_CABI_MEM_MODULE
                 && imp.provider.interface.is_none()
             {
-                allowed_component_imports.push(crate::wasm::component::wit::to_kebab_ident(
-                    &imp.module,
-                    "custom",
-                ));
+                allowed_component_imports.push(
+                    crate::wasm::component::wit::to_kebab_ident(&imp.module, "custom").into(),
+                );
             }
         }
         if allowed_component_imports.len() > 1 {
@@ -941,7 +943,7 @@ fn resolve_foreign_export_function_index(
     let wrapper_func_idx = imported_function_count + functions.len() as u32;
     functions.push(DefinedFunction {
         type_idx: wrapper_type_idx,
-        name: Some(format!("{export_name}$export_order_adapter")),
+        name: Some(format!("{export_name}$export_order_adapter").into()),
         locals: Vec::new(),
         body,
     });
@@ -1131,7 +1133,7 @@ mod tests {
             let mut functions = vec![
                 DefinedFunction {
                     type_idx: 0,
-                    name: Some("internal_target".to_string()),
+                    name: Some("internal_target".into()),
                     locals: Vec::new(),
                     body: Vec::new(),
                 };

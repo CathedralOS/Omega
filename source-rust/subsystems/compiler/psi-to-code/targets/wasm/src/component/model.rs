@@ -27,16 +27,16 @@ pub enum ComponentSectionId {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExternName {
-    Kebab(String),
-    Interface(String),
+    Kebab(std::sync::Arc<str>),
+    Interface(std::sync::Arc<str>),
 }
 
 impl ExternName {
-    pub fn kebab(s: impl Into<String>) -> Self {
+    pub fn kebab(s: impl Into<std::sync::Arc<str>>) -> Self {
         Self::Kebab(s.into())
     }
 
-    pub fn interface(s: impl Into<String>) -> Self {
+    pub fn interface(s: impl Into<std::sync::Arc<str>>) -> Self {
         Self::Interface(s.into())
     }
 
@@ -136,12 +136,12 @@ impl ComponentValType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DefinedType {
     Primitive(ComponentPrimType),
-    Record(Vec<(String, ComponentValType)>),
-    Variant(Vec<(String, Option<ComponentValType>)>),
+    Record(Vec<(std::sync::Arc<str>, ComponentValType)>),
+    Variant(Vec<(std::sync::Arc<str>, Option<ComponentValType>)>),
     List(ComponentValType),
     Tuple(Vec<ComponentValType>),
-    Flags(Vec<String>),
-    Enum(Vec<String>),
+    Flags(Vec<std::sync::Arc<str>>),
+    Enum(Vec<std::sync::Arc<str>>),
     Option(ComponentValType),
     Result {
         ok: Option<ComponentValType>,
@@ -230,7 +230,7 @@ fn encode_opt_val_type(out: &mut Vec<u8>, ty: Option<ComponentValType>) {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentFuncType {
-    pub params: Vec<(String, ComponentValType)>,
+    pub params: Vec<(std::sync::Arc<str>, ComponentValType)>,
     pub result: Option<ComponentValType>,
 }
 
@@ -355,9 +355,18 @@ pub struct ComponentAlias {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AliasTarget {
-    Export { instance: u32, name: String },
-    CoreExport { instance: u32, name: String },
-    Outer { count: u32, idx: u32 },
+    Export {
+        instance: u32,
+        name: std::sync::Arc<str>,
+    },
+    CoreExport {
+        instance: u32,
+        name: std::sync::Arc<str>,
+    },
+    Outer {
+        count: u32,
+        idx: u32,
+    },
 }
 
 impl ComponentAlias {
@@ -449,9 +458,9 @@ impl ComponentTypeDef {
 pub enum CoreInstanceDef {
     Instantiate {
         module_idx: u32,
-        args: Vec<(String, u32)>,
+        args: Vec<(std::sync::Arc<str>, u32)>,
     },
-    FromExports(Vec<(String, ExportKind, u32)>),
+    FromExports(Vec<(std::sync::Arc<str>, ExportKind, u32)>),
 }
 
 impl CoreInstanceDef {
@@ -629,7 +638,10 @@ impl ComponentExportDef {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComponentSection {
-    Custom { name: String, payload: Vec<u8> },
+    Custom {
+        name: std::sync::Arc<str>,
+        payload: Vec<u8>,
+    },
     CoreModule(Vec<u8>),
     CoreInstance(Vec<CoreInstanceDef>),
     CoreType(Vec<Vec<u8>>),
@@ -845,7 +857,7 @@ impl ComponentBuilder {
         idx
     }
 
-    pub fn push_custom(&mut self, name: impl Into<String>, payload: Vec<u8>) {
+    pub fn push_custom(&mut self, name: impl Into<std::sync::Arc<str>>, payload: Vec<u8>) {
         self.sections.push(ComponentSection::Custom {
             name: name.into(),
             payload,
@@ -1021,12 +1033,12 @@ mod tests {
             body: vec![Instruction::LocalGet(0)],
         });
         core.exports.push(Export {
-            name: "memory".to_string(),
+            name: "memory".into(),
             kind: ExportKind::Memory,
             index: 0,
         });
         core.exports.push(Export {
-            name: "echo".to_string(),
+            name: "echo".into(),
             kind: ExportKind::Func,
             index: 0,
         });
@@ -1043,19 +1055,19 @@ mod tests {
             sort: ComponentSort::Core(CoreSort::Memory),
             target: AliasTarget::CoreExport {
                 instance: inst_idx,
-                name: "memory".to_string(),
+                name: "memory".into(),
             },
         });
         let core_fn_idx = comp.push_alias(ComponentAlias {
             sort: ComponentSort::Core(CoreSort::Func),
             target: AliasTarget::CoreExport {
                 instance: inst_idx,
-                name: "echo".to_string(),
+                name: "echo".into(),
             },
         });
         let comp_fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
             params: vec![(
-                "x".to_string(),
+                "x".into(),
                 ComponentValType::Primitive(ComponentPrimType::U32),
             )],
             result: Some(ComponentValType::Primitive(ComponentPrimType::U32)),

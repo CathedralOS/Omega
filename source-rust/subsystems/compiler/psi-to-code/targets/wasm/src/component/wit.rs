@@ -31,14 +31,14 @@ pub enum WitType {
     String,
     ListU8,
     Record {
-        name: String,
+        name: std::sync::Arc<str>,
         fields: Vec<WitRecordField>,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WitRecordField {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub ty: WitType,
     /// Byte offset inside the Omega structural layout (if mapped from a Record).
     pub omega_offset: u64,
@@ -172,12 +172,15 @@ impl WitType {
         std::borrow::Cow::Borrowed(syntax)
     }
 
-    pub fn collect_records<'a>(&'a self, out: &mut FlatMap<String, &'a [WitRecordField]>) {
+    pub fn collect_records<'a>(
+        &'a self,
+        out: &mut FlatMap<std::sync::Arc<str>, &'a [WitRecordField]>,
+    ) {
         if let Self::Record { name, fields } = self {
             for f in fields {
                 f.ty.collect_records(out);
             }
-            out.or_insert_with(name.clone(), || fields.as_slice());
+            out.or_insert_with(std::sync::Arc::clone(name), || fields.as_slice());
         }
     }
 
@@ -189,14 +192,14 @@ impl WitType {
             for field in fields {
                 field.ty.collect_records_borrowed(out);
             }
-            out.or_insert_with(name.as_str(), || fields.as_slice());
+            out.or_insert_with(&**name, || fields.as_slice());
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct WitParamSpec {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub ty: WitType,
     pub is_structural: bool,
     pub structural_type: Option<StructuralTypeId>,
@@ -206,9 +209,9 @@ pub struct WitParamSpec {
 
 #[derive(Debug, Clone)]
 pub struct WitExportSpec {
-    pub raw_export_name: String,
-    pub wit_name: String, // Deduplicated kebab-case WIT export identifier.
-    pub core_export_name: String, // Either the direct core export or a synthesized `__wit_export_*` adapter.
+    pub raw_export_name: std::sync::Arc<str>,
+    pub wit_name: std::sync::Arc<str>, // Deduplicated kebab-case WIT export identifier.
+    pub core_export_name: std::sync::Arc<str>, // Either the direct core export or a synthesized `__wit_export_*` adapter.
     pub core_func_idx: u32,
     pub params: Vec<WitParamSpec>,
     pub result: Option<(WitType, bool)>, // (type, is_structural)
@@ -220,14 +223,14 @@ pub struct WitExportSpec {
 impl WitExportSpec {
     pub fn to_component_func_type(
         &self,
-        defined_type_indices: &FlatMap<String, u32>,
+        defined_type_indices: &FlatMap<std::sync::Arc<str>, u32>,
     ) -> ComponentFuncType {
         let params = self
             .params
             .iter()
             .map(|p| {
                 (
-                    p.name.clone(),
+                    std::sync::Arc::clone(&p.name),
                     wit_to_component_val_type(&p.ty, defined_type_indices),
                 )
             })
@@ -242,7 +245,7 @@ impl WitExportSpec {
 
 pub fn wit_to_component_val_type(
     ty: &WitType,
-    defined_type_indices: &FlatMap<String, u32>,
+    defined_type_indices: &FlatMap<std::sync::Arc<str>, u32>,
 ) -> ComponentValType {
     match ty {
         WitType::Bool => ComponentValType::Primitive(ComponentPrimType::Bool),
@@ -265,7 +268,7 @@ pub fn wit_to_component_val_type(
         ),
         WitType::Record { name, .. } => ComponentValType::TypeIdx(
             *defined_type_indices
-                .get(name)
+                .get(&**name)
                 .expect("record type index must be defined"),
         ),
     }
@@ -461,7 +464,7 @@ pub fn structural_to_wit_type(
                     }
                 };
                 wit_fields.push(WitRecordField {
-                    name: fname,
+                    name: fname.into(),
                     ty: fty,
                     omega_offset: fl.offset,
                 });
@@ -473,7 +476,7 @@ pub fn structural_to_wit_type(
                 &fallback_rec,
             );
             Some(WitType::Record {
-                name: rec_name,
+                name: rec_name.into(),
                 fields: wit_fields,
             })
         }
@@ -596,7 +599,7 @@ pub(crate) fn prepare_wit_exports(
                 BoundaryParameterKind::Scalar => {
                     let p = &abs_fn.parameters[scalar_idx];
                     wit_params.push(WitParamSpec {
-                        name: format!("p{arg_pos}"),
+                        name: format!("p{arg_pos}").into(),
                         ty: scalar_to_wit_type(p.scalar_type, is_memory64),
                         is_structural: false,
                         structural_type: None,
@@ -615,7 +618,7 @@ pub(crate) fn prepare_wit_exports(
                         &mut visiting,
                     ) {
                         wit_params.push(WitParamSpec {
-                            name: format!("p{arg_pos}"),
+                            name: format!("p{arg_pos}").into(),
                             ty: wty,
                             is_structural: true,
                             structural_type: Some(sp.structural_type),
@@ -659,7 +662,7 @@ pub(crate) fn prepare_wit_exports(
             let mut fallback_params = Vec::new();
             for (i, vt) in meta.sig.params.iter().enumerate() {
                 fallback_params.push(WitParamSpec {
-                    name: format!("p{i}"),
+                    name: format!("p{i}").into(),
                     ty: val_type_to_wit(*vt),
                     is_structural: false,
                     structural_type: None,
@@ -691,11 +694,11 @@ pub(crate) fn prepare_wit_exports(
                     exported_names,
                 )
             } else {
-                (spec.export_name.clone(), meta.wasm_func_idx)
+                (std::sync::Arc::clone(&spec.export_name), meta.wasm_func_idx)
             };
             out.push(WitExportSpec {
-                raw_export_name: spec.export_name.clone(),
-                wit_name,
+                raw_export_name: std::sync::Arc::clone(&spec.export_name),
+                wit_name: wit_name.into(),
                 core_export_name,
                 core_func_idx,
                 params: fallback_params,
@@ -736,12 +739,12 @@ pub(crate) fn prepare_wit_exports(
                 exported_names,
             )
         } else {
-            (spec.export_name.clone(), meta.wasm_func_idx)
+            (std::sync::Arc::clone(&spec.export_name), meta.wasm_func_idx)
         };
 
         out.push(WitExportSpec {
-            raw_export_name: spec.export_name.clone(),
-            wit_name,
+            raw_export_name: std::sync::Arc::clone(&spec.export_name),
+            wit_name: wit_name.into(),
             core_export_name,
             core_func_idx,
             params: wit_params,
@@ -826,7 +829,7 @@ fn synthesize_wit_export_adapter(
     functions: &mut Vec<DefinedFunction>,
     core_exports: &mut Vec<crate::wasm::codec::Export>,
     exported_names: &mut FlatSet<String>,
-) -> (String, u32) {
+) -> (std::sync::Arc<str>, u32) {
     let mut flat_params = Vec::new();
     for p in wit_params {
         p.ty.push_flat_val_types(&mut flat_params);
@@ -1093,15 +1096,16 @@ fn synthesize_wit_export_adapter(
     while !exported_names.insert(core_name.clone()) {
         core_name.push('_');
     }
+    let core_name: std::sync::Arc<str> = core_name.into();
     let func_idx = imported_count + functions.len() as u32;
     functions.push(DefinedFunction {
         type_idx,
-        name: Some(core_name.clone()),
+        name: Some(std::sync::Arc::clone(&core_name)),
         locals,
         body,
     });
     core_exports.push(crate::wasm::codec::Export {
-        name: core_name.clone(),
+        name: std::sync::Arc::clone(&core_name),
         kind: crate::wasm::codec::ExportKind::Func,
         index: func_idx,
     });
@@ -1566,15 +1570,15 @@ mod tests {
     #[test]
     fn wit_type_flat_len_and_render_wit_document_match_spec() {
         let rec = WitType::Record {
-            name: "pair".to_string(),
+            name: "pair".into(),
             fields: vec![
                 WitRecordField {
-                    name: "label".to_string(),
+                    name: "label".into(),
                     ty: WitType::String,
                     omega_offset: 0,
                 },
                 WitRecordField {
-                    name: "count".to_string(),
+                    name: "count".into(),
                     ty: WitType::U32,
                     omega_offset: 8,
                 },
@@ -1586,12 +1590,12 @@ mod tests {
         assert_eq!(rec.wit_syntax(), "pair");
 
         let exports = vec![WitExportSpec {
-            raw_export_name: "sumPair".to_string(),
-            wit_name: "sum-pair".to_string(),
-            core_export_name: "sum_pair".to_string(),
+            raw_export_name: "sumPair".into(),
+            wit_name: "sum-pair".into(),
+            core_export_name: "sum_pair".into(),
             core_func_idx: 0,
             params: vec![WitParamSpec {
-                name: "input".to_string(),
+                name: "input".into(),
                 ty: rec,
                 is_structural: true,
                 structural_type: None,
