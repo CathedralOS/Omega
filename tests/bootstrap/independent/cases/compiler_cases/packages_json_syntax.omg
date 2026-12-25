@@ -1530,18 +1530,14 @@ public machine parse_all_packages(
                                 false -> JsonCursor { ok: false, pos: 0u64, parsed: move parsed_step2 },
                                 true -> {
                                     record.files_count = record.files_count + 1u64;
-                                    let next_position: u64 = skip_ws(json, next_position);
-                                    transition next_position < json.length {
-                                        false -> JsonCursor { ok: false, pos: next_position, parsed: move parsed_step2 },
+                                    let after_ws: u64 = skip_ws(json, next_position);
+                                    transition after_ws < json.length {
+                                        false -> JsonCursor { ok: false, pos: after_ws, parsed: move parsed_step2 },
                                         true ->
-                                            match json[next_position] {
-                                                44u8 -> parse_file_items(json, skip_ws(json, next_position + 1u64), record, move parsed_step2),
-                                                93u8 -> JsonCursor {
-                                                        ok: true,
-                                                        pos: next_position + 1u64,
-                                                        parsed: move parsed_step2
-                                                    },
-                                                _ -> JsonCursor { ok: false, pos: next_position, parsed: move parsed_step2 }
+                                            match json[after_ws] {
+                                                44u8 -> parse_file_items(json, skip_ws(json, after_ws + 1u64), record, move parsed_step2),
+                                                93u8 -> JsonCursor { ok: true, pos: after_ws + 1u64, parsed: move parsed_step2 },
+                                                _ -> JsonCursor { ok: false, pos: after_ws, parsed: move parsed_step2 }
                                             }
                                     }
                                 }

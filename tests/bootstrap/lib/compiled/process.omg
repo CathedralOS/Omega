@@ -2058,8 +2058,8 @@ public machine execute_streaming_repeat(
                     stdout_buffer: move stdout_buffer,
                     stderr_buffer: move stderr_buffer
                 },
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as fill_buffer } -> {
-                mutable fill_buffer: |buffer_lib|::ByteBuffer = move fill_buffer;
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as opened_fill_buffer } -> {
+                mutable fill_buffer: |buffer_lib|::ByteBuffer = move opened_fill_buffer;
                 let fill_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable fill_buffer.run);
                 let result: DualDrainResult = match fill_slice.length < PIPE_CHUNK_LIMIT {
                     true -> DualDrainResult {
