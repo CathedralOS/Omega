@@ -4,7 +4,7 @@ use sources.omg as src;
 use wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -225,7 +225,7 @@ machine collect_local_sources(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let queue_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@queue_bytes.run);
+        let queue_raw: @[u8] = |pages|::as_slice::<u8>(@queue_bytes.run);
         transition queue_bytes.length <= queue_raw.length && cursor <= queue_bytes.length && queue_bytes.length - cursor >= 8u64 && cursor <= 1000000000u64 {
             false -> QueueDecodeOutcome::Failed {
                     ready_fs: move current_fs_buffer,
@@ -295,8 +295,8 @@ machine collect_local_sources(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let fs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_fs.run);
-        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_rel.run);
+        let fs_raw: @[u8] = |pages|::as_slice::<u8>(@ready_fs.run);
+        let rel_raw: @[u8] = |pages|::as_slice::<u8>(@ready_rel.run);
         transition ready_fs.length <= fs_raw.length && ready_rel.length <= rel_raw.length {
             false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
             true -> blocks? scan_one_dir(@fs_raw[0..ready_fs.length], @rel_raw[0..ready_rel.length], move queue_bytes, move table)
@@ -454,7 +454,7 @@ machine collect_local_sources(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel_buf.run);
+        let rel_raw: @[u8] = |pages|::as_slice::<u8>(@full_rel_buf.run);
         transition full_rel_buf.length <= rel_raw.length {
             false -> LocalStepOutcome::Failed { table: move table },
             true -> push_local_record(move table, @rel_raw[0..full_rel_buf.length])
@@ -471,7 +471,7 @@ machine collect_local_sources(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel_buf.run);
+        let rel_raw: @[u8] = |pages|::as_slice::<u8>(@full_rel_buf.run);
         transition full_rel_buf.length <= rel_raw.length {
             false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
             true ->
@@ -506,7 +506,7 @@ machine collect_local_sources(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let child_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@child_dir.run);
+        let child_raw: @[u8] = |pages|::as_slice::<u8>(@child_dir.run);
         transition child_dir.length <= child_raw.length {
             false -> |buf|::BufferGrowOutcome::Failed { buffer: move queue_bytes },
             true -> enqueue_dir(move queue_bytes, @child_raw[0..child_dir.length], full_rel)
@@ -562,7 +562,7 @@ machine mark_local_source_matched(
         table: @mutable LocalSourcesTable
     ) -> bool8
         reaches none {
-        let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel.run);
+        let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_rel.run);
         transition full_rel.length <= full_raw.length {
             false -> false,
             true -> {
@@ -606,8 +606,8 @@ machine mark_local_source_matched(
         slot: u64
     ) -> bool8
         reaches none {
-        let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@paths_buf.run);
-        let recs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@records_buf.run);
+        let paths_raw: @[u8] = |pages|::as_slice::<u8>(@paths_buf.run);
+        let recs_raw: @[u8] = |pages|::as_slice::<u8>(@records_buf.run);
         transition paths_buf.length <= paths_raw.length && records_buf.length <= recs_raw.length && slot <= 1000000000u64 {
             false -> false,
             true -> {
@@ -664,7 +664,7 @@ machine all_local_sources_matched(
     table: @LocalSourcesTable
 ) -> bool8
     reaches none {
-    let recs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@table.records_buf.run);
+    let recs_raw: @[u8] = |pages|::as_slice::<u8>(@table.records_buf.run);
     transition table.records_buf.length <= recs_raw.length {
         false -> false,
         true -> {
@@ -746,7 +746,7 @@ public machine load_packages_json_into_encoder(
         crashes? Trap
         crashes? Abort {
         let pkg_count: u64 = |pjs|::parsed_record_count(parsed);
-        let strs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@parsed.strs.run);
+        let strs_raw: @[u8] = |pages|::as_slice::<u8>(@parsed.strs.run);
         transition pkg_count > 0u64 && parsed.strs.length <= strs_raw.length {
             false -> PopulateOutcome::Failed { encoder: move encoder },
             true -> {
@@ -1030,7 +1030,7 @@ public machine load_packages_json_into_encoder(
                                             PopulateOutcome::Failed { encoder: move encoder }
                                         },
                                         |src|::ReadFileOutcome::Ok { buffer as unit_buf } -> {
-                                            let unit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@unit_buf.run);
+                                            let unit_raw: @[u8] = |pages|::as_slice::<u8>(@unit_buf.run);
                                             transition unit_buf.length <= unit_raw.length {
                                                 false -> {
                                                     |buf|::buffer_close(move unit_buf);
@@ -1109,7 +1109,7 @@ public machine load_packages_json_into_encoder(
                             transition |buf|::buffer_open(4096u64) {
                                 |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move local_base },
                                 |buf|::BufferOpenOutcome::Ok { buffer as path_buf2 } -> {
-                                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@local_base.run);
+                                    let base_raw: @[u8] = |pages|::as_slice::<u8>(@local_base.run);
                                     transition local_base.length <= base_raw.length {
                                         false -> {
                                             |buf|::buffer_close(move path_buf2);
@@ -1126,7 +1126,7 @@ public machine load_packages_json_into_encoder(
                                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                     |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
                                                 |buf|::BufferGrowOutcome::Ok { buffer as local_path } -> {
-                                                    let local_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@local_path.run);
+                                                    let local_raw: @[u8] = |pages|::as_slice::<u8>(@local_path.run);
                                                     transition local_path.length <= local_raw.length {
                                                         false -> |src|::ReadFileOutcome::Failed { buffer: move local_path },
                                                         true -> {
@@ -1188,7 +1188,7 @@ public machine load_packages_json_into_encoder(
                             transition |buf|::buffer_open(4096u64) {
                                 |buf|::BufferOpenOutcome::Failed -> |src|::ReadFileOutcome::Failed { buffer: move base_path },
                                 |buf|::BufferOpenOutcome::Ok { buffer as path_buf2 } -> {
-                                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@base_path.run);
+                                    let base_raw: @[u8] = |pages|::as_slice::<u8>(@base_path.run);
                                     transition base_path.length <= base_raw.length {
                                         false -> {
                                             |buf|::buffer_close(move path_buf2);
@@ -1205,7 +1205,7 @@ public machine load_packages_json_into_encoder(
                                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                     |src|::ReadFileOutcome::Failed { buffer: move kept_buffer },
                                                 |buf|::BufferGrowOutcome::Ok { buffer as maintained_path } -> {
-                                                    let maintained_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@maintained_path.run);
+                                                    let maintained_raw: @[u8] = |pages|::as_slice::<u8>(@maintained_path.run);
                                                     transition maintained_path.length <= maintained_raw.length {
                                                         false -> |src|::ReadFileOutcome::Failed { buffer: move maintained_path },
                                                         true -> {

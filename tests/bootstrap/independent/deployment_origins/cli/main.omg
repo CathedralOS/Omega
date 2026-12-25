@@ -10,7 +10,7 @@ use {construct_lib}/space_runs.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -178,7 +178,7 @@ machine main()
                         fail_parse(move options, "failed reading CLI argument")
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
-                        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+                        let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
                         let flag_len: u64 = flag_buffer.length;
                         transition flag_len <= flag_storage.length {
                             false -> {
@@ -205,7 +205,7 @@ machine main()
         crashes? Trap
         crashes? Abort
         terminates by arg_count - index {
-        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+        let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
         let flag_len: u64 = flag_buffer.length;
         transition flag_len <= flag_storage.length {
             false -> {
@@ -254,7 +254,7 @@ machine main()
                                                         fail_parse(move options, "failed reading option value")
                                                     },
                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
-                                                        let option_value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@option_value_buffer.run);
+                                                        let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
                                                         let option_value_length: u64 = option_value_buffer.length;
                                                         transition option_value_length <= option_value_storage.length {
                                                             false -> {
@@ -736,7 +736,7 @@ machine main()
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as packet_buffer } -> {
                 let root_init: |buffer_lib|::ByteBuffer = open_text("");
-                let explicit_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+                let explicit_root_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
                 let explicit_root_len: u64 = options.repo_root.length;
                 transition explicit_root_len <= explicit_root_storage.length {
                     false -> {
@@ -810,7 +810,7 @@ machine main()
         transition packet_path.length == 0u64 {
             true -> blocks? |process_lib|::read_stdin_all(move initial),
             false -> {
-                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_path.run);
+                let path_storage: @[u8] = |pages|::as_slice::<u8>(@packet_path.run);
                 let path_len: u64 = packet_path.length;
                 transition path_len <= path_storage.length {
                     false -> |source_lib|::ReadFileOutcome::Failed { buffer: move initial },
@@ -832,7 +832,7 @@ machine main()
         transition imports_path.length == 0u64 {
             true -> |source_lib|::ReadFileOutcome::Ok { buffer: move initial },
             false -> {
-                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_path.run);
+                let path_storage: @[u8] = |pages|::as_slice::<u8>(@imports_path.run);
                 let path_len: u64 = imports_path.length;
                 transition path_len <= path_storage.length {
                     false -> |source_lib|::ReadFileOutcome::Failed { buffer: move initial },
@@ -854,14 +854,14 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
-        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
-        let rev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.revision.run);
-        let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
-        let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.roots_nul.run);
-        let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_path.run);
-        let emb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.embedding_path.run);
-        let reader_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.reader_path.run);
+        let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
+        let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
+        let rev_storage: @[u8] = |pages|::as_slice::<u8>(@options.revision.run);
+        let imp_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
+        let roots_storage: @[u8] = |pages|::as_slice::<u8>(@options.roots_nul.run);
+        let out_storage: @[u8] = |pages|::as_slice::<u8>(@options.output_path.run);
+        let emb_storage: @[u8] = |pages|::as_slice::<u8>(@options.embedding_path.run);
+        let reader_storage: @[u8] = |pages|::as_slice::<u8>(@options.reader_path.run);
         let bounds_ok: bool8 = packet_buffer.length <= pkt_storage.length && root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length
             && imports_buffer.length <= imp_storage.length && options.roots_nul.length <= roots_storage.length && options.output_path.length <= out_storage.length
             && options.embedding_path.length <= emb_storage.length && options.reader_path.length <= reader_storage.length;
@@ -919,7 +919,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let temp_base: |buffer_lib|::ByteBuffer = resolve_temp_base();
-        let temp_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@temp_base.run);
+        let temp_backing: @[u8] = |pages|::as_slice::<u8>(@temp_base.run);
         let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
         let subdir_init: |buffer_lib|::ByteBuffer = open_text("omega-deployment-reader-");
         let subdir_res: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_decimal(move subdir_init, ticks);
@@ -930,7 +930,7 @@ machine main()
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as subdir_buffer } -> {
-                let sub_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@subdir_buffer.run);
+                let sub_backing: @[u8] = |pages|::as_slice::<u8>(@subdir_buffer.run);
                 transition temp_base.length <= temp_backing.length && subdir_buffer.length <= sub_backing.length {
                     false -> {
                         |buffer_lib|::buffer_close(move subdir_buffer);
@@ -951,7 +951,7 @@ machine main()
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as build_dir_buffer } -> {
-                                let build_dir_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_dir_buffer.run);
+                                let build_dir_backing: @[u8] = |pages|::as_slice::<u8>(@build_dir_buffer.run);
                                 let ok: bool8 = match build_dir_buffer.length <= build_dir_backing.length && |byte_obs|::no_nul(@build_dir_backing[0..build_dir_buffer.length]) {
                                     false -> false,
                                     true -> {
@@ -1049,8 +1049,8 @@ machine main()
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as project_path_buffer } -> {
                 let omega_tool_buffer: |buffer_lib|::ByteBuffer = blocks? select_omega_tool_buffer(move omega_exe_res, move omega_posix_res);
-                let project_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@project_path_buffer.run);
-                let omega_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_tool_buffer.run);
+                let project_backing: @[u8] = |pages|::as_slice::<u8>(@project_path_buffer.run);
+                let omega_backing: @[u8] = |pages|::as_slice::<u8>(@omega_tool_buffer.run);
                 let built_ok: bool8 = match project_path_buffer.length <= project_backing.length && omega_tool_buffer.length <= omega_backing.length {
                     false -> false,
                     true ->
@@ -1095,7 +1095,7 @@ machine main()
             crashes? Abort {
             match move exe_res {
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_exe_buffer } -> {
-                    let executable_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_exe_buffer.run);
+                    let executable_backing: @[u8] = |pages|::as_slice::<u8>(@omega_exe_buffer.run);
                     match omega_exe_buffer.length <= executable_backing.length && blocks? |source_lib|::host_path_exists(@executable_backing[0..omega_exe_buffer.length]) {
                         true -> {
                             close_grow(move posix_res);
@@ -1123,7 +1123,7 @@ machine main()
             crashes? Abort {
             match move posix_res {
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_posix_buffer } -> {
-                    let posix_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_posix_buffer.run);
+                    let posix_backing: @[u8] = |pages|::as_slice::<u8>(@omega_posix_buffer.run);
                     match omega_posix_buffer.length <= posix_backing.length && blocks? |source_lib|::host_path_exists(@posix_backing[0..omega_posix_buffer.length]) {
                         true -> move omega_posix_buffer,
                         false -> {
@@ -1205,7 +1205,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let executable_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reader_exe_path_buffer.run);
+            let executable_backing: @[u8] = |pages|::as_slice::<u8>(@reader_exe_path_buffer.run);
             transition reader_exe_path_buffer.length <= executable_backing.length && blocks? |source_lib|::host_path_exists(@executable_backing[0..reader_exe_path_buffer.length]) {
                 false -> -1i32,
                 true ->
@@ -1231,7 +1231,7 @@ machine main()
                     false
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as reader_posix_path_buffer } -> {
-                    let posix_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reader_posix_path_buffer.run);
+                    let posix_backing: @[u8] = |pages|::as_slice::<u8>(@reader_posix_path_buffer.run);
                     let ok: bool8 = match reader_posix_path_buffer.length <= posix_backing.length {
                         true -> blocks? check_reader_drw2(@posix_backing[0..reader_posix_path_buffer.length], pkt_slice),
                         false -> false
@@ -1261,7 +1261,7 @@ machine main()
             pkt_slice,
             30u64
         );
-        let output_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
+        let output_backing: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout_buffer.run);
         let out_len: u64 = run_res.stdout_buffer.length;
         let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
         let expected_rows: u64 = view.unit_count +| view.build_source_count;
@@ -1415,7 +1415,7 @@ machine main()
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as entry_path_buffer } -> {
-                        let epsilon_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_path_buffer.run);
+                        let epsilon_backing: @[u8] = |pages|::as_slice::<u8>(@entry_path_buffer.run);
                         let ent_init: |buffer_lib|::ByteBuffer = open_text("");
                         transition entry_path_buffer.length <= epsilon_backing.length {
                             false -> {
@@ -1463,8 +1463,8 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let lr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@library_buffer.run);
-        let er: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_source_buffer.run);
+        let lr: @[u8] = |pages|::as_slice::<u8>(@library_buffer.run);
+        let er: @[u8] = |pages|::as_slice::<u8>(@entry_source_buffer.run);
         transition library_buffer.length <= lr.length && entry_source_buffer.length <= er.length {
             false -> false,
             true -> {
@@ -1481,7 +1481,7 @@ machine main()
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedding_buffer } -> {
-                        let embr: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@embedding_buffer.run);
+                        let embr: @[u8] = |pages|::as_slice::<u8>(@embedding_buffer.run);
                         let w_ok: bool8 = match embedding_buffer.length <= embr.length {
                             true -> blocks? |git_ops|::write_host_file_exact(emb_path, @embr[0..embedding_buffer.length]),
                             false -> false

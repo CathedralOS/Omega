@@ -7,7 +7,7 @@ use {epsilon_bootstrap_common}/json_helpers.omg as json_mod;
 use {epsilon_bootstrap_common}/process.omg as process_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
@@ -48,7 +48,7 @@ public machine write_work_file(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@path_buf.run);
                     let path_length: u64 = |byte_buffer|::min_u64(path_buf.length, path_raw.length);
                     let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(@path_raw[0..path_length], contents);
                     |byte_buffer|::buffer_close(move path_buf);
@@ -77,7 +77,7 @@ public machine read_joined_file(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@path_buf.run);
                     let path_length: u64 = |byte_buffer|::min_u64(path_buf.length, path_raw.length);
                     let loaded: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@path_raw[0..path_length], move output);
                     |byte_buffer|::buffer_close(move path_buf);
@@ -336,7 +336,7 @@ public machine build_development_driver_control(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as dev_buf } -> {
-                    let dev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@dev_buf.run);
+                    let dev_raw: @[u8] = |pages|::as_slice::<u8>(@dev_buf.run);
                     let dev_length: u64 = |byte_buffer|::min_u64(dev_buf.length, dev_raw.length);
                     let dev_slice: @[u8] = @dev_raw[0..dev_length];
                     let wrote_src: bool8 = blocks? write_work_file(work_dir, "literal-development.gamma", dev_slice);
@@ -378,7 +378,7 @@ public machine build_development_driver_control(
                     stderr as err_buf
                 } = move g_res;
                 |byte_buffer|::buffer_close(move err_buf);
-                let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
+                let b_raw: @[u8] = |pages|::as_slice::<u8>(@bin_buf.run);
                 let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
                 let ok: bool8 = blocks? run_dev_executable(work_dir, gamma_exe, @b_raw[0..b_length], support, host_kind, timeout_milliseconds);
                 |byte_buffer|::buffer_close(move bin_buf);
@@ -409,7 +409,7 @@ public machine build_development_driver_control(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                        let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                         let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                         let exe_slice: @[u8] = @ep_raw[0..ep_length];
                         let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, binary_bytes, host_kind);
@@ -453,7 +453,7 @@ public machine build_development_driver_control(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as input_buf } -> {
-                                let in_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@input_buf.run);
+                                let in_raw: @[u8] = |pages|::as_slice::<u8>(@input_buf.run);
                                 let in_length: u64 = |byte_buffer|::min_u64(input_buf.length, in_raw.length);
                                 let dev_res: |process_mod|::ProcessResult = blocks? run_simple_process(dev_exe, @in_raw[0..in_length], timeout_milliseconds);
                                 |byte_buffer|::buffer_close(move input_buf);
@@ -471,7 +471,7 @@ public machine build_development_driver_control(
                                             stderr as err_buf
                                         } = move dev_res;
                                         |byte_buffer|::buffer_close(move err_buf);
-                                        let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rcpt_buf.run);
+                                        let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rcpt_buf.run);
                                         let rc_length: u64 = |byte_buffer|::min_u64(rcpt_buf.length, rc_raw.length);
                                         let ok: bool8 = blocks? compile_and_check_star(
                                             work_dir,
@@ -520,7 +520,7 @@ public machine compile_and_check_star(
                 stderr as err_buf
             } = move g_res;
             |byte_buffer|::buffer_close(move err_buf);
-            let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
+            let b_raw: @[u8] = |pages|::as_slice::<u8>(@bin_buf.run);
             let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
             let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -531,7 +531,7 @@ public machine compile_and_check_star(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                            let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                            let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                             let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                             let exe_slice: @[u8] = @ep_raw[0..ep_length];
                             let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
@@ -539,7 +539,7 @@ public machine compile_and_check_star(
                                 false -> false,
                                 true -> {
                                     let run_res: |process_mod|::ProcessResult = blocks? run_simple_process(exe_slice, "", timeout_milliseconds);
-                                    let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
+                                    let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
                                     let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
                                     let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@r_raw[0..r_length], "*");
                                     |process_mod|::release_process_result(move run_res);
@@ -598,7 +598,7 @@ public machine run_encoder_and_report(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as base_buf } -> {
-                    let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@base_buf.run);
+                    let base_raw: @[u8] = |pages|::as_slice::<u8>(@base_buf.run);
                     let base_length: u64 = |byte_buffer|::min_u64(base_buf.length, base_raw.length);
                     let base_slice: @[u8] = @base_raw[0..base_length];
                     let wrote_base: bool8 = blocks? write_work_file(work_dir, "literal-emitter-base.delta", base_slice);
@@ -649,7 +649,7 @@ public machine run_encoder_and_report(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as subject_buf } -> {
-                                        let sub_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buf.run);
+                                        let sub_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buf.run);
                                         let sub_length: u64 = |byte_buffer|::min_u64(subject_buf.length, sub_raw.length);
                                         let subject_slice: @[u8] = @sub_raw[0..sub_length];
                                         let ok: bool8 = blocks? compile_and_run_emitter(
@@ -693,7 +693,7 @@ public machine run_encoder_and_report(
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move nl_buf }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as part_buf } -> {
-                                let part_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@part_buf.run);
+                                let part_raw: @[u8] = |pages|::as_slice::<u8>(@part_buf.run);
                                 let part_length: u64 = |byte_buffer|::min_u64(part_buf.length, part_raw.length);
                                 let appended: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move nl_buf, @part_raw[0..part_length]);
                                 |byte_buffer|::buffer_close(move part_buf);
@@ -732,7 +732,7 @@ public machine run_encoder_and_report(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                                let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
                                 let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, subject, 1u32, exe_slice, host_kind);
@@ -790,7 +790,7 @@ public machine run_encoder_and_report(
                     stderr as err_buf
                 } = move run_res;
                 |byte_buffer|::buffer_close(move err_buf);
-                let frag_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@frag_buf.run);
+                let frag_raw: @[u8] = |pages|::as_slice::<u8>(@frag_buf.run);
                 let frag_length: u64 = |byte_buffer|::min_u64(frag_buf.length, frag_raw.length);
                 let fragment: @[u8] = @frag_raw[0..frag_length];
                 let edge_ok: bool8 = |byte_buffer|::bytes_ends_with(fragment, "; signed decimal edge: -9223372036854775808");
@@ -872,7 +872,7 @@ public machine run_encoder_and_report(
                                                         false
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                                                        let tgt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_buf.run);
+                                                        let tgt_raw: @[u8] = |pages|::as_slice::<u8>(@target_buf.run);
                                                         let tgt_length: u64 = |byte_buffer|::min_u64(target_buf.length, tgt_raw.length);
                                                         let target_slice: @[u8] = @tgt_raw[0..tgt_length];
                                                         let ok: bool8 = blocks? run_target_and_save_json(
@@ -915,7 +915,7 @@ public machine run_encoder_and_report(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as m_buf } -> {
-                        let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@m_buf.run);
+                        let m_raw: @[u8] = |pages|::as_slice::<u8>(@m_buf.run);
                         let m_length: u64 = |byte_buffer|::min_u64(m_buf.length, m_raw.length);
                         let manifest: @[u8] = @m_raw[0..m_length];
                         let first_end: u64 = |composition_mod|::line_end_offset(manifest, 0u64);
@@ -993,7 +993,7 @@ public machine run_encoder_and_report(
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_buf } -> {
-                                let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rel_buf.run);
+                                let r_raw: @[u8] = |pages|::as_slice::<u8>(@rel_buf.run);
                                 let r_length: u64 = |byte_buffer|::min_u64(rel_buf.length, r_raw.length);
                                 let loaded: |byte_buffer|::BufferGrowOutcome = blocks? load_rel_with_optional_nl(
                                     repo_root,
@@ -1048,7 +1048,7 @@ public machine run_encoder_and_report(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as part_buf } -> {
-                            let part_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@part_buf.run);
+                            let part_raw: @[u8] = |pages|::as_slice::<u8>(@part_buf.run);
                             let part_length: u64 = |byte_buffer|::min_u64(part_buf.length, part_raw.length);
                             let pushed: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @part_raw[0..part_length]);
                             |byte_buffer|::buffer_close(move part_buf);
@@ -1164,7 +1164,7 @@ public machine run_encoder_and_report(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                                let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
+                                let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                                 let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                                 let d_res: |process_mod|::ProcessResult = blocks? run_simple_process(delta_exe, @req_raw[0..req_length], timeout_milliseconds);
                                 |byte_buffer|::buffer_close(move req_buf);
@@ -1182,7 +1182,7 @@ public machine run_encoder_and_report(
                                             stderr as err_buf
                                         } = move d_res;
                                         |byte_buffer|::buffer_close(move err_buf);
-                                        let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rcpt_buf.run);
+                                        let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rcpt_buf.run);
                                         let rc_length: u64 = |byte_buffer|::min_u64(rcpt_buf.length, rc_raw.length);
                                         let star_ok: bool8 = blocks? compile_and_check_star(
                                             work_dir,
@@ -1273,7 +1273,7 @@ public machine run_encoder_and_report(
                                                                                 false
                                                                             },
                                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as j_done } -> {
-                                                                                let j_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@j_done.run);
+                                                                                let j_raw: @[u8] = |pages|::as_slice::<u8>(@j_done.run);
                                                                                 let j_length: u64 = |byte_buffer|::min_u64(j_done.length, j_raw.length);
                                                                                 let wrote: bool8 = blocks? write_work_file(
                                                                                     work_dir,

@@ -10,7 +10,7 @@ use {gate_lib}/ocreq.omg;
 use {gate_lib}/process.omg as proc_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {omega_executable}/literal.omg as literal_mod;
@@ -458,7 +458,7 @@ machine parse_cli(
                                 mark_failed(move state)
                             },
                             |proc_lib|::ArgumentOutcome::Ok { buffer as arg_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arg_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
                                 match arg_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move arg_buffer);
@@ -628,7 +628,7 @@ machine parse_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arg_buffer.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
         transition arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move arg_buffer);
@@ -657,7 +657,7 @@ machine parse_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arg_buffer.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
         transition arg_buffer.length <= raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move arg_buffer);
@@ -972,7 +972,7 @@ machine parse_cli(
                         mark_failed(move state)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@value_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
                         mutable parsed_value: [i64; 1] = [0i64];
                         let parsed_ok: bool8 = value_buffer.length <= raw.length && parse_signed_i64(@raw[0..value_buffer.length], @mutable parsed_value);
                         |byte_buffer|::buffer_close(move value_buffer);
@@ -1007,7 +1007,7 @@ machine parse_cli(
                         mark_failed(move state)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@value_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
                         let parsed: |byte_buffer|::ParseU64Outcome = match value_buffer.length <= raw.length {
                             false -> |byte_buffer|::ParseU64Outcome::Invalid,
                             true -> |byte_buffer|::parse_u64(@raw[0..value_buffer.length])
@@ -1048,7 +1048,7 @@ machine parse_cli(
                         mark_failed(move state)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sec_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sec_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@sec_buffer.run);
                         let parsed: |byte_buffer|::ParseU64Outcome = match sec_buffer.length <= raw.length {
                             false -> |byte_buffer|::ParseU64Outcome::Invalid,
                             true -> |byte_buffer|::parse_u64(@raw[0..sec_buffer.length])
@@ -1536,7 +1536,7 @@ machine verify_fixed_point_request(
     transition blocks? |proc_lib|::read_sized_host_file(request_path, move output) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |source_lib|::ReadFileOutcome::Ok { buffer as request_buffer } -> {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@request_buffer.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
             let valid: bool8 = match request_buffer.length >= 16u64 && request_buffer.length <= raw.length {
                 false -> false,
                 true -> validate_ocreq(@raw[0..request_buffer.length], expected_sha256_hex)
@@ -1585,7 +1585,7 @@ machine verify_fixed_point_request(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as canon_inv } -> {
-                        let inv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@canon_inv.run);
+                        let inv_raw: @[u8] = |pages|::as_slice::<u8>(@canon_inv.run);
                         let inv_ok: bool8 = canon_inv.length <= inv_raw.length && |byte_buffer|::bytes_equal(@inv_raw[0..canon_inv.length], invocation);
                         |byte_buffer|::buffer_close(move canon_inv);
                         match inv_ok {
@@ -1635,13 +1635,13 @@ machine run_gate(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    let dir_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.directory_path.run);
-    let adapter_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.adapter_path.run);
-    let fixed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.fixed_request_path.run);
-    let sha_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.request_sha256.run);
-    let source_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.source_path.run);
-    let cache_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.receipt_cache_path.run);
-    let emit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.emit_dir.run);
+    let dir_raw: @[u8] = |pages|::as_slice::<u8>(@config.directory_path.run);
+    let adapter_raw: @[u8] = |pages|::as_slice::<u8>(@config.adapter_path.run);
+    let fixed_raw: @[u8] = |pages|::as_slice::<u8>(@config.fixed_request_path.run);
+    let sha_raw: @[u8] = |pages|::as_slice::<u8>(@config.request_sha256.run);
+    let source_raw: @[u8] = |pages|::as_slice::<u8>(@config.source_path.run);
+    let cache_raw: @[u8] = |pages|::as_slice::<u8>(@config.receipt_cache_path.run);
+    let emit_raw: @[u8] = |pages|::as_slice::<u8>(@config.emit_dir.run);
     let bounds_ok: bool8 = config.directory_path.length <= dir_raw.length && config.adapter_path.length <= adapter_raw.length && config.fixed_request_path.length <= fixed_raw.length
         && config.request_sha256.length <= sha_raw.length && config.source_path.length <= source_raw.length && config.receipt_cache_path.length <= cache_raw.length
         && config.emit_dir.length <= emit_raw.length;
@@ -1690,7 +1690,7 @@ machine run_gate(
                                 1i32
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as fp_path } -> {
-                                let fp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fp_path.run);
+                                let fp_raw: @[u8] = |pages|::as_slice::<u8>(@fp_path.run);
                                 let exists: bool8 = fp_path.length <= fp_raw.length && blocks? |source_lib|::host_path_exists(@fp_raw[0..fp_path.length]);
                                 |byte_buffer|::buffer_close(move fp_path);
                                 match exists {
@@ -1738,7 +1738,7 @@ machine run_gate(
                                 blocks? fail_exit_blocking()
                             },
                             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-                                let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buffer.run);
+                                let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
                                 match root_buffer.length <= root_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move root_buffer);
@@ -1800,7 +1800,7 @@ machine run_gate(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as exp_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exp_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@exp_buffer.run);
                                 match exp_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move exp_buffer);
@@ -1952,7 +1952,7 @@ machine run_gate(
                         blocks? fail_work_member_blocking(move output)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                         match path_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move path_buffer);
@@ -2004,7 +2004,7 @@ machine run_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                         match full_path.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move full_path);
@@ -2107,7 +2107,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let delta_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_compiler.run);
+        let delta_raw: @[u8] = |pages|::as_slice::<u8>(@delta_compiler.run);
         let delta_ok: bool8 = delta_compiler.length <= delta_raw.length && |ident|::require_identity(
             "Delta compiler",
             @delta_raw[0..delta_compiler.length],
@@ -2184,9 +2184,9 @@ machine run_gate(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let eps_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@epsilon.run);
-        let adapter_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@adapter_buffer.run);
-        let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@support_buffer.run);
+        let eps_raw: @[u8] = |pages|::as_slice::<u8>(@epsilon.run);
+        let adapter_raw: @[u8] = |pages|::as_slice::<u8>(@adapter_buffer.run);
+        let sup_raw: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
         transition epsilon.length <= eps_raw.length && adapter_buffer.length <= adapter_raw.length && support_buffer.length <= sup_raw.length {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
             true ->
@@ -2197,7 +2197,7 @@ machine run_gate(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_subj } ->
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_subj },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as subject_buffer } -> {
-                                let subj_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buffer.run);
+                                let subj_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
                                 match subject_buffer.length <= subj_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move subject_buffer);
@@ -2308,8 +2308,8 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let name_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_buffer.run);
-            let sha_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sha_buffer.run);
+            let name_raw: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
+            let sha_raw: @[u8] = |pages|::as_slice::<u8>(@sha_buffer.run);
             match name_buffer.length <= name_raw.length && sha_buffer.length <= sha_raw.length {
                 false -> {
                     |byte_buffer|::buffer_close(move name_buffer);
@@ -2359,7 +2359,7 @@ machine run_gate(
                             blocks? fail_entry_grow_blocking()
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_buffer } -> {
-                            let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rel_buffer.run);
+                            let rel_raw: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
                             match rel_buffer.length <= rel_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move rel_buffer);
@@ -2382,7 +2382,7 @@ machine run_gate(
                                                 |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } ->
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                 |source_lib|::ReadFileOutcome::Ok { buffer as entry_buffer } -> {
-                                                    let ent_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@entry_buffer.run);
+                                                    let ent_raw: @[u8] = |pages|::as_slice::<u8>(@entry_buffer.run);
                                                     let ok: bool8 = entry_buffer.length <= ent_raw.length && |ident|::require_identity(
                                                         entry_name,
                                                         @ent_raw[0..entry_buffer.length],
@@ -2546,7 +2546,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let patched_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@patched_entry.run);
+        let patched_raw: @[u8] = |pages|::as_slice::<u8>(@patched_entry.run);
         transition patched_entry.length <= patched_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move patched_entry);
@@ -2601,7 +2601,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let ent_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@entry_buffer.run);
+        let ent_raw: @[u8] = |pages|::as_slice::<u8>(@entry_buffer.run);
         transition entry_buffer.length <= ent_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move entry_buffer);
@@ -2683,7 +2683,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let source_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buffer.run);
+        let source_raw: @[u8] = |pages|::as_slice::<u8>(@src_buffer.run);
         transition src_buffer.length <= source_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move src_buffer);
@@ -2779,11 +2779,11 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let cust_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@customer.run);
-        let img_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image.run);
-        let delta_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_compiler.run);
-        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@request.run);
-        let seal_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sealed.run);
+        let cust_raw: @[u8] = |pages|::as_slice::<u8>(@customer.run);
+        let img_raw: @[u8] = |pages|::as_slice::<u8>(@image.run);
+        let delta_raw: @[u8] = |pages|::as_slice::<u8>(@delta_compiler.run);
+        let req_raw: @[u8] = |pages|::as_slice::<u8>(@request.run);
+        let seal_raw: @[u8] = |pages|::as_slice::<u8>(@sealed.run);
         let bounds_ok: bool8 = customer.length <= cust_raw.length && image.length <= img_raw.length && delta_compiler.length <= delta_raw.length
             && request.length <= req_raw.length && sealed.length <= seal_raw.length;
         transition bounds_ok {
@@ -2875,7 +2875,7 @@ machine run_gate(
                         1i32
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as eval_path } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@eval_path.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@eval_path.run);
                         match eval_path.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move eval_path);
@@ -2985,7 +2985,7 @@ machine run_gate(
             match loaded_or_eval {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_receipt_blocking(move kept_buffer),
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as receipt_buffer } -> {
-                    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@receipt_buffer.run);
+                    let rec_raw: @[u8] = |pages|::as_slice::<u8>(@receipt_buffer.run);
                     let id_ok: bool8 = receipt_buffer.length <= rec_raw.length && |ident|::require_receipt_identity(@rec_raw[0..receipt_buffer.length]);
                     match id_ok {
                         false -> blocks? fail_receipt_blocking(move receipt_buffer),
@@ -3031,7 +3031,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@buffer.run);
+            let rec_raw: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
             match buffer.length <= rec_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                 true ->
@@ -3161,7 +3161,7 @@ machine run_gate(
                                     true -> "linux-live",
                                     false -> "interpreted"
                                 };
-                                let cache_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.receipt_cache_path.run);
+                                let cache_raw: @[u8] = |pages|::as_slice::<u8>(@config.receipt_cache_path.run);
                                 match config.receipt_cache_path.length <= cache_raw.length {
                                     true ->
                                         blocks? after_receipt(
@@ -3238,7 +3238,7 @@ machine run_gate(
                     blocks? fail_exit_blocking()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as receipt_buffer } -> {
-                    let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@receipt_buffer.run);
+                    let rec_raw: @[u8] = |pages|::as_slice::<u8>(@receipt_buffer.run);
                     match receipt_buffer.length <= rec_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move receipt_buffer);
@@ -3252,7 +3252,7 @@ machine run_gate(
                                     blocks? fail_exit_blocking()
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buffer } -> {
-                                    let pay_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pay_buffer.run);
+                                    let pay_raw: @[u8] = |pages|::as_slice::<u8>(@pay_buffer.run);
                                     let code: i32 = match pay_buffer.length <= pay_raw.length {
                                         false -> blocks? fail_exit_blocking(),
                                         true ->
@@ -3427,7 +3427,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let scratch_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scratch_buffer.run);
+            let scratch_raw: @[u8] = |pages|::as_slice::<u8>(@scratch_buffer.run);
             transition scratch_buffer.length <= scratch_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                 true -> {
@@ -3500,7 +3500,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let stdin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+            let stdin_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
             transition stdin_buffer.length <= stdin_raw.length && blocks? write_file_in(scratch, "customer.epsilon", cust_slice) && blocks? write_file_in(
                     scratch,
                     "input.bin",
@@ -3524,82 +3524,42 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let route_script_outcome: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
-                "OMEGA_BOOTSTRAP_ROUTE_BIN",
-                repo_root,
-                "build/bootstrap-tools/bootstrap_route/omega-program"
+            mutable ready: bool8 = true;
+            let route_script_buffer: |byte_buffer|::ByteBuffer = take_argument(
+                resolve_bootstrap_tool_path(
+                    "OMEGA_BOOTSTRAP_ROUTE_BIN",
+                    repo_root,
+                    "build/bootstrap-tools/bootstrap_route/omega-program"
+                ),
+                @mutable ready
             );
-            let src_path_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer());
-            let stdin_path_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "input.bin", open_zero_buffer());
-            let result_dir_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "route", open_zero_buffer());
-            let timeout_str_res: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds);
-            transition route_script_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_one_buffer } -> {
-                    |byte_buffer|::buffer_close(move kept_one_buffer);
-                    close_three_failed(move src_path_res, move stdin_path_res, move result_dir_res, move timeout_str_res)
-                },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as route_script_buffer } ->
-                    match src_path_res {
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_two_buffer } -> {
-                            |byte_buffer|::buffer_close(move route_script_buffer);
-                            |byte_buffer|::buffer_close(move kept_two_buffer);
-                            close_two_failed(move stdin_path_res, move result_dir_res, move timeout_str_res)
-                        },
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as source_path_buffer } ->
-                            match stdin_path_res {
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_three_buffer } -> {
-                                    |byte_buffer|::buffer_close(move route_script_buffer);
-                                    |byte_buffer|::buffer_close(move source_path_buffer);
-                                    |byte_buffer|::buffer_close(move kept_three_buffer);
-                                    close_one_failed(move result_dir_res, move timeout_str_res)
-                                },
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_path_buffer } ->
-                                    match result_dir_res {
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_four_buffer } -> {
-                                            |byte_buffer|::buffer_close(move route_script_buffer);
-                                            |byte_buffer|::buffer_close(move source_path_buffer);
-                                            |byte_buffer|::buffer_close(move stdin_path_buffer);
-                                            |byte_buffer|::buffer_close(move kept_four_buffer);
-                                            close_zero_failed(move timeout_str_res)
-                                        },
-                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as result_dir_buffer } ->
-                                            match timeout_str_res {
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_five_buffer } -> {
-                                                    |byte_buffer|::buffer_close(move route_script_buffer);
-                                                    |byte_buffer|::buffer_close(move source_path_buffer);
-                                                    |byte_buffer|::buffer_close(move stdin_path_buffer);
-                                                    |byte_buffer|::buffer_close(move result_dir_buffer);
-                                                    |byte_buffer|::buffer_close(move kept_five_buffer);
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                },
-                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as seconds_text_buffer } -> {
-                                                    let out: |byte_buffer|::BufferGrowOutcome = blocks? run_route_buffers(
-                                                        repo_root,
-                                                        work_dir,
-                                                        @route_script_buffer,
-                                                        @source_path_buffer,
-                                                        @stdin_path_buffer,
-                                                        @result_dir_buffer,
-                                                        @seconds_text_buffer,
-                                                        cust_slice,
-                                                        stdin_slice,
-                                                        timeout_seconds
-                                                    );
-                                                    |byte_buffer|::buffer_close(move route_script_buffer);
-                                                    |byte_buffer|::buffer_close(move source_path_buffer);
-                                                    |byte_buffer|::buffer_close(move stdin_path_buffer);
-                                                    |byte_buffer|::buffer_close(move result_dir_buffer);
-                                                    |byte_buffer|::buffer_close(move seconds_text_buffer);
-                                                    out
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-            }
+            let source_path_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer()), @mutable ready);
+            let stdin_path_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "input.bin", open_zero_buffer()), @mutable ready);
+            let result_dir_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "route", open_zero_buffer()), @mutable ready);
+            let seconds_text_buffer: |byte_buffer|::ByteBuffer = take_argument(|byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds), @mutable ready);
+            let out: |byte_buffer|::BufferGrowOutcome = blocks? run_route_buffers(
+                ready,
+                repo_root,
+                work_dir,
+                @route_script_buffer,
+                @source_path_buffer,
+                @stdin_path_buffer,
+                @result_dir_buffer,
+                @seconds_text_buffer,
+                cust_slice,
+                stdin_slice,
+                timeout_seconds
+            );
+            |byte_buffer|::buffer_close(move route_script_buffer);
+            |byte_buffer|::buffer_close(move source_path_buffer);
+            |byte_buffer|::buffer_close(move stdin_path_buffer);
+            |byte_buffer|::buffer_close(move result_dir_buffer);
+            |byte_buffer|::buffer_close(move seconds_text_buffer);
+            out
         }
 
         machine run_route_buffers(
+            ready: bool8,
             repo_root: @[u8],
             work_dir: @[u8],
             route_script_buffer: @|byte_buffer|::ByteBuffer,
@@ -3616,12 +3576,12 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let route_path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@route_script_buffer.run);
-            let source_path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_path_buffer.run);
-            let stdin_path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_path_buffer.run);
-            let res_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@result_dir_buffer.run);
-            let sec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@seconds_text_buffer.run);
-            transition route_script_buffer.length <= route_path_raw.length && source_path_buffer.length <= source_path_raw.length && stdin_path_buffer.length <= stdin_path_raw.length
+            let route_path_raw: @[u8] = |pages|::as_slice::<u8>(@route_script_buffer.run);
+            let source_path_raw: @[u8] = |pages|::as_slice::<u8>(@source_path_buffer.run);
+            let stdin_path_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_path_buffer.run);
+            let res_raw: @[u8] = |pages|::as_slice::<u8>(@result_dir_buffer.run);
+            let sec_raw: @[u8] = |pages|::as_slice::<u8>(@seconds_text_buffer.run);
+            transition ready && route_script_buffer.length <= route_path_raw.length && source_path_buffer.length <= source_path_raw.length && stdin_path_buffer.length <= stdin_path_raw.length
                     && result_dir_buffer.length <= res_raw.length && seconds_text_buffer.length <= sec_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                 true ->
@@ -3652,7 +3612,7 @@ machine run_gate(
             crashes? Abort {
             mutable stream: |byte_buffer|::ByteBuffer = move buffer;
             let start: u64 = stream.length -| 300u64;
-            let raw: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable stream.run);
+            let raw: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable stream.run);
             transition !ok && start < stream.length && stream.length <= raw.length {
                 false -> |byte_buffer|::buffer_close(move stream),
                 true -> {
@@ -3766,7 +3726,7 @@ machine run_gate(
                     match blocks? read_work_member(result_dir, "guest.eeout", open_zero_buffer()) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_obs } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_obs },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as observation_buffer } -> {
-                            let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@observation_buffer.run);
+                            let obs_raw: @[u8] = |pages|::as_slice::<u8>(@observation_buffer.run);
                             let json_ok: bool8 = observation_buffer.length <= obs_raw.length && blocks? verify_result_json(
                                 result_dir,
                                 cust_slice,
@@ -3806,8 +3766,8 @@ machine run_gate(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as right_buffer } -> {
-                            let left_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@left_buffer.run);
-                            let right_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@right_buffer.run);
+                            let left_raw: @[u8] = |pages|::as_slice::<u8>(@left_buffer.run);
+                            let right_raw: @[u8] = |pages|::as_slice::<u8>(@right_buffer.run);
                             let eq: bool8 = left_buffer.length <= left_raw.length && right_buffer.length <= right_raw.length && |byte_buffer|::bytes_equal(
                                 @left_raw[0..left_buffer.length],
                                 @right_raw[0..right_buffer.length]
@@ -3843,8 +3803,8 @@ machine run_gate(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as support_buffer } -> {
-                            let delta_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_buffer.run);
-                            let support_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@support_buffer.run);
+                            let delta_storage: @[u8] = |pages|::as_slice::<u8>(@delta_buffer.run);
+                            let support_storage: @[u8] = |pages|::as_slice::<u8>(@support_buffer.run);
                             let delta_ok: bool8 = delta_buffer.length <= delta_storage.length;
                             let support_ok: bool8 = support_buffer.length <= support_storage.length;
                             let matched: bool8 = match delta_ok {
@@ -3899,10 +3859,10 @@ machine run_gate(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as actual_sup } -> {
-                                let expected_source_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |epsilon_bytes|::Placement, u8>(@expected_src.run);
-                                let expected_support_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |epsilon_bytes|::Placement, u8>(@expected_sup.run);
-                                let actual_source_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@actual_src.run);
-                                let actual_support_storage: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@actual_sup.run);
+                                let expected_source_storage: @[u8] = |pages|::as_slice::<u8>(@expected_src.run);
+                                let expected_support_storage: @[u8] = |pages|::as_slice::<u8>(@expected_sup.run);
+                                let actual_source_storage: @[u8] = |pages|::as_slice::<u8>(@actual_src.run);
+                                let actual_support_storage: @[u8] = |pages|::as_slice::<u8>(@actual_sup.run);
                                 let src_eq: bool8 = expected_src.length <= expected_source_storage.length && actual_src.length <= actual_source_storage.length
                                     && |byte_buffer|::bytes_equal(
                                     @actual_source_storage[0..actual_src.length],
@@ -3947,7 +3907,7 @@ machine run_gate(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
-                            let json_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@json_buffer.run);
+                            let json_raw: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
                             let ok: bool8 = match json_buffer.length <= json_raw.length {
                                 false -> false,
                                 true -> {
@@ -3962,62 +3922,21 @@ machine run_gate(
             }
         }
 
-        machine close_zero_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-        }
+    }
 
-        machine close_one_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome,
-            second_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            close_zero_failed(move second_outcome)
-        }
-
-        machine close_two_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome,
-            second_outcome: |byte_buffer|::BufferGrowOutcome,
-            third_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            close_one_failed(move second_outcome, move third_outcome)
-        }
-
-        machine close_three_failed(
-            first_outcome: |byte_buffer|::BufferGrowOutcome,
-            second_outcome: |byte_buffer|::BufferGrowOutcome,
-            third_outcome: |byte_buffer|::BufferGrowOutcome,
-            fourth_outcome: |byte_buffer|::BufferGrowOutcome
-        ) -> |byte_buffer|::BufferGrowOutcome
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match first_outcome {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> |byte_buffer|::buffer_close(move buffer),
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> |byte_buffer|::buffer_close(move buffer)
-            };
-            close_two_failed(move second_outcome, move third_outcome, move fourth_outcome)
+    // Both outcomes own a buffer. Keep every allocation in the same cleanup
+    // path and only run the command if all its arguments were constructed.
+    machine take_argument(
+        outcome: |byte_buffer|::BufferGrowOutcome,
+        ready: @mutable bool8
+    ) -> |byte_buffer|::ByteBuffer
+        reaches none {
+        match move outcome {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+                $ready = false;
+                move buffer
+            }
         }
     }
 
@@ -4060,7 +3979,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let scratch_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scratch_buffer.run);
+            let scratch_raw: @[u8] = |pages|::as_slice::<u8>(@scratch_buffer.run);
             transition scratch_buffer.length <= scratch_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                 true -> {
@@ -4143,136 +4062,53 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let boot_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer());
-            let cold_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "cold", open_zero_buffer());
-            let img_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "image", open_zero_buffer());
-            let eval_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "evaluator", open_zero_buffer());
-            let rec_res: |byte_buffer|::BufferGrowOutcome = |source_lib|::join_path(scratch, "receipt.gamma", open_zero_buffer());
-            let dep_script1: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
-                "OMEGA_LINUX_IMAGE_COMPILER_BIN",
-                repo_root,
-                "build/bootstrap-tools/linux_image_compiler/omega-program"
+            mutable ready: bool8 = true;
+            let bootstrap_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer()), @mutable ready);
+            let cold_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "cold", open_zero_buffer()), @mutable ready);
+            let image_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "image", open_zero_buffer()), @mutable ready);
+            let evaluator_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "evaluator", open_zero_buffer()), @mutable ready);
+            let receipt_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "receipt.gamma", open_zero_buffer()), @mutable ready);
+            let image_script_path: |byte_buffer|::ByteBuffer = take_argument(
+                resolve_bootstrap_tool_path(
+                    "OMEGA_LINUX_IMAGE_COMPILER_BIN",
+                    repo_root,
+                    "build/bootstrap-tools/linux_image_compiler/omega-program"
+                ),
+                @mutable ready
             );
-            let dep_script2: |byte_buffer|::BufferGrowOutcome = resolve_bootstrap_tool_path(
-                "OMEGA_DEPLOYMENT_COMPILER_BIN",
-                repo_root,
-                "build/bootstrap-tools/deployment_compiler/omega-program"
+            let deployment_script_path: |byte_buffer|::ByteBuffer = take_argument(
+                resolve_bootstrap_tool_path(
+                    "OMEGA_DEPLOYMENT_COMPILER_BIN",
+                    repo_root,
+                    "build/bootstrap-tools/deployment_compiler/omega-program"
+                ),
+                @mutable ready
             );
-            match boot_res {
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as bootstrap_path } ->
-                    match cold_res {
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as cold_path } ->
-                            match img_res {
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as image_path } ->
-                                    match eval_res {
-                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as evaluator_path } ->
-                                            match rec_res {
-                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as receipt_path } ->
-                                                    match dep_script1 {
-                                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as image_script_path } ->
-                                                            match dep_script2 {
-                                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as deployment_script_path } -> {
-                                                                    let out: |byte_buffer|::BufferGrowOutcome = blocks? run_pipeline_paths(
-                                                                        repo_root,
-                                                                        payload_slice,
-                                                                        timeout_seconds,
-                                                                        @bootstrap_path,
-                                                                        @cold_path,
-                                                                        @image_path,
-                                                                        @evaluator_path,
-                                                                        @receipt_path,
-                                                                        @image_script_path,
-                                                                        @deployment_script_path
-                                                                    );
-                                                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                                                    |byte_buffer|::buffer_close(move cold_path);
-                                                                    |byte_buffer|::buffer_close(move image_path);
-                                                                    |byte_buffer|::buffer_close(move evaluator_path);
-                                                                    |byte_buffer|::buffer_close(move receipt_path);
-                                                                    |byte_buffer|::buffer_close(move image_script_path);
-                                                                    |byte_buffer|::buffer_close(move deployment_script_path);
-                                                                    out
-                                                                },
-                                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_seven } -> {
-                                                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                                                    |byte_buffer|::buffer_close(move cold_path);
-                                                                    |byte_buffer|::buffer_close(move image_path);
-                                                                    |byte_buffer|::buffer_close(move evaluator_path);
-                                                                    |byte_buffer|::buffer_close(move receipt_path);
-                                                                    |byte_buffer|::buffer_close(move image_script_path);
-                                                                    |byte_buffer|::buffer_close(move kept_seven);
-                                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                                }
-                                                            },
-                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_six } -> {
-                                                            |byte_buffer|::buffer_close(move bootstrap_path);
-                                                            |byte_buffer|::buffer_close(move cold_path);
-                                                            |byte_buffer|::buffer_close(move image_path);
-                                                            |byte_buffer|::buffer_close(move evaluator_path);
-                                                            |byte_buffer|::buffer_close(move receipt_path);
-                                                            |byte_buffer|::buffer_close(move kept_six);
-                                                            _ = close_discard(move dep_script2);
-                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                        }
-                                                    },
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_five } -> {
-                                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                                    |byte_buffer|::buffer_close(move cold_path);
-                                                    |byte_buffer|::buffer_close(move image_path);
-                                                    |byte_buffer|::buffer_close(move evaluator_path);
-                                                    |byte_buffer|::buffer_close(move kept_five);
-                                                    _ = close_discard(move dep_script1);
-                                                    _ = close_discard(move dep_script2);
-                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                                }
-                                            },
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_four } -> {
-                                            |byte_buffer|::buffer_close(move bootstrap_path);
-                                            |byte_buffer|::buffer_close(move cold_path);
-                                            |byte_buffer|::buffer_close(move image_path);
-                                            |byte_buffer|::buffer_close(move kept_four);
-                                            _ = close_discard(move rec_res);
-                                            _ = close_discard(move dep_script1);
-                                            _ = close_discard(move dep_script2);
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                        }
-                                    },
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_three } -> {
-                                    |byte_buffer|::buffer_close(move bootstrap_path);
-                                    |byte_buffer|::buffer_close(move cold_path);
-                                    |byte_buffer|::buffer_close(move kept_three);
-                                    _ = close_discard(move eval_res);
-                                    _ = close_discard(move rec_res);
-                                    _ = close_discard(move dep_script1);
-                                    _ = close_discard(move dep_script2);
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                }
-                            },
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_two } -> {
-                            |byte_buffer|::buffer_close(move bootstrap_path);
-                            |byte_buffer|::buffer_close(move kept_two);
-                            _ = close_discard(move img_res);
-                            _ = close_discard(move eval_res);
-                            _ = close_discard(move rec_res);
-                            _ = close_discard(move dep_script1);
-                            _ = close_discard(move dep_script2);
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                        }
-                    },
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_one } -> {
-                    |byte_buffer|::buffer_close(move kept_one);
-                    _ = close_discard(move cold_res);
-                    _ = close_discard(move img_res);
-                    _ = close_discard(move eval_res);
-                    _ = close_discard(move rec_res);
-                    _ = close_discard(move dep_script1);
-                    _ = close_discard(move dep_script2);
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                }
-            }
+            let out: |byte_buffer|::BufferGrowOutcome = blocks? run_pipeline_paths(
+                ready,
+                repo_root,
+                payload_slice,
+                timeout_seconds,
+                @bootstrap_path,
+                @cold_path,
+                @image_path,
+                @evaluator_path,
+                @receipt_path,
+                @image_script_path,
+                @deployment_script_path
+            );
+            |byte_buffer|::buffer_close(move bootstrap_path);
+            |byte_buffer|::buffer_close(move cold_path);
+            |byte_buffer|::buffer_close(move image_path);
+            |byte_buffer|::buffer_close(move evaluator_path);
+            |byte_buffer|::buffer_close(move receipt_path);
+            |byte_buffer|::buffer_close(move image_script_path);
+            |byte_buffer|::buffer_close(move deployment_script_path);
+            out
         }
 
         machine run_pipeline_paths(
+            ready: bool8,
             repo_root: @[u8],
             payload_slice: @[u8],
             timeout_seconds: u64,
@@ -4289,14 +4125,14 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let bootstrap_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bootstrap_path.run);
-            let cold_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@cold_path.run);
-            let image_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image_path.run);
-            let evaluator_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@evaluator_path.run);
-            let receipt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@receipt_path.run);
-            let script_one_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image_script_path.run);
-            let script_two_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@deployment_script_path.run);
-            transition bootstrap_path.length <= bootstrap_raw.length && cold_path.length <= cold_raw.length && image_path.length <= image_raw.length
+            let bootstrap_raw: @[u8] = |pages|::as_slice::<u8>(@bootstrap_path.run);
+            let cold_raw: @[u8] = |pages|::as_slice::<u8>(@cold_path.run);
+            let image_raw: @[u8] = |pages|::as_slice::<u8>(@image_path.run);
+            let evaluator_raw: @[u8] = |pages|::as_slice::<u8>(@evaluator_path.run);
+            let receipt_raw: @[u8] = |pages|::as_slice::<u8>(@receipt_path.run);
+            let script_one_raw: @[u8] = |pages|::as_slice::<u8>(@image_script_path.run);
+            let script_two_raw: @[u8] = |pages|::as_slice::<u8>(@deployment_script_path.run);
+            transition ready && bootstrap_path.length <= bootstrap_raw.length && cold_path.length <= cold_raw.length && image_path.length <= image_raw.length
                     && evaluator_path.length <= evaluator_raw.length && receipt_path.length <= receipt_raw.length && image_script_path.length <= script_one_raw.length
                     && deployment_script_path.length <= script_two_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
@@ -4362,7 +4198,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let deployed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@deployed_path.run);
+            let deployed_raw: @[u8] = |pages|::as_slice::<u8>(@deployed_path.run);
             let deployed_args: [@[u8]; 0] = [];
             transition deployed_path.length <= deployed_raw.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
@@ -4398,7 +4234,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buffer.run);
+        let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buffer.run);
         transition obs_buffer.length <= obs_raw.length {
             false -> 1i32,
             true -> {
@@ -4433,7 +4269,7 @@ machine run_gate(
                                         1i32
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as stripped_buffer } -> {
-                                        let stripped_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stripped_buffer.run);
+                                        let stripped_raw: @[u8] = |pages|::as_slice::<u8>(@stripped_buffer.run);
                                         let code: i32 = match stripped_buffer.length <= stripped_raw.length {
                                             false -> 1i32,
                                             true ->
@@ -4599,8 +4435,8 @@ machine run_gate(
                                 blocks? fail_exit_blocking()
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as scratch_buffer } -> {
-                                let dest_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@destination_buffer.run);
-                                let scr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@scratch_buffer.run);
+                                let dest_raw: @[u8] = |pages|::as_slice::<u8>(@destination_buffer.run);
+                                let scr_raw: @[u8] = |pages|::as_slice::<u8>(@scratch_buffer.run);
                                 let code: i32 = match destination_buffer.length <= dest_raw.length && scratch_buffer.length <= scr_raw.length {
                                     false -> 1i32,
                                     true -> {
@@ -4698,7 +4534,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let omega_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@omega_buffer.run);
+            let omega_raw: @[u8] = |pages|::as_slice::<u8>(@omega_buffer.run);
             match omega_buffer.length <= omega_raw.length {
                 false -> false,
                 true -> {
@@ -4746,7 +4582,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let reb_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rebuilt_buffer.run);
+            let reb_raw: @[u8] = |pages|::as_slice::<u8>(@rebuilt_buffer.run);
             let matches: bool8 = rebuilt_buffer.length <= reb_raw.length && |byte_buffer|::bytes_equal(@reb_raw[0..rebuilt_buffer.length], omega_slice);
             match matches {
                 false -> {
@@ -4820,7 +4656,7 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let prog_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@program_buffer.run);
+            let prog_raw: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
             transition program_buffer.length <= prog_raw.length && blocks? write_file_in(scratch, "program.tape", tape_bytes) {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
                 true ->
@@ -4865,7 +4701,7 @@ machine run_gate(
             ok: bool8
         ) -> bool8
             reaches none {
-            let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdout_buffer.run);
+            let out_raw: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
             ok && stdout_buffer.length <= out_raw.length && !|byte_buffer|::bytes_starts_with(@out_raw[0..stdout_buffer.length], "\xffOCOUT")
         }
 
@@ -4922,9 +4758,9 @@ machine run_gate(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as bundle_buffer } -> {
-                    let bun_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bundle_buffer.run);
-                    let seed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_name.run);
-                    let ssha_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_sha256.run);
+                    let bun_raw: @[u8] = |pages|::as_slice::<u8>(@bundle_buffer.run);
+                    let seed_raw: @[u8] = |pages|::as_slice::<u8>(@config.alpha_seed_name.run);
+                    let ssha_raw: @[u8] = |pages|::as_slice::<u8>(@config.alpha_seed_sha256.run);
                     let ok: bool8 = match bundle_buffer.length <= bun_raw.length && config.alpha_seed_name.length <= seed_raw.length && config.alpha_seed_sha256.length <= ssha_raw.length {
                         false -> false,
                         true -> {
@@ -4958,7 +4794,7 @@ machine run_gate(
                                             false
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as manifest_buffer } -> {
-                                            let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@manifest_buffer.run);
+                                            let man_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
                                             let pub_ok: bool8 = manifest_buffer.length <= man_raw.length && blocks? write_file_in(
                                                 bundle,
                                                 "manifest.json",
@@ -5130,8 +4966,8 @@ machine run_gate(
         crashes? Abort {
         let host_seed_name: @[u8] = blocks? expected_host_seed_name();
         let host_seed_sha: @[u8] = blocks? expected_host_seed_sha256();
-        let seed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_name.run);
-        let ssha_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.alpha_seed_sha256.run);
+        let seed_raw: @[u8] = |pages|::as_slice::<u8>(@config.alpha_seed_name.run);
+        let ssha_raw: @[u8] = |pages|::as_slice::<u8>(@config.alpha_seed_sha256.run);
         let seed_match_ok: bool8 = (config.alpha_seed_name.length == 0u64 || (config.alpha_seed_name.length <= seed_raw.length && |byte_buffer|::bytes_equal(
             @seed_raw[0..config.alpha_seed_name.length],
             host_seed_name
@@ -5154,7 +4990,7 @@ machine run_gate(
                                 blocks? fail_exit_blocking()
                             },
                             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-                                let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buffer.run);
+                                let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
                                 let is_win: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
                                 let prog_suffix: @[u8] = match is_win {
                                     true -> "program.exe",
@@ -5179,7 +5015,7 @@ machine run_gate(
                                                         blocks? fail_bool_alpha()
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                                        let exe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                                                        let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                                         let ran: bool8 = match exe_path.length <= exe_raw.length {
                                                             false -> {
                                                                 |byte_buffer|::buffer_close(move exe_path);

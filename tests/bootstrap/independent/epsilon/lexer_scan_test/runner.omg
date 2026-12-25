@@ -12,7 +12,7 @@ use {epsilon_bootstrap_common}/composition.omg as composition_mod;
 use {epsilon_bootstrap_common}/process.omg as process_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -57,7 +57,7 @@ machine run_evaluator_case(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                    let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
+                    let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                     let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                     let wrote_req: bool8 = blocks? write_with_suffix(work_dir, label, ".request", @req_raw[0..req_length]);
                     let proc_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(evaluator_exe, @req_raw[0..req_length], 0u64);
@@ -97,7 +97,7 @@ machine run_evaluator_case(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+        let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_length];
         let wrote_obs: bool8 = match wrote_req {
@@ -137,7 +137,7 @@ machine write_with_suffix(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as name_buf } -> {
-                            let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_buf.run);
+                            let n_raw: @[u8] = |pages|::as_slice::<u8>(@name_buf.run);
                             let n_length: u64 = |byte_buffer|::min_u64(name_buf.length, n_raw.length);
                             let ok: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, @n_raw[0..n_length], contents);
                             |byte_buffer|::buffer_close(move name_buf);
@@ -200,7 +200,7 @@ machine verify_rejection_18(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as ref_buf } -> {
-                            let ref_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ref_buf.run);
+                            let ref_raw: @[u8] = |pages|::as_slice::<u8>(@ref_buf.run);
                             let ref_length: u64 = |byte_buffer|::min_u64(ref_buf.length, ref_raw.length);
                             let frame: [u8; 6] = encode_eval_rejection_frame(18u32, expected_offset as u32);
                             let matched: bool8 = |byte_buffer|::bytes_equal(@ref_raw[0..ref_length], @frame[..]);
@@ -228,7 +228,7 @@ machine verify_rejection_18(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+        let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_length];
         let wrote_out: bool8 = match wrote_src {
@@ -239,7 +239,7 @@ machine verify_rejection_18(
             false -> !has_alpha_host && wrote_out,
             true -> {
                 let alpha_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_host_exe, invalid_source, 0u64);
-                let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@alpha_res.stdout.run);
+                let a_raw: @[u8] = |pages|::as_slice::<u8>(@alpha_res.stdout.run);
                 let a_length: u64 = |byte_buffer|::min_u64(alpha_res.stdout.length, a_raw.length);
                 let matched: bool8 = alpha_res.ok && alpha_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@a_raw[0..a_length], obs_slice);
                 |process_mod|::release_process_result(move alpha_res);
@@ -264,7 +264,7 @@ machine verify_rejection_18(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
-                                        let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exp_buf.run);
+                                        let exp_raw: @[u8] = |pages|::as_slice::<u8>(@exp_buf.run);
                                         let exp_length: u64 = |byte_buffer|::min_u64(exp_buf.length, exp_raw.length);
                                         let eq: bool8 = |byte_buffer|::bytes_equal(obs_slice, @exp_raw[0..exp_length]);
                                         |byte_buffer|::buffer_close(move exp_buf);
@@ -307,12 +307,12 @@ machine compile_stamp_and_check_alpha(
                 stderr as err_buf
             } = move comp_res;
             |byte_buffer|::buffer_close(move err_buf);
-            let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tape_buf.run);
+            let t_raw: @[u8] = |pages|::as_slice::<u8>(@tape_buf.run);
             let t_length: u64 = |byte_buffer|::min_u64(tape_buf.length, t_raw.length);
             let tape_slice: @[u8] = @t_raw[0..t_length];
             let wrote_tape: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha.tape", tape_slice);
             let vm_outcome: |alpha_mod|::AlphaObserveOutcome = |alpha_mod|::observe_alpha_tape(tape_slice, payload);
-            let vm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@vm_outcome.stdout.run);
+            let vm_raw: @[u8] = |pages|::as_slice::<u8>(@vm_outcome.stdout.run);
             let vm_length: u64 = |byte_buffer|::min_u64(vm_outcome.stdout.length, vm_raw.length);
             let vm_ok: bool8 = wrote_tape && vm_outcome.ok && !vm_outcome.trapped && vm_outcome.exit_code == 0u32 && |byte_buffer|::bytes_equal(
                 @vm_raw[0..vm_length],
@@ -358,7 +358,7 @@ machine compile_stamp_and_check_alpha(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_name_buf } -> {
-                                let en_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_name_buf.run);
+                                let en_raw: @[u8] = |pages|::as_slice::<u8>(@exe_name_buf.run);
                                 let en_length: u64 = |byte_buffer|::min_u64(exe_name_buf.length, en_raw.length);
                                 let ok: bool8 = blocks? join_stamp_and_exec(
                                     repo_root,
@@ -403,7 +403,7 @@ machine compile_stamp_and_check_alpha(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                        let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                         let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                         let exe_slice: @[u8] = @ep_raw[0..ep_length];
                         let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, exe_slice, host_kind);
@@ -411,7 +411,7 @@ machine compile_stamp_and_check_alpha(
                             false -> false,
                             true -> {
                                 let run_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(exe_slice, payload, 0u64);
-                                let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@run_res.stdout.run);
+                                let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
                                 let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
                                 let wrote_out: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha.output", @r_raw[0..r_length]);
                                 let matched: bool8 = wrote_out && run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(
@@ -526,14 +526,14 @@ machine run_scan_target(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+        let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_length];
         let alpha_host_ok: bool8 = match check_alpha_host && has_alpha_host {
             false -> true,
             true -> {
                 let a_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_host_exe, source, 0u64);
-                let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@a_res.stdout.run);
+                let a_raw: @[u8] = |pages|::as_slice::<u8>(@a_res.stdout.run);
                 let a_length: u64 = |byte_buffer|::min_u64(a_res.stdout.length, a_raw.length);
                 let a_slice: @[u8] = @a_raw[0..a_length];
                 let wrote_ao: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha-compiler-output", a_slice);
@@ -616,7 +616,7 @@ machine run_scan_target(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                        let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_buf.run);
+                        let t_raw: @[u8] = |pages|::as_slice::<u8>(@target_buf.run);
                         let t_length: u64 = |byte_buffer|::min_u64(target_buf.length, t_raw.length);
                         let ok: bool8 = blocks? compile_receipt_and_compare(
                             repo_root,
@@ -681,7 +681,7 @@ machine run_scan_target(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
+                        let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                         let d_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
                         |byte_buffer|::buffer_close(move req_buf);
@@ -699,7 +699,7 @@ machine run_scan_target(
                                     stderr as err_buf
                                 } = move d_res;
                                 |byte_buffer|::buffer_close(move err_buf);
-                                let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rcpt_buf.run);
+                                let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rcpt_buf.run);
                                 let rc_length: u64 = |byte_buffer|::min_u64(rcpt_buf.length, rc_raw.length);
                                 let receipt: @[u8] = @rc_raw[0..rc_length];
                                 let wrote_rc: bool8 = blocks? write_with_suffix(work_dir, name, ".gamma", receipt);
@@ -774,7 +774,7 @@ machine run_scan_target(
                     stderr as err_buf
                 } = move g_res;
                 |byte_buffer|::buffer_close(move err_buf);
-                let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
+                let b_raw: @[u8] = |pages|::as_slice::<u8>(@bin_buf.run);
                 let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
                 let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -785,7 +785,7 @@ machine run_scan_target(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
+                                let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
                                 let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
@@ -853,7 +853,7 @@ machine run_scan_target(
             true -> blocks? write_with_suffix(work_dir, name, ".expected", expected_output)
         };
         let nat_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(native_exe, payload, 0u64);
-        let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@nat_res.stdout.run);
+        let n_raw: @[u8] = |pages|::as_slice::<u8>(@nat_res.stdout.run);
         let n_length: u64 = |byte_buffer|::min_u64(nat_res.stdout.length, n_raw.length);
         let n_slice: @[u8] = @n_raw[0..n_length];
         let wrote_nat: bool8 = match wrote_exp {
@@ -909,7 +909,7 @@ machine run_scan_target(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as eval_label } -> {
-                                let el_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@eval_label.run);
+                                let el_raw: @[u8] = |pages|::as_slice::<u8>(@eval_label.run);
                                 let el_length: u64 = |byte_buffer|::min_u64(eval_label.length, el_raw.length);
                                 let ok: bool8 = match |byte_buffer|::buffer_open(expected_output.length +| 64u64) {
                                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -928,7 +928,7 @@ machine run_scan_target(
                                                 false
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
-                                                let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                                                let o_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                                                 let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
                                                 let eq: bool8 = |byte_buffer|::bytes_equal(@o_raw[0..o_length], expected_output);
                                                 |byte_buffer|::buffer_close(move obs_buf);
@@ -975,7 +975,7 @@ machine run_scan_target(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as bad_buf } -> {
-                                        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bad_buf.run);
+                                        let b_raw: @[u8] = |pages|::as_slice::<u8>(@bad_buf.run);
                                         let b_length: u64 = |byte_buffer|::min_u64(bad_buf.length, b_raw.length);
                                         let ok: bool8 = blocks? verify_rejection_18(
                                             work_dir,
@@ -1026,7 +1026,7 @@ public machine run_lexer_scan_suite(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as cg_path } -> {
-                    let cg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@cg_path.run);
+                    let cg_raw: @[u8] = |pages|::as_slice::<u8>(@cg_path.run);
                     let cg_length: u64 = |byte_buffer|::min_u64(cg_path.length, cg_raw.length);
                     let has_cg: bool8 = blocks? |corpus_mod|::file_exists(@cg_raw[0..cg_length]);
                     let ok: bool8 = blocks? prepare_alpha_host_and_run(
@@ -1132,7 +1132,7 @@ public machine run_lexer_scan_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as rc_buf } -> {
-                        let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rc_buf.run);
+                        let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rc_buf.run);
                         let rc_length: u64 = |byte_buffer|::min_u64(rc_buf.length, rc_raw.length);
                         let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_compiler_exe, @rc_raw[0..rc_length], 0u64);
                         |byte_buffer|::buffer_close(move rc_buf);
@@ -1190,7 +1190,7 @@ public machine run_lexer_scan_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tape_buf.run);
+        let t_raw: @[u8] = |pages|::as_slice::<u8>(@tape_buf.run);
         let t_length: u64 = |byte_buffer|::min_u64(tape_buf.length, t_raw.length);
         let tape_slice: @[u8] = @t_raw[0..t_length];
         let wrote_tape: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, "scan-compiler.alpha.tape", tape_slice);
@@ -1206,7 +1206,7 @@ public machine run_lexer_scan_suite(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_path } -> {
-                                let hp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@host_path.run);
+                                let hp_raw: @[u8] = |pages|::as_slice::<u8>(@host_path.run);
                                 let hp_length: u64 = |byte_buffer|::min_u64(host_path.length, hp_raw.length);
                                 let host_slice: @[u8] = @hp_raw[0..hp_length];
                                 let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, host_slice, host_kind);
@@ -1412,9 +1412,9 @@ public machine run_lexer_scan_suite(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@request.run);
+            let req_raw: @[u8] = |pages|::as_slice::<u8>(@request.run);
             let req_length: u64 = |byte_buffer|::min_u64(request.length, req_raw.length);
-            let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected.run);
+            let exp_raw: @[u8] = |pages|::as_slice::<u8>(@expected.run);
             let exp_length: u64 = |byte_buffer|::min_u64(expected.length, exp_raw.length);
             match |byte_buffer|::buffer_open(65536u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -1425,7 +1425,7 @@ public machine run_lexer_scan_suite(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                            let sr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
+                            let sr_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
                             let sr_length: u64 = |byte_buffer|::min_u64(src_buf.length, sr_raw.length);
                             let matched: bool8 = blocks? run_scan_target(
                                 repo_root,
@@ -1567,7 +1567,7 @@ public machine run_lexer_scan_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
+        let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_length: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
         let source: @[u8] = @s_raw[0..s_length];
         let call_pattern: @[u8] = "self.scanner.scan_at(source, offset)";
@@ -1587,7 +1587,7 @@ public machine run_lexer_scan_suite(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as bad_buf } -> {
-                                        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bad_buf.run);
+                                        let b_raw: @[u8] = |pages|::as_slice::<u8>(@bad_buf.run);
                                         let b_length: u64 = |byte_buffer|::min_u64(bad_buf.length, b_raw.length);
                                         let ok: bool8 = blocks? verify_rejection_18(
                                             work_dir,
@@ -1634,7 +1634,7 @@ public machine run_lexer_scan_standalone(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_buf } -> {
-                            let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_buf.run);
+                            let s_raw: @[u8] = |pages|::as_slice::<u8>(@sup_buf.run);
                             let s_length: u64 = |byte_buffer|::min_u64(sup_buf.length, s_raw.length);
                             let ok: bool8 = blocks? resolve_bins_and_run(repo_root, stages_dir, work_dir, @s_raw[0..s_length], host_kind);
                             |byte_buffer|::buffer_close(move sup_buf);
@@ -1663,7 +1663,7 @@ public machine run_lexer_scan_standalone(
                         blocks? |composition_mod|::load_support(repo_root, move output)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_path } -> {
-                        let sp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_path.run);
+                        let sp_raw: @[u8] = |pages|::as_slice::<u8>(@sup_path.run);
                         let sp_length: u64 = |byte_buffer|::min_u64(sup_path.length, sp_raw.length);
                         let exists: bool8 = blocks? |corpus_mod|::file_exists(@sp_raw[0..sp_length]);
                         let res: |byte_buffer|::BufferGrowOutcome = blocks? choose_support_read(exists, @sp_raw[0..sp_length], repo_root, move output);
@@ -1767,7 +1767,7 @@ public machine run_lexer_scan_standalone(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as name_buf } -> {
-                                    let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@name_buf.run);
+                                    let n_raw: @[u8] = |pages|::as_slice::<u8>(@name_buf.run);
                                     let n_length: u64 = |byte_buffer|::min_u64(name_buf.length, n_raw.length);
                                     let joined: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::join_path(directory, @n_raw[0..n_length], move active);
                                     |byte_buffer|::buffer_close(move name_buf);
@@ -1775,7 +1775,7 @@ public machine run_lexer_scan_standalone(
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_buf } -> {
-                                            let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_buf.run);
+                                            let f_raw: @[u8] = |pages|::as_slice::<u8>(@full_buf.run);
                                             let f_length: u64 = |byte_buffer|::min_u64(full_buf.length, f_raw.length);
                                             let exists: bool8 = blocks? |corpus_mod|::file_exists(@f_raw[0..f_length]);
                                             transition exists {
@@ -1866,10 +1866,10 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_buf.run);
+        let d_raw: @[u8] = |pages|::as_slice::<u8>(@delta_buf.run);
         let d_length: u64 = |byte_buffer|::min_u64(delta_buf.length, d_raw.length);
         let delta_exe: @[u8] = @d_raw[0..d_length];
-        let g_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_buf.run);
+        let g_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_buf.run);
         let g_length: u64 = |byte_buffer|::min_u64(gamma_buf.length, g_raw.length);
         let gamma_exe: @[u8] = @g_raw[0..g_length];
         match |byte_buffer|::buffer_open(65536u64) {
@@ -1881,7 +1881,7 @@ public machine run_lexer_scan_standalone(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as cl_buf } -> {
-                        let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@cl_buf.run);
+                        let c_raw: @[u8] = |pages|::as_slice::<u8>(@cl_buf.run);
                         let c_length: u64 = |byte_buffer|::min_u64(cl_buf.length, c_raw.length);
                         let ok: bool8 = blocks? resolve_or_build_eval_and_comp(
                             repo_root,
@@ -1924,7 +1924,7 @@ public machine run_lexer_scan_standalone(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as eval_buf } -> {
-                        let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@eval_buf.run);
+                        let e_raw: @[u8] = |pages|::as_slice::<u8>(@eval_buf.run);
                         let e_length: u64 = |byte_buffer|::min_u64(eval_buf.length, e_raw.length);
                         let ok: bool8 = blocks? build_compiler_and_launch(
                             repo_root,
@@ -1984,7 +1984,7 @@ public machine run_lexer_scan_standalone(
         match |byte_buffer|::join_path(work_dir, "scan-evaluator", move active) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ev_path } -> {
-                let ev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ev_path.run);
+                let ev_raw: @[u8] = |pages|::as_slice::<u8>(@ev_path.run);
                 let ev_length: u64 = |byte_buffer|::min_u64(ev_path.length, ev_raw.length);
                 let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, closure, 1u32, @ev_raw[0..ev_length], host_kind);
                 transition built {
@@ -2053,7 +2053,7 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let cs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_src_buf.run);
+        let cs_raw: @[u8] = |pages|::as_slice::<u8>(@comp_src_buf.run);
         let cs_length: u64 = |byte_buffer|::min_u64(comp_src_buf.length, cs_raw.length);
         let comp_src: @[u8] = @cs_raw[0..cs_length];
         match |byte_buffer|::buffer_open(comp_src.length +| support.length +| 32u64) {
@@ -2065,7 +2065,7 @@ public machine run_lexer_scan_standalone(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
+                        let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                         let d_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
                         |byte_buffer|::buffer_close(move req_buf);
@@ -2083,7 +2083,7 @@ public machine run_lexer_scan_standalone(
                                     stderr as err_buf
                                 } = move d_res;
                                 |byte_buffer|::buffer_close(move err_buf);
-                                let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rc_buf.run);
+                                let rc_raw: @[u8] = |pages|::as_slice::<u8>(@rc_buf.run);
                                 let rc_length: u64 = |byte_buffer|::min_u64(rc_buf.length, rc_raw.length);
                                 let receipt: @[u8] = @rc_raw[0..rc_length];
                                 let wrote_cg: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, "compiler.gamma", receipt);
@@ -2142,7 +2142,7 @@ public machine run_lexer_scan_standalone(
                     stderr as err_buf
                 } = move g_res;
                 |byte_buffer|::buffer_close(move err_buf);
-                let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
+                let b_raw: @[u8] = |pages|::as_slice::<u8>(@bin_buf.run);
                 let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
                 let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -2153,7 +2153,7 @@ public machine run_lexer_scan_standalone(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as comp_path } -> {
-                                let cp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_path.run);
+                                let cp_raw: @[u8] = |pages|::as_slice::<u8>(@comp_path.run);
                                 let cp_length: u64 = |byte_buffer|::min_u64(comp_path.length, cp_raw.length);
                                 let comp_exe: @[u8] = @cp_raw[0..cp_length];
                                 let made: bool8 = blocks? |process_mod|::make_executable_file(comp_exe, @b_raw[0..b_length], host_kind);
@@ -2208,7 +2208,7 @@ public machine run_lexer_scan_standalone(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
+                        let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
                         let s_length: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
                         let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, @s_raw[0..s_length], 0u64);
                         |byte_buffer|::buffer_close(move src_buf);
@@ -2226,7 +2226,7 @@ public machine run_lexer_scan_standalone(
                                     stderr as err_buf
                                 } = move g_res;
                                 |byte_buffer|::buffer_close(move err_buf);
-                                let ab_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@abin_buf.run);
+                                let ab_raw: @[u8] = |pages|::as_slice::<u8>(@abin_buf.run);
                                 let ab_length: u64 = |byte_buffer|::min_u64(abin_buf.length, ab_raw.length);
                                 let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -2237,7 +2237,7 @@ public machine run_lexer_scan_standalone(
                                                 false
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ap_path } -> {
-                                                let ap_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ap_path.run);
+                                                let ap_raw: @[u8] = |pages|::as_slice::<u8>(@ap_path.run);
                                                 let ap_length: u64 = |byte_buffer|::min_u64(ap_path.length, ap_raw.length);
                                                 let alpha_comp_exe: @[u8] = @ap_raw[0..ap_length];
                                                 let made: bool8 = blocks? |process_mod|::make_executable_file(alpha_comp_exe, @ab_raw[0..ab_length], host_kind);

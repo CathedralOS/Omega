@@ -9,7 +9,7 @@ use {gate_lib}/ocreq.omg;
 use {gate_lib}/process.omg as proc_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg as stdout_svc;
@@ -81,7 +81,7 @@ machine read_work_rel(
                     blocks? fail_work_rel_blocking()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                     match path_buffer.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move path_buffer);
@@ -140,7 +140,7 @@ machine write_in_dir(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     match full_path.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move full_path);
@@ -227,7 +227,7 @@ machine parse_cli(
                                 mark_failed(move state)
                             },
                             |proc_lib|::ArgumentOutcome::Ok { buffer as arg_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arg_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
                                 match arg_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move arg_buffer);
@@ -248,7 +248,7 @@ machine parse_cli(
         transition state.emit_cases {
             true -> move state,
             false -> {
-                let host_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@state.host_name.run);
+                let host_raw: @[u8] = |pages|::as_slice::<u8>(@state.host_name.run);
                 let is_gamma: bool8 = match
                 state.host_name.length <= host_raw.length {
                     false -> false, true -> |byte_buffer|::bytes_equal(@host_raw[0..state.host_name.length], "gamma")
@@ -299,7 +299,7 @@ machine parse_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@arg_buffer.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
         transition arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move arg_buffer);
@@ -448,7 +448,7 @@ machine parse_cli(
                     emit_dir: move emit_dir
                 },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_buffer } -> {
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@host_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@host_buffer.run);
                 let valid: bool8 = match host_buffer.length <= raw.length {
                     false -> false,
                     true ->
@@ -489,7 +489,7 @@ machine parse_cli(
                         mark_failed(move state)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as suite_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@suite_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@suite_buffer.run);
                         match suite_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move suite_buffer);
@@ -609,7 +609,7 @@ machine parse_cli(
                         mark_failed(move state)
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sec_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sec_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@sec_buffer.run);
                         match sec_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move sec_buffer);
@@ -665,7 +665,7 @@ machine run_compile_expect_dcout(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                    let stdin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                    let stdin_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
                     match stdin_buffer.length <= stdin_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move stdin_buffer);
@@ -685,7 +685,7 @@ machine run_compile_expect_dcout(
                             |byte_buffer|::buffer_close(move stdin_buffer);
                             let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                             |byte_buffer|::buffer_close(move out_res.stderr_buffer);
-                            let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
+                            let out_raw: @[u8] = |pages|::as_slice::<u8>(@out_res.stdout_buffer.run);
                             match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == (expected_tag as u32) && stderr_empty
                                     && out_res.stdout_buffer.length == 40u64 && out_res.stdout_buffer.length <= out_raw.length {
                                 false -> {
@@ -743,7 +743,7 @@ machine run_compile_expect_payload_refusal(
                             false
                         },
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as stdin_init } -> {
-                            let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                            let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                             match req_buffer.length <= req_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move stdin_init);
@@ -763,7 +763,7 @@ machine run_compile_expect_payload_refusal(
                                             false
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                                            let stdin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                                            let stdin_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
                                             match stdin_buffer.length <= stdin_raw.length {
                                                 false -> {
                                                     |byte_buffer|::buffer_close(move stdin_buffer);
@@ -783,7 +783,7 @@ machine run_compile_expect_payload_refusal(
                                                     |byte_buffer|::buffer_close(move stdin_buffer);
                                                     let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                                                     |byte_buffer|::buffer_close(move out_res.stderr_buffer);
-                                                    let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
+                                                    let out_raw: @[u8] = |pages|::as_slice::<u8>(@out_res.stdout_buffer.run);
                                                     match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == 2u32 && stderr_empty
                                                             && out_res.stdout_buffer.length == 40u64 && out_res.stdout_buffer.length <= out_raw.length {
                                                         false -> {
@@ -850,7 +850,7 @@ machine run_compile_and_exec_gamma_receipt(
                             false
                         },
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as stdin_init } -> {
-                            let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                            let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                             match req_buffer.length <= req_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move stdin_init);
@@ -870,7 +870,7 @@ machine run_compile_and_exec_gamma_receipt(
                                             false
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                                            let stdin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                                            let stdin_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
                                             match stdin_buffer.length <= stdin_raw.length {
                                                 false -> {
                                                     |byte_buffer|::buffer_close(move stdin_buffer);
@@ -890,7 +890,7 @@ machine run_compile_and_exec_gamma_receipt(
                                                     |byte_buffer|::buffer_close(move stdin_buffer);
                                                     let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                                                     |byte_buffer|::buffer_close(move out_res.stderr_buffer);
-                                                    let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
+                                                    let out_raw: @[u8] = |pages|::as_slice::<u8>(@out_res.stdout_buffer.run);
                                                     match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == 0u32 && stderr_empty
                                                             && out_res.stdout_buffer.length > 0u64 && out_res.stdout_buffer.length <= out_raw.length {
                                                         false -> {
@@ -943,7 +943,7 @@ machine run_compile_and_exec_gamma_receipt(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as greq_buffer } -> {
-                        let greq_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@greq_buffer.run);
+                        let greq_raw: @[u8] = |pages|::as_slice::<u8>(@greq_buffer.run);
                         match greq_buffer.length <= greq_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move greq_buffer);
@@ -963,7 +963,7 @@ machine run_compile_and_exec_gamma_receipt(
                                 |byte_buffer|::buffer_close(move greq_buffer);
                                 let stderr_empty: bool8 = res.stderr_buffer.length == 0u64;
                                 |byte_buffer|::buffer_close(move res.stderr_buffer);
-                                let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@res.stdout_buffer.run);
+                                let out_raw: @[u8] = |pages|::as_slice::<u8>(@res.stdout_buffer.run);
                                 match res.ok && !res.timed_out && res.exited && res.exit_code == 0u32 && stderr_empty && res.stdout_buffer.length <= out_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move res.stdout_buffer);
@@ -1025,7 +1025,7 @@ machine check_dcout_source(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
-                            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                            let raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                             match req_buffer.length <= raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move req_buffer);
@@ -1154,7 +1154,7 @@ machine run_type_row_cases(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let prefix_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_buffer.run);
+        let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         transition prefix_buffer.length <= prefix_raw.length {
             false -> false,
             true -> {
@@ -1257,7 +1257,7 @@ machine run_type_row_cases(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as case_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@case_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@case_buffer.run);
                         match case_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move case_buffer);
@@ -1379,7 +1379,7 @@ machine run_constructor_row_cases(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let prefix_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_buffer.run);
+        let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         transition prefix_buffer.length <= prefix_raw.length {
             false -> false,
             true -> {
@@ -1482,7 +1482,7 @@ machine run_constructor_row_cases(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as case_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@case_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@case_buffer.run);
                         match case_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move case_buffer);
@@ -1604,7 +1604,7 @@ machine run_function_row_cases(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let prefix_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_buffer.run);
+        let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         transition prefix_buffer.length <= prefix_raw.length {
             false -> false,
             true -> {
@@ -1706,7 +1706,7 @@ machine run_function_row_cases(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as case_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@case_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@case_buffer.run);
                         match case_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move case_buffer);
@@ -1848,7 +1848,7 @@ machine run_active_env_cases(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@head_buffer.run);
+        let h_raw: @[u8] = |pages|::as_slice::<u8>(@head_buffer.run);
         transition head_buffer.length <= h_raw.length {
             false -> false,
             true -> {
@@ -1973,7 +1973,7 @@ machine run_active_env_cases(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as case_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@case_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@case_buffer.run);
                         match case_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move case_buffer);
@@ -2148,7 +2148,7 @@ machine run_syntax_storage_cases(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as case_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@case_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@case_buffer.run);
                                 match case_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move case_buffer);
@@ -2328,7 +2328,7 @@ machine run_quick_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                         match req_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move req_buffer);
@@ -2379,7 +2379,7 @@ machine run_quick_suite(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as corrupt_buffer } -> {
                         mutable mutated: |byte_buffer|::ByteBuffer = move corrupt_buffer;
-                        let mut_raw: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable mutated.run);
+                        let mut_raw: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mutated.run);
                         let last_offset: u64 = mutated.length -| 1u64;
                         let updated: bool8 = match mutated.length > 0u64 && last_offset < mut_raw.length {
                             false -> false,
@@ -2434,7 +2434,7 @@ machine run_quick_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                         match req_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move req_buffer);
@@ -2499,8 +2499,8 @@ machine run_quick_suite(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as over_buffer } -> {
-                                        let ex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exact_buffer.run);
-                                        let ov_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@over_buffer.run);
+                                        let ex_raw: @[u8] = |pages|::as_slice::<u8>(@exact_buffer.run);
+                                        let ov_raw: @[u8] = |pages|::as_slice::<u8>(@over_buffer.run);
                                         let ok1: bool8 = match exact_buffer.length <= ex_raw.length {
                                             false -> false,
                                             true ->
@@ -2543,7 +2543,7 @@ machine run_quick_suite(
                                                                 false
                                                             },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
-                                                                let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                                                                let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                                                                 match req_buffer.length <= req_raw.length {
                                                                     false -> {
                                                                         |byte_buffer|::buffer_close(move req_buffer);
@@ -2646,8 +2646,8 @@ machine run_compositions_suite(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exp_buffer } -> {
-                                        let lit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lit_buffer.run);
-                                        let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exp_buffer.run);
+                                        let lit_raw: @[u8] = |pages|::as_slice::<u8>(@lit_buffer.run);
+                                        let exp_raw: @[u8] = |pages|::as_slice::<u8>(@exp_buffer.run);
                                         match lit_buffer.length <= lit_raw.length && exp_buffer.length <= exp_raw.length {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move exp_buffer);
@@ -2705,7 +2705,7 @@ machine run_compositions_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as hp_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@hp_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@hp_buffer.run);
                         match hp_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move hp_buffer);
@@ -2758,7 +2758,7 @@ machine run_compositions_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as hr_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@hr_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@hr_buffer.run);
                         match hr_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move hr_buffer);
@@ -2808,7 +2808,7 @@ machine run_compositions_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as corner_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@corner_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@corner_buffer.run);
                         match corner_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move corner_buffer);
@@ -2846,10 +2846,10 @@ machine run_containment_gate(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dir_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.directory_path.run);
-    let host_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.host_name.run);
-    let run_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.runner_path.run);
-    let emit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.emit_dir.run);
+    let dir_raw: @[u8] = |pages|::as_slice::<u8>(@config.directory_path.run);
+    let host_raw: @[u8] = |pages|::as_slice::<u8>(@config.host_name.run);
+    let run_raw: @[u8] = |pages|::as_slice::<u8>(@config.runner_path.run);
+    let emit_raw: @[u8] = |pages|::as_slice::<u8>(@config.emit_dir.run);
     transition config.directory_path.length <= dir_raw.length && config.host_name.length <= host_raw.length && config.runner_path.length <= run_raw.length
             && config.emit_dir.length <= emit_raw.length {
         false -> false,
@@ -2957,7 +2957,7 @@ machine run_containment_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as work_posix } -> {
-                        let wp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@work_posix.run);
+                        let wp_raw: @[u8] = |pages|::as_slice::<u8>(@work_posix.run);
                         match work_posix.length <= wp_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move work_posix);
@@ -3133,10 +3133,10 @@ machine run_containment_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let compiler_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@comp_buffer.run);
-        let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_buffer.run);
-        let ref_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ref_path.run);
-        let art_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@art_path.run);
+        let compiler_raw: @[u8] = |pages|::as_slice::<u8>(@comp_buffer.run);
+        let sup_raw: @[u8] = |pages|::as_slice::<u8>(@sup_buffer.run);
+        let ref_raw: @[u8] = |pages|::as_slice::<u8>(@ref_path.run);
+        let art_raw: @[u8] = |pages|::as_slice::<u8>(@art_path.run);
         transition comp_buffer.length <= compiler_raw.length && sup_buffer.length <= sup_raw.length && ref_path.length <= ref_raw.length && art_path.length <= art_raw.length {
             false -> false,
             true -> {
@@ -3202,8 +3202,8 @@ machine run_containment_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let run_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@runner_buffer.run);
-        let pre_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prefix_buffer.run);
+        let run_raw: @[u8] = |pages|::as_slice::<u8>(@runner_buffer.run);
+        let pre_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         transition runner_buffer.length <= run_raw.length && prefix_buffer.length <= pre_raw.length {
             false -> false,
             true -> {
@@ -3290,7 +3290,7 @@ machine run_containment_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as closure_buffer } -> {
-                        let closure_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@closure_buffer.run);
+                        let closure_raw: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
                         match closure_buffer.length <= closure_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move closure_buffer);
@@ -3393,7 +3393,7 @@ machine run_containment_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let subject_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buffer.run);
+        let subject_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
         transition subject_buffer.length <= subject_raw.length {
             false -> false,
             true ->
@@ -3412,7 +3412,7 @@ machine run_containment_gate(
                                         false
                                     },
                                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as stdin_init } -> {
-                                        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                                        let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                                         match req_buffer.length <= req_raw.length {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move stdin_init);
@@ -3432,7 +3432,7 @@ machine run_containment_gate(
                                                         false
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                                                        let st_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                                                        let st_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
                                                         match stdin_buffer.length <= st_raw.length {
                                                             false -> {
                                                                 |byte_buffer|::buffer_close(move stdin_buffer);
@@ -3452,7 +3452,7 @@ machine run_containment_gate(
                                                                 |byte_buffer|::buffer_close(move stdin_buffer);
                                                                 let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                                                                 |byte_buffer|::buffer_close(move out_res.stderr_buffer);
-                                                                let stdout_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
+                                                                let stdout_raw: @[u8] = |pages|::as_slice::<u8>(@out_res.stdout_buffer.run);
                                                                 match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == 0u32
                                                                         && stderr_empty && out_res.stdout_buffer.length > 0u64 && out_res.stdout_buffer.length <= stdout_raw.length {
                                                                     false -> {
@@ -3517,7 +3517,7 @@ machine run_containment_gate(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as receipt_posix } -> {
-                                let receipt_posix_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@receipt_posix.run);
+                                let receipt_posix_raw: @[u8] = |pages|::as_slice::<u8>(@receipt_posix.run);
                                 match receipt_posix.length <= receipt_posix_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move receipt_posix);
@@ -3580,7 +3580,7 @@ machine run_containment_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as art_path } -> {
-                        let art_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@art_path.run);
+                        let art_raw: @[u8] = |pages|::as_slice::<u8>(@art_path.run);
                         match art_path.length <= art_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move art_path);
@@ -3678,8 +3678,8 @@ machine run_containment_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let er_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@eps_runner.run);
-        let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@eps_prefix.run);
+        let er_raw: @[u8] = |pages|::as_slice::<u8>(@eps_runner.run);
+        let ep_raw: @[u8] = |pages|::as_slice::<u8>(@eps_prefix.run);
         transition eps_runner.length <= er_raw.length && eps_prefix.length <= ep_raw.length {
             false -> false,
             true ->
@@ -3756,7 +3756,7 @@ machine run_containment_gate(
         crashes? Trap
         crashes? Abort {
         let item_meta: |eps_vec|::ObservationMeta = |eps_vec|::observation_list_meta(list, index);
-        let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@list.data_buffer.run);
+        let data_raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
         let request_end: u64 = item_meta.request_start +| item_meta.request_len;
         let expected_end: u64 = item_meta.expected_start +| item_meta.expected_len;
         let bounds_ok: bool8 = item_meta.ok && item_meta.expected_status <= 4294967295u64 && item_meta.request_start <= request_end && request_end <= data_raw.length
@@ -3797,7 +3797,7 @@ machine run_containment_gate(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
-                        let stdin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
+                        let stdin_raw: @[u8] = |pages|::as_slice::<u8>(@stdin_buffer.run);
                         match stdin_buffer.length <= stdin_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move stdin_buffer);
@@ -3817,7 +3817,7 @@ machine run_containment_gate(
                                 |byte_buffer|::buffer_close(move stdin_buffer);
                                 let stderr_empty: bool8 = out_res.stderr_buffer.length == 0u64;
                                 |byte_buffer|::buffer_close(move out_res.stderr_buffer);
-                                let stdout_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_res.stdout_buffer.run);
+                                let stdout_raw: @[u8] = |pages|::as_slice::<u8>(@out_res.stdout_buffer.run);
                                 match out_res.ok && !out_res.timed_out && out_res.exited && out_res.exit_code == expected_status && stderr_empty
                                         && out_res.stdout_buffer.length <= stdout_raw.length {
                                     false -> {
@@ -3895,7 +3895,7 @@ public machine main()
                                 blocks? close_config_blocking(move config, false)
                             },
                             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-                                let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buffer.run);
+                                let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
                                 match root_buffer.length <= root_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move root_buffer);

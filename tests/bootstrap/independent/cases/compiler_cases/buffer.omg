@@ -1,14 +1,11 @@
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Growable OS-page-backed byte buffer using `OsPageMemory` (`VirtualAlloc`/`mmap`).
 // Keeps all large source files, packet arenas, and case tables off the stack.
-public domain<T> T::Placement;
-
 public data ByteBuffer [linear] {
-    run: |run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8>;
+    run: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
@@ -51,10 +48,9 @@ public machine buffer_open(
     transition capacity == 0u64 || capacity < requested {
         true -> BufferOpenOutcome::Failed,
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> BufferOpenOutcome::Failed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live_run: |run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+            transition |pages|::allocate_bytes(capacity) {
+                |pages|::ZeroedAllocation::Failed -> BufferOpenOutcome::Failed,
+                |pages|::ZeroedAllocation::Ready { storage as live_run } -> {
                     BufferOpenOutcome::Ok { buffer: ByteBuffer { run: move live_run, length: 0u64 } }
                 }
             }
@@ -69,8 +65,7 @@ public machine buffer_close(
     crashes? Trap
     crashes? Abort {
     let { run, length as _ } = move buffer;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in Placement>(move run);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move run);
 }
 
 public machine buffer_clear(
@@ -80,9 +75,8 @@ public machine buffer_clear(
     buffer.length = 0u64;
 }
 
-// Note: call `|run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@buffer.run)` inline
-// and subslice `@raw[0..buffer.length]` at the consumer rather than returning a slice
-// from a helper so native `psi-to-code` `DescriptorCallOrigins` sees the direct `Run` backing.
+// Borrow the page slice at the call site so the backend can trace its
+// backing. Only the prefix ending at buffer.length contains written bytes.
 
 public machine copy_bytes(
     destination: @mutable [u8],
@@ -162,7 +156,7 @@ public machine buffer_ensure_capacity(
             BufferOpenOutcome::Ok { buffer as opened } -> {
                 mutable next: ByteBuffer = move opened;
                 let saved_length: u64 = buffer.length;
-                let destination: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable next.run);
+                let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next.run);
                 transition needed <= destination.length && saved_length <= buffer.run.count {
                     true -> {
                         transfer_old_run(destination, @buffer.run, saved_length);
@@ -181,12 +175,12 @@ public machine buffer_ensure_capacity(
 
     machine transfer_old_run(
         destination: @mutable [u8],
-        old_run: @|run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8>,
+        old_run: @|pages|::PageBuffer<u8>,
         saved_length: u64
     )
         requires saved_length <= destination.length && saved_length <= old_run.count
         reaches none {
-        let old_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(old_run);
+        let old_slice: @[u8] = |pages|::as_slice::<u8>(old_run);
         copy_bytes(destination, 0u64, @old_slice[0..saved_length]);
     }
 }
@@ -204,7 +198,7 @@ public machine buffer_push_slice(
             mutable updated: ByteBuffer = move mutable_buffer;
             let start_offset: u64 = updated.length;
             mutable copied_ok: bool8 = false;
-            let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
+            let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable updated.run);
             match start_offset <= target_slice.length && bytes.length <= target_slice.length - start_offset {
                 true -> {
                     copy_bytes(target_slice, start_offset, bytes);
@@ -370,7 +364,7 @@ public machine buffer_push_repeat(
             mutable updated: ByteBuffer = move mutable_buffer;
             let start_offset: u64 = updated.length;
             mutable filled_ok: bool8 = false;
-            let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
+            let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable updated.run);
             match start_offset <= target_slice.length && count <= target_slice.length - start_offset {
                 true -> {
                     fill_loop(target_slice, start_offset, byte, 0u64, count);
@@ -783,7 +777,7 @@ public machine buffer_write_bytes_at(
 ) -> bool8
     reaches none {
     let current_length: u64 = buffer.length;
-    let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable buffer.run);
+    let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
     transition current_length <= target_slice.length && offset <= current_length && bytes.length <= current_length - offset && offset <= target_slice.length
             && bytes.length <= target_slice.length - offset {
         false -> false,

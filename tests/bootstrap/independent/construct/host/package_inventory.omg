@@ -5,7 +5,7 @@ use {compiled_bootstrap}/process.omg as process_lib;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as filesystem_paths;
@@ -49,7 +49,7 @@ machine sum_row_file_bytes(
     terminates by rows_buffer.length - row_offset {
     let next_offset: u64 = row_offset +| |git_ops|::SOURCE_ROW_BYTES;
     let len_offset: u64 = row_offset +| 16u64;
-    let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+    let rows_storage: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
     transition rows_buffer.length <= rows_storage.length && next_offset > row_offset && next_offset <= rows_buffer.length && rows_buffer.length >= 24u64
             && len_offset <= rows_buffer.length - 8u64 {
         false -> total_acc,
@@ -259,7 +259,7 @@ machine sort_40b_rows_by_path(
         right_base: u64
     )
         reaches none {
-        let rows: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable rows_buffer.run);
+        let rows: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable rows_buffer.run);
         let right_end: u64 = right_base +| |git_ops|::SOURCE_ROW_BYTES;
         let left_end: u64 = left_base +| |git_ops|::SOURCE_ROW_BYTES;
         transition rows.length >= |git_ops|::SOURCE_ROW_BYTES && left_end >= left_base && right_end >= right_base && left_end <= rows.length && right_end <= rows.length {
@@ -300,7 +300,7 @@ machine sort_40b_rows_by_path(
         row_base: u64
     ) -> PathSpanPair
         reaches none {
-        let rows: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+        let rows: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
         let end_off: u64 = row_base +| 8u64;
         transition rows.length >= 8u64 && row_base <= rows.length - 8u64 && end_off <= rows.length - 8u64 {
             false -> PathSpanPair { valid: false, start: 0u64, end: 0u64 },
@@ -321,7 +321,7 @@ machine sort_40b_rows_by_path(
         transition left_span.valid && right_span.valid {
             false -> 0i32,
             true -> {
-                let paths_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+                let paths_slice: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
                 let paths_len: u64 = paths_arena.length;
                 transition paths_len <= paths_slice.length && left_span.start <= left_span.end && left_span.end <= paths_len && right_span.start <= right_span.end
                         && right_span.end <= paths_len {
@@ -404,8 +404,8 @@ machine has_row_for_path(
     target_path: @[u8]
 ) -> bool8
     reaches none {
-    let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
-    let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+    let rows_storage: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
+    let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
     let rows_cap: u64 = rows_storage.length;
     let paths_cap: u64 = paths_storage.length;
     let rows_len: u64 = rows_buffer.length;
@@ -534,8 +534,8 @@ machine is_owned_committed_path(
         parent_dir: @[u8]
     ) -> bool8
         reaches none {
-        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_buffer.run);
-        let slice_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let path_storage: @[u8] = |pages|::as_slice::<u8>(@pending_buffer.run);
+        let slice_storage: @[u8] = |pages|::as_slice::<u8>(@paths_buffer.run);
         let path_capacity: u64 = path_storage.length;
         let slice_capacity: u64 = slice_storage.length;
         let path_length: u64 = pending_buffer.length;
@@ -743,7 +743,7 @@ machine collect_package_sources_with_mode(
                     stderr_buffer
                 } = move ls_res;
                 |buffer_lib|::buffer_close(move stderr_buffer);
-                let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+                let tree_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
                 let tree_cap: u64 = tree_storage.length;
                 let tree_len: u64 = stdout_buffer.length;
                 transition tree_len <= tree_cap {
@@ -991,8 +991,8 @@ machine collect_package_sources_with_mode(
             pending_rows
         } = move acc;
         mutable filtered_rows: |buffer_lib|::ByteBuffer = move source_rows;
-        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_rows.run);
-        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+        let path_storage: @[u8] = |pages|::as_slice::<u8>(@pending_rows.run);
+        let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
         let path_capacity: u64 = path_storage.length;
         let paths_cap: u64 = paths_storage.length;
         let path_length: u64 = pending_rows.length;
@@ -1080,8 +1080,8 @@ machine collect_package_sources_with_mode(
                 |git_ops|::CollectedSourcesOutcome::Failed
             },
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as query_init } -> {
-                let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sorted_oid_rows.run);
-                let oids_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@oids_arena.run);
+                let rows_storage: @[u8] = |pages|::as_slice::<u8>(@sorted_oid_rows.run);
+                let oids_storage: @[u8] = |pages|::as_slice::<u8>(@oids_arena.run);
                 let rows_cap: u64 = rows_storage.length;
                 let oids_cap: u64 = oids_storage.length;
                 let rows_len: u64 = sorted_oid_rows.length;
@@ -1108,7 +1108,7 @@ machine collect_package_sources_with_mode(
                                 |git_ops|::CollectedSourcesOutcome::Failed
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as query_buffer } -> {
-                                let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_buffer.run);
+                                let query_storage: @[u8] = |pages|::as_slice::<u8>(@query_buffer.run);
                                 let query_capacity: u64 = query_storage.length;
                                 let query_length: u64 = query_buffer.length;
                                 transition query_length <= query_capacity {
@@ -1193,8 +1193,8 @@ machine collect_package_sources_with_mode(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let oid_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@oid_rows.run);
-        let span_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_rows.run);
+        let oid_storage: @[u8] = |pages|::as_slice::<u8>(@oid_rows.run);
+        let span_storage: @[u8] = |pages|::as_slice::<u8>(@spans_rows.run);
         let oid_cap: u64 = oid_storage.length;
         let span_cap: u64 = span_storage.length;
         let oid_len: u64 = oid_rows.length;
@@ -1415,8 +1415,8 @@ machine collect_package_sources_with_mode(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
-            let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+            let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
+            let rows_storage: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
             let rows_len: u64 = rows_buffer.length;
             let paths_len: u64 = paths_arena.length;
             let end_offset: u64 = row_offset +| 8u64;
@@ -1496,7 +1496,7 @@ machine collect_package_sources_with_mode(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path_buffer.run);
+            let full_storage: @[u8] = |pages|::as_slice::<u8>(@full_path_buffer.run);
             let full_len: u64 = full_path_buffer.length;
             transition full_len <= full_storage.length {
                 false -> empty_read_failed(),
@@ -1531,7 +1531,7 @@ machine collect_package_sources_with_mode(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let file_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_buffer.run);
+            let file_storage: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
             let file_len: u64 = file_buffer.length;
             let data_start: u64 = contents_arena.length;
             let data_end: u64 = data_start +| file_len;
@@ -1569,7 +1569,7 @@ machine collect_package_sources_with_mode(
             data_end: u64
         ) -> bool8
             reaches none {
-            let rows_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable rows_buffer.run);
+            let rows_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable rows_buffer.run);
             let start_off: u64 = row_offset +| 16u64;
             let end_off: u64 = row_offset +| 24u64;
             transition rows_buffer.length <= rows_slice.length && rows_slice.length >= 8u64 && rows_buffer.length >= 32u64 && start_off <= rows_slice.length - 8u64
@@ -1631,7 +1631,7 @@ machine collect_package_sources_with_mode(
                                 |git_ops|::CollectedSourcesOutcome::Failed
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as pkg_base_buffer } -> {
-                                let pb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkg_base_buffer.run);
+                                let pb_storage: @[u8] = |pages|::as_slice::<u8>(@pkg_base_buffer.run);
                                 let pb_cap: u64 = pb_storage.length;
                                 let pb_len: u64 = pkg_base_buffer.length;
                                 transition pb_len <= pb_cap {
@@ -1856,7 +1856,7 @@ machine collect_package_sources_with_mode(
                                                             PendingAddOutcome::Failed { acc: move acc }
                                                         },
                                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_buffer } -> {
-                                                            let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_buffer.run);
+                                                            let full_storage: @[u8] = |pages|::as_slice::<u8>(@full_buffer.run);
                                                             let full_cap: u64 = full_storage.length;
                                                             let full_len: u64 = full_buffer.length;
                                                             transition full_len <= full_cap {
@@ -2010,8 +2010,8 @@ machine collect_package_sources_with_mode(
                 true -> PendingAddOutcome::Ok { acc: move acc },
                 false -> {
                     let row_offset: u64 = queue_index *| 16u64;
-                    let pending_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@acc.pending_rows.run);
-                    let oids_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@acc.oids_arena.run);
+                    let pending_storage: @[u8] = |pages|::as_slice::<u8>(@acc.pending_rows.run);
+                    let oids_storage: @[u8] = |pages|::as_slice::<u8>(@acc.oids_arena.run);
                     let pending_cap: u64 = pending_storage.length;
                     let oids_cap: u64 = oids_storage.length;
                     let pending_len: u64 = acc.pending_rows.length;
@@ -2071,7 +2071,7 @@ machine collect_package_sources_with_mode(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let rel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rel_buffer.run);
+            let rel_storage: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
             let rel_len: u64 = rel_buffer.length;
             transition rel_len <= rel_storage.length {
                 false -> PendingAddOutcome::Failed { acc: move acc },
@@ -2086,7 +2086,7 @@ machine collect_package_sources_with_mode(
                                     PendingAddOutcome::Failed { acc: move acc }
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as host_buffer } -> {
-                                    let host_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@host_buffer.run);
+                                    let host_storage: @[u8] = |pages|::as_slice::<u8>(@host_buffer.run);
                                     let host_cap: u64 = host_storage.length;
                                     let host_len: u64 = host_buffer.length;
                                     transition host_len <= host_cap {
@@ -2249,8 +2249,8 @@ machine collect_package_sources_with_mode(
                                                     PendingAddOutcome::Failed { acc: move acc }
                                                 },
                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as child_rel_buffer } -> {
-                                                    let ch_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@child_host_buffer.run);
-                                                    let cr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@child_rel_buffer.run);
+                                                    let ch_storage: @[u8] = |pages|::as_slice::<u8>(@child_host_buffer.run);
+                                                    let cr_storage: @[u8] = |pages|::as_slice::<u8>(@child_rel_buffer.run);
                                                     let ch_cap: u64 = ch_storage.length;
                                                     let cr_cap: u64 = cr_storage.length;
                                                     let ch_len: u64 = child_host_buffer.length;
@@ -2310,7 +2310,7 @@ machine collect_package_sources_with_mode(
                                             PendingAddOutcome::Failed { acc: move acc }
                                         },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as probe_buffer } -> {
-                                            let pr_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_buffer.run);
+                                            let pr_storage: @[u8] = |pages|::as_slice::<u8>(@probe_buffer.run);
                                             let pr_cap: u64 = pr_storage.length;
                                             let pr_len: u64 = probe_buffer.length;
                                             transition pr_len <= pr_cap {
@@ -2469,7 +2469,7 @@ public machine revision_source_cache_build_for_roots(
                         stderr_buffer
                     } = move ls_res;
                     |buffer_lib|::buffer_close(move stderr_buffer);
-                    let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+                    let tree_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
                     let tree_len: u64 = stdout_buffer.length;
                     transition tree_len <= tree_storage.length {
                         false -> {
@@ -2671,7 +2671,7 @@ public machine revision_source_cache_build_for_roots(
             total_blob_bytes,
             blob_count
         } = move scanned;
-        let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_oids.run);
+        let query_storage: @[u8] = |pages|::as_slice::<u8>(@query_oids.run);
         let query_len: u64 = query_oids.length;
         transition query_len <= query_storage.length {
             false -> {
@@ -3018,9 +3018,9 @@ public machine revision_source_cache_build_for_roots(
                         revision_source_cache_empty()
                     },
                     |buffer_lib|::BufferOpenOutcome::Ok { buffer as merged_init } -> {
-                        let omg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omg_rows.run);
-                        let span_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_rows.run);
-                        let nonreg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@non_regular_rows.run);
+                        let omg_storage: @[u8] = |pages|::as_slice::<u8>(@omg_rows.run);
+                        let span_storage: @[u8] = |pages|::as_slice::<u8>(@spans_rows.run);
+                        let nonreg_storage: @[u8] = |pages|::as_slice::<u8>(@non_regular_rows.run);
                         let omg_len: u64 = omg_rows.length;
                         let span_len: u64 = spans_rows.length;
                         let nonreg_len: u64 = non_regular_rows.length;
@@ -3139,9 +3139,9 @@ public machine collect_package_sources_from_cache(
                     |git_ops|::CollectedSourcesOutcome::Failed
                 },
                 PendingAddOutcome::Ok { acc } -> {
-                    let cache_paths: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@cache.paths_arena.run);
-                    let cache_blobs: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@cache.blobs_arena.run);
-                    let cache_rows: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@cache.entry_rows.run);
+                    let cache_paths: @[u8] = |pages|::as_slice::<u8>(@cache.paths_arena.run);
+                    let cache_blobs: @[u8] = |pages|::as_slice::<u8>(@cache.blobs_arena.run);
+                    let cache_rows: @[u8] = |pages|::as_slice::<u8>(@cache.entry_rows.run);
                     let cp_len: u64 = cache.paths_arena.length;
                     let cb_len: u64 = cache.blobs_arena.length;
                     let cr_len: u64 = cache.entry_rows.length;
@@ -3201,8 +3201,8 @@ public machine collect_package_sources_from_cache(
             pending_rows
         } = move collected;
         |buffer_lib|::buffer_close(move oids_arena);
-        let pending_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pending_rows.run);
-        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_arena.run);
+        let pending_storage: @[u8] = |pages|::as_slice::<u8>(@pending_rows.run);
+        let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
         let pending_len: u64 = pending_rows.length;
         let paths_len: u64 = paths_arena.length;
         transition pending_len <= pending_storage.length && paths_len <= paths_storage.length {
@@ -3391,7 +3391,7 @@ public machine collect_package_sources_from_cache(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sorted_cache_rows.run);
+        let rows_storage: @[u8] = |pages|::as_slice::<u8>(@sorted_cache_rows.run);
         let rows_len: u64 = sorted_cache_rows.length;
         transition rows_len <= rows_storage.length {
             false -> {

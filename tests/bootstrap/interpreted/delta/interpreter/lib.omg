@@ -2,7 +2,7 @@ use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {gate_lib}/frames.omg as wire_frames;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Delta interpreter materialization and observation helpers matching
@@ -70,7 +70,7 @@ public machine materialize_interpreter_source(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as listing_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@listing_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@listing_buffer.run);
                     match listing_buffer.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move listing_buffer);
@@ -215,7 +215,7 @@ public machine materialize_interpreter_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_rel_buffer.run);
+        let rel_raw: @[u8] = |pages|::as_slice::<u8>(@repo_rel_buffer.run);
         transition repo_rel_buffer.length <= rel_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move repo_rel_buffer);

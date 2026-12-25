@@ -7,7 +7,7 @@ use control_runner.omg as runner_mod;
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {epsilon_bootstrap_common}/ocreq.omg as ocreq_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -233,7 +233,7 @@ public machine build_subject_and_eval(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@req_buf.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                     let limit: u64 = |bytes_mod|::min_u64(req_buf.length, raw.length);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? |runner_mod|::evaluate_control_case(
                         repo_root,
@@ -286,7 +286,7 @@ public machine eval_single_named_pkg(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
-                    let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin_buf.run);
+                    let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                     let lin_slice: @[u8] = @lin_raw[0..|bytes_mod|::min_u64(lin_buf.length, lin_raw.length)];
                     match |bytes_mod|::buffer_open(snap_entries.length +| 512u64) {
                         |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -311,7 +311,7 @@ public machine eval_single_named_pkg(
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                 },
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                    let sub_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                                    let sub_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? build_subject_and_eval(
                                         repo_root,
                                         work_dir,
@@ -466,7 +466,7 @@ public machine eval_two_named_anon_root(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin_buf.run);
+        let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
         let lin_slice: @[u8] = @lin_raw[0..|bytes_mod|::min_u64(lin_buf.length, lin_raw.length)];
         match |bytes_mod|::buffer_open(dep_snap_entries.length +| root_snap_entries.length +| 512u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
@@ -493,7 +493,7 @@ public machine eval_two_named_anon_root(
                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                        let sub_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                        let sub_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? build_subject_and_eval(
                             repo_root,
                             work_dir,
@@ -770,8 +770,8 @@ public machine eval_two_named_sorted_with_tags(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let al_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_lin_buf.run);
-        let dl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@dep_lin_buf.run);
+        let al_raw: @[u8] = |pages|::as_slice::<u8>(@app_lin_buf.run);
+        let dl_raw: @[u8] = |pages|::as_slice::<u8>(@dep_lin_buf.run);
         let al_slice: @[u8] = @al_raw[0..|bytes_mod|::min_u64(app_lin_buf.length, al_raw.length)];
         let dl_slice: @[u8] = @dl_raw[0..|bytes_mod|::min_u64(dep_lin_buf.length, dl_raw.length)];
         mutable app_key: [u8; 32];
@@ -812,7 +812,7 @@ public machine eval_two_named_sorted_with_tags(
                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                                        let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? build_subject_and_eval(
                                             repo_root,
                                             work_dir,
@@ -976,7 +976,7 @@ public machine eval_single_anon_pkg(
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                    let sub_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                    let sub_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                     let outcome: |runner_mod|::ControlEvalOutcome = blocks? build_subject_and_eval(
                         repo_root,
                         work_dir,

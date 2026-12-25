@@ -2,7 +2,7 @@ use matrix.omg as host_matrix;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -95,7 +95,7 @@ public machine test_matrix_argument_parsing()
     let spans_valid_five: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_four, 26u64, 35u64);
     let spans_valid_six: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_five, 35u64, 44u64);
     let spans_valid: |byte_buffer|::ByteBuffer = push_span_pair(move spans_valid_six, 44u64, 51u64);
-    let spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_valid.run);
+    let spans_slice: @[u8] = |pages|::as_slice::<u8>(@spans_valid.run);
     let valid_options: |host_matrix|::MatrixOptions = match spans_valid.length <= spans_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move spans_valid);
@@ -104,9 +104,9 @@ public machine test_matrix_argument_parsing()
         true -> |host_matrix|::parse_matrix_arguments(packed_valid, @spans_slice[0..spans_valid.length], 0u64)
     };
     |byte_buffer|::buffer_close(move spans_valid);
-    let alpha_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_options.alpha_directory.run);
-    let linux_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_options.linux_directory.run);
-    let output_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_options.output_directory.run);
+    let alpha_slice: @[u8] = |pages|::as_slice::<u8>(@valid_options.alpha_directory.run);
+    let linux_slice: @[u8] = |pages|::as_slice::<u8>(@valid_options.linux_directory.run);
+    let output_slice: @[u8] = |pages|::as_slice::<u8>(@valid_options.output_directory.run);
     require_true(valid_options.ok && !valid_options.show_help && valid_options.include_epsilon && valid_options.include_wire && valid_options.seconds == 45u64
         && valid_options.alpha_directory.length <= alpha_slice.length && valid_options.linux_directory.length <= linux_slice.length && valid_options.output_directory.length <= output_slice.length
         && |byte_buffer|::bytes_equal(@alpha_slice[0..valid_options.alpha_directory.length], "alpha_dir") && |byte_buffer|::bytes_equal(
@@ -120,7 +120,7 @@ public machine test_matrix_argument_parsing()
     let spans_equals_two: |byte_buffer|::ByteBuffer = push_span_pair(move spans_equals_one, 12u64, 21u64);
     let spans_equals_three: |byte_buffer|::ByteBuffer = push_span_pair(move spans_equals_two, 21u64, 30u64);
     let spans_equals: |byte_buffer|::ByteBuffer = push_span_pair(move spans_equals_three, 30u64, 37u64);
-    let equals_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_equals.run);
+    let equals_slice: @[u8] = |pages|::as_slice::<u8>(@spans_equals.run);
     let equals_options: |host_matrix|::MatrixOptions = match spans_equals.length <= equals_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move spans_equals);
@@ -134,7 +134,7 @@ public machine test_matrix_argument_parsing()
 
     // Help flag
     let spans_help: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(32u64), 0u64, 6u64);
-    let help_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_help.run);
+    let help_slice: @[u8] = |pages|::as_slice::<u8>(@spans_help.run);
     let help_options: |host_matrix|::MatrixOptions = match spans_help.length <= help_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move spans_help);
@@ -149,7 +149,7 @@ public machine test_matrix_argument_parsing()
     // Missing positional argument fails closed
     let spans_missing_one: |byte_buffer|::ByteBuffer = push_span_pair(open_test_buffer(32u64), 0u64, 5u64);
     let spans_missing: |byte_buffer|::ByteBuffer = push_span_pair(move spans_missing_one, 5u64, 10u64);
-    let missing_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_missing.run);
+    let missing_slice: @[u8] = |pages|::as_slice::<u8>(@spans_missing.run);
     let missing_options: |host_matrix|::MatrixOptions = match spans_missing.length <= missing_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move spans_missing);
@@ -167,7 +167,7 @@ public machine test_matrix_argument_parsing()
     let spans_bad_sec_three: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_two, 10u64, 11u64);
     let spans_bad_sec_four: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_three, 11u64, 12u64);
     let spans_bad_sec: |byte_buffer|::ByteBuffer = push_span_pair(move spans_bad_sec_four, 12u64, 13u64);
-    let bad_sec_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans_bad_sec.run);
+    let bad_sec_slice: @[u8] = |pages|::as_slice::<u8>(@spans_bad_sec.run);
     let bad_seconds_options: |host_matrix|::MatrixOptions = match spans_bad_sec.length <= bad_sec_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move spans_bad_sec);
@@ -192,7 +192,7 @@ public machine test_byte_range_and_wire_prefix()
             crash Trap;
         },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as range_buffer } -> {
-            let range_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@range_buffer.run);
+            let range_slice: @[u8] = |pages|::as_slice::<u8>(@range_buffer.run);
             require_true(range_buffer.length == 256u64 && range_buffer.length <= range_slice.length && range_slice[0] == 0u8 && range_slice[127] == 127u8
                 && range_slice[255] == 255u8);
             |byte_buffer|::buffer_close(move range_buffer);

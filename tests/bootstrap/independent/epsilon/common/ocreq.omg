@@ -4,7 +4,7 @@
 
 use blake3.omg as blake3_mod;
 use bytes.omg as byte_buffer;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64;
@@ -147,7 +147,7 @@ public machine compute_ocreq_commitment(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                            let raw_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                            let raw_slice: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                             let safe_count: u64 = |byte_buffer|::min_u64(ready.length, raw_slice.length);
                             |blake3_mod|::compute_blake3_256(@raw_slice[0..safe_count], digest_out);
                             |byte_buffer|::buffer_close(move ready);
@@ -290,7 +290,7 @@ public machine build_single_file_ocreq(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
-                    let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
+                    let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                     let lin_count: u64 = |byte_buffer|::min_u64(lin_buf.length, lin_raw.length);
                     let step_sub: |byte_buffer|::BufferGrowOutcome = assemble_subject(
                         move sub_init,
@@ -307,7 +307,7 @@ public machine build_single_file_ocreq(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_ready } -> {
-                            let sub_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sub_ready.run);
+                            let sub_raw: @[u8] = |pages|::as_slice::<u8>(@sub_ready.run);
                             let sub_count: u64 = |byte_buffer|::min_u64(sub_ready.length, sub_raw.length);
                             let no_bytes: @[u8] = "";
                             let wrapped: |byte_buffer|::BufferGrowOutcome = append_ocreq_packet_custom(
@@ -381,7 +381,7 @@ public machine build_single_file_ocreq(
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move lin_init }
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as payload_ready } -> {
-                                                        let pr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@payload_ready.run);
+                                                        let pr_raw: @[u8] = |pages|::as_slice::<u8>(@payload_ready.run);
                                                         let pr_count: u64 = |byte_buffer|::min_u64(payload_ready.length, pr_raw.length);
                                                         let framed: |byte_buffer|::BufferGrowOutcome = buffer_push_field(move lin_init, @pr_raw[0..pr_count]);
                                                         |byte_buffer|::buffer_close(move payload_ready);
@@ -550,7 +550,7 @@ public machine blake3_package_key(
                                     false
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                                    let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                                    let r_raw: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                     let r_count: u64 = |byte_buffer|::min_u64(ready.length, r_raw.length);
                                     |blake3_mod|::compute_blake3_256(@r_raw[0..r_count], digest_out);
                                     |byte_buffer|::buffer_close(move ready);

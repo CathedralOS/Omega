@@ -4,7 +4,7 @@ use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Nominal sums, intrinsic sum equality, and checked backing storage windows.
@@ -224,7 +224,7 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@q1.run);
+            let source_slice: @[u8] = |pages|::as_slice::<u8>(@q1.run);
             transition q1.length <= source_slice.length {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
                 true -> |dir|::push_ident_prefix(@source_slice[0..q1.length], "IntegerSuffix", "numeric", move output)
@@ -241,7 +241,7 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@cls_buf.run);
+            let cr: @[u8] = |pages|::as_slice::<u8>(@cls_buf.run);
             transition cls_buf.length <= cr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -334,7 +334,7 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@sym_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@sym_buf.run);
             transition sym_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> build_vb_units(move store, move encoder, @raw[0..sym_buf.length])
@@ -487,7 +487,7 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+            let source_slice: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
             transition src_buf.length <= source_slice.length {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move out_init },
                 true ->
@@ -537,9 +537,9 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@sel_buf.run);
-            let obr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@obs_buf.run);
-            let vbr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@vb_buf.run);
+            let sr: @[u8] = |pages|::as_slice::<u8>(@sel_buf.run);
+            let obr: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
+            let vbr: @[u8] = |pages|::as_slice::<u8>(@vb_buf.run);
             transition sel_buf.length <= sr.length && obs_buf.length <= obr.length && vb_buf.length <= vbr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -937,7 +937,7 @@ machine populate_sum_equality(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@syn_buf.run);
+            let sr: @[u8] = |pages|::as_slice::<u8>(@syn_buf.run);
             transition syn_buf.length <= sr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -1066,7 +1066,7 @@ machine populate_sum_equality(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@m_buf.run);
+            let mr: @[u8] = |pages|::as_slice::<u8>(@m_buf.run);
             transition m_buf.length <= mr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -1160,7 +1160,7 @@ machine populate_sum_equality(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let source_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@tf_buf.run);
+            let source_slice: @[u8] = |pages|::as_slice::<u8>(@tf_buf.run);
             transition tf_buf.length <= source_slice.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -1342,8 +1342,8 @@ machine populate_storage_windows(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let syn_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@syn_buf.run);
-        let src_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+        let syn_r: @[u8] = |pages|::as_slice::<u8>(@syn_buf.run);
+        let src_r: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let main_s: @[u8] = "use representations/syntax_trees/syntax_trees.omg as syntax;\nmachine mark(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=true;tree.root_count=42;}machine poison(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=false;tree.root_count=7;}machine inspect(a:@|syntax|::SyntaxTrees,b:@|syntax|::SyntaxTrees)->bool8{a.accepted && !b.accepted && a.root_count==42 && b.root_count==7}machine main()->u8{mutable a:|syntax|::SyntaxTrees;mutable b:|syntax|::SyntaxTrees;mark(@mutable a);poison(@mutable b);transition inspect(@a,@b){true->42,_->7}}";
         transition syn_buf.length <= syn_r.length && src_buf.length <= src_r.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },

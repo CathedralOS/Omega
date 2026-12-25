@@ -6,8 +6,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -15,10 +14,8 @@ use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-public domain<T> T::Placement;
-
 public data ByteBuffer [linear] {
-    run: |run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8>;
+    run: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
@@ -105,10 +102,9 @@ public machine buffer_open(
     transition capacity == 0u64 || capacity < requested {
         true -> BufferOpenOutcome::Failed,
         false ->
-            match |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> BufferOpenOutcome::Failed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    let live_run: |run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+            match |pages|::allocate_bytes(capacity) {
+                |pages|::ZeroedAllocation::Failed -> BufferOpenOutcome::Failed,
+                |pages|::ZeroedAllocation::Ready { storage as live_run } -> {
                     BufferOpenOutcome::Ok { buffer: ByteBuffer { run: move live_run, length: 0u64 } }
                 }
             }
@@ -122,8 +118,7 @@ public machine buffer_close(
     crashes? Trap
     crashes? Abort {
     let { run, length as _ } = move buffer;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in Placement>(move run);
-    |vm|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move run);
 }
 
 public machine buffer_clear(
@@ -212,25 +207,23 @@ public machine buffer_ensure_capacity(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |vm|::VirtualMemoryHost::try_allocate(page_size) {
-            |vm|::VirtualMemoryResult::Failed { code as _ } -> BufferGrowOutcome::Failed { buffer: move buffer },
-            |vm|::VirtualMemoryResult::Ok { extent } -> {
-                mutable next_run: |run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+        transition |pages|::allocate_bytes(page_size) {
+            |pages|::ZeroedAllocation::Failed -> BufferGrowOutcome::Failed { buffer: move buffer },
+            |pages|::ZeroedAllocation::Ready { storage } -> {
+                mutable next_run: |pages|::PageBuffer<u8> = move storage;
                 let saved_length: u64 = buffer.length;
                 let { run as old_run, length as _ } = move buffer;
                 transition saved_length <= next_run.count && saved_length <= old_run.count {
                     true -> {
-                        let next_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable next_run);
+                        let next_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_run);
                         transfer_old_run(next_slice, @old_run, saved_length);
-                        let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in Placement>(move old_run);
-                        |vm|::VirtualMemoryHost::deallocate(move retired);
+                        |pages|::release_plain::<u8>(move old_run);
                         BufferGrowOutcome::Ok {
                             buffer: ByteBuffer { run: move next_run, length: saved_length }
                         }
                     },
                     false -> {
-                        let retired_new: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in Placement>(move next_run);
-                        |vm|::VirtualMemoryHost::deallocate(move retired_new);
+                        |pages|::release_plain::<u8>(move next_run);
                         BufferGrowOutcome::Failed {
                             buffer: ByteBuffer { run: move old_run, length: saved_length }
                         }
@@ -242,12 +235,12 @@ public machine buffer_ensure_capacity(
 
     machine transfer_old_run(
         destination: @mutable [u8],
-        old_run: @|run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8>,
+        old_run: @|pages|::PageBuffer<u8>,
         saved_length: u64
     )
         requires saved_length <= destination.length && saved_length <= old_run.count
         reaches none {
-        let old_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(old_run);
+        let old_slice: @[u8] = |pages|::as_slice::<u8>(old_run);
         copy_bytes(destination, 0u64, @old_slice[0..saved_length]);
     }
 }
@@ -279,7 +272,7 @@ public machine buffer_push_slice(
             mutable updated: ByteBuffer = move mut_buf;
             let start_offset: u64 = updated.length;
             mutable copied_ok: bool8 = false;
-            let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
+            let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable updated.run);
             match start_offset <= target_slice.length && bytes.length <= target_slice.length - start_offset {
                 true -> {
                     copy_bytes(target_slice, start_offset, bytes);
@@ -322,7 +315,7 @@ public machine buffer_push_repeat(
         BufferGrowOutcome::Ok { buffer as mut_buf } -> {
             mutable updated: ByteBuffer = move mut_buf;
             let start_offset: u64 = updated.length;
-            let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
+            let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable updated.run);
             transition start_offset <= target_slice.length && count <= target_slice.length - start_offset {
                 false -> BufferGrowOutcome::Failed { buffer: move updated },
                 true -> {
@@ -1033,7 +1026,7 @@ public machine read_file_exact(
             BufferGrowOutcome::Ok { buffer as ready } -> {
                 mutable mut_buf: ByteBuffer = move ready;
                 let offset: u64 = mut_buf.length;
-                let dest_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable mut_buf.run);
+                let dest_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mut_buf.run);
                 match offset < dest_slice.length {
                     false -> BufferGrowOutcome::Failed { buffer: move mut_buf },
                     true -> {
@@ -1152,7 +1145,7 @@ public machine read_stdin_exact(
         blocks?
         terminates?
         reaches |proc_auth|::StandardInput {
-        let chunk_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable scratch.run);
+        let chunk_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
         blocks? |console|::Console::read_stdin_bytes(chunk_mut)
     }
 
@@ -1222,7 +1215,7 @@ public machine read_stdin_exact(
                         BufferGrowOutcome::Ok { buffer: move buffer }
                     },
                     false -> {
-                        let chunk_imm: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@scratch_buf.run);
+                        let chunk_imm: @[u8] = |pages|::as_slice::<u8>(@scratch_buf.run);
                         match count <= chunk_imm.length {
                             false -> {
                                 buffer_close(move scratch_buf);
@@ -1312,7 +1305,7 @@ public machine read_argument_to_buffer(
         mutable mut_buf: ByteBuffer = move buffer;
         let read_res: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(
             arg_index,
-            |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable mut_buf.run)
+            |pages|::as_mut_slice::<u8>(@mutable mut_buf.run)
         );
         transition read_res {
             |args_svc|::ArgumentRead::End -> {
@@ -1367,7 +1360,7 @@ public machine read_env_to_buffer(
         mutable mut_buf: ByteBuffer = move buffer;
         let read_res: |args_svc|::EnvironmentRead = |args_svc|::ProcessEnvironmentReader::read_variable(
             name,
-            |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable mut_buf.run)
+            |pages|::as_mut_slice::<u8>(@mutable mut_buf.run)
         );
         transition read_res {
             |args_svc|::EnvironmentRead::Missing -> {
@@ -1451,7 +1444,7 @@ public machine arg_list_collect(
             },
             ArgReadOutcome::Ok { buffer as ready_scratch } -> {
                 let start: u64 = arena.length;
-                let arg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@ready_scratch.run);
+                let arg_raw: @[u8] = |pages|::as_slice::<u8>(@ready_scratch.run);
                 let arg_len: u64 = min_u64(ready_scratch.length, arg_raw.length);
                 match buffer_push_slice(move arena, @arg_raw[0..arg_len]) {
                     BufferGrowOutcome::Failed { buffer as kept_arena } -> {
@@ -1508,8 +1501,8 @@ public machine arg_list_span(
     index: u64
 ) -> ArgSpan
     reaches none {
-    let spans_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@list.spans.run);
-    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@list.arena.run);
+    let spans_raw: @[u8] = |pages|::as_slice::<u8>(@list.spans.run);
+    let arena_raw: @[u8] = |pages|::as_slice::<u8>(@list.arena.run);
     let spans_len: u64 = min_u64(list.spans.length, spans_raw.length);
     let arena_len: u64 = min_u64(list.arena.length, arena_raw.length);
     transition index < list.count && index <= 1152921504606846975u64 {
@@ -1628,7 +1621,7 @@ public machine find_repo_root(
         BufferOpenOutcome::Ok { buffer as env_buf } ->
             match read_env_to_buffer("OMEGA_REPO_ROOT", move env_buf) {
                 EnvReadOutcome::Ok { buffer as ready_env } -> {
-                    let raw_env: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@ready_env.run);
+                    let raw_env: @[u8] = |pages|::as_slice::<u8>(@ready_env.run);
                     let env_len: u64 = min_u64(ready_env.length, raw_env.length);
                     match env_len > 0u64 {
                         true -> {
@@ -1681,7 +1674,7 @@ public machine find_repo_root(
                         match buffer_push_slice(move candidate, "/TASKS_BOOTSTRAP.md") {
                             BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
                             BufferGrowOutcome::Ok { buffer as marker } -> {
-                                let marker_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@marker.run);
+                                let marker_raw: @[u8] = |pages|::as_slice::<u8>(@marker.run);
                                 let marker_len: u64 = min_u64(marker.length, marker_raw.length);
                                 let marker_slice: @[u8] = @marker_raw[0..marker_len];
                                 let exists_ok: bool8 = blocks? host_path_exists(marker_slice);

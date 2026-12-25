@@ -4,7 +4,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use process.omg as proc_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/console/stderr.omg as stderr_svc;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -273,7 +273,7 @@ public machine require_compiler_identity(
                     blocks? fail_compiler_id_blocking()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as manifest_path } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@manifest_path.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_path.run);
                     transition manifest_path.length <= path_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move manifest_path);
@@ -289,7 +289,7 @@ public machine require_compiler_identity(
                                     false
                                 },
                                 |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
-                                    let manifest_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@manifest_buffer.run);
+                                    let manifest_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
                                     transition manifest_buffer.length <= manifest_raw.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move manifest_buffer);
@@ -346,7 +346,7 @@ machine read_dir_member(
             match |source_lib|::join_path(directory, member, move path_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_member_blocking(move kept_buffer),
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
-                    let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
+                    let path_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     transition full_path.length <= path_raw.length {
                         false -> blocks? fail_member_blocking(move full_path),
                         true -> {
@@ -407,7 +407,7 @@ public machine require_rung_identities(
             blocks? fail_rung_blocking()
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as epsilon_buffer } -> {
-            let epsilon_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@epsilon_buffer.run);
+            let epsilon_raw: @[u8] = |pages|::as_slice::<u8>(@epsilon_buffer.run);
             let epsilon_ok: bool8 = match epsilon_buffer.length <= epsilon_raw.length {
                 false -> false,
                 true -> require_identity("Epsilon", @epsilon_raw[0..epsilon_buffer.length], EPSILON_COMPILER_LEN, epsilon_compiler_sha256_hex())
@@ -426,7 +426,7 @@ public machine require_rung_identities(
                             blocks? fail_rung_blocking()
                         },
                         |source_lib|::ReadFileOutcome::Ok { buffer as adapter_buffer } -> {
-                            let adapter_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@adapter_buffer.run);
+                            let adapter_raw: @[u8] = |pages|::as_slice::<u8>(@adapter_buffer.run);
                             let adapter_ok: bool8 = match adapter_buffer.length <= adapter_raw.length {
                                 false -> false,
                                 true ->
@@ -452,7 +452,7 @@ public machine require_rung_identities(
                                             blocks? fail_rung_blocking()
                                         },
                                         |source_lib|::ReadFileOutcome::Ok { buffer as compiler_buffer } -> {
-                                            let compiler_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compiler_buffer.run);
+                                            let compiler_raw: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
                                             let compiler_ok: bool8 = match compiler_buffer.length <= compiler_raw.length {
                                                 false -> blocks? fail_compiler_check_blocking(),
                                                 true -> blocks? require_compiler_identity(repo_root, @compiler_raw[0..compiler_buffer.length])

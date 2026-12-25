@@ -6,7 +6,7 @@ use {construct_lib}/hosted_graph.omg;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -156,7 +156,7 @@ public machine build_closure_packet(
             let result: PacketBuildOutcome = match blocks? |git_ops|::hosted_imports_read(repo_root, "", false) {
                 |git_ops|::BytesOutcome::Failed -> failed_packet(),
                 |git_ops|::BytesOutcome::Ok { bytes } -> {
-                    let imports: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bytes.run);
+                    let imports: @[u8] = |pages|::as_slice::<u8>(@bytes.run);
                     let captured: PacketBuildOutcome = match bytes.length <= imports.length {
                         false -> failed_packet(),
                         true -> {
@@ -220,7 +220,7 @@ machine inspect_packet(
     ) -> |verify|::PacketView
         reaches none
         crashes? Trap {
-        let backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         transition packet.length <= backing.length {
             true -> |verify|::parse_packet_view(@backing[..packet.length]),
             false -> |verify|::invalid_packet_view()
@@ -236,7 +236,7 @@ machine inspect_packet(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packet.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@packet.run);
         transition view.valid && packet.length <= backing.length {
             true -> collect(graph, @backing[..packet.length], view, 0u64, empty_buffer(), empty_buffer()),
             false -> Locations { ok: false, records: empty_buffer(), paths: empty_buffer() }
@@ -309,7 +309,7 @@ public machine packet_location_at(
 ) -> UnitLocation
     reaches none
     crashes? Trap {
-    let record_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@records.run);
+    let record_slice: @[u8] = |pages|::as_slice::<u8>(@records.run);
     transition index <= 0x07FFFFFFFFFFFFFFu64 && records.length <= record_slice.length && records.length >= 32u64 {
         false -> UnitLocation {
                 ok: false,
@@ -1231,7 +1231,7 @@ public machine format_histogram_report(
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
             },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as num_buffer } -> {
-                let num_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@num_buffer.run);
+                let num_slice: @[u8] = |pages|::as_slice::<u8>(@num_buffer.run);
                 transition num_buffer.length <= num_slice.length {
                     false -> {
                         |byte_buffer|::buffer_close(move num_buffer);
@@ -1295,7 +1295,7 @@ public machine format_histogram_report(
             offset_key: u64
         ) -> bool8
             reaches none {
-            let mutable_histogram_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable histogram.run);
+            let mutable_histogram_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable histogram.run);
             histogram_length <= mutable_histogram_slice.length && update_existing(mutable_histogram_slice, histogram_length, offset_key, 0u64)
         }
 
@@ -1438,7 +1438,7 @@ public machine format_histogram_report(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let hist_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@histogram.run);
+        let hist_slice: @[u8] = |pages|::as_slice::<u8>(@histogram.run);
         transition histogram.length == 0u64 {
             true -> |byte_buffer|::buffer_push_slice(move out_header, "No offsets reported\n"),
             false -> {

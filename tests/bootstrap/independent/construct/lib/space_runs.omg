@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Pure Epsilon byte-literal escaping, approved `pack_space_runs` compression,
@@ -170,7 +170,7 @@ public machine pack_space_runs(
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as filled_work } -> {
                             mutable work_buffer: |buffer_lib|::ByteBuffer = move filled_work;
-                            let work_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable work_buffer.run);
+                            let work_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable work_buffer.run);
                             let work_cap: u64 = work_slice.length;
                             transition work_cap >= WORK_TABLE_BYTES {
                                 false -> {
@@ -806,7 +806,7 @@ public machine embed_deployment_source(
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as declaration_buffer } -> {
-                            let decl_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@declaration_buffer.run);
+                            let decl_storage: @[u8] = |pages|::as_slice::<u8>(@declaration_buffer.run);
                             let decl_cap: u64 = decl_storage.length;
                             let decl_len: u64 = declaration_buffer.length;
                             transition decl_len <= decl_cap {
@@ -1010,7 +1010,7 @@ public machine specialize_deployment_constructor(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as call_buffer } -> {
-                        let call_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@call_buffer.run);
+                        let call_storage: @[u8] = |pages|::as_slice::<u8>(@call_buffer.run);
                         let call_cap: u64 = call_storage.length;
                         let call_len: u64 = call_buffer.length;
                         transition call_len <= call_cap {

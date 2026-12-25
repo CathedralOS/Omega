@@ -7,7 +7,7 @@ use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {epsilon_bootstrap_common}/json_helpers.omg as json_mod;
 use {epsilon_bootstrap_common}/rusage.omg as rusage_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -939,7 +939,7 @@ machine append_indexed_slot_field(
                                             |bytes_mod|::BufferGrowOutcome::Failed { buffer: move buffer }
                                         },
                                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as key_buffer } -> {
-                                            let key_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@key_buffer.run);
+                                            let key_bytes: @[u8] = |pages|::as_slice::<u8>(@key_buffer.run);
                                             let key_len: u64 = |bytes_mod|::min_u64(key_buffer.length, key_bytes.length);
                                             let appended: |bytes_mod|::BufferGrowOutcome = append_slot_field(move buffer, @key_bytes[0..key_len], slot, true);
                                             |bytes_mod|::buffer_close(move key_buffer);
@@ -960,21 +960,21 @@ public machine build_report_json(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let state_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.state_buffer.run);
+    let state_bytes: @[u8] = |pages|::as_slice::<u8>(@report.state_buffer.run);
     let state_slice: @[u8] = @state_bytes[0..|bytes_mod|::min_u64(report.state_buffer.length, state_bytes.length)];
-    let stage_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.stage_buffer.run);
+    let stage_bytes: @[u8] = |pages|::as_slice::<u8>(@report.stage_buffer.run);
     let stage_slice: @[u8] = @stage_bytes[0..|bytes_mod|::min_u64(report.stage_buffer.length, stage_bytes.length)];
-    let target_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.target_buffer.run);
+    let target_bytes: @[u8] = |pages|::as_slice::<u8>(@report.target_buffer.run);
     let target_slice: @[u8] = @target_bytes[0..|bytes_mod|::min_u64(report.target_buffer.length, target_bytes.length)];
-    let started_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.started_at_buffer.run);
+    let started_bytes: @[u8] = |pages|::as_slice::<u8>(@report.started_at_buffer.run);
     let started_slice: @[u8] = @started_bytes[0..|bytes_mod|::min_u64(report.started_at_buffer.length, started_bytes.length)];
-    let stages_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.passed_stages_json.run);
+    let stages_bytes: @[u8] = |pages|::as_slice::<u8>(@report.passed_stages_json.run);
     let stages_slice: @[u8] = @stages_bytes[0..|bytes_mod|::min_u64(report.passed_stages_json.length, stages_bytes.length)];
-    let literal_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.literal_controls_json.run);
+    let literal_bytes: @[u8] = |pages|::as_slice::<u8>(@report.literal_controls_json.run);
     let literal_slice: @[u8] = @literal_bytes[0..|bytes_mod|::min_u64(report.literal_controls_json.length, literal_bytes.length)];
-    let compiled_epsilon_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.compiled_epsilon_json.run);
+    let compiled_epsilon_bytes: @[u8] = |pages|::as_slice::<u8>(@report.compiled_epsilon_json.run);
     let compiled_epsilon_slice: @[u8] = @compiled_epsilon_bytes[0..|bytes_mod|::min_u64(report.compiled_epsilon_json.length, compiled_epsilon_bytes.length)];
-    let compiled_omega_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@report.compiled_omega_json.run);
+    let compiled_omega_bytes: @[u8] = |pages|::as_slice::<u8>(@report.compiled_omega_json.run);
     let compiled_omega_slice: @[u8] = @compiled_omega_bytes[0..|bytes_mod|::min_u64(report.compiled_omega_json.length, compiled_omega_bytes.length)];
 
     mutable active: |bytes_mod|::ByteBuffer = move output;
@@ -1351,7 +1351,7 @@ public machine write_report_checkpoint(
         reaches |vm|::OsPageMemory + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let json_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@json_buffer.run);
+        let json_bytes: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
         let json_slice: @[u8] = @json_bytes[0..|bytes_mod|::min_u64(json_buffer.length, json_bytes.length)];
         match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
@@ -1362,7 +1362,7 @@ public machine write_report_checkpoint(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
-                        let report_path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@path_buffer.run);
+                        let report_path_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                         let report_path_slice: @[u8] = @report_path_bytes[0..|bytes_mod|::min_u64(path_buffer.length, report_path_bytes.length)];
                         let replaced: bool8 = blocks? |process_lib|::replace_file_atomic(report_path_slice, json_slice);
                         |bytes_mod|::buffer_close(move path_buffer);

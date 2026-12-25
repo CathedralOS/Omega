@@ -6,7 +6,7 @@ use {native_successor_test}/options.omg as options_mod;
 use {native_successor_test}/successor_test.omg as runner;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -23,7 +23,7 @@ public machine main()
     let options: |options_mod|::SuccessorOptions = |options_mod|::parse_successor_process_arguments();
     transition !options.valid {
         true -> {
-            let error_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@options.error_message.run);
+            let error_bytes: @[u8] = |pages|::as_slice::<u8>(@options.error_message.run);
             let error_slice: @[u8] = @error_bytes[0..|bytes_mod|::min_u64(options.error_message.length, error_bytes.length)];
             |bytes_mod|::write_stderr_line(error_slice);
             |bytes_mod|::write_stderr_line(|options_mod|::usage_text());

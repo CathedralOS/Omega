@@ -2,7 +2,7 @@ use epsilon_vectors.omg as vectors;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine append_epsilon_literal_index_cases(
@@ -72,7 +72,7 @@ public machine append_epsilon_literal_index_cases(
         crashes? Trap
         crashes? Abort {
         mutable out_buffer: |byte_buffer|::ByteBuffer = move changed;
-        let mutable_raw: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable out_buffer.run);
+        let mutable_raw: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable out_buffer.run);
         transition flip_index < out_buffer.length && out_buffer.length <= mutable_raw.length {
             false -> move out_buffer,
             true -> {
@@ -124,8 +124,8 @@ public machine append_epsilon_literal_index_cases(
                                                 |vectors|::ObservationListStepOutcome::Failed { list: move list }
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as label_buffer } -> {
-                                                let label_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@label_buffer.run);
-                                                let changed_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@changed.run);
+                                                let label_raw: @[u8] = |pages|::as_slice::<u8>(@label_buffer.run);
+                                                let changed_raw: @[u8] = |pages|::as_slice::<u8>(@changed.run);
                                                 transition label_buffer.length <= label_raw.length && changed.length <= changed_raw.length {
                                                     false -> {
                                                         |byte_buffer|::buffer_close(move label_buffer);
@@ -231,9 +231,9 @@ public machine append_epsilon_literal_index_cases(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let tmpl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@template_buffer.run);
-        let esc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@escaped_buffer.run);
-        let cnt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@content_buffer.run);
+        let tmpl_raw: @[u8] = |pages|::as_slice::<u8>(@template_buffer.run);
+        let esc_raw: @[u8] = |pages|::as_slice::<u8>(@escaped_buffer.run);
+        let cnt_raw: @[u8] = |pages|::as_slice::<u8>(@content_buffer.run);
         transition template_buffer.length <= tmpl_raw.length && escaped_buffer.length <= esc_raw.length && content_buffer.length <= cnt_raw.length
                 && content_buffer.length >= 1u64 {
             false -> |vectors|::ObservationListStepOutcome::Failed { list: move list },
@@ -250,7 +250,7 @@ public machine append_epsilon_literal_index_cases(
                                 |vectors|::ObservationListStepOutcome::Failed { list: move list }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_replaced } -> {
-                                let source_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_replaced.run);
+                                let source_raw: @[u8] = |pages|::as_slice::<u8>(@src_replaced.run);
                                 transition src_replaced.length <= source_raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move src_replaced);
@@ -408,7 +408,7 @@ public machine append_epsilon_syntax_controls(
                                 |vectors|::ObservationListStepOutcome::Failed { list: move list }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                                 transition source_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move source_buffer);
@@ -505,7 +505,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as mutated_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mutated_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@mutated_buffer.run);
                         transition mutated_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move mutated_buffer);
@@ -566,7 +566,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as literals_buffer } -> {
-                        let lit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@literals_buffer.run);
+                        let lit_raw: @[u8] = |pages|::as_slice::<u8>(@literals_buffer.run);
                         transition literals_buffer.length <= lit_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move literals_buffer);
@@ -637,7 +637,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as infix_buffer } -> {
-                        let inf_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@infix_buffer.run);
+                        let inf_raw: @[u8] = |pages|::as_slice::<u8>(@infix_buffer.run);
                         transition infix_buffer.length <= inf_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move infix_buffer);
@@ -689,7 +689,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as mal_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mal_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@mal_buffer.run);
                         transition mal_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move mal_buffer);
@@ -758,7 +758,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as sel_buffer } -> {
-                        let sel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sel_buffer.run);
+                        let sel_raw: @[u8] = |pages|::as_slice::<u8>(@sel_buffer.run);
                         transition sel_buffer.length <= sel_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move sel_buffer);
@@ -829,7 +829,7 @@ public machine append_epsilon_syntax_controls(
                         |byte_buffer|::FindOutcome::Missing
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as needle_buffer } -> {
-                        let needle_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@needle_buffer.run);
+                        let needle_raw: @[u8] = |pages|::as_slice::<u8>(@needle_buffer.run);
                         transition needle_buffer.length <= needle_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move needle_buffer);
@@ -879,7 +879,7 @@ public machine append_epsilon_syntax_controls(
                                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
-                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_buffer.run);
+                                        let raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                                         transition source_buffer.length <= raw.length {
                                             false -> {
                                                 |byte_buffer|::buffer_close(move source_buffer);
@@ -951,7 +951,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as console_buffer } -> {
-                        let console_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@console_buffer.run);
+                        let console_raw: @[u8] = |pages|::as_slice::<u8>(@console_buffer.run);
                         transition console_buffer.length <= console_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move console_buffer);
@@ -1041,7 +1041,7 @@ public machine append_epsilon_syntax_controls(
                                 |vectors|::ObservationListStepOutcome::Failed { list: move list }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as prog_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prog_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@prog_buffer.run);
                                 transition prog_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move prog_buffer);
@@ -1090,7 +1090,7 @@ public machine append_epsilon_syntax_controls(
                                 |vectors|::ObservationListStepOutcome::Failed { list: move list }
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                                 transition source_buffer.length <= raw.length {
                                     false -> {
                                         |byte_buffer|::buffer_close(move source_buffer);
@@ -1141,7 +1141,7 @@ public machine append_epsilon_syntax_controls(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as console_buffer } -> {
-                        let console_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@console_buffer.run);
+                        let console_raw: @[u8] = |pages|::as_slice::<u8>(@console_buffer.run);
                         transition console_buffer.length <= console_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move console_buffer);
@@ -1318,7 +1318,7 @@ public machine append_epsilon_input_view_observations(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as views_buffer } -> {
-                        let views_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@views_buffer.run);
+                        let views_raw: @[u8] = |pages|::as_slice::<u8>(@views_buffer.run);
                         transition views_buffer.length <= views_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move views_buffer);
@@ -1392,7 +1392,7 @@ public machine append_epsilon_input_view_observations(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as empty_buffer } -> {
-                        let empty_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@empty_buffer.run);
+                        let empty_raw: @[u8] = |pages|::as_slice::<u8>(@empty_buffer.run);
                         transition empty_buffer.length <= empty_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move empty_buffer);
@@ -1464,7 +1464,7 @@ public machine append_epsilon_input_view_observations(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as write_buffer } -> {
-                        let write_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@write_buffer.run);
+                        let write_raw: @[u8] = |pages|::as_slice::<u8>(@write_buffer.run);
                         transition write_buffer.length <= write_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move write_buffer);
@@ -1515,7 +1515,7 @@ public machine append_epsilon_input_view_observations(
                         |vectors|::ObservationListStepOutcome::Failed { list: move list }
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as authored_buffer } -> {
-                        let authored_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@authored_buffer.run);
+                        let authored_raw: @[u8] = |pages|::as_slice::<u8>(@authored_buffer.run);
                         transition authored_buffer.length <= authored_raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move authored_buffer);

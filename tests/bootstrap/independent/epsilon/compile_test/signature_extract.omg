@@ -7,7 +7,7 @@
 
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const RECORD_BYTES: u64 = 40u64;
@@ -219,7 +219,7 @@ machine check_duplicate_and_append(
     crashes? Abort {
     let candidate_name: @[u8] = @library [name_start..name_end];
     mutable updated_decls: |byte_buffer|::ByteBuffer = move decl_records;
-    let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@updated_decls.run);
+    let decl_raw: @[u8] = |pages|::as_slice::<u8>(@updated_decls.run);
     let decl_length: u64 = |byte_buffer|::min_u64(updated_decls.length, decl_raw.length);
     let duplicate: bool8 = has_duplicate_decl_name(library, @decl_raw[0..decl_length], 0u64, candidate_name);
     transition duplicate || owner_start > 4294967295u64 || owner_end > 4294967295u64 || method_start > 4294967295u64 || method_end > 4294967295u64
@@ -258,7 +258,7 @@ machine check_duplicate_and_append(
             true -> true,
             false -> {
                 let target_offset: u64 = decl_mut.length - RECORD_BYTES + 32u64;
-                let decl_mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable decl_mut.run);
+                let decl_mut_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable decl_mut.run);
                 transition decl_mut_slice.length >= 4u64 && target_offset <= decl_mut_slice.length - 4u64 {
                     false -> false,
                     true -> {
@@ -535,7 +535,7 @@ machine queue_matching_decl(
     transition record_offset +| RECORD_BYTES > total_bytes {
         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
         false -> {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_records.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@decl_records.run);
             let limit: u64 = |byte_buffer|::min_u64(decl_records.length, raw.length);
             let decl_slice: @[u8] = @raw[0..limit];
             transition decl_slice.length < RECORD_BYTES || record_offset > decl_slice.length - RECORD_BYTES {
@@ -595,7 +595,7 @@ machine queue_matching_decl(
         record_offset: u64
     )
         reaches none {
-        let mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable decl_mut.run);
+        let mut_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable decl_mut.run);
         transition mut_slice.length >= 2u64 && record_offset <= mut_slice.length - 2u64 {
             false -> {},
             true -> {
@@ -705,7 +705,7 @@ machine expand_body_calls(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move pending_queue }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as stripped } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stripped.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@stripped.run);
                     let limit: u64 = |byte_buffer|::min_u64(stripped.length, raw.length);
                     let next_outcome: |byte_buffer|::BufferGrowOutcome = scan_calls_in_stripped_body(
                         library,
@@ -739,14 +739,14 @@ machine run_signature_bfs(
             true
         },
         false -> {
-            let q_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pending_queue.run);
+            let q_raw: @[u8] = |pages|::as_slice::<u8>(@pending_queue.run);
             let q_limit: u64 = |byte_buffer|::min_u64(pending_queue.length, q_raw.length);
             let decl_index: u64 = match q_limit >= 4u64 && queue_cursor <= q_limit - 4u64 {
                 false -> 0u64,
                 true -> |byte_buffer|::read_u32_le(@q_raw[0..q_limit], queue_cursor) as u64
             };
             let record_offset: u64 = decl_index *| RECORD_BYTES;
-            let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_records.run);
+            let d_raw: @[u8] = |pages|::as_slice::<u8>(@decl_records.run);
             let d_limit: u64 = |byte_buffer|::min_u64(decl_records.length, d_raw.length);
             let bounds: [u64; 4] = match d_limit >= RECORD_BYTES && record_offset <= d_limit - RECORD_BYTES {
                 false -> [0u64, 0u64, 0u64, 0u64],
@@ -867,7 +867,7 @@ machine finish_signature_with_bfs(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
                         },
                         true -> {
-                            let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decls_mut.run);
+                            let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decls_mut.run);
                             let decl_limit: u64 = |byte_buffer|::min_u64(decls_mut.length, decl_raw.length);
                             let emitted: |byte_buffer|::BufferGrowOutcome = emit_selected_declarations(
                                 library,
@@ -906,7 +906,7 @@ public machine build_signature_source(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
-                    let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
+                    let p_raw: @[u8] = |pages|::as_slice::<u8>(@path_buf.run);
                     let p_limit: u64 = |byte_buffer|::min_u64(path_buf.length, p_raw.length);
                     transition |byte_buffer|::buffer_open(4096u64) {
                         |byte_buffer|::BufferOpenOutcome::Failed -> {
@@ -922,7 +922,7 @@ public machine build_signature_source(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as fixture_buf } -> {
-                                    let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fixture_buf.run);
+                                    let f_raw: @[u8] = |pages|::as_slice::<u8>(@fixture_buf.run);
                                     let f_limit: u64 = |byte_buffer|::min_u64(fixture_buf.length, f_raw.length);
                                     let built: |byte_buffer|::BufferGrowOutcome = build_signature_source_from_fixture(library, @f_raw[0..f_limit], move output);
                                     |byte_buffer|::buffer_close(move fixture_buf);

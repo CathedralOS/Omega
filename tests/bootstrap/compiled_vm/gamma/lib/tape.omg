@@ -1,5 +1,5 @@
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Independent Alpha tape emitter and label/fixup patcher for the Omega-written
@@ -312,7 +312,7 @@ public machine tape_mark(
                 labels,
                 fixups
             } = move emitter;
-            let labels_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@labels.run);
+            let labels_storage: @[u8] = |pages|::as_slice::<u8>(@labels.run);
             transition labels.length <= labels_storage.length {
                 false ->
                     TapeEmitter {
@@ -1060,8 +1060,8 @@ public machine tape_finish(
                     TapeFinishOutcome::Failed { tape_bytes: move code_bytes, error_code: ERR_TAPE_CAPACITY }
                 },
                 false -> {
-                    let labels_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@labels.run);
-                    let fixups_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@fixups.run);
+                    let labels_storage: @[u8] = |pages|::as_slice::<u8>(@labels.run);
+                    let fixups_storage: @[u8] = |pages|::as_slice::<u8>(@fixups.run);
                     transition labels.length <= labels_storage.length && fixups.length <= fixups_storage.length {
                         false -> {
                             |buffer_lib|::buffer_close(move labels);

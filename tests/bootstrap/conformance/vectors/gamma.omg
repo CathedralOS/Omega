@@ -3,7 +3,7 @@
 
 use byte_arena.omg;
 use case_table.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public const GAMMA_CASE_COUNT: u64 = 37u64;
@@ -175,7 +175,7 @@ public machine append_gamma_observations(
                                         |case_table|::ObservationListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                                        let request_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@request_buffer.run);
+                                        let request_raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                                         let safe_length: u64 = |byte_arena|::min_u64(request_buffer.length, request_raw.length);
                                         let step: |case_table|::ObservationListStepOutcome = |case_table|::observation_list_push(
                                             move list,

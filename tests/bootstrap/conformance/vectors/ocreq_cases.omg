@@ -6,7 +6,7 @@
 use byte_arena.omg;
 use case_table.omg;
 use ocreq.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 machine push_ws_lineage(
@@ -41,7 +41,7 @@ machine push_ocreq_case_from_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@request_buffer.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
     let safe_len: u64 = |byte_arena|::min_u64(request_buffer.length, raw.length);
     let outcome: |case_table|::OcreqCaseListStepOutcome = |case_table|::ocreq_case_list_push(
         move list,
@@ -108,7 +108,7 @@ public machine append_ocreq_provenance_cases(
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                             },
                             |byte_arena|::BufferOpenOutcome::Ok { buffer as request_init } -> {
-                                let subj_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@subject_buffer.run);
+                                let subj_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
                                 let safe_subj: u64 = |byte_arena|::min_u64(subject_buffer.length, subj_raw.length);
                                 let wrap_outcome: |byte_arena|::BufferGrowOutcome = |ocreq|::wrap_ocreq_subject(move request_init, @subj_raw[0..safe_subj]);
                                 |byte_arena|::buffer_close(move subject_buffer);
@@ -222,7 +222,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as row_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@row_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@row_buffer.run);
                         let safe_len: u64 = |byte_arena|::min_u64(row_buffer.length, raw.length);
                         let step: |case_table|::OcreqCaseListStepOutcome = push_prov_case(
                             move list,
@@ -262,7 +262,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as file_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@file_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@file_buffer.run);
                         let safe_len: u64 = |byte_arena|::min_u64(file_buffer.length, raw.length);
                         let step: |case_table|::OcreqCaseListStepOutcome = push_single_row_case(
                             move list,
@@ -346,7 +346,7 @@ public machine append_ocreq_provenance_cases(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let main_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@main_file_buffer.run);
+        let main_raw: @[u8] = |pages|::as_slice::<u8>(@main_file_buffer.run);
         let safe_main: u64 = |byte_arena|::min_u64(main_file_buffer.length, main_raw.length);
         let main_file: @[u8] = @main_raw[0..safe_main];
 
@@ -365,7 +365,7 @@ public machine append_ocreq_provenance_cases(
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                             },
                             |byte_arena|::BufferGrowOutcome::Ok { buffer as local_main_buffer } -> {
-                                let local_main_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@local_main_buffer.run);
+                                let local_main_raw: @[u8] = |pages|::as_slice::<u8>(@local_main_buffer.run);
                                 let safe_lm: u64 = |byte_arena|::min_u64(local_main_buffer.length, local_main_raw.length);
                                 let step: |case_table|::OcreqCaseListStepOutcome = emit_single_owner_cases(
                                     move list,
@@ -607,7 +607,7 @@ public machine append_ocreq_provenance_cases(
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                             },
                             |byte_arena|::BufferGrowOutcome::Ok { buffer as sym_main_buffer } -> {
-                                let sym_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@sym_main_buffer.run);
+                                let sym_raw: @[u8] = |pages|::as_slice::<u8>(@sym_main_buffer.run);
                                 let safe_sym: u64 = |byte_arena|::min_u64(sym_main_buffer.length, sym_raw.length);
                                 let step_a: |case_table|::OcreqCaseListStepOutcome = push_single_row_case(
                                     move list,
@@ -657,7 +657,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as root_buffer } -> {
-                        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@root_buffer.run);
+                        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
                         let safe_root: u64 = |byte_arena|::min_u64(root_buffer.length, root_raw.length);
                         let root_slice: @[u8] = @root_raw[0..safe_root];
                         match |byte_arena|::buffer_open(1024u64) {
@@ -673,7 +673,7 @@ public machine append_ocreq_provenance_cases(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as two_roots_buffer } -> {
-                                        let two_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@two_roots_buffer.run);
+                                        let two_raw: @[u8] = |pages|::as_slice::<u8>(@two_roots_buffer.run);
                                         let safe_two: u64 = |byte_arena|::min_u64(two_roots_buffer.length, two_raw.length);
                                         let step1: |case_table|::OcreqCaseListStepOutcome = push_prov_case(
                                             move list,
@@ -734,7 +734,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as mm_buffer } -> {
-                        let mm_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@mm_buffer.run);
+                        let mm_raw: @[u8] = |pages|::as_slice::<u8>(@mm_buffer.run);
                         let safe_mm: u64 = |byte_arena|::min_u64(mm_buffer.length, mm_raw.length);
                         let step_dup: |case_table|::OcreqCaseListStepOutcome = push_single_row_case(
                             move list,
@@ -782,7 +782,7 @@ public machine append_ocreq_provenance_cases(
                         |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as lin_buffer } -> {
-                        let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@lin_buffer.run);
+                        let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buffer.run);
                         let safe_lin: u64 = |byte_arena|::min_u64(lin_buffer.length, lin_raw.length);
                         let step0: |byte_arena|::BufferGrowOutcome = push_fields(move buffer, package_name, @lin_raw[0..safe_lin], revision);
                         |byte_arena|::buffer_close(move lin_buffer);
@@ -852,7 +852,7 @@ public machine append_ocreq_provenance_cases(
                                 |byte_arena|::BufferOpenOutcome::Failed
                             },
                             |byte_arena|::BufferOpenOutcome::Ok { buffer as row_init } -> {
-                                let id_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@id_buffer.run);
+                                let id_raw: @[u8] = |pages|::as_slice::<u8>(@id_buffer.run);
                                 let safe_id: u64 = |byte_arena|::min_u64(id_buffer.length, id_raw.length);
                                 let grow_res: |byte_arena|::BufferGrowOutcome = push_row_into(
                                     move row_init,
@@ -907,9 +907,9 @@ public machine append_ocreq_provenance_cases(
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                             },
                             |byte_arena|::BufferOpenOutcome::Ok { buffer as other_buffer } -> {
-                                let lib_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@lib_buffer.run);
-                                let chg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@changed_buffer.run);
-                                let oth_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@other_buffer.run);
+                                let lib_raw: @[u8] = |pages|::as_slice::<u8>(@lib_buffer.run);
+                                let chg_raw: @[u8] = |pages|::as_slice::<u8>(@changed_buffer.run);
+                                let oth_raw: @[u8] = |pages|::as_slice::<u8>(@other_buffer.run);
                                 let step: |case_table|::OcreqCaseListStepOutcome = emit_library_and_edges(
                                     move list,
                                     core_digest,
@@ -1006,7 +1006,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as rows_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@rows_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
                         let safe_len: u64 = |byte_arena|::min_u64(rows_buffer.length, raw.length);
                         let step: |case_table|::OcreqCaseListStepOutcome = push_prov_case(
                             move list,
@@ -1048,7 +1048,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as rows_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@rows_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@rows_buffer.run);
                         let safe_len: u64 = |byte_arena|::min_u64(rows_buffer.length, raw.length);
                         let step: |case_table|::OcreqCaseListStepOutcome = push_prov_case(
                             move list,
@@ -1112,8 +1112,8 @@ public machine append_ocreq_provenance_cases(
                                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                                     },
                                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as cyc_rows } -> {
-                                                        let rows_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cyc_rows.run);
-                                                        let edges_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cycle_edges.run);
+                                                        let rows_raw: @[u8] = |pages|::as_slice::<u8>(@cyc_rows.run);
+                                                        let edges_raw: @[u8] = |pages|::as_slice::<u8>(@cycle_edges.run);
                                                         let cyc_offset: u64 = start_offset +| other_row.length +| cycle_edges.length;
                                                         let step1: |case_table|::OcreqCaseListStepOutcome = push_prov_case(
                                                             move list,
@@ -1265,7 +1265,7 @@ public machine append_ocreq_provenance_cases(
                                 |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                             },
                             |byte_arena|::BufferGrowOutcome::Ok { buffer as edges_buffer } -> {
-                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@edges_buffer.run);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@edges_buffer.run);
                                 let safe_len: u64 = |byte_arena|::min_u64(edges_buffer.length, raw.length);
                                 let step: |case_table|::OcreqCaseListStepOutcome = push_two_rows_case(
                                     move list,
@@ -1309,7 +1309,7 @@ public machine append_ocreq_provenance_cases(
                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                     },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as edges_buffer } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@edges_buffer.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@edges_buffer.run);
                         let safe_len: u64 = |byte_arena|::min_u64(edges_buffer.length, raw.length);
                         let step: |case_table|::OcreqCaseListStepOutcome = push_two_rows_case(
                             move list,
@@ -1362,8 +1362,8 @@ public machine append_ocreq_lineage_payloads(
                                     |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                 },
                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as host_buffer } -> {
-                                    let repo_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@repo_buffer.run);
-                                    let host_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@host_buffer.run);
+                                    let repo_raw: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
+                                    let host_raw: @[u8] = |pages|::as_slice::<u8>(@host_buffer.run);
                                     let step: |case_table|::OcreqCaseListStepOutcome = emit_payloads(
                                         move list,
                                         @digest[..],
@@ -1779,7 +1779,7 @@ public machine append_ocreq_lineage_cases(
             true -> |case_table|::OcreqCaseListStepOutcome::Ok { list: move list },
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(payloads, case_index);
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@payloads.data_buffer.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@payloads.data_buffer.run);
                 let valid: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
                     && meta.request_length <= raw.length - meta.request_start;
                 transition valid {
@@ -1853,7 +1853,7 @@ public machine append_ocreq_lineage_cases(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@lin_buffer.run);
+            let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buffer.run);
             let safe_lin: u64 = |byte_arena|::min_u64(lin_buffer.length, lin_raw.length);
             match |byte_arena|::buffer_open(safe_lin +| 512u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> {
@@ -2039,7 +2039,7 @@ public machine append_ocreq_phase3_lineage_cases(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as payload_buffer } -> {
-                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@payload_buffer.run);
+                                        let raw: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
                                         let step: |case_table|::OcreqCaseListStepOutcome = push_single_pkg_case(
                                             move list,
                                             label,
@@ -2494,7 +2494,7 @@ public machine append_ocreq_phase3_lineage_cases(
                                         |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
                                     },
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as payload_buffer } -> {
-                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@payload_buffer.run);
+                                        let raw: @[u8] = |pages|::as_slice::<u8>(@payload_buffer.run);
                                         let step: |case_table|::OcreqCaseListStepOutcome = push_single_pkg_case(
                                             move list,
                                             label,
@@ -2807,7 +2807,7 @@ public machine append_ocreq_service_cases(
                                 |byte_arena|::BufferOpenOutcome::Failed
                             },
                             |byte_arena|::BufferOpenOutcome::Ok { buffer as snaps_init } -> {
-                                let build_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@build_buffer.run);
+                                let build_raw: @[u8] = |pages|::as_slice::<u8>(@build_buffer.run);
                                 let step0: |byte_arena|::BufferGrowOutcome = |ocreq|::push_snapshot_file(
                                     move snaps_init,
                                     "build.omg",
@@ -2871,7 +2871,7 @@ public machine append_ocreq_service_cases(
                                                 |byte_arena|::BufferOpenOutcome::Failed
                                             },
                                             |byte_arena|::BufferOpenOutcome::Ok { buffer as snaps_init } -> {
-                                                let mid_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@middle_buffer.run);
+                                                let mid_raw: @[u8] = |pages|::as_slice::<u8>(@middle_buffer.run);
                                                 let step0: |byte_arena|::BufferGrowOutcome = |ocreq|::push_snapshot_file(
                                                     move snaps_init,
                                                     "build.omg",
@@ -2951,7 +2951,7 @@ public machine append_ocreq_service_cases(
                                                         |byte_arena|::BufferOpenOutcome::Failed
                                                     },
                                                     |byte_arena|::BufferOpenOutcome::Ok { buffer as snaps_init } -> {
-                                                        let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@build_buffer.run);
+                                                        let b_raw: @[u8] = |pages|::as_slice::<u8>(@build_buffer.run);
                                                         let step_b: |byte_arena|::BufferGrowOutcome = |ocreq|::push_snapshot_file(
                                                             move snaps_init,
                                                             "build.omg",
@@ -3080,9 +3080,9 @@ public machine append_ocreq_service_cases(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let app_lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_lineage.run);
-        let left_lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@left_lineage.run);
-        let right_lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@right_lineage.run);
+        let app_lin_raw: @[u8] = |pages|::as_slice::<u8>(@app_lineage.run);
+        let left_lin_raw: @[u8] = |pages|::as_slice::<u8>(@left_lineage.run);
+        let right_lin_raw: @[u8] = |pages|::as_slice::<u8>(@right_lineage.run);
         let app_lin: @[u8] = @app_lin_raw[0..|byte_arena|::min_u64(app_lineage.length, app_lin_raw.length)];
         let left_lin: @[u8] = @left_lin_raw[0..|byte_arena|::min_u64(left_lineage.length, left_lin_raw.length)];
         let right_lin: @[u8] = @right_lin_raw[0..|byte_arena|::min_u64(right_lineage.length, right_lin_raw.length)];
@@ -3350,9 +3350,9 @@ public machine append_ocreq_service_cases(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let app_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@app_snaps.run);
-        let left_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@left_snaps.run);
-        let right_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@right_snaps.run);
+        let app_raw: @[u8] = |pages|::as_slice::<u8>(@app_snaps.run);
+        let left_raw: @[u8] = |pages|::as_slice::<u8>(@left_snaps.run);
+        let right_raw: @[u8] = |pages|::as_slice::<u8>(@right_snaps.run);
         let app_slice: @[u8] = @app_raw[0..|byte_arena|::min_u64(app_snaps.length, app_raw.length)];
         let left_slice: @[u8] = @left_raw[0..|byte_arena|::min_u64(left_snaps.length, left_raw.length)];
         let right_slice: @[u8] = @right_raw[0..|byte_arena|::min_u64(right_snaps.length, right_raw.length)];

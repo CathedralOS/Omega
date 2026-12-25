@@ -6,7 +6,7 @@ use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
 use {epsilon_bootstrap_common}/composition.omg as comp;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
@@ -28,7 +28,7 @@ public machine main()
                     2i32
                 },
                 false -> {
-                    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
+                    let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
                     let span_0: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
                     match span_0.valid && span_0.start <= arena_raw.length && span_0.length <= arena_raw.length - span_0.start {
                         false -> 2i32,
@@ -70,7 +70,7 @@ public machine main()
                         1i32
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
-                        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buf.run);
+                        let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
                         let root_len: u64 = |byte_buffer|::min_u64(root_buf.length, root_raw.length);
                         let root_slice: @[u8] = @root_raw[0..root_len];
                         let code: i32 = match is_compiler {
@@ -102,7 +102,7 @@ public machine main()
                         1i32
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                        let raw: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
                         let ok: bool8 = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
                         |byte_buffer|::buffer_close(move ready);
@@ -139,7 +139,7 @@ public machine main()
                                 1i32
                             },
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } -> {
-                                let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
+                                let obs_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
                                 let obs_len: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
                                 let linked: |byte_buffer|::BufferGrowOutcome = blocks? |comp|::linked_program(repo_root, @obs_raw[0..obs_len], move out_init);
                                 |byte_buffer|::buffer_close(move obs_buf);
@@ -150,7 +150,7 @@ public machine main()
                                         1i32
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
-                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                                        let raw: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                         let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
                                         let ok: bool8 = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
                                         |byte_buffer|::buffer_close(move ready);

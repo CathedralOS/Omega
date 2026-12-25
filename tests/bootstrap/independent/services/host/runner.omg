@@ -6,7 +6,7 @@ use {compiler_cases}/sources.omg as source_lib;
 use {construct_lib}/wire_v2.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {services_lib}/deployment_suites.omg as suites;
@@ -193,7 +193,7 @@ machine extract_bounded_slice_after_start(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_reference.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@file_reference.run);
         let total_length: u64 = file_reference.length;
         transition total_length <= storage.length {
             false -> {
@@ -254,7 +254,7 @@ machine extract_external_binding_decls(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@file_ref.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@file_ref.run);
         let len_value: u64 = file_ref.length;
         transition len_value <= storage.length {
             false -> {
@@ -449,34 +449,34 @@ public machine build_case_by_global_index(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let slice_wasm_primitives: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_wasm_primitives.run);
-    let slice_wait_wake: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_wait_wake.run);
-    let slice_default_build: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_default_build.run);
-    let slice_process_authority: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_process_authority.run);
-    let slice_alpha_primitives: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_alpha_primitives.run);
-    let slice_core_exit: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_process_exit.run);
-    let slice_never: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_never.run);
-    let slice_core_native: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_process_exit_native.run);
-    let slice_byte_observation: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_byte_observation.run);
-    let slice_external_bindings: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_external_binding_decls.run);
-    let slice_wasm_bindings: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_wasm_bindings.run);
-    let slice_console: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_console.run);
-    let slice_sys_exit: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_process_exit.run);
-    let slice_wasi_exit: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_wasi_exit.run);
-    let slice_wasip2_exit: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_wasip2_exit.run);
-    let slice_calling: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_calling.run);
-    let slice_wasi_calling: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_wasi_calling.run);
-    let slice_wasip2_calling: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_wasip2_calling.run);
-    let slice_sys_wait_wake: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_wait_wake.run);
-    let slice_last_row: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.fixture_last_row.run);
-    let slice_input_fixture: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.fixture_input.run);
-    let slice_source_tables: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.fixture_source_tables.run);
-    let slice_build_source: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.fixture_build_sources.run);
-    let slice_app_build_root: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.app_build_root.run);
-    let slice_numeric_policy: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_numeric_policy.run);
-    let slice_numeric_integer: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_numeric_integer.run);
-    let slice_filesystem: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.sys_filesystem_slice.run);
-    let slice_numeric_narrow: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.core_numeric_conversion_narrow.run);
+    let slice_wasm_primitives: @[u8] = |pages|::as_slice::<u8>(@bank.core_wasm_primitives.run);
+    let slice_wait_wake: @[u8] = |pages|::as_slice::<u8>(@bank.core_wait_wake.run);
+    let slice_default_build: @[u8] = |pages|::as_slice::<u8>(@bank.core_default_build.run);
+    let slice_process_authority: @[u8] = |pages|::as_slice::<u8>(@bank.core_process_authority.run);
+    let slice_alpha_primitives: @[u8] = |pages|::as_slice::<u8>(@bank.core_alpha_primitives.run);
+    let slice_core_exit: @[u8] = |pages|::as_slice::<u8>(@bank.core_process_exit.run);
+    let slice_never: @[u8] = |pages|::as_slice::<u8>(@bank.core_never.run);
+    let slice_core_native: @[u8] = |pages|::as_slice::<u8>(@bank.core_process_exit_native.run);
+    let slice_byte_observation: @[u8] = |pages|::as_slice::<u8>(@bank.core_byte_observation.run);
+    let slice_external_bindings: @[u8] = |pages|::as_slice::<u8>(@bank.core_external_binding_decls.run);
+    let slice_wasm_bindings: @[u8] = |pages|::as_slice::<u8>(@bank.sys_wasm_bindings.run);
+    let slice_console: @[u8] = |pages|::as_slice::<u8>(@bank.sys_console.run);
+    let slice_sys_exit: @[u8] = |pages|::as_slice::<u8>(@bank.sys_process_exit.run);
+    let slice_wasi_exit: @[u8] = |pages|::as_slice::<u8>(@bank.sys_wasi_exit.run);
+    let slice_wasip2_exit: @[u8] = |pages|::as_slice::<u8>(@bank.sys_wasip2_exit.run);
+    let slice_calling: @[u8] = |pages|::as_slice::<u8>(@bank.sys_calling.run);
+    let slice_wasi_calling: @[u8] = |pages|::as_slice::<u8>(@bank.sys_wasi_calling.run);
+    let slice_wasip2_calling: @[u8] = |pages|::as_slice::<u8>(@bank.sys_wasip2_calling.run);
+    let slice_sys_wait_wake: @[u8] = |pages|::as_slice::<u8>(@bank.sys_wait_wake.run);
+    let slice_last_row: @[u8] = |pages|::as_slice::<u8>(@bank.fixture_last_row.run);
+    let slice_input_fixture: @[u8] = |pages|::as_slice::<u8>(@bank.fixture_input.run);
+    let slice_source_tables: @[u8] = |pages|::as_slice::<u8>(@bank.fixture_source_tables.run);
+    let slice_build_source: @[u8] = |pages|::as_slice::<u8>(@bank.fixture_build_sources.run);
+    let slice_app_build_root: @[u8] = |pages|::as_slice::<u8>(@bank.app_build_root.run);
+    let slice_numeric_policy: @[u8] = |pages|::as_slice::<u8>(@bank.core_numeric_policy.run);
+    let slice_numeric_integer: @[u8] = |pages|::as_slice::<u8>(@bank.core_numeric_integer.run);
+    let slice_filesystem: @[u8] = |pages|::as_slice::<u8>(@bank.sys_filesystem_slice.run);
+    let slice_numeric_narrow: @[u8] = |pages|::as_slice::<u8>(@bank.core_numeric_conversion_narrow.run);
     let all_in_bounds: bool8 = bank.valid && bank.core_wasm_primitives.length <= slice_wasm_primitives.length && bank.core_wait_wake.length <= slice_wait_wake.length
         && bank.core_default_build.length <= slice_default_build.length && bank.core_process_authority.length <= slice_process_authority.length
         && bank.core_alpha_primitives.length <= slice_alpha_primitives.length && bank.core_process_exit.length <= slice_core_exit.length && bank.core_never.length <= slice_never.length
@@ -690,7 +690,7 @@ public machine find_case_by_name(
         expected: @[u8]
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@name_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@name_buffer.run);
         let len_value: u64 = name_buffer.length;
         transition len_value <= storage.length {
             false -> false,
@@ -708,8 +708,8 @@ public machine verify_case_packet_invariants(
     transition case_entry.valid {
         false -> false,
         true -> {
-            let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@case_entry.wire_packet.run);
-            let exp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@case_entry.expected_bytes.run);
+            let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@case_entry.wire_packet.run);
+            let exp_storage: @[u8] = |pages|::as_slice::<u8>(@case_entry.expected_bytes.run);
             let pkt_len: u64 = case_entry.wire_packet.length;
             let exp_len: u64 = case_entry.expected_bytes.length;
             transition pkt_len <= pkt_storage.length && exp_len <= exp_storage.length {
@@ -831,7 +831,7 @@ public machine pack_sources_manifest(
         crashes? Trap
         crashes? Abort {
         let output_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-        let manifest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
+        let manifest_storage: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
         let manifest_length: u64 = manifest_buffer.length;
         transition manifest_length <= manifest_storage.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move output_init },
@@ -957,7 +957,7 @@ public machine pack_sources_manifest(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@relative_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@relative_buffer.run);
         let relative_length: u64 = relative_buffer.length;
         let init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
         transition relative_length <= storage.length {
@@ -973,7 +973,7 @@ public machine pack_sources_manifest(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let piece_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@piece_buffer.run);
+        let piece_storage: @[u8] = |pages|::as_slice::<u8>(@piece_buffer.run);
         let piece_length: u64 = piece_buffer.length;
         transition piece_length <= piece_storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move accumulated },
@@ -1122,7 +1122,7 @@ public machine invoke_runner_bytes(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        let request_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
+        let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
         let request_length: u64 = request_buffer.length;
         transition request_length <= request_storage.length {
             false -> RunnerInvocationOutcome {
@@ -1335,7 +1335,7 @@ public machine verify_compiled_output_with_cache(
         expected_bytes: @[u8]
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
         let output_length: u64 = stdout_buffer.length;
         transition output_length <= storage.length {
             false -> false,
@@ -1424,7 +1424,7 @@ public machine verify_compiled_output_with_cache(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@exec_path_buffer.run);
         let path_length: u64 = exec_path_buffer.length;
         transition path_length <= storage.length {
             false ->
@@ -1503,7 +1503,7 @@ public machine execute_raw_request_expecting(
         timeout_seconds
     );
     let RunnerInvocationOutcome { ok as invoke_ok, stdout_buffer } = move invocation;
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
     let output_length: u64 = stdout_buffer.length;
     let matched: bool8 = invoke_ok && output_length <= storage.length && |buffer_lib|::bytes_equal(@storage[0..output_length], expected_bytes);
     |buffer_lib|::buffer_close(move stdout_buffer);
@@ -1525,9 +1525,9 @@ public machine execute_case_against_runner(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    let packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@case_entry.wire_packet.run);
+    let packet_storage: @[u8] = |pages|::as_slice::<u8>(@case_entry.wire_packet.run);
     let packet_length: u64 = case_entry.wire_packet.length;
-    let expected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@case_entry.expected_bytes.run);
+    let expected_storage: @[u8] = |pages|::as_slice::<u8>(@case_entry.expected_bytes.run);
     let expected_length: u64 = case_entry.expected_bytes.length;
     transition packet_length <= packet_storage.length && expected_length <= expected_storage.length {
         false -> false,
@@ -1541,7 +1541,7 @@ public machine execute_case_against_runner(
                 timeout_seconds
             );
             let RunnerInvocationOutcome { ok as invoke_ok, stdout_buffer } = move invocation;
-            let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+            let obs_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
             let obs_length: u64 = stdout_buffer.length;
             let verified: bool8 = match invoke_ok && obs_length <= obs_storage.length {
                 false -> false,

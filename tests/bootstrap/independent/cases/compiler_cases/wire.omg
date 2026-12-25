@@ -1,5 +1,5 @@
 use buffer.omg as buf;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Closed-set v1 packet encoder matching `tests/bootstrap/independent/construct.py:encode`
@@ -545,7 +545,7 @@ public machine encoder_unit_data_span(
     unit_index: u64
 ) -> UnitDataSpan
     reaches none {
-    let units_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@encoder.units_buf.run);
+    let units_raw: @[u8] = |pages|::as_slice::<u8>(@encoder.units_buf.run);
     transition unit_index < 1048576u64 && unit_index < encoder.unit_count && encoder.units_buf.length <= units_raw.length {
         false -> UnitDataSpan { ok: false, start: 0u64, len: 0u64 },
         true -> {
@@ -793,7 +793,7 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let staged_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@staged.run);
+        let staged_raw: @[u8] = |pages|::as_slice::<u8>(@staged.run);
         transition staged.length <= staged_raw.length && staged_start <= staged.length && staged_len <= staged.length - staged_start {
             false -> RetainOutcome { ok: false, arena: move arena },
             true -> {
@@ -828,7 +828,7 @@ public machine encoder_encode(
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * PKG_STRIDE;
-                        let pkg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@pkgs_buf.run);
+                        let pkg_raw: @[u8] = |pages|::as_slice::<u8>(@pkgs_buf.run);
                         transition pkgs_buf.length <= pkg_raw.length && pkgs_buf.length >= PKG_STRIDE && off <= pkgs_buf.length - PKG_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
@@ -877,7 +877,7 @@ public machine encoder_encode(
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * EDGE_STRIDE;
-                        let edge_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edges_buf.run);
+                        let edge_raw: @[u8] = |pages|::as_slice::<u8>(@edges_buf.run);
                         transition edges_buf.length <= edge_raw.length && edges_buf.length >= EDGE_STRIDE && off <= edges_buf.length - EDGE_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
@@ -926,7 +926,7 @@ public machine encoder_encode(
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * UNIT_STRIDE;
-                        let unit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@units_buf.run);
+                        let unit_raw: @[u8] = |pages|::as_slice::<u8>(@units_buf.run);
                         transition units_buf.length <= unit_raw.length && units_buf.length >= UNIT_STRIDE && off <= units_buf.length - UNIT_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
@@ -975,7 +975,7 @@ public machine encoder_encode(
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * UNIT_STRIDE;
-                        let unit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@units_buf.run);
+                        let unit_raw: @[u8] = |pages|::as_slice::<u8>(@units_buf.run);
                         transition units_buf.length <= unit_raw.length && units_buf.length >= UNIT_STRIDE && off <= units_buf.length - UNIT_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
@@ -1041,7 +1041,7 @@ public machine encoder_encode(
                 transition ok0 {
                     false -> RetainOutcome { ok: false, arena: move pkt0 },
                     true -> {
-                        let pkgs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@pkgs_buf.run);
+                        let pkgs_raw: @[u8] = |pages|::as_slice::<u8>(@pkgs_buf.run);
                         transition pkgs_buf.length <= pkgs_raw.length {
                             false -> RetainOutcome { ok: false, arena: move pkt0 },
                             true -> {
@@ -1050,7 +1050,7 @@ public machine encoder_encode(
                                 transition ok1 {
                                     false -> RetainOutcome { ok: false, arena: move pkt1 },
                                     true -> {
-                                        let edges_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edges_buf.run);
+                                        let edges_raw: @[u8] = |pages|::as_slice::<u8>(@edges_buf.run);
                                         transition edges_buf.length <= edges_raw.length {
                                             false -> RetainOutcome { ok: false, arena: move pkt1 },
                                             true -> {
@@ -1059,7 +1059,7 @@ public machine encoder_encode(
                                                 transition ok2 {
                                                     false -> RetainOutcome { ok: false, arena: move pkt2 },
                                                     true -> {
-                                                        let units_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@units_buf.run);
+                                                        let units_raw: @[u8] = |pages|::as_slice::<u8>(@units_buf.run);
                                                         transition units_buf.length <= units_raw.length {
                                                             false -> RetainOutcome { ok: false, arena: move pkt2 },
                                                             true -> {
@@ -1073,7 +1073,7 @@ public machine encoder_encode(
                                                                 transition ok3 {
                                                                     false -> RetainOutcome { ok: false, arena: move pkt3 },
                                                                     true -> {
-                                                                        let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@arena.run);
+                                                                        let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arena.run);
                                                                         transition arena.length <= arena_raw.length {
                                                                             false -> RetainOutcome { ok: false, arena: move pkt3 },
                                                                             true ->
@@ -1382,7 +1382,7 @@ public machine encoder_unit_offset(
     requires field_offset <= UNIT_STRIDE - 4u64
     reaches none
     crashes? Trap {
-    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@encoder.units_buf.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@encoder.units_buf.run);
     let len: u64 = encoder.units_buf.length;
     transition unit_index < encoder.unit_count && encoder.unit_count <= 1048576u64 && len <= raw.length && len >= UNIT_STRIDE {
         false -> 0u32,

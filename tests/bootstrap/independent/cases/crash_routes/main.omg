@@ -5,7 +5,7 @@ use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -20,7 +20,7 @@ machine replace_with_rep(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let rep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@rep_buf.run);
+    let rep_raw: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
     transition rep_buf.length <= rep_raw.length {
         false -> |buf|::BufferGrowOutcome::Failed { buffer: move out_init },
         true -> |src|::push_single_replace(entry_src, "bytes(42", @rep_raw[0..rep_buf.length], move out_init)
@@ -85,7 +85,7 @@ machine encode_two_and_store(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready.packet.run);
+        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
         transition ready.packet.length <= pkt_raw.length {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
             true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], expected_exit)
@@ -104,7 +104,7 @@ machine finish_edited(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let ent_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edited_entry.run);
+    let ent_raw: @[u8] = |pages|::as_slice::<u8>(@edited_entry.run);
     mutable enc: |wire|::PacketEncoder = move encoder;
     |wire|::encoder_reset(@mutable enc);
     transition edited_entry.length <= ent_raw.length {
@@ -238,7 +238,7 @@ public machine main()
             match blocks? |src|::find_repo_root(move r_buf) {
                 |src|::RootOutcome::Failed { buffer as kept_root } -> |buf|::buffer_close(move kept_root),
                 |src|::RootOutcome::Ok { buffer as root_buf } -> {
-                    let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@root_buf.run);
+                    let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
                     match root_buf.length <= root_raw.length {
                         false -> {},
                         true -> {
@@ -258,8 +258,8 @@ public machine main()
                                                             |buf|::buffer_close(move ent_buf);
                                                         },
                                                         |src|::ReadFileOutcome::Ok { buffer as cod_buf } -> {
-                                                            let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ent_buf.run);
-                                                            let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@cod_buf.run);
+                                                            let e_raw: @[u8] = |pages|::as_slice::<u8>(@ent_buf.run);
+                                                            let c_raw: @[u8] = |pages|::as_slice::<u8>(@cod_buf.run);
                                                             match ent_buf.length <= e_raw.length && cod_buf.length <= c_raw.length {
                                                                 false -> {},
                                                                 true -> {

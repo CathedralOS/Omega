@@ -1,6 +1,6 @@
 use lib.omg as wire_inputs;
 use {compiler_cases}/buffer.omg as byte_buffer;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 public trait ProductWireTests {
     machine run()
@@ -40,7 +40,7 @@ public machine test_extract_declarations_and_v2_header()
                     crash Trap;
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as decl_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@decl_buffer.run);
                     match decl_buffer.length <= raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move decl_buffer);
@@ -66,7 +66,7 @@ public machine test_extract_declarations_and_v2_header()
                     crash Trap;
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as v2_buffer } -> {
-                    let v2_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@v2_buffer.run);
+                    let v2_raw: @[u8] = |pages|::as_slice::<u8>(@v2_buffer.run);
                     match v2_buffer.length == 160u64 + 135u64 && v2_buffer.length <= v2_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move v2_buffer);

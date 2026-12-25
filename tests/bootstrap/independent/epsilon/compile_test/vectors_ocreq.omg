@@ -5,7 +5,7 @@
 use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
 use {epsilon_bootstrap_common}/ocreq.omg as ocreq_mod;
 use {epsilon_bootstrap_common}/process.omg as process_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
@@ -55,7 +55,7 @@ machine check_request_reply(
     crashes? Trap
     crashes? Abort {
     let proc_res: |process_mod|::ProcessResult = blocks? run_target_bytes(request_exe, payload);
-    let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@proc_res.stdout.run);
+    let r_raw: @[u8] = |pages|::as_slice::<u8>(@proc_res.stdout.run);
     let r_count: u64 = |byte_buffer|::min_u64(proc_res.stdout.length, r_raw.length);
     let reply: @[u8] = @r_raw[0..r_count];
     transition proc_res.ok && proc_res.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
@@ -171,7 +171,7 @@ machine wrap_subject_and_check_request(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pkt_buf } -> {
-                    let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pkt_buf.run);
+                    let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@pkt_buf.run);
                     let pkt_count: u64 = |byte_buffer|::min_u64(pkt_buf.length, pkt_raw.length);
                     let ok: bool8 = blocks? check_request_reply(request_exe, @pkt_raw[0..pkt_count], expect_complete, expected_failure);
                     |byte_buffer|::buffer_close(move pkt_buf);
@@ -341,7 +341,7 @@ machine verify_lineage_cases(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@framed_buf.run);
+            let f_raw: @[u8] = |pages|::as_slice::<u8>(@framed_buf.run);
             let f_count: u64 = |byte_buffer|::min_u64(framed_buf.length, f_raw.length);
             match |byte_buffer|::buffer_open(512u64 +| f_count) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
@@ -352,7 +352,7 @@ machine verify_lineage_cases(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                            let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
+                            let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
                             let req_count: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                             let ok: bool8 = blocks? check_request_reply(request_exe, @req_raw[0..req_count], expect_complete, expected_failure);
                             |byte_buffer|::buffer_close(move req_buf);
@@ -684,7 +684,7 @@ machine verify_lineage_cases(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
-                                let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pay_buf.run);
+                                let p_raw: @[u8] = |pages|::as_slice::<u8>(@pay_buf.run);
                                 let p_count: u64 = |byte_buffer|::min_u64(pay_buf.length, p_raw.length);
                                 let ok: bool8 = blocks? check_single_lineage_payload(
                                     request_exe,
@@ -743,7 +743,7 @@ machine verify_provenance_and_collisions(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buf.run);
+        let s_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buf.run);
         let s_count: u64 = |byte_buffer|::min_u64(subject_buf.length, s_raw.length);
         let ok: bool8 = blocks? wrap_subject_and_check_request(request_exe, @s_raw[0..s_count], expect_complete, expected_failure);
         |byte_buffer|::buffer_close(move subject_buf);
@@ -1158,7 +1158,7 @@ machine verify_provenance_and_collisions(
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
-                                        let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
+                                        let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                                         let lin_count: u64 = |byte_buffer|::min_u64(lin_buf.length, lin_raw.length);
                                         let pushed: |byte_buffer|::BufferGrowOutcome = append_named_with_lineage(
                                             move buffer,
@@ -1587,7 +1587,7 @@ machine verify_provenance_and_collisions(
                                             false
                                         },
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
-                                            let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
+                                            let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                                             let lin_count: u64 = |byte_buffer|::min_u64(lin_buf.length, lin_raw.length);
                                             let ok: bool8 = blocks? build_collision_with_lineage(request_exe, @lin_raw[0..lin_count], last_name, expect_complete);
                                             |byte_buffer|::buffer_close(move lin_buf);
@@ -1749,11 +1749,11 @@ machine verify_phase3_lineage_vectors(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as pkt_buf } -> {
-                        let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pkt_buf.run);
+                        let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@pkt_buf.run);
                         let pkt_count: u64 = |byte_buffer|::min_u64(pkt_buf.length, pkt_raw.length);
                         let proc_res: |process_mod|::ProcessResult = blocks? run_target_bytes(lineage_exe, @pkt_raw[0..pkt_count]);
                         |byte_buffer|::buffer_close(move pkt_buf);
-                        let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@proc_res.stdout.run);
+                        let r_raw: @[u8] = |pages|::as_slice::<u8>(@proc_res.stdout.run);
                         let r_count: u64 = |byte_buffer|::min_u64(proc_res.stdout.length, r_raw.length);
                         let reply: @[u8] = @r_raw[0..r_count];
                         transition proc_res.ok && proc_res.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
@@ -1998,7 +1998,7 @@ machine verify_phase3_lineage_vectors(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
-                        let l_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
+                        let l_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                         let l_count: u64 = |byte_buffer|::min_u64(lin_buf.length, l_raw.length);
                         mutable expected_key: [u8; 32];
                         let key_ok: bool8 = |ocreq_mod|::blake3_package_key("program", @l_raw[0..l_count], @mutable expected_key);
@@ -2021,7 +2021,7 @@ machine verify_phase3_lineage_vectors(
                                                 false
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sub_buf.run);
+                                                let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                                                 let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
                                                 let res_ok: bool8 = blocks? run_and_check_phase3(
                                                     lineage_exe,
@@ -2100,10 +2100,10 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let gh_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gh_buf.run);
+            let gh_raw: @[u8] = |pages|::as_slice::<u8>(@gh_buf.run);
             let gh_count: u64 = |byte_buffer|::min_u64(gh_buf.length, gh_raw.length);
             let gh_lin: @[u8] = @gh_raw[0..gh_count];
-            let ssh_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ssh_buf.run);
+            let ssh_raw: @[u8] = |pages|::as_slice::<u8>(@ssh_buf.run);
             let ssh_count: u64 = |byte_buffer|::min_u64(ssh_buf.length, ssh_raw.length);
             let ssh_lin: @[u8] = @ssh_raw[0..ssh_count];
             mutable gh_key: [u8; 32];
@@ -2160,7 +2160,7 @@ machine verify_phase3_lineage_vectors(
                     false
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                    let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sub_buf.run);
+                    let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                     let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
                     transition use_ssh_key {
                         true -> {
@@ -2437,7 +2437,7 @@ machine verify_phase3_lineage_vectors(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
-                        let l_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
+                        let l_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                         let l_count: u64 = |byte_buffer|::min_u64(lin_buf.length, l_raw.length);
                         transition bad_name {
                             true -> {
@@ -2478,7 +2478,7 @@ machine verify_phase3_lineage_vectors(
                             false
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                            let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sub_buf.run);
+                            let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                             let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
                             let ok: bool8 = blocks? run_and_check_phase3(lineage_exe, @s_raw[0..s_count], false, 0u64, expected_fail, true, false, @dummy_key);
                             |byte_buffer|::buffer_close(move sub_buf);

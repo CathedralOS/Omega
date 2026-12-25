@@ -1,6 +1,6 @@
 use {compiler_cases}/alpha_stamp.omg as stamp;
 use {compiler_cases}/buffer.omg as buffer_lib;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Pure v1/v2 closed-set deployment packet encoder, build-source validator,
@@ -980,7 +980,7 @@ public machine encoder_package_role(
     package_index: u64
 ) -> u32
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.package_rows.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.package_rows.run);
     let backing_capacity: u64 = backing_storage.length;
     let pkg_len: u64 = encoder.package_rows.length;
     let offset: u64 = package_index *| PACKAGE_ROW_BYTES;
@@ -995,7 +995,7 @@ public machine encoder_build_source_supplier(
     build_source_index: u64
 ) -> u32
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.build_source_rows.run);
     let backing_capacity: u64 = backing_storage.length;
     let src_len: u64 = encoder.build_source_rows.length;
     let offset: u64 = build_source_index *| BUILD_SOURCE_ROW_BYTES;
@@ -1010,8 +1010,8 @@ public machine encoder_build_source_path_is_canonical(
     build_source_index: u64
 ) -> bool8
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.build_source_rows.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.strings_arena.run);
     let backing_capacity: u64 = backing_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let src_len: u64 = encoder.build_source_rows.length;
@@ -1038,8 +1038,8 @@ public machine encoder_build_source_path_equals(
     expected_path: @[u8]
 ) -> bool8
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.build_source_rows.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.strings_arena.run);
     let backing_capacity: u64 = backing_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let src_len: u64 = encoder.build_source_rows.length;
@@ -1066,8 +1066,8 @@ public machine encoder_build_source_same_path(
     second_index: u64
 ) -> bool8
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
-    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.strings_arena.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.build_source_rows.run);
+    let arena_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.strings_arena.run);
     let backing_capacity: u64 = backing_storage.length;
     let arena_cap: u64 = arena_storage.length;
     let src_len: u64 = encoder.build_source_rows.length;
@@ -1097,7 +1097,7 @@ public machine encoder_unit_data_span(
     unit_index: u64
 ) -> ArenaBounds
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.unit_rows.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.unit_rows.run);
     let backing_capacity: u64 = backing_storage.length;
     let unit_len: u64 = encoder.unit_rows.length;
     let offset: u64 = unit_index *| UNIT_ROW_BYTES;
@@ -1121,7 +1121,7 @@ public machine encoder_build_source_data_span(
     build_source_index: u64
 ) -> ArenaBounds
     reaches none {
-    let backing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_source_rows.run);
+    let backing_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.build_source_rows.run);
     let backing_capacity: u64 = backing_storage.length;
     let src_len: u64 = encoder.build_source_rows.length;
     let offset: u64 = build_source_index *| BUILD_SOURCE_ROW_BYTES;
@@ -1401,7 +1401,7 @@ public machine encoder_validate_build_sources(
         transition entry_index == package_count {
             true -> true,
             false -> {
-                let entries_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@encoder.build_entry_rows.run);
+                let entries_storage: @[u8] = |pages|::as_slice::<u8>(@encoder.build_entry_rows.run);
                 let entries_cap: u64 = entries_storage.length;
                 let entries_len: u64 = encoder.build_entry_rows.length;
                 let row_offset: u64 = entry_index *| BUILD_ENTRY_ROW_BYTES;
@@ -1572,12 +1572,12 @@ public machine encoder_encode(
                         let unit_length_value: u64 = unit_rows.length;
                         let build_entry_length_value: u64 = build_entry_rows.length;
                         let build_source_length_value: u64 = build_source_rows.length;
-                        let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@strings_arena.run);
-                        let pkg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@package_rows.run);
-                        let edge_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@edge_rows.run);
-                        let unit_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@unit_rows.run);
-                        let build_entry_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_entry_rows.run);
-                        let build_source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_source_rows.run);
+                        let arena_storage: @[u8] = |pages|::as_slice::<u8>(@strings_arena.run);
+                        let pkg_storage: @[u8] = |pages|::as_slice::<u8>(@package_rows.run);
+                        let edge_storage: @[u8] = |pages|::as_slice::<u8>(@edge_rows.run);
+                        let unit_storage: @[u8] = |pages|::as_slice::<u8>(@unit_rows.run);
+                        let build_entry_storage: @[u8] = |pages|::as_slice::<u8>(@build_entry_rows.run);
+                        let build_source_storage: @[u8] = |pages|::as_slice::<u8>(@build_source_rows.run);
                         let arena_cap: u64 = arena_storage.length;
                         let pkg_cap: u64 = pkg_storage.length;
                         let edge_cap: u64 = edge_storage.length;

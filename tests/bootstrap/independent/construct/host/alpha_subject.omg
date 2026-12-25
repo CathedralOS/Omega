@@ -9,7 +9,7 @@ use {construct_lib}/hosted_graph.omg as graph;
 use {construct_lib}/wire_v2.omg;
 use {gate_lib}/snapshot.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -28,8 +28,8 @@ public machine capture(
     crashes? Trap
     crashes? Abort {
     let n: u64 = |graph|::hosted_graph_package_count(hosted);
-    let raw: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@hosted.strings_arena.run);
-    let mapping: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@reverse.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@hosted.strings_arena.run);
+    let mapping: @[u8] = |pages|::as_slice::<u8>(@reverse.run);
     mutable subject: |model|::Subject;
     subject.count = 0u64;
     subject.edge_count = 0u64;
@@ -129,7 +129,7 @@ machine involves_core(
 ) -> bool8
     terminates?
     reaches none {
-    let rows: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@edges.run);
+    let rows: @[u8] = |pages|::as_slice::<u8>(@edges.run);
     transition offset < edges.length && edges.length <= rows.length && edges.length - offset >= 16u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
             && offset +| 4u64 <= rows.length - 4u64 && offset +| 8u64 <= rows.length - 4u64 && offset +| 12u64 <= rows.length - 4u64 {
         false -> false,
@@ -153,7 +153,7 @@ machine initialize(
 ) -> bool8
     terminates?
     reaches none {
-    let rows: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@hosted.package_rows.run);
+    let rows: @[u8] = |pages|::as_slice::<u8>(@hosted.package_rows.run);
     transition index >= n {
         true -> subject.core < n && subject.root < n,
         false -> {
@@ -339,7 +339,7 @@ machine record_identity(
                                 true -> {
                                     mutable start: [u64; 1] = [0u64];
                                     mutable length: [u64; 1] = [0u64];
-                                    let data_bytes: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@tree.data_buffer.run);
+                                    let data_bytes: @[u8] = |pages|::as_slice::<u8>(@tree.data_buffer.run);
                                     |snapshot|::find_entry_bytes(tree, "defaults/build.omg", @mutable start, @mutable length) && start[0] <= data_bytes.length
                                         && length[0] <= data_bytes.length - start[0] && |snapshot|::sha256_bytes32(
                                         @data_bytes[start[0]..(start[0] + length[0])],
@@ -371,7 +371,7 @@ machine installed_library(
                     |snapshot|::LibraryTreeOutcome::Failed
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as path } -> {
-                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@path.run);
+                    let storage: @[u8] = |pages|::as_slice::<u8>(@path.run);
                     match path.length <= storage.length {
                         true -> {
                             let result: |snapshot|::LibraryTreeOutcome = blocks? |snapshot|::load_library(@storage[0..path.length]);
@@ -399,7 +399,7 @@ machine bundled_sources(
     crashes? Abort {
     mutable start: [u64; 1] = [0u64];
     mutable length: [u64; 1] = [0u64];
-    let storage: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@library.data_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@library.data_buffer.run);
     let valid: bool8 = |buf|::bytes_starts_with(member, "source/library/") && |snapshot|::find_entry_bytes(
         library,
         "packages.tsv",
@@ -425,7 +425,7 @@ machine bundled_sources(
                                     |snapshot|::LibraryTreeOutcome::Failed
                                 },
                                 |buf|::BufferGrowOutcome::Ok { buffer as prefix } -> {
-                                    let bytes: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@prefix.run);
+                                    let bytes: @[u8] = |pages|::as_slice::<u8>(@prefix.run);
                                     match prefix.length <= bytes.length {
                                         true -> {
                                             let result: |snapshot|::LibraryTreeOutcome = |snapshot|::project_prefixed_tree(
@@ -504,9 +504,9 @@ machine workspace_sources(
     transition blocks? |inventory|::collect_package_sources(root, "", false, member, imports) {
         |git_ops|::CollectedSourcesOutcome::Failed -> |snapshot|::LibraryTreeOutcome::Failed,
         |git_ops|::CollectedSourcesOutcome::Ok { paths_arena, contents_arena, source_rows } -> {
-            let paths: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@paths_arena.run);
-            let contents: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@contents_arena.run);
-            let rows: @[u8] = |run|::Run::as_slice::<u8 in |buf|::Placement, u8>(@source_rows.run);
+            let paths: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
+            let contents: @[u8] = |pages|::as_slice::<u8>(@contents_arena.run);
+            let rows: @[u8] = |pages|::as_slice::<u8>(@source_rows.run);
             let tree: |snapshot|::LibraryTreeOutcome = source_tree(rows, paths, contents, source_rows.length, paths_arena.length, contents_arena.length);
             |buf|::buffer_close(move paths_arena);
             |buf|::buffer_close(move contents_arena);

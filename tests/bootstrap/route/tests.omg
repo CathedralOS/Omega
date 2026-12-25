@@ -9,7 +9,7 @@ use {epsilon_bootstrap_common}/bytes.omg as epsilon_bytes;
 use {epsilon_deployment_evaluator}/deployment_evaluator.omg as deployment_eval;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {route_report}/route_report.omg as route_report_lib;
 use {system}/time/time_host.omg;
@@ -116,8 +116,8 @@ machine parse_packed_options(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let packed_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@packed.run);
-    let spans_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@spans.run);
+    let packed_slice: @[u8] = |pages|::as_slice::<u8>(@packed.run);
+    let spans_slice: @[u8] = |pages|::as_slice::<u8>(@spans.run);
     transition packed.length <= packed_slice.length && spans.length <= spans_slice.length {
         false -> {
             crash Trap;
@@ -168,7 +168,7 @@ machine plan_contains_step(
             true -> false,
             false -> {
                 let meta: |route_plan|::PlannedStepMeta = |route_plan|::plan_step_at(plan, step_index);
-                let strings_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plan.strings.run);
+                let strings_slice: @[u8] = |pages|::as_slice::<u8>(@plan.strings.run);
                 let desc_ok: bool8 = meta.ok && meta.kind == expected_kind && plan.strings.length <= strings_slice.length && meta.description_start <= meta.description_end
                     && meta.description_end <= plan.strings.length;
                 let matched: bool8 = match desc_ok {
@@ -403,8 +403,8 @@ public machine test_parse_route_arguments_modes_and_flags()
     require_true(parsed.has_case);
     require_true(!parsed.has_expect_omega_exit);
     require_true(parsed.has_output);
-    let case_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parsed.case_name.run);
-    let out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parsed.output_dir.run);
+    let case_slice: @[u8] = |pages|::as_slice::<u8>(@parsed.case_name.run);
+    let out_slice: @[u8] = |pages|::as_slice::<u8>(@parsed.output_dir.run);
     require_true(parsed.case_name.length <= case_slice.length && |byte_buffer|::bytes_equal(@case_slice[0..parsed.case_name.length], "omega-constructor"));
     require_true(parsed.output_dir.length <= out_slice.length && |byte_buffer|::bytes_equal(@out_slice[0..parsed.output_dir.length], "out/route"));
 
@@ -594,7 +594,7 @@ public machine test_transform_deployment_source()
             crash Trap;
         },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as transformed } -> {
-            let transformed_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@transformed.run);
+            let transformed_slice: @[u8] = |pages|::as_slice::<u8>(@transformed.run);
             transition transformed.length <= transformed_slice.length {
                 false -> {
                     |byte_buffer|::buffer_close(move transformed);
@@ -616,7 +616,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
     crashes? Trap
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
     transition repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -638,7 +638,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
                     crash Trap;
                 },
                 |source_files|::ReadFileOutcome::Ok { buffer as gamma_src } -> {
-                    let gamma_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_src.run);
+                    let gamma_slice: @[u8] = |pages|::as_slice::<u8>(@gamma_src.run);
                     transition gamma_src.length <= gamma_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move gamma_src);
@@ -657,7 +657,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
                                     require_true(false);
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as published } -> {
-                                    let published_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@published.run);
+                                    let published_slice: @[u8] = |pages|::as_slice::<u8>(@published.run);
                                     match published.length == gamma_src.length && published.length <= published_slice.length {
                                         false -> require_true(false),
                                         true -> {
@@ -680,7 +680,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
                                     require_true(false);
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_image } -> {
-                                    let full_image_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_image.run);
+                                    let full_image_slice: @[u8] = |pages|::as_slice::<u8>(@full_image.run);
                                     match full_image.length == gamma_src.length && full_image.length <= full_image_slice.length {
                                         false -> require_true(false),
                                         true -> {
@@ -744,7 +744,7 @@ public machine test_validate_prior_report_and_route_report_observed()
         "{\"stage\": \"cold\", \"completed\": true}",
         "\"subject.gamma\": {\"bytes\": 3, \"sha256\": \"aaaa\", \"producer_sha256\": \"pppp\", \"request_sha256\": \"rrrr\"}"
     );
-    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report_buffer.run);
+    let report_slice: @[u8] = |pages|::as_slice::<u8>(@report_buffer.run);
     match report_buffer.length <= report_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move report_buffer);
@@ -830,7 +830,7 @@ public machine test_save_report_atomic_on_host()
         "{\"stage\": \"cold\", \"completed\": true}",
         "\"subject.gamma\": {\"bytes\": 3, \"sha256\": \"aaaa\", \"producer_sha256\": \"pppp\", \"request_sha256\": \"rrrr\"}"
     );
-    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report_buffer.run);
+    let report_slice: @[u8] = |pages|::as_slice::<u8>(@report_buffer.run);
     match report_buffer.length <= report_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move report_buffer);
@@ -841,7 +841,7 @@ public machine test_save_report_atomic_on_host()
 
             // Atomic save_report_atomic under build/temp dir, then clean up.
             let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-            let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+            let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
             transition repo_root_buffer.length <= repo_slice.length {
                 false -> {
                     |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -858,7 +858,7 @@ public machine test_save_report_atomic_on_host()
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     };
-                    let tmp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tmp_dir.run);
+                    let tmp_slice: @[u8] = |pages|::as_slice::<u8>(@tmp_dir.run);
                     transition tmp_dir.length <= tmp_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move tmp_dir);
@@ -928,7 +928,7 @@ public machine test_build_program_case_all_builtin_cases()
     crashes? Trap
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
     transition repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -959,7 +959,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
     crashes? Trap
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
     transition repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -992,7 +992,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
                     require_true(false);
                 },
                 |source_files|::ReadFileOutcome::Ok { buffer as construction_src } -> {
-                    let construction_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@construction_src.run);
+                    let construction_slice: @[u8] = |pages|::as_slice::<u8>(@construction_src.run);
                     match construction_src.length > 0u64 && construction_src.length <= construction_slice.length {
                         false -> require_true(false),
                         true -> {
@@ -1013,7 +1013,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
                                     require_true(false);
                                 },
                                 |epsilon_bytes|::BufferGrowOutcome::Ok { buffer as deployed_buffer } -> {
-                                    let deployed_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |epsilon_bytes|::Placement, u8>(@deployed_buffer.run);
+                                    let deployed_slice: @[u8] = |pages|::as_slice::<u8>(@deployed_buffer.run);
                                     match deployed_buffer.length > 0u64 && deployed_buffer.length <= deployed_slice.length {
                                         false -> require_true(false),
                                         true -> {
@@ -1895,7 +1895,7 @@ public machine test_gamma_interpreter_bound_sources_and_report_fields()
         false -> require_true(false),
         true -> {
             let last_step: |route_plan|::PlannedStepMeta = |route_plan|::plan_step_at(@plan, total_steps - 1u64);
-            let strings_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plan.strings.run);
+            let strings_slice: @[u8] = |pages|::as_slice::<u8>(@plan.strings.run);
             require_true(last_step.ok && last_step.kind == |route_plan|::STEP_RUN_GUEST && last_step.terminal);
             match plan.strings.length <= strings_slice.length && last_step.compiler_start <= last_step.compiler_end && last_step.compiler_end <= plan.strings.length {
                 false -> require_true(false),
@@ -1931,7 +1931,7 @@ public machine test_gamma_interpreter_bound_sources_and_report_fields()
         "",
         ""
     );
-    let report_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@report_buffer.run);
+    let report_slice: @[u8] = |pages|::as_slice::<u8>(@report_buffer.run);
     match report_buffer.length <= report_slice.length {
         false -> require_true(false),
         true -> {
@@ -2110,7 +2110,7 @@ public machine test_budget_propagation_and_timeout_refusal_reports()
         "",
         ""
     );
-    let timeout_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@timeout_report.run);
+    let timeout_slice: @[u8] = |pages|::as_slice::<u8>(@timeout_report.run);
     match timeout_report.length <= timeout_slice.length {
         false -> require_true(false),
         true -> {
@@ -2147,9 +2147,9 @@ public machine test_fixed_point_evaluator_limits_and_ocreq_framing()
     let first_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{42}", "main.omg");
     let second_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{42}", "main.omg");
     let changed_buffer: |byte_buffer|::ByteBuffer = frame_ocreq_or_trap("machine main()->u8{43}", "main.omg");
-    let s_first: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@first_buffer.run);
-    let s_second: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@second_buffer.run);
-    let s_changed: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@changed_buffer.run);
+    let s_first: @[u8] = |pages|::as_slice::<u8>(@first_buffer.run);
+    let s_second: @[u8] = |pages|::as_slice::<u8>(@second_buffer.run);
+    let s_changed: @[u8] = |pages|::as_slice::<u8>(@changed_buffer.run);
     match first_buffer.length > 16u64 && first_buffer.length <= s_first.length && second_buffer.length <= s_second.length && changed_buffer.length <= s_changed.length {
         false -> require_true(false),
         true -> {
@@ -2210,7 +2210,7 @@ public machine test_matrix_reuses_only_identical_producer_invocations_on_host()
     crashes? Trap
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
     match repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -2219,16 +2219,16 @@ public machine test_matrix_reuses_only_identical_producer_invocations_on_host()
         true -> {
             let repo_root: @[u8] = @repo_slice[0..repo_root_buffer.length];
             let temp_root_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(repo_root, "build/route_host_cache_test");
-            let temp_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@temp_root_buffer.run);
+            let temp_slice: @[u8] = |pages|::as_slice::<u8>(@temp_root_buffer.run);
             match temp_root_buffer.length <= temp_slice.length {
                 false -> require_true(false),
                 true -> {
                     let temp_root: @[u8] = @temp_slice[0..temp_root_buffer.length];
                     _ = blocks? |compiled_process|::remove_directory_tree_if_exists(temp_root);
                     let one_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(temp_root, "one");
-                    let one_dir_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@one_dir_buffer.run);
+                    let one_dir_slice: @[u8] = |pages|::as_slice::<u8>(@one_dir_buffer.run);
                     let result_path_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(temp_root, "one/result");
-                    let result_path_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@result_path_buffer.run);
+                    let result_path_slice: @[u8] = |pages|::as_slice::<u8>(@result_path_buffer.run);
                     match one_dir_buffer.length <= one_dir_slice.length && result_path_buffer.length <= result_path_slice.length {
                         false -> require_true(false),
                         true -> {
@@ -2266,7 +2266,7 @@ public machine test_matrix_reuses_only_identical_producer_invocations_on_host()
                                 @req_sha
                             );
                             require_true(hit.found && !hit.corrupt);
-                            let hit_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@hit.buffer.run);
+                            let hit_slice: @[u8] = |pages|::as_slice::<u8>(@hit.buffer.run);
                             match hit.buffer.length <= hit_slice.length {
                                 false -> require_true(false),
                                 true -> require_true(|byte_buffer|::bytes_equal(@hit_slice[0..hit.buffer.length], "output"))
@@ -2326,7 +2326,7 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
     crashes? Trap
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
     match repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -2341,7 +2341,7 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
                 false -> "xtask"
             };
             let fake_root_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(repo_root, "build/route_host_xtask_test");
-            let fake_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fake_root_buffer.run);
+            let fake_slice: @[u8] = |pages|::as_slice::<u8>(@fake_root_buffer.run);
             match fake_root_buffer.length <= fake_slice.length {
                 false -> require_true(false),
                 true -> {
@@ -2349,8 +2349,8 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
                     _ = blocks? |compiled_process|::remove_directory_tree_if_exists(fake_root);
                     let debug_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(fake_root, "target/debug");
                     let release_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(fake_root, "target/release");
-                    let debug_dir_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@debug_dir_buffer.run);
-                    let release_dir_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@release_dir_buffer.run);
+                    let debug_dir_slice: @[u8] = |pages|::as_slice::<u8>(@debug_dir_buffer.run);
+                    let release_dir_slice: @[u8] = |pages|::as_slice::<u8>(@release_dir_buffer.run);
                     match debug_dir_buffer.length <= debug_dir_slice.length && release_dir_buffer.length <= release_dir_slice.length {
                         false -> require_true(false),
                         true -> {
@@ -2358,7 +2358,7 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
                             let release_dir: @[u8] = @release_dir_slice[0..release_dir_buffer.length];
                             require_true(blocks? |source_files|::host_ensure_dir_all(debug_dir));
                             let debug_bin_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(debug_dir, bin_name);
-                            let debug_bin_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@debug_bin_buffer.run);
+                            let debug_bin_slice: @[u8] = |pages|::as_slice::<u8>(@debug_bin_buffer.run);
                             match debug_bin_buffer.length <= debug_bin_slice.length {
                                 false -> require_true(false),
                                 true -> require_true(blocks? |compiled_process|::replace_file_atomic(@debug_bin_slice[0..debug_bin_buffer.length], "debug"))
@@ -2395,7 +2395,7 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
                                             require_true(false);
                                         },
                                         |source_files|::ReadFileOutcome::Ok { buffer as found_debug } -> {
-                                            let found_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@found_debug.run);
+                                            let found_slice: @[u8] = |pages|::as_slice::<u8>(@found_debug.run);
                                             match found_debug.length <= found_slice.length {
                                                 false -> require_true(false),
                                                 true -> require_true(|byte_buffer|::bytes_ends_with(@found_slice[0..found_debug.length], bin_name))
@@ -2405,7 +2405,7 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
                                     };
                                     require_true(blocks? |source_files|::host_ensure_dir_all(release_dir));
                                     let release_bin_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(release_dir, bin_name);
-                                    let release_bin_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@release_bin_buffer.run);
+                                    let release_bin_slice: @[u8] = |pages|::as_slice::<u8>(@release_bin_buffer.run);
                                     match release_bin_buffer.length <= release_bin_slice.length {
                                         false -> require_true(false),
                                         true ->
@@ -2422,7 +2422,7 @@ public machine test_default_xtask_binary_prefers_executable_release_over_debug()
                                             require_true(false);
                                         },
                                         |source_files|::ReadFileOutcome::Ok { buffer as found_release } -> {
-                                            let found_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@found_release.run);
+                                            let found_slice: @[u8] = |pages|::as_slice::<u8>(@found_release.run);
                                             match found_release.length <= found_slice.length {
                                                 false -> require_true(false),
                                                 true -> {
@@ -2455,7 +2455,7 @@ public machine test_fixed_point_and_timeout_tape_on_host()
     crashes? Trap
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
-    let repo_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@repo_root_buffer.run);
+    let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
     match repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -2469,7 +2469,7 @@ public machine test_fixed_point_and_timeout_tape_on_host()
             };
 
             let work_dir_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(repo_root, "build/route_host_timeout_test");
-            let work_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@work_dir_buffer.run);
+            let work_slice: @[u8] = |pages|::as_slice::<u8>(@work_dir_buffer.run);
             match work_dir_buffer.length <= work_slice.length {
                 false -> require_true(false),
                 true -> {
@@ -2518,14 +2518,14 @@ public machine test_fixed_point_and_timeout_tape_on_host()
 
                     // verify_file_identity requires exact size and SHA-256 hex digest.
                     let pin_path_buffer: |byte_buffer|::ByteBuffer = join_test_path_or_trap(work_dir, "pinned.bin");
-                    let pin_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pin_path_buffer.run);
+                    let pin_slice: @[u8] = |pages|::as_slice::<u8>(@pin_path_buffer.run);
                     match pin_path_buffer.length <= pin_slice.length {
                         false -> require_true(false),
                         true -> {
                             let pin_path: @[u8] = @pin_slice[0..pin_path_buffer.length];
                             require_true(blocks? |compiled_process|::replace_file_atomic(pin_path, "request"));
                             let expected_sha: |byte_buffer|::ByteBuffer = |route_exec|::compute_sha256_hex_buffer("request");
-                            let expected_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_sha.run);
+                            let expected_slice: @[u8] = |pages|::as_slice::<u8>(@expected_sha.run);
                             match expected_sha.length <= expected_slice.length {
                                 false -> require_true(false),
                                 true -> {

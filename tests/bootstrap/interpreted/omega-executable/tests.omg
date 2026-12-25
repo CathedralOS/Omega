@@ -1,7 +1,7 @@
 use literal.omg as core_dep;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {gate_lib}/ocreq.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 public trait OmegaExecutableTests {
     machine run()
@@ -44,7 +44,7 @@ public machine test_entry_identities_and_literal_escaping()
                     crash Trap;
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as lit_buffer } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lit_buffer.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@lit_buffer.run);
                     let ok: bool8 = lit_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..lit_buffer.length], "\"a\\x22\\x0a\\x00\\x5c\"");
                     |byte_buffer|::buffer_close(move lit_buffer);
                     require_true(ok);
@@ -62,7 +62,7 @@ public machine test_entry_identities_and_literal_escaping()
                     crash Trap;
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
-                    let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
+                    let req_raw: @[u8] = |pages|::as_slice::<u8>(@req_buffer.run);
                     let ok: bool8 = req_buffer.length > 16u64 && req_buffer.length <= req_raw.length && |byte_buffer|::bytes_equal(
                         @req_raw[0..8],
                         "OCREQ\x01\x00\x00"
@@ -95,7 +95,7 @@ machine check_grant(
                     require_true(expected.length == 0u64);
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as assembled } -> {
-                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@assembled.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@assembled.run);
                     let ok: bool8 = expected.length > 0u64 && assembled.length <= raw.length
                         && |byte_buffer|::bytes_equal(@raw[0..assembled.length], expected);
                     |byte_buffer|::buffer_close(move assembled);

@@ -4,7 +4,7 @@ use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/arguments/arguments.omg as args_svc;
@@ -283,7 +283,7 @@ public machine main()
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let filters_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_filters.run);
+        let filters_raw: @[u8] = |pages|::as_slice::<u8>(@ready_filters.run);
         transition ready_filters.length <= filters_raw.length {
             false -> 1i32,
             true -> {
@@ -300,7 +300,7 @@ public machine main()
                                 match |run|::case_store_open() {
                                     |run|::CaseStoreOutcome::Failed -> {},
                                     |run|::CaseStoreOutcome::Ok { store } -> {
-                                        let root_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_root.run);
+                                        let root_raw1: @[u8] = |pages|::as_slice::<u8>(@ready_root.run);
                                         match ready_root.length <= root_raw1.length {
                                             false -> {
                                                 |run|::case_store_close(move store);

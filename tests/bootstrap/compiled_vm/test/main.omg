@@ -9,7 +9,7 @@ use {gamma_compiler}/compiler.omg as compiler_lib;
 use {gamma_compiler}/tape.omg as tape_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg;
@@ -101,7 +101,7 @@ machine parse_test_options(
     let output_empty: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
     let invoke_stdio: bool8 = match |process_lib|::read_argument_dynamic(0u64, open_buffer_or_trap(256u64)) {
         |process_lib|::DynamicArgumentOutcome::Ok { buffer as zero_arg_buffer } -> {
-            let zero_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@zero_arg_buffer.run);
+            let zero_storage: @[u8] = |pages|::as_slice::<u8>(@zero_arg_buffer.run);
             let matched: bool8 = zero_arg_buffer.length > 0u64 && zero_arg_buffer.length <= zero_storage.length && match |buffer_lib|::bytes_find_from(
                     @zero_storage[0..zero_arg_buffer.length],
                     "gamma-stdin-compiler",
@@ -239,7 +239,7 @@ machine parse_test_options(
                 bad_test_options(move gamma_override_path, move cli_source_path, move cli_output_path, "failed to read argument")
             },
             |process_lib|::DynamicArgumentOutcome::Ok { buffer as arg_buffer } -> {
-                let argument_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@arg_buffer.run);
+                let argument_storage: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
                 transition arg_buffer.length > 0u64 && arg_buffer.length <= argument_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move arg_buffer);
@@ -707,7 +707,7 @@ machine parse_test_options(
         crashes? Abort {
         transition |process_lib|::read_argument_dynamic(argument_index +% 1u64, open_buffer_or_trap(256u64)) {
             |process_lib|::DynamicArgumentOutcome::Ok { buffer as value_buffer } -> {
-                let value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@value_buffer.run);
+                let value_storage: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
                 let parsed: |buffer_lib|::ParseU64Outcome = match value_buffer.length > 0u64 && value_buffer.length <= value_storage.length {
                     false -> |buffer_lib|::ParseU64Outcome::Invalid,
                     true -> |buffer_lib|::parse_u64(@value_storage[0..value_buffer.length])
@@ -859,7 +859,7 @@ machine run_internal_gamma_stdio(
             249
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
-            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+            let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
             transition source_buffer.length <= source_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move source_buffer);
@@ -875,7 +875,7 @@ machine run_internal_gamma_stdio(
                             249
                         },
                         false -> {
-                            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+                            let tape_storage: @[u8] = |pages|::as_slice::<u8>(@tape_bytes.run);
                             transition tape_bytes.length <= tape_storage.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move tape_bytes);
@@ -912,7 +912,7 @@ machine run_internal_gamma_cli(
             1
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
-            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+            let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
             transition source_buffer.length <= source_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move source_buffer);
@@ -930,7 +930,7 @@ machine run_internal_gamma_cli(
                             1
                         },
                         false -> {
-                            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+                            let tape_storage: @[u8] = |pages|::as_slice::<u8>(@tape_bytes.run);
                             transition tape_bytes.length <= tape_storage.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move tape_bytes);
@@ -1100,7 +1100,7 @@ machine run_tape_capacity_control(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+        let tape_storage: @[u8] = |pages|::as_slice::<u8>(@tape_bytes.run);
         transition tape_bytes.length <= tape_storage.length {
             false -> false,
             true -> {
@@ -1112,7 +1112,7 @@ machine run_tape_capacity_control(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path } -> {
-                        let tape_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_path.run);
+                        let tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@tape_path.run);
                         let wrote_tape: bool8 = match tape_path.length <= tape_path_storage.length {
                             true -> blocks? |source_lib|::write_host_file(@tape_path_storage[0..tape_path.length], tape_slice),
                             false -> false
@@ -1128,7 +1128,7 @@ machine run_tape_capacity_control(
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path } -> {
-                                        let exec_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
+                                        let exec_path_storage: @[u8] = |pages|::as_slice::<u8>(@exec_path.run);
                                         transition exec_path.length <= exec_path_storage.length {
                                             false -> {
                                                 |buffer_lib|::buffer_close(move exec_path);
@@ -1147,7 +1147,7 @@ machine run_tape_capacity_control(
                                                             "",
                                                             timeout_seconds
                                                         );
-                                                        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@outcome.stdout_buffer.run);
+                                                        let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
                                                         let matched: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == 0u32 && outcome.stdout_buffer.length == 1u64
                                                             && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
                                                             @output_storage[0..1u64],
@@ -1261,8 +1261,8 @@ machine run_host_compiler_controls(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let invalid_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@invalid_path.run);
-        let existing_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@existing_path.run);
+        let invalid_storage: @[u8] = |pages|::as_slice::<u8>(@invalid_path.run);
+        let existing_storage: @[u8] = |pages|::as_slice::<u8>(@existing_path.run);
         transition invalid_path.length <= invalid_storage.length && existing_path.length <= existing_storage.length {
             false -> false,
             true -> {
@@ -1307,7 +1307,7 @@ machine run_host_compiler_controls(
                                         false
                                     },
                                     |source_lib|::ReadFileOutcome::Ok { buffer as prior_buffer } -> {
-                                        let prior_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prior_buffer.run);
+                                        let prior_storage: @[u8] = |pages|::as_slice::<u8>(@prior_buffer.run);
                                         let preserved: bool8 = prior_buffer.length <= prior_storage.length && |buffer_lib|::bytes_equal(
                                             @prior_storage[0..prior_buffer.length],
                                             "previous artifact"
@@ -1572,7 +1572,7 @@ machine run_host_compiler_controls(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_bytes.run);
+        let tape_storage: @[u8] = |pages|::as_slice::<u8>(@tape_bytes.run);
         transition tape_bytes.length <= tape_storage.length {
             false -> false,
             true -> {
@@ -1583,7 +1583,7 @@ machine run_host_compiler_controls(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path } -> {
-                        let executable_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exec_path.run);
+                        let executable_storage: @[u8] = |pages|::as_slice::<u8>(@exec_path.run);
                         transition exec_path.length <= executable_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move exec_path);
@@ -1602,7 +1602,7 @@ machine run_host_compiler_controls(
                                             stdin_bytes,
                                             timeout_seconds
                                         );
-                                        let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@outcome.stdout_buffer.run);
+                                        let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
                                         let passed: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == expected_exit && outcome.stdout_buffer.length == expected_stdout.length
                                             && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
                                             @output_storage[0..outcome.stdout_buffer.length],
@@ -1640,7 +1640,7 @@ machine materialize_reference_evaluator(
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path } -> {
-            let tape_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tape_path.run);
+            let tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@tape_path.run);
             transition tape_path.length <= tape_path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move tape_path);
@@ -1681,7 +1681,7 @@ machine materialize_reference_evaluator(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let verified_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@verified_tape.run);
+        let verified_storage: @[u8] = |pages|::as_slice::<u8>(@verified_tape.run);
         transition verified_tape.length <= verified_storage.length {
             false -> false,
             true -> {
@@ -1692,7 +1692,7 @@ machine materialize_reference_evaluator(
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as reference_path } -> {
-                        let reference_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reference_path.run);
+                        let reference_storage: @[u8] = |pages|::as_slice::<u8>(@reference_path.run);
                         transition reference_path.length <= reference_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move reference_path);
@@ -1745,7 +1745,7 @@ machine run_runner_suite(
             1
         },
         |source_lib|::RootOutcome::Ok { buffer as repo_buffer } -> {
-            let repository_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@repo_buffer.run);
+            let repository_storage: @[u8] = |pages|::as_slice::<u8>(@repo_buffer.run);
             transition repo_buffer.length <= repository_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move repo_buffer);
@@ -1769,7 +1769,7 @@ machine run_runner_suite(
                                     1
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as work_buffer } -> {
-                                    let work_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@work_buffer.run);
+                                    let work_storage: @[u8] = |pages|::as_slice::<u8>(@work_buffer.run);
                                     transition work_buffer.length <= work_storage.length {
                                         false -> {
                                             |buffer_lib|::buffer_close(move work_buffer);
@@ -1855,7 +1855,7 @@ machine run_runner_suite(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let self_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@self_argument_buffer.run);
+        let self_bytes: @[u8] = |pages|::as_slice::<u8>(@self_argument_buffer.run);
         transition self_argument_buffer.length > 0u64 && self_argument_buffer.length <= self_bytes.length {
             false -> false,
             true -> blocks? execute_requested_suites(repository_root, work_directory, target_kind, @self_bytes[0..self_argument_buffer.length], options)
@@ -1901,7 +1901,7 @@ machine run_runner_suite(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let reference_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@reference_buffer.run);
+        let reference_storage: @[u8] = |pages|::as_slice::<u8>(@reference_buffer.run);
         transition reference_buffer.length <= reference_storage.length {
             false -> false,
             true -> {
@@ -1964,7 +1964,7 @@ machine run_runner_suite(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let compiler_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_path_buffer.run);
+        let compiler_storage: @[u8] = |pages|::as_slice::<u8>(@compiler_path_buffer.run);
         transition compiler_path_buffer.length <= compiler_storage.length {
             false -> false,
             true -> {
@@ -2004,7 +2004,7 @@ machine run_runner_suite(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let gamma_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.gamma_override_path.run);
+        let gamma_storage: @[u8] = |pages|::as_slice::<u8>(@options.gamma_override_path.run);
         transition options.gamma_override_path.length > 0u64 && options.gamma_override_path.length <= gamma_storage.length {
             false -> {
                 |error_console|::ErrorConsole::write_line("compiled_vm_test: invalid --gamma executable path");
@@ -2087,8 +2087,8 @@ machine run_runner_suite(
             reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_source_buffer.run);
-            let tape_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@probe_tape_buffer.run);
+            let source_storage: @[u8] = |pages|::as_slice::<u8>(@probe_source_buffer.run);
+            let tape_storage: @[u8] = |pages|::as_slice::<u8>(@probe_tape_buffer.run);
             transition probe_source_buffer.length <= source_storage.length && probe_tape_buffer.length <= tape_storage.length {
                 false -> 255u8,
                 true -> {
@@ -2184,7 +2184,7 @@ machine run_runner_suite(
         reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        let source_bytes: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
         transition source_buffer.length <= source_bytes.length {
             false -> false,
             true -> blocks? |process_lib|::replace_file_atomic(destination_path, @source_bytes[0..source_buffer.length])
@@ -2432,8 +2432,8 @@ public machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let source_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.cli_source_path.run);
-        let output_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.cli_output_path.run);
+        let source_bytes: @[u8] = |pages|::as_slice::<u8>(@options.cli_source_path.run);
+        let output_bytes: @[u8] = |pages|::as_slice::<u8>(@options.cli_output_path.run);
         transition options.cli_source_path.length <= source_bytes.length && options.cli_output_path.length <= output_bytes.length {
             false -> 1,
             true -> blocks? run_internal_gamma_cli(@source_bytes[0..options.cli_source_path.length], @output_bytes[0..options.cli_output_path.length])

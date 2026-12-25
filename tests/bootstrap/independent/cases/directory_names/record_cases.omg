@@ -4,7 +4,7 @@ use {compiler_cases}/runner.omg as run;
 use {compiler_cases}/sources.omg as src;
 use {compiler_cases}/wire.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Nominal records, field bounds, mutable record references, and nominal arrays.
@@ -63,7 +63,7 @@ public machine populate_record_cases(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@src_buf.run);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         transition src_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -239,7 +239,7 @@ machine populate_nominal_records(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@raw_comb.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@raw_comb.run);
             transition raw_comb.length <= raw.length {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
                 true -> |dir|::push_ident_prefix(@raw[0..raw_comb.length], "SourceId", "source_id", move output)
@@ -253,7 +253,7 @@ machine populate_nominal_records(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@q1_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@q1_buf.run);
             transition q1_buf.length <= raw.length {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
                 true -> |dir|::push_ident_prefix(@raw[0..q1_buf.length], "Span", "span", move output)
@@ -272,9 +272,9 @@ machine populate_nominal_records(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@comb_buf.run);
-            let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@span_buf.run);
-            let ir: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@id_buf.run);
+            let cr: @[u8] = |pages|::as_slice::<u8>(@comb_buf.run);
+            let sr: @[u8] = |pages|::as_slice::<u8>(@span_buf.run);
+            let ir: @[u8] = |pages|::as_slice::<u8>(@id_buf.run);
             transition comb_buf.length <= cr.length && span_buf.length <= sr.length && id_buf.length <= ir.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -474,7 +474,7 @@ machine populate_nominal_records(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let oraw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@own_buf.run);
+            let oraw: @[u8] = |pages|::as_slice::<u8>(@own_buf.run);
             transition own_buf.length <= oraw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -594,7 +594,7 @@ machine populate_record_bounds(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let su_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@su_buf.run);
+        let su_raw: @[u8] = |pages|::as_slice::<u8>(@su_buf.run);
         transition su_buf.length <= su_raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -918,7 +918,7 @@ machine populate_record_bounds(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@rep_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@rep_buf.run);
             transition rep_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -1136,7 +1136,7 @@ machine populate_record_bounds(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition p_buf.length <= raw.length {
                     false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
                     true -> |dir|::push_ident_prefix(@raw[0..p_buf.length], sym, alias, move output)
@@ -1176,7 +1176,7 @@ machine populate_record_bounds(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@p_buf.run);
+                let raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
                 transition p_buf.length <= raw.length {
                     false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
                     true ->
@@ -1258,9 +1258,9 @@ machine populate_record_bounds(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                let ss_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ss_buf.run);
-                let dr_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@dr_buf.run);
-                let pr_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@pr_buf.run);
+                let ss_r: @[u8] = |pages|::as_slice::<u8>(@ss_buf.run);
+                let dr_r: @[u8] = |pages|::as_slice::<u8>(@dr_buf.run);
+                let pr_r: @[u8] = |pages|::as_slice::<u8>(@pr_buf.run);
                 transition ss_buf.length <= ss_r.length && dr_buf.length <= dr_r.length && pr_buf.length <= pr_r.length {
                     false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                     true -> {
@@ -1464,8 +1464,8 @@ machine populate_record_refs(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let su_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@su_buf.run);
-        let c1_r: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@c1_buf.run);
+        let su_r: @[u8] = |pages|::as_slice::<u8>(@su_buf.run);
+        let c1_r: @[u8] = |pages|::as_slice::<u8>(@c1_buf.run);
         transition su_buf.length <= su_r.length && c1_buf.length <= c1_r.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
@@ -1497,7 +1497,7 @@ machine populate_record_refs(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let cr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@clr_buf.run);
+        let cr: @[u8] = |pages|::as_slice::<u8>(@clr_buf.run);
         transition clr_buf.length <= cr.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
@@ -1595,7 +1595,7 @@ machine populate_record_refs(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let hr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@hid_buf.run);
+            let hr: @[u8] = |pages|::as_slice::<u8>(@hid_buf.run);
             transition hid_buf.length <= hr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
@@ -1688,7 +1688,7 @@ machine populate_record_refs(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@api_buf.run);
+            let ar: @[u8] = |pages|::as_slice::<u8>(@api_buf.run);
             transition api_buf.length <= ar.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -1858,7 +1858,7 @@ machine populate_nominal_arrays(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@in_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@in_buf.run);
             transition in_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -1923,7 +1923,7 @@ machine populate_nominal_arrays(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@em_buf.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@em_buf.run);
             transition em_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
@@ -2048,7 +2048,7 @@ machine populate_nominal_arrays(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let mr: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@m_buf.run);
+            let mr: @[u8] = |pages|::as_slice::<u8>(@m_buf.run);
             transition m_buf.length <= mr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {

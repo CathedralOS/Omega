@@ -4,7 +4,7 @@
 
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SuccessorOptions [linear] {
@@ -816,7 +816,7 @@ public machine parse_successor_process_arguments(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let arena_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@arguments.arena.run);
+        let arena_bytes: @[u8] = |pages|::as_slice::<u8>(@arguments.arena.run);
         let seed_init: |bytes_mod|::ByteBuffer = open_buffer_or_trap(4096u64);
         let err_init: |bytes_mod|::ByteBuffer = open_buffer_or_trap(4096u64);
         step_arg(arguments, arena_bytes, 0u64, false, false, move seed_init, 0u64, false, false, false, false, false, false, move err_init)

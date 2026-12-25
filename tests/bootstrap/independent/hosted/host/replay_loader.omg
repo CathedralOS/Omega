@@ -11,7 +11,7 @@ use {hosted_lib}/packet_projection.omg;
 use {hosted_lib}/request_projection.omg as projection;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
 use {omega}/language/core/authority/process_authority.omg as process_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {services_lib}/packet_helpers.omg as helpers;
 use {system}/time/time_host.omg;
@@ -114,7 +114,7 @@ public machine write_relative_to_dir(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
         let path_len: u64 = full_path.length;
         transition path_len <= storage.length {
             false -> false,
@@ -133,7 +133,7 @@ public machine write_buffer_relative_to_dir(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
     let byte_count: u64 = source_buffer.length;
     transition byte_count <= storage.length {
         false -> false,
@@ -437,8 +437,8 @@ public machine load_replay_bundle(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let json_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_buffer.run);
-        let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@target_buffer.run);
+        let json_storage: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
+        let target_storage: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
         let json_len: u64 = json_buffer.length;
         let target_len: u64 = target_buffer.length;
         transition json_len <= json_storage.length && target_len <= target_storage.length {
@@ -469,7 +469,7 @@ public machine load_replay_bundle(
             hex_buffer: @|buffer_lib|::ByteBuffer
         ) -> bool8
             reaches none {
-            let hex_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@hex_buffer.run);
+            let hex_storage: @[u8] = |pages|::as_slice::<u8>(@hex_buffer.run);
             let hex_len: u64 = hex_buffer.length;
             transition hex_len <= hex_storage.length {
                 false -> false,
@@ -483,8 +483,8 @@ public machine load_replay_bundle(
         right: @|buffer_lib|::ByteBuffer
     ) -> bool8
         reaches none {
-        let left_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left.run);
-        let right_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@right.run);
+        let left_storage: @[u8] = |pages|::as_slice::<u8>(@left.run);
+        let right_storage: @[u8] = |pages|::as_slice::<u8>(@right.run);
         let left_len: u64 = left.length;
         let right_len: u64 = right.length;
         transition left_len <= left_storage.length && right_len <= right_storage.length {
@@ -497,7 +497,7 @@ public machine load_replay_bundle(
         packet_buffer: @|buffer_lib|::ByteBuffer
     ) -> bool8
         reaches none {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
         let pkt_len: u64 = packet_buffer.length;
         transition pkt_len <= storage.length {
             false -> false,
@@ -546,7 +546,7 @@ public machine pack_sources_manifest(
         crashes? Trap
         crashes? Abort {
         let output_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-        let manifest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_buffer.run);
+        let manifest_storage: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
         let manifest_len: u64 = manifest_buffer.length;
         transition manifest_len <= manifest_storage.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move output_init },
@@ -589,7 +589,7 @@ public machine pack_sources_manifest(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rel_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
         let rel_len: u64 = rel_buffer.length;
         transition rel_len <= storage.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
@@ -631,7 +631,7 @@ public machine pack_sources_manifest(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let piece_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@piece_buffer.run);
+        let piece_storage: @[u8] = |pages|::as_slice::<u8>(@piece_buffer.run);
         let piece_len: u64 = piece_buffer.length;
         transition piece_len <= piece_storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move accumulated },
@@ -794,8 +794,8 @@ public machine verify_hosted_scope_buffer_with_roots(
     roots_buffer: @|buffer_lib|::ByteBuffer
 ) -> bool8
     reaches none {
-    let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
-    let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
+    let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
+    let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
     let pkt_len: u64 = packet_buffer.length;
     let roots_len: u64 = roots_buffer.length;
     transition pkt_len <= pkt_storage.length && roots_len <= roots_storage.length {
@@ -825,7 +825,7 @@ public machine sha256_hex_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@input_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@input_buffer.run);
     let input_length: u64 = input_buffer.length;
     transition input_length <= storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
@@ -840,7 +840,7 @@ public machine extract_json_string_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
     let json_length: u64 = json_buffer.length;
     transition json_length <= storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
@@ -868,7 +868,7 @@ public machine extract_json_u64_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@json_buffer.run);
+    let storage: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
     let json_length: u64 = json_buffer.length;
     transition json_length <= storage.length {
         false -> |packet_projection|::JsonU64Outcome { valid: false, value: 0u64 },
@@ -886,7 +886,7 @@ public machine load_packet_roots_for_bundle(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+    let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
     let pkt_len: u64 = packet_buffer.length;
     transition pkt_len <= pkt_storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
@@ -897,7 +897,7 @@ public machine load_packet_roots_for_bundle(
                     blocks? load_packet_roots_nul(repo_root, "", @pkt_storage[0..pkt_len])
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as revision_buffer } -> {
-                    let rev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@revision_buffer.run);
+                    let rev_storage: @[u8] = |pages|::as_slice::<u8>(@revision_buffer.run);
                     let rev_len: u64 = revision_buffer.length;
                     transition rev_len <= rev_storage.length {
                         false -> {
@@ -1233,11 +1233,11 @@ public machine build_observer_epsilon_driver(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let compiler_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_buffer.run);
-        let entry_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_buffer.run);
-        let stage_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stage_buffer.run);
-        let requests_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@requests_buffer.run);
-        let join_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@join_buffer.run);
+        let compiler_slice: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
+        let entry_slice: @[u8] = |pages|::as_slice::<u8>(@entry_buffer.run);
+        let stage_slice: @[u8] = |pages|::as_slice::<u8>(@stage_buffer.run);
+        let requests_slice: @[u8] = |pages|::as_slice::<u8>(@requests_buffer.run);
+        let join_slice: @[u8] = |pages|::as_slice::<u8>(@join_buffer.run);
         let compiler_length: u64 = compiler_buffer.length;
         let entry_length: u64 = entry_buffer.length;
         let stage_length: u64 = stage_buffer.length;
@@ -1274,8 +1274,8 @@ public machine build_deployment_observer_driver(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deployment_buffer.run);
-    let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
+    let dep_storage: @[u8] = |pages|::as_slice::<u8>(@deployment_buffer.run);
+    let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
     let dep_len: u64 = deployment_buffer.length;
     let roots_len: u64 = roots_buffer.length;
     transition dep_len <= dep_storage.length && roots_len <= roots_storage.length {
@@ -1508,11 +1508,11 @@ public machine build_deployment_observer_driver(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let compiler_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@compiler_buffer.run);
-        let entry_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry_buffer.run);
-        let stage_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stage_buffer.run);
-        let requests_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@requests_buffer.run);
-        let join_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@join_buffer.run);
+        let compiler_slice: @[u8] = |pages|::as_slice::<u8>(@compiler_buffer.run);
+        let entry_slice: @[u8] = |pages|::as_slice::<u8>(@entry_buffer.run);
+        let stage_slice: @[u8] = |pages|::as_slice::<u8>(@stage_buffer.run);
+        let requests_slice: @[u8] = |pages|::as_slice::<u8>(@requests_buffer.run);
+        let join_slice: @[u8] = |pages|::as_slice::<u8>(@join_buffer.run);
         let compiler_length: u64 = compiler_buffer.length;
         let entry_length: u64 = entry_buffer.length;
         let stage_length: u64 = stage_buffer.length;
@@ -1549,8 +1549,8 @@ public machine invoke_framed_evaluator(
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let closure_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@closure_buffer.run);
-    let driver_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@driver_buffer.run);
+    let closure_slice: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
+    let driver_slice: @[u8] = |pages|::as_slice::<u8>(@driver_buffer.run);
     let closure_length: u64 = closure_buffer.length;
     let driver_length: u64 = driver_buffer.length;
     transition closure_length <= closure_slice.length && driver_length <= driver_slice.length {
@@ -1598,7 +1598,7 @@ public machine invoke_framed_evaluator(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@frame_buffer.run);
+        let storage: @[u8] = |pages|::as_slice::<u8>(@frame_buffer.run);
         let frame_length: u64 = frame_buffer.length;
         transition frame_length <= storage.length {
             false ->

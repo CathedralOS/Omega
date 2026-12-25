@@ -2,7 +2,7 @@ use {compiled_bootstrap}/requests.omg as compiled_requests;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_files;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
-use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Route planner, observation classification, publisher/image source selectors,
@@ -494,7 +494,7 @@ public machine transform_deployment_source(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_rep } -> {
-                                    let rep_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_rep.run);
+                                    let rep_slice: @[u8] = |pages|::as_slice::<u8>(@ready_rep.run);
                                     transition ready_rep.length <= rep_slice.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move ready_rep);
@@ -540,7 +540,7 @@ machine replace_with_image_size_member(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_buffer } -> {
-                    let rel_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rel_buffer.run);
+                    let rel_slice: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
                     transition rel_buffer.length <= rel_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move rel_buffer);
@@ -559,7 +559,7 @@ machine replace_with_image_size_member(
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 |source_files|::ReadFileOutcome::Ok { buffer as member_buffer } -> {
-                                    let member_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@member_buffer.run);
+                                    let member_slice: @[u8] = |pages|::as_slice::<u8>(@member_buffer.run);
                                     transition member_buffer.length <= member_slice.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move member_buffer);
@@ -2401,7 +2401,7 @@ public machine plan_step_at(
 ) -> PlannedStepMeta
     reaches none
     crashes? Trap {
-    let steps_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plan.steps.run);
+    let steps_slice: @[u8] = |pages|::as_slice::<u8>(@plan.steps.run);
     let max_steps: u64 = plan.steps.length / 80u64;
     transition plan.steps.length <= steps_slice.length && plan.steps.length >= 80u64 && index < max_steps {
         false ->
@@ -2482,7 +2482,7 @@ machine options_is_omega_ctor(
     options: @RouteOptions
 ) -> bool8
     reaches none {
-    let case_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@options.case_name.run);
+    let case_slice: @[u8] = |pages|::as_slice::<u8>(@options.case_name.run);
     options.has_case && options.case_name.length <= case_slice.length && |byte_buffer|::bytes_equal(
         @case_slice[0..options.case_name.length],
         "omega-constructor"
@@ -2554,7 +2554,7 @@ public machine build_route_plan(
                 false
             );
             let PlannerStepOutcome { state as after_evaluator, reference as evaluator_runner } = move evaluator_step;
-            let runner_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@evaluator_runner.run);
+            let runner_slice: @[u8] = |pages|::as_slice::<u8>(@evaluator_runner.run);
             let after_run: PlannerState = match evaluator_runner.length <= runner_slice.length {
                 true ->
                     append_state_step(
@@ -2594,7 +2594,7 @@ public machine build_route_plan(
                 false
             );
             let PlannerStepOutcome { state as after_comp, reference as compiler_runner } = move compiler_step;
-            let compiler_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compiler_runner.run);
+            let compiler_slice: @[u8] = |pages|::as_slice::<u8>(@compiler_runner.run);
             transition expect_rejection {
                 true -> {
                     let after_reject: PlannerState = match compiler_runner.length <= compiler_slice.length {
@@ -2651,7 +2651,7 @@ public machine build_route_plan(
                         has_omega_exit
                     );
                     let PlannerStepOutcome { state as after_subject, reference as subject_runner } = move subject_step;
-                    let subject_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_runner.run);
+                    let subject_slice: @[u8] = |pages|::as_slice::<u8>(@subject_runner.run);
                     let after_run: PlannerState = match subject_runner.length <= subject_slice.length {
                         true ->
                             append_state_step(
@@ -2744,7 +2744,7 @@ public machine build_route_plan(
             false -> move after_run,
             true -> {
                 let desc: |byte_buffer|::ByteBuffer = format_omega_exit_desc(omega_exit);
-                let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@desc.run);
+                let desc_slice: @[u8] = |pages|::as_slice::<u8>(@desc.run);
                 let updated: PlannerState = match desc.length <= desc_slice.length {
                     true ->
                         append_state_step(
@@ -2998,7 +2998,7 @@ public machine build_route_plan(
             true -> ensure_gamma_interpreter_step(move state),
             false -> {
                 let host_str: @[u8] = mode_name(gamma_mode);
-                let build_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@options.gamma_build_dir.run);
+                let build_slice: @[u8] = |pages|::as_slice::<u8>(@options.gamma_build_dir.run);
                 let use_existing: bool8 = options.has_gamma_build || has_shared_cold_dir;
                 let _unused_work_dir: @[u8] = work_dir;
                 let {
@@ -3020,7 +3020,7 @@ public machine build_route_plan(
                         },
                     false -> {
                         let description_buffer: |byte_buffer|::ByteBuffer = format_four("cold-build the ", host_str, " Gamma compiler from Alpha and Beta", "");
-                        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@description_buffer.run);
+                        let desc_slice: @[u8] = |pages|::as_slice::<u8>(@description_buffer.run);
                         let done: RoutePlanList = match description_buffer.length <= desc_slice.length {
                             true ->
                                 add_step(
@@ -3064,7 +3064,7 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort {
         let description_buffer: |byte_buffer|::ByteBuffer = format_four("reuse ", host_str, " cold build at ", build_dir_slice);
-        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@description_buffer.run);
+        let desc_slice: @[u8] = |pages|::as_slice::<u8>(@description_buffer.run);
         let done: RoutePlanList = match description_buffer.length <= desc_slice.length {
             true -> add_step(move plan, STEP_REUSE_COLD, gamma_mode, false, @desc_slice[0..description_buffer.length], "", "", build_dir_slice),
             false -> move plan
@@ -3158,8 +3158,8 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let artifact_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_buffer.run);
-        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compile_description.run);
+        let artifact_slice: @[u8] = |pages|::as_slice::<u8>(@artifact_buffer.run);
+        let desc_slice: @[u8] = |pages|::as_slice::<u8>(@compile_description.run);
         transition artifact_buffer.length <= artifact_slice.length && compile_description.length <= desc_slice.length {
             true ->
                 add_step(
@@ -3183,7 +3183,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let artifact_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_buffer.run);
+        let artifact_slice: @[u8] = |pages|::as_slice::<u8>(@artifact_buffer.run);
         transition artifact_buffer.length <= artifact_slice.length {
             true -> format_four("prepare ", @artifact_slice[0..artifact_buffer.length], " for ", target_str),
             false -> copy_slice_buffer("prepare image")
@@ -3199,8 +3199,8 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let artifact_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@artifact_buffer.run);
-        let desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@prepare_description.run);
+        let artifact_slice: @[u8] = |pages|::as_slice::<u8>(@artifact_buffer.run);
+        let desc_slice: @[u8] = |pages|::as_slice::<u8>(@prepare_description.run);
         transition artifact_buffer.length <= artifact_slice.length && prepare_description.length <= desc_slice.length {
             true ->
                 add_step(
@@ -3223,7 +3223,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let name_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_name.run);
+        let name_slice: @[u8] = |pages|::as_slice::<u8>(@source_name.run);
         transition source_name.length <= name_slice.length {
             true -> format_two(@name_slice[0..source_name.length], ".gamma"),
             false -> copy_slice_buffer("gamma-backend.gamma")
@@ -3270,9 +3270,9 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let name_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_name.run);
-        let source_file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_file.run);
-        let source_desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_desc.run);
+        let name_slice: @[u8] = |pages|::as_slice::<u8>(@source_name.run);
+        let source_file_slice: @[u8] = |pages|::as_slice::<u8>(@source_file.run);
+        let source_desc_slice: @[u8] = |pages|::as_slice::<u8>(@source_desc.run);
         let after_src: PlannerState = match source_file.length <= source_file_slice.length && source_desc.length <= source_desc_slice.length {
             true ->
                 append_state_step(
@@ -3321,8 +3321,8 @@ public machine build_route_plan(
                 let source_file: |byte_buffer|::ByteBuffer = format_backend_gamma_file(@source_name);
                 transition is_cached {
                     true -> {
-                        let name_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_name.run);
-                        let file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_file.run);
+                        let name_slice: @[u8] = |pages|::as_slice::<u8>(@source_name.run);
+                        let file_slice: @[u8] = |pages|::as_slice::<u8>(@source_file.run);
                         let cached_ref: |byte_buffer|::ByteBuffer = match gamma_mode == MODE_INTERPRET && source_file.length <= file_slice.length {
                             true -> format_two("reference|", @file_slice[0..source_file.length]),
                             false ->
@@ -3336,7 +3336,7 @@ public machine build_route_plan(
                         PlannerStepOutcome { state: move state, reference: move cached_ref }
                     },
                     false -> {
-                        let source_file_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source_file.run);
+                        let source_file_slice: @[u8] = |pages|::as_slice::<u8>(@source_file.run);
                         let source_desc: |byte_buffer|::ByteBuffer = match source_file.length <= source_file_slice.length {
                             true -> format_four("select the ", target_str, " Gamma backend -> ", @source_file_slice[0..source_file.length]),
                             false -> format_four("select the ", target_str, " Gamma backend", "")
@@ -3427,7 +3427,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let source_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@source.run);
+        let source_slice: @[u8] = |pages|::as_slice::<u8>(@source.run);
         match source.length <= source_slice.length && source.length > 0u64 {
             true -> copy_slice_buffer(@source_slice[0..source.length]),
             false -> copy_slice_buffer(fallback)
@@ -3617,7 +3617,7 @@ public machine build_route_plan(
             true -> {
                 let interp_step: PlannerStepOutcome = ensure_direct_delta_interpreter(move state, gamma_mode);
                 let PlannerStepOutcome { state as next_state, reference as base_ref } = move interp_step;
-                let base_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@base_ref.run);
+                let base_slice: @[u8] = |pages|::as_slice::<u8>(@base_ref.run);
                 let bound_ref: |byte_buffer|::ByteBuffer = match base_ref.length <= base_slice.length {
                     true -> format_three(@base_slice[0..base_ref.length], "|", source_file),
                     false -> copy_slice_buffer(source_file)
@@ -3664,10 +3664,10 @@ public machine build_route_plan(
                 let gamma_out: |byte_buffer|::ByteBuffer = format_two(name, ".gamma");
                 let translate_desc: |byte_buffer|::ByteBuffer = format_four("translate ", source_file, " to Gamma", "");
                 let translate_input: |byte_buffer|::ByteBuffer = format_three(source_file, "|", support_ref);
-                let gamma_out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_out.run);
-                let translate_desc_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@translate_desc.run);
-                let comp_ref_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_comp_ref.run);
-                let input_ref_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@translate_input.run);
+                let gamma_out_slice: @[u8] = |pages|::as_slice::<u8>(@gamma_out.run);
+                let translate_desc_slice: @[u8] = |pages|::as_slice::<u8>(@translate_desc.run);
+                let comp_ref_slice: @[u8] = |pages|::as_slice::<u8>(@delta_comp_ref.run);
+                let input_ref_slice: @[u8] = |pages|::as_slice::<u8>(@translate_input.run);
                 let after_trans: PlannerState = match gamma_out.length <= gamma_out_slice.length && translate_desc.length <= translate_desc_slice.length
                         && delta_comp_ref.length <= comp_ref_slice.length && translate_input.length <= input_ref_slice.length {
                     true ->
@@ -3715,7 +3715,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let gamma_out_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_out.run);
+        let gamma_out_slice: @[u8] = |pages|::as_slice::<u8>(@gamma_out.run);
         let gamma_safe_length: u64 = match gamma_out.length <= gamma_out_slice.length {
             true -> gamma_out.length,
             false -> 0u64
@@ -3750,7 +3750,7 @@ public machine build_route_plan(
                         };
                         let image_comp_step: PlannerStepOutcome = plan_native_image_compiler(move after_limit);
                         let PlannerStepOutcome { state as after_image_comp, reference as image_comp_ref } = move image_comp_step;
-                        let comp_ref_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@image_comp_ref.run);
+                        let comp_ref_slice: @[u8] = |pages|::as_slice::<u8>(@image_comp_ref.run);
                         let {
                             plan as image_plan,
                             has_gamma_interp,
@@ -3789,7 +3789,7 @@ public machine build_route_plan(
                     false -> {
                         let backend_step: PlannerStepOutcome = plan_backend(move after_trans, gamma_mode, target_mode);
                         let PlannerStepOutcome { state as after_be, reference as backend_ref } = move backend_step;
-                        let be_slice: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@backend_ref.run);
+                        let be_slice: @[u8] = |pages|::as_slice::<u8>(@backend_ref.run);
                         let {
                             plan as be_plan,
                             has_gamma_interp,

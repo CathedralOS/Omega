@@ -8,7 +8,7 @@ use ocreq_builder.omg as builder_mod;
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
 use {epsilon_bootstrap_common}/ocreq.omg as ocreq_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -257,9 +257,9 @@ public machine eval_three_named_sorted(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let r0: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin0_buf.run);
-        let r1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin1_buf.run);
-        let r2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin2_buf.run);
+        let r0: @[u8] = |pages|::as_slice::<u8>(@lin0_buf.run);
+        let r1: @[u8] = |pages|::as_slice::<u8>(@lin1_buf.run);
+        let r2: @[u8] = |pages|::as_slice::<u8>(@lin2_buf.run);
         let lin0: @[u8] = @r0[0..|bytes_mod|::min_u64(lin0_buf.length, r0.length)];
         let lin1: @[u8] = @r1[0..|bytes_mod|::min_u64(lin1_buf.length, r1.length)];
         let lin2: @[u8] = @r2[0..|bytes_mod|::min_u64(lin2_buf.length, r2.length)];
@@ -323,7 +323,7 @@ public machine eval_three_named_sorted(
                                                 |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                             },
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                                                let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                                                 let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::build_subject_and_eval(
                                                     repo_root,
                                                     work_dir,
@@ -829,8 +829,8 @@ public machine eval_two_named_plus_anon(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ir: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@io_lin_buf.run);
-        let pr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pkg_lin_buf.run);
+        let ir: @[u8] = |pages|::as_slice::<u8>(@io_lin_buf.run);
+        let pr: @[u8] = |pages|::as_slice::<u8>(@pkg_lin_buf.run);
         let ilin: @[u8] = @ir[0..|bytes_mod|::min_u64(io_lin_buf.length, ir.length)];
         let plin: @[u8] = @pr[0..|bytes_mod|::min_u64(pkg_lin_buf.length, pr.length)];
         mutable io_key: [u8; 32];
@@ -859,7 +859,7 @@ public machine eval_two_named_plus_anon(
                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as main_snaps_buf } -> {
-                                        let ms_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@main_snaps_buf.run);
+                                        let ms_raw: @[u8] = |pages|::as_slice::<u8>(@main_snaps_buf.run);
                                         let ms_slice: @[u8] = @ms_raw[0..|bytes_mod|::min_u64(main_snaps_buf.length, ms_raw.length)];
                                         match |bytes_mod|::buffer_open(io_snaps.length +| pkg_snaps.length +| ms_slice.length +| 1024u64) {
                                             |bytes_mod|::BufferOpenOutcome::Failed -> {
@@ -886,7 +886,7 @@ public machine eval_two_named_plus_anon(
                                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                                        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                                                        let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                                                         let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::build_subject_and_eval(
                                                             repo_root,
                                                             work_dir,
