@@ -60,6 +60,7 @@ public data SourceCheck [copy] {
     case PageAllocationFailed(pages: u64);
     case InvalidImports;
     case ImportedResolution(source_id: u64, refusal: |symbols|::ResolveRefusal);
+    case Reported;
     case Finished(outcome: |frontend|::ParseThroughCheckResult, position: |diagnostics|::Position);
 }
 
@@ -1957,6 +1958,7 @@ public machine bound_member_preparation(
             }
         },
         SourceCheck::ImportedResolution { source_id, refusal } -> |bound|::Preparation::ImportedResolution { source_id: source_id, refusal: refusal },
+        SourceCheck::Reported -> |bound|::Preparation::Reported,
         _ -> |bound|::Preparation::InvalidSources
     }
 }
