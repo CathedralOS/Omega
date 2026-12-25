@@ -115,6 +115,28 @@ public data OptKey [copy] {
     key: |cc|::RegisterConstraintKey;
 }
 
+public data KeyEmitResult [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+public data X86SelectedKeysLayout [copy] {
+    ok: bool8;
+    abi: u8;
+    has_hosted_io: bool8;
+    has_linux_syscalls: bool8;
+    call_unit: |rv|::SliceRange;
+    call_unit_mixed: |rv|::SliceRange;
+    call_scalar: |rv|::SliceRange;
+    call_normalized_foreign: |rv|::SliceRange;
+    call_aggregate: |rv|::SliceRange;
+    return_aggregate: |rv|::SliceRange;
+    return_float: |rv|::SliceRange;
+    return_i64: |cc|::RegisterConstraintKey;
+    return_unit: |cc|::RegisterConstraintKey;
+    total_written: u64;
+}
+
 public data TargetX86KeyCounts [copy] {
     valid: bool8;
     abi: u8;
@@ -1289,4 +1311,733 @@ public machine append_packed_memory_rows(
             }
         }
     }
+}
+
+// --- Selected-key bank builders & required-key emitter (`constraint_keys.rs`, `operation_keys.rs`) ---
+
+machine emit_key_range(
+    keys_out: @mutable [|cc|::RegisterConstraintKey],
+    current: KeyEmitResult,
+    family: u8,
+    first_variant: u32,
+    range_count: u64
+) -> KeyEmitResult {
+    transition !current.ok || current.count > 1000000000u64 || range_count > 1000000000u64 || first_variant > 2000000000u32 || current.count + range_count > keys_out.length {
+        true -> KeyEmitResult { ok: false, count: current.count },
+        false -> {
+            write_run(keys_out, current.count, family, first_variant, 0u64, range_count);
+            KeyEmitResult { ok: true, count: current.count + range_count }
+        }
+    }
+
+    machine write_run(
+        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        base: u64,
+        family: u8,
+        first_variant: u32,
+        offset: u64,
+        range_count: u64
+    )
+        requires offset <= range_count
+            && base <= 1000000000u64
+            && range_count <= 1000000000u64
+            && first_variant <= 2000000000u32
+            && base + range_count <= keys_out.length
+        terminates by range_count - offset {
+        transition offset < range_count {
+            true -> {
+                keys_out[base + offset] = |cc|::constraint_key(family, first_variant + (offset as u32));
+                write_run(keys_out, base, family, first_variant, offset + 1u64, range_count)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine empty_selected_keys_layout(
+) -> X86SelectedKeysLayout {
+    let empty_range: |rv|::SliceRange = |rv|::SliceRange { start: 0u64, end: 0u64 };
+    X86SelectedKeysLayout {
+        ok: false,
+        abi: ABI_NONE,
+        has_hosted_io: false,
+        has_linux_syscalls: false,
+        call_unit: empty_range,
+        call_unit_mixed: empty_range,
+        call_scalar: empty_range,
+        call_normalized_foreign: empty_range,
+        call_aggregate: empty_range,
+        return_aggregate: empty_range,
+        return_float: empty_range,
+        return_i64: key_ret(0u32),
+        return_unit: key_ret(0u32),
+        total_written: 0u64
+    }
+}
+
+machine build_selected_keys_into(
+    abi: u8,
+    include_linux_syscalls: bool8,
+    has_hosted_io: bool8,
+    merge_sysv_private: bool8,
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> X86SelectedKeysLayout {
+    transition abi != ABI_SYSTEM_V && abi != ABI_MICROSOFT {
+        true -> empty_selected_keys_layout(),
+        false -> {
+            let is_ms: bool8 = abi == ABI_MICROSOFT;
+            let call_fam: u8 = |cc|::CONSTRAINT_FAMILY_CALL;
+            let ret_fam: u8 = |cc|::CONSTRAINT_FAMILY_RETURN;
+            let sc_fam: u8 = |cc|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+            let c0: KeyEmitResult = KeyEmitResult { ok: true, count: 0u64 };
+
+            // 1. call_unit
+            let unit_start: u64 = c0.count;
+            let c1: KeyEmitResult = match is_ms {
+                true -> emit_key_range(keys_out, c0, call_fam, 720u32, MS_UNIT_CALL_KEY_COUNT),
+                false -> emit_key_range(keys_out, c0, call_fam, 740u32, SYSV_UNIT_CALL_KEY_COUNT)
+            };
+            let c2: KeyEmitResult = match is_ms && merge_sysv_private {
+                true -> emit_key_range(keys_out, c1, call_fam, 740u32, SYSV_UNIT_CALL_KEY_COUNT),
+                false -> c1
+            };
+            let call_unit_range: |rv|::SliceRange = |rv|::SliceRange { start: unit_start, end: c2.count };
+
+            // 2. call_unit_mixed
+            let mixed_start: u64 = c2.count;
+            let c3: KeyEmitResult = match is_ms {
+                true -> emit_key_range(keys_out, c2, call_fam, 900u32, MS_MIXED_UNIT_KEY_COUNT),
+                false -> emit_key_range(keys_out, c2, call_fam, 800u32, SYSV_MIXED_UNIT_KEY_COUNT)
+            };
+            let c4: KeyEmitResult = match is_ms && merge_sysv_private {
+                true -> emit_key_range(keys_out, c3, call_fam, 800u32, SYSV_MIXED_UNIT_KEY_COUNT),
+                false -> c3
+            };
+            let call_unit_mixed_range: |rv|::SliceRange = |rv|::SliceRange { start: mixed_start, end: c4.count };
+
+            // 3. call_scalar
+            let scalar_start: u64 = c4.count;
+            let c5: KeyEmitResult = match is_ms {
+                true -> {
+                    let s1: KeyEmitResult = emit_key_range(keys_out, c4, call_fam, 12u32, MS_REG_CALL_KEY_COUNT);
+                    emit_key_range(keys_out, s1, call_fam, 1800u32, MS_FLOAT_CALL_KEY_COUNT)
+                },
+                false -> {
+                    let s1: KeyEmitResult = emit_key_range(keys_out, c4, call_fam, 2u32, SYSV_REG_CALL_KEY_COUNT);
+                    emit_key_range(keys_out, s1, call_fam, 1600u32, SYSV_FLOAT_CALL_KEY_COUNT)
+                }
+            };
+            let c6: KeyEmitResult = match is_ms && merge_sysv_private {
+                true -> {
+                    let s1: KeyEmitResult = emit_key_range(keys_out, c5, call_fam, 2u32, SYSV_REG_CALL_KEY_COUNT);
+                    emit_key_range(keys_out, s1, call_fam, 1600u32, SYSV_FLOAT_CALL_KEY_COUNT)
+                },
+                false -> c5
+            };
+            let call_scalar_range: |rv|::SliceRange = |rv|::SliceRange { start: scalar_start, end: c6.count };
+
+            // 4. call_normalized_foreign (native ABI only + optional Linux syscalls)
+            let foreign_start: u64 = c6.count;
+            let c7: KeyEmitResult = match is_ms {
+                true -> emit_key_range(keys_out, c6, call_fam, CALL_NORM_FOREIGN_MS, 1u64),
+                false -> emit_key_range(keys_out, c6, call_fam, CALL_NORM_FOREIGN_SYSV, 1u64)
+            };
+            let c8: KeyEmitResult = match include_linux_syscalls {
+                true -> emit_key_range(keys_out, c7, sc_fam, 100u32, LINUX_SYSCALL_KEY_COUNT),
+                false -> c7
+            };
+            let call_foreign_range: |rv|::SliceRange = |rv|::SliceRange { start: foreign_start, end: c8.count };
+
+            // 5. call_aggregate
+            let agg_start: u64 = c8.count;
+            let c9: KeyEmitResult = match is_ms {
+                true -> emit_ms_aggregate_keys(keys_out, c8),
+                false -> emit_sysv_aggregate_keys(keys_out, c8)
+            };
+            let c10: KeyEmitResult = match is_ms && merge_sysv_private {
+                true -> emit_sysv_aggregate_keys(keys_out, c9),
+                false -> c9
+            };
+            let call_agg_range: |rv|::SliceRange = |rv|::SliceRange { start: agg_start, end: c10.count };
+
+            // 6. return_aggregate
+            let ret_agg_start: u64 = c10.count;
+            let c11: KeyEmitResult = match is_ms {
+                true -> emit_key_range(keys_out, c10, ret_fam, 12u32, MS_AGG_RET_KEY_COUNT),
+                false -> {
+                    let r1: KeyEmitResult = emit_key_range(keys_out, c10, ret_fam, 10u32, SYSV_AGG_RET_KEY_COUNT);
+                    emit_key_range(keys_out, r1, ret_fam, RET_VEC128_SYSV, 1u64)
+                }
+            };
+            let c12: KeyEmitResult = match is_ms && merge_sysv_private {
+                true -> {
+                    let r1: KeyEmitResult = emit_key_range(keys_out, c11, ret_fam, 10u32, SYSV_AGG_RET_KEY_COUNT);
+                    emit_key_range(keys_out, r1, ret_fam, RET_VEC128_SYSV, 1u64)
+                },
+                false -> c11
+            };
+            let ret_agg_range: |rv|::SliceRange = |rv|::SliceRange { start: ret_agg_start, end: c12.count };
+
+            // 7. return_float (native ABI only)
+            let ret_flt_start: u64 = c12.count;
+            let c13: KeyEmitResult = match is_ms {
+                true -> emit_key_range(keys_out, c12, ret_fam, RET_FLOAT_MS, 1u64),
+                false -> emit_key_range(keys_out, c12, ret_fam, RET_FLOAT_SYSV, 1u64)
+            };
+            let ret_flt_range: |rv|::SliceRange = |rv|::SliceRange { start: ret_flt_start, end: c13.count };
+
+            let ret_i64: |cc|::RegisterConstraintKey = match is_ms {
+                true -> key_ret(RET_MICROSOFT_I64),
+                false -> key_ret(RET_SYSTEM_V_I64)
+            };
+            let ret_unit: |cc|::RegisterConstraintKey = match is_ms {
+                true -> key_ret(RET_MICROSOFT_UNIT),
+                false -> key_ret(RET_SYSTEM_V_UNIT)
+            };
+            transition !c13.ok {
+                true -> empty_selected_keys_layout(),
+                false ->
+                    X86SelectedKeysLayout {
+                        ok: true,
+                        abi: abi,
+                        has_hosted_io: has_hosted_io,
+                        has_linux_syscalls: include_linux_syscalls,
+                        call_unit: call_unit_range,
+                        call_unit_mixed: call_unit_mixed_range,
+                        call_scalar: call_scalar_range,
+                        call_normalized_foreign: call_foreign_range,
+                        call_aggregate: call_agg_range,
+                        return_aggregate: ret_agg_range,
+                        return_float: ret_flt_range,
+                        return_i64: ret_i64,
+                        return_unit: ret_unit,
+                        total_written: c13.count
+                    }
+            }
+        }
+    }
+
+    machine emit_sysv_aggregate_keys(
+        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        current: KeyEmitResult
+    ) -> KeyEmitResult {
+        let call_fam: u8 = |cc|::CONSTRAINT_FAMILY_CALL;
+        let a1: KeyEmitResult = emit_key_range(keys_out, current, call_fam, 1000u32, SYSV_AGG_CALL_KEY_COUNT);
+        let a2: KeyEmitResult = emit_key_range(keys_out, a1, call_fam, 1100u32, SYSV_MIXED_AGG_KEY_COUNT);
+        let a3: KeyEmitResult = emit_key_range(keys_out, a2, call_fam, 2200u32, SYSV_INDIRECT_AGG_KEY_COUNT);
+        emit_key_range(keys_out, a3, call_fam, 4000u32, SYSV_VEC128_AGG_KEY_COUNT)
+    }
+
+    machine emit_ms_aggregate_keys(
+        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        current: KeyEmitResult
+    ) -> KeyEmitResult {
+        let call_fam: u8 = |cc|::CONSTRAINT_FAMILY_CALL;
+        let a1: KeyEmitResult = emit_key_range(keys_out, current, call_fam, 1020u32, MS_AGG_CALL_KEY_COUNT);
+        let a2: KeyEmitResult = emit_key_range(keys_out, a1, call_fam, 1220u32, MS_MIXED_AGG_KEY_COUNT);
+        emit_key_range(keys_out, a2, call_fam, 2300u32, MS_INDIRECT_AGG_KEY_COUNT)
+    }
+}
+
+// Emits a single ABI call bank into `keys_out` (without merging System V into Microsoft
+// or appending Linux syscalls; mirrors `constraint_keys.rs::x86_64_call_bank`).
+public machine x86_64_call_bank(
+    abi: u8,
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> X86SelectedKeysLayout {
+    build_selected_keys_into(abi, false, false, false, keys_out)
+}
+
+// Emits the full target-selected call-family and syscall constraint keys into `keys_out`
+// (mirrors `constraint_keys.rs::x86_64_selected_constraint_keys`).
+public machine x86_64_selected_constraint_keys(
+    target: |tp|::NativeTarget,
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> X86SelectedKeysLayout {
+    let abi: u8 = x86_64_selected_abi(target);
+    let is_elf: bool8 = target.object_format == |tp|::FMT_ELF;
+    let is_hosted: bool8 = |hk|::hosted_syscall_target(target);
+    let merge_private: bool8 = abi == ABI_MICROSOFT;
+    build_selected_keys_into(abi, is_elf, is_hosted, merge_private, keys_out)
+}
+
+// Emits all 1070 canonical sorted required x86-64 register constraint keys into `keys_out`
+// (mirrors `operation_keys.rs::x86_64_required_register_constraints` 1:1).
+public machine x86_64_required_register_constraints(
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> KeyEmitResult {
+    let call_fam: u8 = |cc|::CONSTRAINT_FAMILY_CALL;
+    let ret_fam: u8 = |cc|::CONSTRAINT_FAMILY_RETURN;
+    let sc_fam: u8 = |cc|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+    let asm_fam: u8 = |cc|::CONSTRAINT_FAMILY_INLINE_ASSEMBLY;
+    let c0: KeyEmitResult = KeyEmitResult { ok: true, count: 0u64 };
+
+    // Call family (15 contiguous sorted runs).
+    let c1: KeyEmitResult = emit_key_range(keys_out, c0, call_fam, 0u32, 17u64);
+    let c2: KeyEmitResult = emit_key_range(keys_out, c1, call_fam, 720u32, 5u64);
+    let c3: KeyEmitResult = emit_key_range(keys_out, c2, call_fam, 740u32, 10u64);
+    let c4: KeyEmitResult = emit_key_range(keys_out, c3, call_fam, 800u32, 56u64);
+    let c5: KeyEmitResult = emit_key_range(keys_out, c4, call_fam, 900u32, 26u64);
+    let c6: KeyEmitResult = emit_key_range(keys_out, c5, call_fam, 1000u32, 25u64);
+    let c7: KeyEmitResult = emit_key_range(keys_out, c6, call_fam, 1100u32, 112u64);
+    let c8: KeyEmitResult = emit_key_range(keys_out, c7, call_fam, 1220u32, 26u64);
+    let c9: KeyEmitResult = emit_key_range(keys_out, c8, call_fam, 1600u32, 119u64);
+    let c10: KeyEmitResult = emit_key_range(keys_out, c9, call_fam, 1800u32, 57u64);
+    let c11: KeyEmitResult = emit_key_range(keys_out, c10, call_fam, 2200u32, 57u64);
+    let c12: KeyEmitResult = emit_key_range(keys_out, c11, call_fam, 2300u32, 15u64);
+    let c13: KeyEmitResult = emit_key_range(keys_out, c12, call_fam, 3000u32, 1u64);
+    let c14: KeyEmitResult = emit_key_range(keys_out, c13, call_fam, 3300u32, 1u64);
+    let c15: KeyEmitResult = emit_key_range(keys_out, c14, call_fam, 4000u32, 63u64);
+
+    // Return, SystemCall, InlineAssembly families.
+    let c16: KeyEmitResult = emit_key_range(keys_out, c15, ret_fam, 0u32, 4u64);
+    let c17: KeyEmitResult = emit_key_range(keys_out, c16, ret_fam, 10u32, 3u64);
+    let c18: KeyEmitResult = emit_key_range(keys_out, c17, ret_fam, 1600u32, 2u64);
+    let c19: KeyEmitResult = emit_key_range(keys_out, c18, ret_fam, 4000u32, 1u64);
+    let c20: KeyEmitResult = emit_key_range(keys_out, c19, sc_fam, 0u32, 1u64);
+    let c21: KeyEmitResult = emit_key_range(keys_out, c20, sc_fam, 100u32, 14u64);
+    let c22: KeyEmitResult = emit_key_range(keys_out, c21, asm_fam, 0u32, 1u64);
+
+    emit_instruction_required_keys(keys_out, c22)
+
+    machine emit_instruction_required_keys(
+        keys_out: @mutable [|cc|::RegisterConstraintKey],
+        current: KeyEmitResult
+    ) -> KeyEmitResult {
+        let insn_fam: u8 = |cc|::CONSTRAINT_FAMILY_INSTRUCTION;
+        let i1: KeyEmitResult = emit_key_range(keys_out, current, insn_fam, 0u32, 11u64);
+        let i2: KeyEmitResult = emit_key_range(keys_out, i1, insn_fam, 54u32, 21u64);
+        let i3: KeyEmitResult = emit_key_range(keys_out, i2, insn_fam, 700u32, 7u64);
+        let i4: KeyEmitResult = emit_key_range(keys_out, i3, insn_fam, 710u32, 6u64);
+        let i5: KeyEmitResult = emit_key_range(keys_out, i4, insn_fam, 730u32, 3u64);
+        let i6: KeyEmitResult = emit_key_range(keys_out, i5, insn_fam, 734u32, 3u64);
+        let i7: KeyEmitResult = emit_key_range(keys_out, i6, insn_fam, 747u32, 1u64);
+        let i8: KeyEmitResult = emit_key_range(keys_out, i7, insn_fam, 753u32, 7u64);
+        let i9: KeyEmitResult = emit_key_range(keys_out, i8, insn_fam, 780u32, 1u64);
+        let i10: KeyEmitResult = emit_key_range(keys_out, i9, insn_fam, 785u32, 9u64);
+        let i11: KeyEmitResult = emit_key_range(keys_out, i10, insn_fam, 801u32, 48u64);
+        let i12: KeyEmitResult = emit_key_range(keys_out, i11, insn_fam, 900u32, 24u64);
+        let i13: KeyEmitResult = emit_key_range(keys_out, i12, insn_fam, 960u32, 33u64);
+        let i14: KeyEmitResult = emit_key_range(keys_out, i13, insn_fam, 1000u32, 28u64);
+        let i15: KeyEmitResult = emit_key_range(keys_out, i14, insn_fam, 1034u32, 19u64);
+        let i16: KeyEmitResult = emit_key_range(keys_out, i15, insn_fam, 1055u32, 151u64);
+        let i17: KeyEmitResult = emit_key_range(keys_out, i16, insn_fam, 1240u32, 44u64);
+        let i18: KeyEmitResult = emit_key_range(keys_out, i17, insn_fam, 1290u32, 2u64);
+        let i19: KeyEmitResult = emit_key_range(keys_out, i18, insn_fam, 1500u32, 7u64);
+        let i20: KeyEmitResult = emit_key_range(keys_out, i19, insn_fam, 1902u32, 5u64);
+        let i21: KeyEmitResult = emit_key_range(keys_out, i20, insn_fam, 1998u32, 1u64);
+        let i22: KeyEmitResult = emit_key_range(keys_out, i21, insn_fam, 2100u32, 1u64);
+        emit_key_range(keys_out, i22, insn_fam, 2600u32, 22u64)
+    }
+}
+
+// --- Calling-convention constraint row emitters (`calling/*.rs`) ---
+
+machine find_row_by_key_linear(
+    rows: @[|cc|::RegisterInstructionConstraint],
+    row_len: u64,
+    target_key: |cc|::RegisterConstraintKey,
+    row_index: u64
+) -> u64
+    requires row_len <= rows.length && row_index <= row_len
+    ensures result <= row_len
+    terminates by row_len - row_index {
+    transition row_index < row_len {
+        true -> {
+            transition |cc|::constraint_key_eq(rows[row_index].key, target_key) {
+                true -> row_index,
+                false -> find_row_by_key_linear(rows, row_len, target_key, row_index + 1u64)
+            }
+        },
+        false -> row_len
+    }
+}
+
+machine fail_call_cursor(
+    current: CallRowPoolCursor
+) -> CallRowPoolCursor {
+    CallRowPoolCursor {
+        ok: false,
+        row_len: current.row_len,
+        op_len: current.op_len,
+        unit_len: current.unit_len
+    }
+}
+
+machine append_xmm0_return_row(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    current: CallRowPoolCursor,
+    base_return_key: |cc|::RegisterConstraintKey,
+    new_return_key: |cc|::RegisterConstraintKey
+) -> CallRowPoolCursor {
+    transition !current.ok || current.row_len >= rows.length || current.row_len > 65535u64 || current.op_len >= op_pool.length {
+        true -> fail_call_cursor(current),
+        false -> {
+            let found_index: u64 = find_row_by_key_linear(@rows[..], current.row_len, base_return_key, 0u64);
+            transition found_index >= current.row_len {
+                true -> fail_call_cursor(current),
+                false -> {
+                    let base_row: |cc|::RegisterInstructionConstraint = rows[found_index];
+                    let op_start: u64 = current.op_len;
+                    op_pool[op_start] = fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_VECTOR128, |pm|::VIEW_XMM0_BASE);
+                    rows[current.row_len] = |cc|::RegisterInstructionConstraint {
+                        id: current.row_len as u16,
+                        key: new_return_key,
+                        operands: |rv|::SliceRange { start: op_start, end: op_start + 1u64 },
+                        implicit_uses: base_row.implicit_uses,
+                        implicit_defs: base_row.implicit_defs,
+                        clobbers: base_row.clobbers
+                    };
+                    CallRowPoolCursor {
+                        ok: true,
+                        row_len: current.row_len + 1u64,
+                        op_len: op_start + 1u64,
+                        unit_len: current.unit_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine derive_call_range_with_defs(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: CallRowPoolCursor,
+    input_first_variant: u32,
+    output_first_variant: u32,
+    range_count: u64,
+    extra_count: u8,
+    extra0: |cc|::RegisterOperandConstraint,
+    extra1: |cc|::RegisterOperandConstraint,
+    strip_lo0: u16,
+    strip_hi0: u16,
+    strip_lo1: u16,
+    strip_hi1: u16
+) -> CallRowPoolCursor {
+    transition !current.ok || range_count > 256u64 || input_first_variant > 2000000000u32 || output_first_variant > 2000000000u32 {
+        true -> fail_call_cursor(current),
+        false ->
+            walk(
+                rows,
+                op_pool,
+                unit_pool,
+                current,
+                input_first_variant,
+                output_first_variant,
+                0u64,
+                range_count,
+                extra_count,
+                extra0,
+                extra1,
+                strip_lo0,
+                strip_hi0,
+                strip_lo1,
+                strip_hi1
+            )
+    }
+
+    machine walk(
+        rows: @mutable [|cc|::RegisterInstructionConstraint],
+        op_pool: @mutable [|cc|::RegisterOperandConstraint],
+        unit_pool: @mutable [u16],
+        current: CallRowPoolCursor,
+        input_first_variant: u32,
+        output_first_variant: u32,
+        offset: u64,
+        range_count: u64,
+        extra_count: u8,
+        extra0: |cc|::RegisterOperandConstraint,
+        extra1: |cc|::RegisterOperandConstraint,
+        strip_lo0: u16,
+        strip_hi0: u16,
+        strip_lo1: u16,
+        strip_hi1: u16
+    ) -> CallRowPoolCursor
+        requires offset <= range_count && range_count <= 256u64 && input_first_variant <= 2000000000u32 && output_first_variant <= 2000000000u32
+        terminates by range_count - offset {
+        transition offset < range_count && current.ok {
+            true -> {
+                transition current.row_len > rows.length {
+                    true -> fail_call_cursor(current),
+                    false -> {
+                        let input_key: |cc|::RegisterConstraintKey = key_call(input_first_variant + (offset as u32));
+                        let found_index: u64 = find_row_by_key_linear(@rows[..], current.row_len, input_key, 0u64);
+                        transition found_index >= current.row_len {
+                            true -> fail_call_cursor(current),
+                            false -> {
+                                let source_row: |cc|::RegisterInstructionConstraint = rows[found_index];
+                                let next_cursor: CallRowPoolCursor = derive_call_row_with_result_defs(
+                                    rows,
+                                    op_pool,
+                                    unit_pool,
+                                    current,
+                                    source_row,
+                                    key_call(output_first_variant + (offset as u32)),
+                                    extra_count,
+                                    extra0,
+                                    extra1,
+                                    strip_lo0,
+                                    strip_hi0,
+                                    strip_lo1,
+                                    strip_hi1
+                                );
+                                walk(
+                                    rows,
+                                    op_pool,
+                                    unit_pool,
+                                    next_cursor,
+                                    input_first_variant,
+                                    output_first_variant,
+                                    offset + 1u64,
+                                    range_count,
+                                    extra_count,
+                                    extra0,
+                                    extra1,
+                                    strip_lo0,
+                                    strip_hi0,
+                                    strip_lo1,
+                                    strip_hi1
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            false -> current
+        }
+    }
+}
+
+// Appends normalized foreign call rows (`call(3000)` System V, `call(3300)` Microsoft)
+// cloned from the 0-arg register-unit call rows (`mixed_calls.rs::append_normalized_foreign_constraints`).
+public machine append_x86_64_normalized_foreign_constraints(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: CallRowPoolCursor
+) -> CallRowPoolCursor {
+    let dummy: |cc|::RegisterOperandConstraint = op_def_rax();
+    let after_sysv: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        current,
+        740u32,
+        CALL_NORM_FOREIGN_SYSV,
+        1u64,
+        0u8,
+        dummy,
+        dummy,
+        1u16,
+        0u16,
+        1u16,
+        0u16
+    );
+    derive_call_range_with_defs(rows, op_pool, unit_pool, after_sysv, 720u32, CALL_NORM_FOREIGN_MS, 1u64, 0u8, dummy, dummy, 1u16, 0u16, 1u16, 0u16)
+}
+
+// Appends mixed-bank aggregate-return call rows: System V `call(1100..1212)` (56 rax + 56 rax/rdx)
+// and Microsoft `call(1220..1246)` (26 rax) (`mixed_aggregate_calls.rs::append_constraints`).
+public machine append_x86_64_mixed_aggregate_call_constraints(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: CallRowPoolCursor
+) -> CallRowPoolCursor {
+    let rax_def: |cc|::RegisterOperandConstraint = op_def_rax();
+    let rdx_def: |cc|::RegisterOperandConstraint = op_def_rdx();
+    let after_sysv_1: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        current,
+        800u32,
+        1100u32,
+        SYSV_MIXED_UNIT_KEY_COUNT,
+        1u8,
+        rax_def,
+        rdx_def,
+        0u16,
+        3u16,
+        1u16,
+        0u16
+    );
+    let after_sysv_2: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        after_sysv_1,
+        800u32,
+        1156u32,
+        SYSV_MIXED_UNIT_KEY_COUNT,
+        2u8,
+        rax_def,
+        rdx_def,
+        0u16,
+        3u16,
+        12u16,
+        15u16
+    );
+    derive_call_range_with_defs(rows, op_pool, unit_pool, after_sysv_2, 900u32, 1220u32, MS_MIXED_UNIT_KEY_COUNT, 1u8, rax_def, rdx_def, 0u16, 3u16, 1u16, 0u16)
+}
+
+// Appends System V 128-bit vector-aggregate call rows (`call(4000..4063)`) and return row
+// (`ret(4000)`) (`vector_calls.rs::append_constraints`).
+public machine append_x86_64_vector_call_constraints(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: CallRowPoolCursor
+) -> CallRowPoolCursor {
+    let xmm0_def: |cc|::RegisterOperandConstraint = op_def_xmm0();
+    let after_abi: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        current,
+        740u32,
+        4000u32,
+        7u64,
+        1u8,
+        xmm0_def,
+        xmm0_def,
+        64u16,
+        64u16,
+        1u16,
+        0u16
+    );
+    let after_mixed: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        after_abi,
+        800u32,
+        4007u32,
+        SYSV_MIXED_UNIT_KEY_COUNT,
+        1u8,
+        xmm0_def,
+        xmm0_def,
+        64u16,
+        64u16,
+        1u16,
+        0u16
+    );
+    append_xmm0_return_row(rows, op_pool, after_mixed, key_ret(RET_SYSTEM_V_I64), key_ret(RET_VEC128_SYSV))
+}
+
+// Appends scalar-float call and return constraint rows for System V (`call(1600..1719)`, `ret(1600)`)
+// and Microsoft (`call(1800..1857)`, `ret(1601)`) (`float_scalar_calls.rs::append_constraints`).
+public machine append_x86_64_float_scalar_call_constraints(
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    current: CallRowPoolCursor
+) -> CallRowPoolCursor {
+    let xmm0_def: |cc|::RegisterOperandConstraint = op_def_xmm0();
+    let rax_def: |cc|::RegisterOperandConstraint = op_def_rax();
+
+    // System V: 7 abi-unit + 56 mixed-unit with xmm0 def, then 56 mixed-unit with rax def, then ret(1600).
+    let s1: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        current,
+        740u32,
+        1600u32,
+        7u64,
+        1u8,
+        xmm0_def,
+        xmm0_def,
+        64u16,
+        64u16,
+        1u16,
+        0u16
+    );
+    let s2: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        s1,
+        800u32,
+        1607u32,
+        SYSV_MIXED_UNIT_KEY_COUNT,
+        1u8,
+        xmm0_def,
+        xmm0_def,
+        64u16,
+        64u16,
+        1u16,
+        0u16
+    );
+    let s3: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        s2,
+        800u32,
+        1663u32,
+        SYSV_MIXED_UNIT_KEY_COUNT,
+        1u8,
+        rax_def,
+        rax_def,
+        0u16,
+        3u16,
+        1u16,
+        0u16
+    );
+    let s4: CallRowPoolCursor = append_xmm0_return_row(rows, op_pool, s3, key_ret(RET_SYSTEM_V_I64), key_ret(RET_FLOAT_SYSV));
+
+    // Microsoft: 5 reg-unit + 26 mixed-unit with xmm0 def, then 26 mixed-unit with rax def, then ret(1601).
+    let m1: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        s4,
+        720u32,
+        1800u32,
+        MS_UNIT_CALL_KEY_COUNT,
+        1u8,
+        xmm0_def,
+        xmm0_def,
+        64u16,
+        64u16,
+        1u16,
+        0u16
+    );
+    let m2: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        m1,
+        900u32,
+        1805u32,
+        MS_MIXED_UNIT_KEY_COUNT,
+        1u8,
+        xmm0_def,
+        xmm0_def,
+        64u16,
+        64u16,
+        1u16,
+        0u16
+    );
+    let m3: CallRowPoolCursor = derive_call_range_with_defs(
+        rows,
+        op_pool,
+        unit_pool,
+        m2,
+        900u32,
+        1831u32,
+        MS_MIXED_UNIT_KEY_COUNT,
+        1u8,
+        rax_def,
+        rax_def,
+        0u16,
+        3u16,
+        1u16,
+        0u16
+    );
+    append_xmm0_return_row(rows, op_pool, m3, key_ret(RET_MICROSOFT_I64), key_ret(RET_FLOAT_MS))
 }
