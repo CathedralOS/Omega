@@ -516,7 +516,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(
                 FixedImageOperation::ProgramImageRetainedSuffixStart,
             )),
             requirement_schema: None,
-            target: Some(FixedImageOperation::TARGET.to_owned()),
+            target: Some(FixedImageOperation::TARGET.into()),
             realization,
             realization_package: None,
             provider: Some(owner),
@@ -606,7 +606,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(
             }
         }
         let selection = TerminalProviderSelection {
-            target: FixedImageOperation::TARGET.to_owned(),
+            target: FixedImageOperation::TARGET.into(),
             composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             schema_declaration: schema_decl_id,
             schema_application: service_id.1,

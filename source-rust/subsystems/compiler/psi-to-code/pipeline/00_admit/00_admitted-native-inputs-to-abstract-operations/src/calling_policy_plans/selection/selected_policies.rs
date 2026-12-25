@@ -106,7 +106,7 @@ fn admit_calling_policy_providers(
         .interfaces
         .provider_selections
         .iter()
-        .any(|row| row.target == target)
+        .any(|row| row.target.as_ref() == target)
     {
         let selected = psi_target_layouts::terminal_target_context(artifact.view(), target);
         let selected_entry = selected

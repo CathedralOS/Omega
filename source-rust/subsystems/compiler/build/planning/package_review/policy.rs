@@ -933,12 +933,12 @@ pub(super) fn project(
         .provider_selections
         .iter()
         .all(|selection| {
-            selection.target != target.target_name()
+            selection.target.as_ref() != target.target_name()
                 || selection
                     .provider_package
                     .is_some_and(|owner| owner != package)
                 || selected_plans.iter().any(|plan| {
-                    plan.target == selection.target
+                    plan.target.as_str() == selection.target.as_ref()
                         && module
                             .identities
                             .text(selection.provider_identity)
@@ -2103,7 +2103,7 @@ fn has_reviewed_other_target_provider(
         if selection.schema_application != service.identity {
             continue;
         }
-        if selection.target == target || selection.target.is_empty() {
+        if selection.target.as_ref() == target || selection.target.is_empty() {
             return false;
         }
         let mut proofs = module
@@ -2996,7 +2996,7 @@ mod external_provider_target_tests {
                 numeric_intrinsic: None,
                 sealed_intrinsic,
                 requirement_schema: None,
-                target: target.map(str::to_owned),
+                target: target.map(Into::into),
                 realization: terminal_psi::CheckedMachineDeclaration {
                     crypto_round: None,
                     machine: terminal_psi::NominalDeclarationIdentity::new(placeholder),

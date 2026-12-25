@@ -185,8 +185,8 @@ pub enum BoundaryReferenceDestination {
 /// A declaration-relative member in a public lifetime path, independent of a module’s local IDs.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LifetimeMember {
-    Field(String),
-    Case(String),
+    Field(std::sync::Arc<str>),
+    Case(std::sync::Arc<str>),
     AllElements,
     Referent,
     FixedIndex(u64),

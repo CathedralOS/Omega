@@ -264,7 +264,7 @@ pub(super) fn machine_caller_application_matches(
     for (argument, parameter) in arguments.iter().zip(&application.telescope) {
         match parameter {
             terminal_psi::ClosedReachParameter::Type { argument: expected } => {
-                if argument.as_ref() != expected.as_str() {
+                if argument.as_ref() != expected.as_ref() {
                     return Ok(false);
                 }
             }

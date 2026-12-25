@@ -272,7 +272,7 @@ fn selected_logical_providers(
         .interfaces
         .provider_selections
         .iter()
-        .filter(|choice| choice.target == target)
+        .filter(|choice| choice.target.as_ref() == target)
     {
         let schema = module.service_schema(choice.schema_declaration, choice.schema_application)?;
         let chosen = chosen_candidates(module, choice, &candidates);

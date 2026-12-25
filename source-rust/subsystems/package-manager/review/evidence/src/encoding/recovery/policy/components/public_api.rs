@@ -202,7 +202,7 @@ pub(in crate::encoding::recovery::policy::components::public_api) fn returned_bo
 fn lifetime_member(reader: &mut Reader<'_>) -> Result<terminal_psi::LifetimeMember, Error> {
     use terminal_psi::LifetimeMember::*;
     Ok(super::tag!(reader => {
-        0 => Field(reader.string()?), 1 => Case(reader.string()?),
+        0 => Field(reader.string()?.into()), 1 => Case(reader.string()?.into()),
         2 => AllElements, 3 => Referent, 4 => FixedIndex(reader.u64()?),
     }))
 }

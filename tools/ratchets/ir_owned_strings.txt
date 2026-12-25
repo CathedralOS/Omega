@@ -68,17 +68,13 @@
 3 source-rust/subsystems/compiler/psi/identities/applications/src/opaque_representations.rs
 1 source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/framing.rs
 1 source-rust/subsystems/compiler/psi/identities/table.rs
-2 source-rust/subsystems/compiler/psi/interfaces/boundary_machines.rs
 2 source-rust/subsystems/compiler/psi/interfaces/callbacks/callback_application.rs
 11 source-rust/subsystems/compiler/psi/interfaces/callbacks/callback_declarations.rs
 9 source-rust/subsystems/compiler/psi/interfaces/callbacks/calling_policies.rs
 5 source-rust/subsystems/compiler/psi/interfaces/callbacks/installed_interrupt.rs
 4 source-rust/subsystems/compiler/psi/interfaces/provider_contracts/applications.rs
 4 source-rust/subsystems/compiler/psi/interfaces/provider_contracts/conformances.rs
-1 source-rust/subsystems/compiler/psi/interfaces/provider_contracts/external_providers.rs
 8 source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs
-3 source-rust/subsystems/compiler/psi/interfaces/service_contracts/reach_applications.rs
-2 source-rust/subsystems/compiler/psi/interfaces/service_contracts/service_schemas.rs
 1 source-rust/subsystems/compiler/psi/layouts/geometry/layout.rs
 6 source-rust/subsystems/compiler/psi/layouts/geometry/layout_reports.rs
 6 source-rust/subsystems/compiler/psi/layouts/geometry/materialization_records.rs

@@ -401,7 +401,7 @@ fn close_program_demand(
                 .interfaces
                 .provider_selections
                 .iter()
-                .filter(|choice| choice.target == target_name)
+                .filter(|choice| choice.target.as_ref() == target_name)
             {
                 if let Ok(chosen_schema) =
                     module.service_schema(choice.schema_declaration, choice.schema_application)

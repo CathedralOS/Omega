@@ -554,7 +554,7 @@ pub(in crate::side_table_lowering) fn attach_side_table_closed_reach_application
             } else {
                 parameter_kinds.push(0);
                 telescope.push(ClosedReachParameter::Type {
-                    argument: format!("arg_{index}"),
+                    argument: format!("arg_{index}").into(),
                 });
             }
         }
@@ -1524,7 +1524,9 @@ pub(in crate::side_table_lowering) fn attach_boundary_slot_specialization_identi
                         break;
                     }
                     parameter_kinds.push(0u8);
-                    telescope.push(ClosedReachParameter::Type { argument: arg_text });
+                    telescope.push(ClosedReachParameter::Type {
+                        argument: arg_text.into(),
+                    });
                 }
                 syntax_trees::item::TypeParameterKind::Const { .. } => {
                     let arg_name = if let Some(sym) =

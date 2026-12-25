@@ -29,7 +29,7 @@ pub struct ExternalProviderConformance {
     pub numeric_intrinsic: Option<numerics::intrinsics::NumericIntrinsic>, // Requires `requirement_schema`; mutually exclusive with `sealed_intrinsic`.
     pub sealed_intrinsic: Option<crate::TerminalSealedNativeIntrinsic>, // Requires `binding == CompilerIntrinsic`; mutually exclusive with `numeric_intrinsic`.
     pub requirement_schema: Option<ExternalRequirementSchema>,
-    pub target: Option<String>, // When `Some`, must be non-empty.
+    pub target: Option<std::sync::Arc<str>>, // When `Some`, must be non-empty.
     pub realization: CheckedMachineDeclaration, // `contract` and any specialization commitments must be non-zero.
     pub realization_package: Option<PackageKeyIdentity>,
     pub provider: Option<ExternalProviderOwner>,
@@ -60,7 +60,7 @@ impl ExternalProviderConformance {
         }) {
             return Err("external provider has an incomplete requirement schema");
         }
-        if self.target.as_ref().is_some_and(String::is_empty)
+        if self.target.as_deref().is_some_and(str::is_empty)
             || self
                 .numeric_intrinsic
                 .is_some_and(|meaning| meaning.signature().is_none())

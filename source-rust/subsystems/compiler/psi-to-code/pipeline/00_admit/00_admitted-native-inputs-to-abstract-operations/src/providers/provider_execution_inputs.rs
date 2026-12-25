@@ -227,7 +227,7 @@ pub(crate) fn plan_inputs_and_review(
         .interfaces
         .provider_selections
         .iter()
-        .filter(|choice| choice.target == profile.target_name())
+        .filter(|choice| choice.target.as_ref() == profile.target_name())
         .map(|choice| (choice.schema_declaration, choice.schema_application))
         .collect::<Vec<_>>();
     // Admitted inbound callbacks and reached installed interrupt handlers can

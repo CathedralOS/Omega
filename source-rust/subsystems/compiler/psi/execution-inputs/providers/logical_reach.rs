@@ -1446,7 +1446,7 @@ pub fn admit_interpreted_providers(
             .interfaces
             .provider_selections
             .iter()
-            .any(|row| row.target == target)
+            .any(|row| row.target.as_ref() == target)
     {
         let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry else {
             return Err(vec![

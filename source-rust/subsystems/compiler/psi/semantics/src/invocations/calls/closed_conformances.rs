@@ -649,11 +649,11 @@ pub(crate) fn argument_matches(
         | (
             ClosedReachArgument::Proposition(identity),
             ClosedReachParameter::Proposition { argument },
-        ) => module.identities.text(*identity) == Some(argument.as_str()),
+        ) => module.identities.text(*identity) == Some(argument.as_ref()),
         (ClosedReachArgument::Const(identity), ClosedReachParameter::Type { argument })
             if application_identity::type_identity::is_runtime_value_carrier(argument) =>
         {
-            module.identities.text(*identity) == Some(argument.as_str())
+            module.identities.text(*identity) == Some(argument.as_ref())
         }
         (ClosedReachArgument::Const(identity), ClosedReachParameter::Const { argument })
         | (

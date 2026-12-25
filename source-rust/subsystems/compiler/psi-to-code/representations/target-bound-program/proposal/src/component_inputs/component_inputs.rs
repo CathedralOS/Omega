@@ -119,7 +119,7 @@ pub(super) fn local_adapters(
     let module = artifact.module();
     let mut required = Vec::new();
     for choice in &module.interfaces.provider_selections {
-        if choice.target != profile.target_name()
+        if choice.target.as_ref() != profile.target_name()
             || choice.composition_mode
                 != semantic_vocabulary::source_selections::CompositionMode::Independent
         {
@@ -132,7 +132,7 @@ pub(super) fn local_adapters(
             .provider_application
             .and_then(|index| module.identities.text(index));
         for plan in selected.plans() {
-            if plan.target != choice.target
+            if plan.target.as_str() != choice.target.as_ref()
                 || plan.provider_type_package_identity != choice.provider_package
                 || Some(plan.provider_type.as_str()) != provider_identity
                 || plan.provider_declaration.as_deref() != provider_declaration

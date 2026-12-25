@@ -58,7 +58,7 @@ pub(super) fn selected<'m>(
         };
         let target_class = SealedProviderTargetClass::for_target_name(&choice.target);
         let supply_target_matches = if intrinsic.requires_pinned_supply_target() {
-            supply.target.as_deref() == Some(choice.target.as_str())
+            supply.target.as_deref() == Some(choice.target.as_ref())
         } else {
             supply.target.is_none()
         };

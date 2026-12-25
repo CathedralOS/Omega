@@ -426,14 +426,14 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                 .provider_selections
                 .iter()
                 .any(|row| {
-                    row.target == selection.target_name
+                    row.target.as_ref() == selection.target_name
                         && row.schema_declaration == schema_declaration
                         && row.schema_application == schema_application
                 })
         {
             elaboration.module.interfaces.provider_selections.push(
                 terminal_psi::TerminalProviderSelection {
-                    target: selection.target_name.to_owned(),
+                    target: selection.target_name.into(),
                     composition_mode: selection.composition_mode,
                     schema_declaration,
                     schema_application,

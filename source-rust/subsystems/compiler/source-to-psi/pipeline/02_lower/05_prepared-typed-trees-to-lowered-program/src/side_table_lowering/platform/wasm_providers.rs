@@ -200,7 +200,7 @@ pub(super) fn attach(
             .ok_or("missing WebAssembly service")?
             .identity;
         let choice = terminal_psi::TerminalProviderSelection {
-            target: selection.target_name.as_ref().to_owned(),
+            target: std::sync::Arc::clone(&selection.target_name),
             composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             schema_declaration: schema,
             schema_application: service,
@@ -331,7 +331,7 @@ pub(super) fn attach(
         let mut surface = service_surface::ServiceSurface::default();
         for row in rows {
             let selection = &selections[row.selection];
-            if selection.target_name.as_ref() != choice.target
+            if selection.target_name != choice.target
                 || identities.text(choice.schema_declaration)
                     != Some(format!("toolchain::{}", selection.schema_name).as_str())
             {
