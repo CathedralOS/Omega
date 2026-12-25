@@ -68,7 +68,7 @@ public machine test_index_last_published_field(
     let last: u64 = fields - 1;
     bufs.vm.field_map_count = last;
     check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, |storage|::plain_layout()));
-    check(bufs.vm.field_map_count == last + 1 && last < bufs.vm.field_ids.length && |engine|::vm_field_id(@bufs.vm, last) == 4);
+    check(bufs.vm.field_map_count == last + 1 && last < |storage|::opt_len::<|storage|::FieldMeta>(@bufs.vm.field_meta) && |engine|::vm_field_id(@bufs.vm, last) == 4);
     bufs.vm.field_map_count = |storage|::MAX_FIELD_MAP;
     check(|storage|::register_field_map(@mutable bufs.vm, 5, 6, 8, 0, |storage|::plain_layout()));
     check(bufs.vm.field_map_count == |storage|::MAX_FIELD_MAP + 1 && |engine|::vm_field_id(@bufs.vm, last) == 4 && |engine|::vm_field_id(

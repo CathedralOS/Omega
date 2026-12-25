@@ -204,9 +204,9 @@ public machine vm_field_id(
     index: u64
 ) -> u64
     crashes? Trap {
-    let slice: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
+    let slice: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
-        true -> slice[index],
+        true -> slice[index].field_id,
         false -> {
             crash Trap;
         }
@@ -349,8 +349,18 @@ public machine set_vm_field_case_id(
             crash Trap;
         },
         false -> {
-            require_ok(|st|::opt_ensure_len_zeroed_in_place::<u64>(@mutable vm.field_case_ids, index + 1u64));
-            require_ok(|st|::opt_set_at::<u64>(@mutable vm.field_case_ids, index, value));
+            require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::FieldMeta>(@mutable vm.field_meta, index + 1u64));
+            let slice: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
+            transition index < slice.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    mutable entry: |st|::FieldMeta = slice[index];
+                    entry.case_id = value;
+                    require_ok(|st|::opt_set_at::<|st|::FieldMeta>(@mutable vm.field_meta, index, entry));
+                }
+            }
         }
     }
 }

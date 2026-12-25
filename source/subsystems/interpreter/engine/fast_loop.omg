@@ -151,10 +151,13 @@ machine resolve_machine_sig(
                                             slow
                                         },
                                         true -> {
+                                            let sc0_u64: bool8 = pcnt.value >= 1u32 && d0.scalar_type.tag == |places|::SCALAR_INTEGER && d0.scalar_type.sub_tag == |places|::INT_WIRE_UNSIGNED
+                                                && d0.scalar_type.width_bits == 64u16;
                                             let fast_sig: |st|::MachineParamSig = |st|::MachineParamSig {
                                                 status: |st|::SIG_STATUS_FAST,
                                                 scalar_count: pcnt.value as u8,
                                                 struct_count: scnt.value as u8,
+                                                sc0_is_u64: sc0_u64,
                                                 entry_block_slot: blk.slot as u32,
                                                 sc0_id: d0.identity,
                                                 sc0_ty: d0.scalar_type,
@@ -339,9 +342,8 @@ machine lookup_scalar_read_ident_encoded(
     zero: |vals|::ScalarVal
 ) -> u64 {
     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-    let idents_ro: @[u32] = |st|::opt_as_slice::<u32>(@vm.field_identities);
-    match field < vm.field_map_count && field < meta_ro.length && field < idents_ro.length && |paths|::same_scalar_type(meta_ro[field].zero, zero) {
-        true -> (idents_ro[field] as u64) + 1u64,
+    match field < vm.field_map_count && field < meta_ro.length && |paths|::same_scalar_type(meta_ro[field].zero, zero) {
+        true -> (meta_ro[field].identity as u64) + 1u64,
         false -> 0u64
     }
 }
@@ -391,9 +393,8 @@ machine lookup_byte_view_ident_encoded(
     slot: u64
 ) -> u64 {
     let meta_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-    let idents_ro: @[u32] = |st|::opt_as_slice::<u32>(@vm.field_identities);
-    match owner != 0u64 && slot < vm.field_map_count && slot < meta_ro.length && slot < idents_ro.length && meta_ro[slot].shared_byte_type != 0u64 {
-        true -> (idents_ro[slot] as u64) + 1u64,
+    match owner != 0u64 && slot < vm.field_map_count && slot < meta_ro.length && meta_ro[slot].shared_byte_type != 0u64 {
+        true -> (meta_ro[slot].identity as u64) + 1u64,
         false -> 0u64
     }
 }
@@ -1184,6 +1185,23 @@ machine exec_one_fast_op(
                         true -> 0u8,
                         false -> 2u8
                     },
+                |st|::FAST_OP_LIT_DIRECT_CALL -> {
+                    let ty: u64 = match fast.d != 0u64 {
+                        true -> fast.d,
+                        false -> resolve_fast_literal_type(semantic, machines, stypes, vm, machine_idx, op_index, fast.a)
+                    };
+                    let existing: |st|::IndexLookupResult = |st|::frame_get_place_slot(vm, fast.a);
+                    transition ty != 0u64 && !existing.found {
+                        false -> 2u8,
+                        true -> {
+                            commit_unit_charge(vm);
+                            match |st|::frame_set_literal_place_fast(vm, fast.a, ty, fast.b, fast.c) {
+                                true -> 0u8,
+                                false -> 2u8
+                            }
+                        }
+                    }
+                },
                 |st|::FAST_OP_ESTABLISH_LITERAL -> {
                     let ty: u64 = match fast.d != 0u64 {
                         true -> fast.d,
@@ -2432,6 +2450,139 @@ machine hot_verify_deref_btype(
     b_type != 0u64 && formal_type != 0u64 && hot_unwrap_ref_once(stypes, b_type) == formal_type
 }
 
+machine hot_check_deref_arg_ok(
+    stypes: @[|structural|::StructuralRow],
+    slot: @|st|::PlaceSlot,
+    expected_id: u64,
+    ra: u8,
+    formal_type: u64,
+    formal_mult: u8,
+    formal_acc: u8,
+    saved_btype: @mutable u64
+) -> bool8 {
+    match hot_struct_arg_deref_ok(slot, expected_id, ra, $saved_btype, formal_mult, formal_acc) {
+        true -> true,
+        false ->
+            match hot_verify_deref_btype(stypes, slot.binding.type_id, formal_type) && hot_struct_arg_deref_ok(
+                    slot,
+                    expected_id,
+                    ra,
+                    slot.binding.type_id,
+                    formal_mult,
+                    formal_acc
+                ) {
+                true -> {
+                    $saved_btype = slot.binding.type_id;
+                    true
+                },
+                false -> false
+            }
+    }
+}
+
+machine hot_store_u64_val_no_work(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    dst_id: u64,
+    res: u64
+) -> bool8
+    requires cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.dir_epoch != 0u32 {
+    let di: u64 = cur.dir_base +% dst_id;
+    match dst_id < cur.dir_span && di < dir_mut.length {
+        false -> false,
+        true -> {
+            let ep: u32 = dir_mut[di].scalar.epoch;
+            let raw_slot: u32 = dir_mut[di].scalar.slot;
+            match ep == cur.dir_epoch {
+                true -> {
+                    let sidx: u64 = (raw_slot & HOT_SLOT_INDEX_MASK) as u64;
+                    match sidx < scalars_mut.length && scalars_mut[sidx].id == dst_id {
+                        false -> false,
+                        true -> {
+                            match raw_slot >= HOT_U64_SLOT_BIT {
+                                true -> {
+                                    scalars_mut[sidx].val.lo = res;
+                                },
+                                false -> {
+                                    hot_write_u64_slot(@mutable scalars_mut[sidx], dst_id, res);
+                                    dir_mut[di].scalar.slot = (sidx as u32) | HOT_U64_SLOT_BIT;
+                                }
+                            };
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    let end: u64 = cur.scalar_top;
+                    hot_write_u64_slot(@mutable scalars_mut[end], dst_id, res);
+                    cur.s_count = cur.s_count +% 1u64;
+                    cur.s_max = match dst_id > cur.s_max {
+                        true -> dst_id,
+                        false -> cur.s_max
+                    };
+                    dir_mut[di].scalar.epoch = cur.dir_epoch;
+                    dir_mut[di].scalar.slot = (end as u32) | HOT_U64_SLOT_BIT;
+                    cur.scalar_top = end + 1u64;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine hot_write_literal_place_acc(
+    dst: @mutable |st|::PlaceSlot,
+    id: u64,
+    ty: u64,
+    off: u64,
+    len: u64,
+    acc: u8
+) {
+    let was_plain: bool8 = (dst.binding.kind == |st|::PLACE_BYTES_SEMANTIC || (dst.binding.kind == |st|::PLACE_HOME && !dst.binding.layout.writable))
+        && dst.binding.layout.cells_per_element == 1u64;
+    dst.id = id;
+    dst.binding.access = acc;
+    dst.binding.kind = |st|::PLACE_BYTES_SEMANTIC;
+    match was_plain {
+        true -> {},
+        false -> {
+            dst.binding.layout = |st|::ScalarViewLayout { cells_per_element: 1u64, .. };
+        }
+    };
+    dst.binding.root_id = 0u64;
+    dst.binding.type_id = ty;
+    dst.binding.offset = off;
+    dst.binding.len = len;
+    dst.binding.cap = len;
+    dst.binding.path.len = 0u8;
+    dst.binding.path.tags = 0u64;
+}
+
+machine hot_save_caller_frame_void2(
+    cf: @mutable |st|::CallFrame,
+    cur: @HotCursor,
+    p_count: u64,
+    p_max: u64
+)
+    requires cur.block_slot < HOT_MAX_U32_IDX {
+    cf.block_slot = cur.block_slot as u32;
+    cf.op_index = cur.op_index +% 2u64;
+    cf.ops_remaining = cur.ops_remaining -| 2u64;
+    cf.scalar_count = cur.s_count;
+    cf.max_scalar_id = cur.s_max;
+    cf.place_count = p_count;
+    cf.max_place_id = p_max;
+    cf.dir_base_enc = match cur.dir_span == HOT_DIR_WIN_SIZE && cur.dir_base < HOT_MAX_U32_IDX {
+        true -> (cur.dir_base + 1u64) as u32,
+        false -> 0u32
+    };
+    cf.has_scalar_result = false;
+    cf.result_value_id = 0u64;
+    cf.has_struct_result = false;
+    cf.result_place_id = 0u64;
+}
+
 machine hot_direct_call_fast(
     blocks_ro: @[|st|::IndexedBlock],
     spans_ro: @[|st|::MachineBlockSpan],
@@ -2449,26 +2600,23 @@ machine hot_direct_call_fast(
     let sc_cnt: u8 = fast.aux_a;
     let st_cnt: u8 = fast.aux_b;
     transition sc_cnt <= 1u8 && st_cnt <= 2u8 && fast.a < spans_ro.length && cur.fidx < frames_mut.length && next_fidx < frames_mut.length && next_fidx < HOT_MAX_U32_IDX
-            && cur.next_dir_epoch < HOT_MAX_DIR_EPOCH && cur.block_slot < HOT_MAX_U32_IDX {
+            && cur.next_dir_epoch < HOT_MAX_DIR_EPOCH && cur.block_slot < HOT_MAX_U32_IDX && cur.scalar_top <= scalars_mut.length && 2u64 <= scalars_mut.length - cur.scalar_top
+            && cur.scalar_top < HOT_MAX_U32_IDX - 4u64 && cur.place_top <= places_mut.length && 3u64 <= places_mut.length - cur.place_top && cur.place_top < HOT_MAX_U32_IDX - 4u64 {
         false -> false,
         true -> {
             let sig: @|st|::MachineParamSig = @spans_ro[fast.a].sig;
             let entry_slot: u64 = sig.entry_block_slot as u64;
-            let sc_room: bool8 = cur.scalar_top <= scalars_mut.length && 2u64 <= scalars_mut.length - cur.scalar_top && cur.scalar_top < HOT_MAX_U32_IDX - 4u64;
-            let pl_room: bool8 = cur.place_top <= places_mut.length && 3u64 <= places_mut.length - cur.place_top && cur.place_top < HOT_MAX_U32_IDX - 4u64;
             let dir_ok: bool8 = (sc_cnt == 0u8 || sig.sc0_id < dir_mut.length) && (st_cnt < 1u8 || sig.st0_place < dir_mut.length) && (st_cnt < 2u8
                 || sig.st1_place < dir_mut.length);
             transition sig.status == |st|::SIG_STATUS_FAST && sig.scalar_count == sc_cnt && sig.struct_count == st_cnt && entry_slot < blocks_ro.length
-                    && sc_room && pl_room && dir_ok {
+                    && dir_ok {
                 false -> false,
                 true -> {
                     let s0_idx: u64 = match sc_cnt == 1u8 {
                         true -> hot_u64_slot(@dir_mut[..], cur, fast.d, scalars_mut.length),
                         false -> scalars_mut.length
                     };
-                    let sc0_is_u64: bool8 = sig.sc0_ty.tag == |places|::SCALAR_INTEGER && sig.sc0_ty.sub_tag == |places|::INT_WIRE_UNSIGNED && sig.sc0_ty.width_bits == 64u16;
-                    let s0_ok: bool8 = sc_cnt == 0u8 || (s0_idx < scalars_mut.length && sc0_is_u64);
-                    let a0_deref: bool8 = (fast.aux_c & 128u8) != 0u8;
+                    let s0_ok: bool8 = sc_cnt == 0u8 || (s0_idx < scalars_mut.length && sig.sc0_is_u64);
                     let a0_slot: u64 = match st_cnt >= 1u8 {
                         true -> hot_place_slot(@dir_mut[..], cur, fast.f, places_mut.length),
                         false -> places_mut.length
@@ -2476,15 +2624,20 @@ machine hot_direct_call_fast(
                     let a0_ok: bool8 = match {
                         st_cnt < 1u8 -> true,
                         a0_slot >= places_mut.length -> false,
-                        !a0_deref -> hot_struct_arg_fast_ok(@places_mut[a0_slot], fast.f, fast.aux_c & 127u8, sig.st0_type, sig.st0_mult, sig.st0_acc),
-                        hot_struct_arg_deref_ok(@places_mut[a0_slot], fast.f, fast.aux_c & 127u8, fast.h, sig.st0_mult, sig.st0_acc) -> true,
-                        hot_verify_deref_btype(stypes, places_mut[a0_slot].binding.type_id, sig.st0_type) && hot_struct_arg_deref_ok(@places_mut[a0_slot], fast.f, fast.aux_c & 127u8, places_mut[a0_slot].binding.type_id, sig.st0_mult, sig.st0_acc) -> {
-                            fast.h = places_mut[a0_slot].binding.type_id;
-                            true
-                        },
-                        _ -> false
+                        (fast.aux_c & 128u8) == 0u8 ->
+                            hot_struct_arg_fast_ok(@places_mut[a0_slot], fast.f, fast.aux_c & 127u8, sig.st0_type, sig.st0_mult, sig.st0_acc),
+                        _ ->
+                            hot_check_deref_arg_ok(
+                                stypes,
+                                @places_mut[a0_slot],
+                                fast.f,
+                                fast.aux_c & 127u8,
+                                sig.st0_type,
+                                sig.st0_mult,
+                                sig.st0_acc,
+                                @mutable fast.h
+                            )
                     };
-                    let a1_deref: bool8 = (fast.aux_d & 128u8) != 0u8;
                     let a1_slot: u64 = match st_cnt == 2u8 {
                         true -> hot_place_slot(@dir_mut[..], cur, fast.g, places_mut.length),
                         false -> places_mut.length
@@ -2492,13 +2645,19 @@ machine hot_direct_call_fast(
                     let a1_ok: bool8 = match {
                         st_cnt < 2u8 -> true,
                         a1_slot >= places_mut.length -> false,
-                        !a1_deref -> hot_struct_arg_fast_ok(@places_mut[a1_slot], fast.g, fast.aux_d & 127u8, sig.st1_type, sig.st1_mult, sig.st1_acc),
-                        hot_struct_arg_deref_ok(@places_mut[a1_slot], fast.g, fast.aux_d & 127u8, fast.e, sig.st1_mult, sig.st1_acc) -> true,
-                        hot_verify_deref_btype(stypes, places_mut[a1_slot].binding.type_id, sig.st1_type) && hot_struct_arg_deref_ok(@places_mut[a1_slot], fast.g, fast.aux_d & 127u8, places_mut[a1_slot].binding.type_id, sig.st1_mult, sig.st1_acc) -> {
-                            fast.e = places_mut[a1_slot].binding.type_id;
-                            true
-                        },
-                        _ -> false
+                        (fast.aux_d & 128u8) == 0u8 ->
+                            hot_struct_arg_fast_ok(@places_mut[a1_slot], fast.g, fast.aux_d & 127u8, sig.st1_type, sig.st1_mult, sig.st1_acc),
+                        _ ->
+                            hot_check_deref_arg_ok(
+                                stypes,
+                                @places_mut[a1_slot],
+                                fast.g,
+                                fast.aux_d & 127u8,
+                                sig.st1_type,
+                                sig.st1_mult,
+                                sig.st1_acc,
+                                @mutable fast.e
+                            )
                     };
                     let p0_ok: bool8 = st_cnt < 1u8 || (a0_slot < places_mut.length && (places_mut[a0_slot].binding.kind == |st|::PLACE_BYTES_SEMANTIC
                         || (places_mut[a0_slot].binding.kind == |st|::PLACE_HOME && places_mut[a0_slot].binding.path.len == 0u8)));
@@ -2525,11 +2684,9 @@ machine hot_direct_call_fast(
                                 true -> (c_base + 1u64) as u32,
                                 false -> 0u32
                             };
-                            match !callee_win {
-                                true -> {
-                                    cur.dir_valid_floor = next_fidx;
-                                },
-                                false -> {}
+                            cur.dir_valid_floor = match callee_win {
+                                true -> cur.dir_valid_floor,
+                                false -> next_fidx
                             };
                             hot_save_caller_frame(@mutable frames_mut[caller_fidx], cur, @($fast));
                             hot_init_callee_frame(@mutable frames_mut[next_fidx], cur, fast.a, callee_epoch, c_enc);
@@ -2547,54 +2704,8 @@ machine hot_direct_call_fast(
                             cur.dir_epoch = callee_epoch;
                             cur.dir_base = c_base;
                             cur.dir_span = c_span;
-                            let sc0_di: u64 = c_base +% sig.sc0_id;
-                            match sc_cnt == 1u8 && s0_idx < scalars_mut.length && sb < scalars_mut.length && sig.sc0_id < c_span && sc0_di < dir_mut.length {
-                                true -> {
-                                    let lo0: u64 = scalars_mut[s0_idx].val.lo;
-                                    hot_write_u64_slot(@mutable scalars_mut[sb], sig.sc0_id, lo0);
-                                    cur.s_count = 1u64;
-                                    cur.s_max = sig.sc0_id;
-                                    cur.scalar_top = sb + 1u64;
-                                    dir_mut[sc0_di].scalar.epoch = callee_epoch;
-                                    dir_mut[sc0_di].scalar.slot = (sb as u32) | HOT_U64_SLOT_BIT;
-                                },
-                                false -> {
-                                    cur.s_count = 0u64;
-                                    cur.s_max = 0u64;
-                                }
-                            };
-                            let st0_di: u64 = c_base +% sig.st0_place;
-                            match st_cnt >= 1u8 && sig.st0_place < c_span && st0_di < dir_mut.length {
-                                true -> {
-                                    _ = hot_bind_fast_place_copy(places_mut, a0_slot, pb, sig.st0_place, sig.st0_type, sig.st0_acc);
-                                    dir_mut[st0_di].place.epoch = callee_epoch;
-                                    dir_mut[st0_di].place.slot = pb as u32;
-                                    let st1_di: u64 = c_base +% sig.st1_place;
-                                    match st_cnt == 2u8 && sig.st1_place < c_span && st1_di < dir_mut.length {
-                                        true -> {
-                                            let p1: u64 = pb + 1u64;
-                                            _ = hot_bind_fast_place_copy(places_mut, a1_slot, p1, sig.st1_place, sig.st1_type, sig.st1_acc);
-                                            dir_mut[st1_di].place.epoch = callee_epoch;
-                                            dir_mut[st1_di].place.slot = p1 as u32;
-                                            cur.p_count = 2u64;
-                                            cur.p_max = match sig.st1_place > sig.st0_place {
-                                                true -> sig.st1_place,
-                                                false -> sig.st0_place
-                                            };
-                                            cur.place_top = pb + 2u64;
-                                        },
-                                        false -> {
-                                            cur.p_count = 1u64;
-                                            cur.p_max = sig.st0_place;
-                                            cur.place_top = pb + 1u64;
-                                        }
-                                    };
-                                },
-                                false -> {
-                                    cur.p_count = 0u64;
-                                    cur.p_max = 0u64;
-                                }
-                            };
+                            hot_bind_callee_sc0(scalars_mut, dir_mut, cur, sc_cnt, s0_idx, sig.sc0_id, sb, callee_epoch, c_base, c_span);
+                            hot_bind_callee_st01(places_mut, dir_mut, cur, st_cnt, a0_slot, a1_slot, sig, pb, callee_epoch, c_base, c_span);
                             true
                         }
                     }
@@ -3946,12 +4057,157 @@ machine hot_copy_cell_val_from_scalar(
     cell: @mutable |st|::LeafCell,
     src: @|st|::ScalarSlot
 ) {
-    cell.val.tag = src.val.tag;
-    cell.val.sign = src.val.sign;
-    cell.val.width_bits = src.val.width_bits;
-    cell.val.lo = src.val.lo;
-    cell.val.hi = src.val.hi;
-    cell.val.qualifications = src.val.qualifications;
+    let both_u64: bool8 = cell.val.tag == |vals|::VAL_INT && cell.val.sign == |places|::INT_WIRE_UNSIGNED && cell.val.width_bits == 64u16 && cell.val.qualifications == 0u64
+        && src.val.tag == |vals|::VAL_INT && src.val.sign == |places|::INT_WIRE_UNSIGNED && src.val.width_bits == 64u16 && src.val.qualifications == 0u64;
+    match both_u64 {
+        true -> {
+            cell.val.lo = src.val.lo;
+        },
+        false -> {
+            cell.val.tag = src.val.tag;
+            cell.val.sign = src.val.sign;
+            cell.val.width_bits = src.val.width_bits;
+            cell.val.lo = src.val.lo;
+            cell.val.hi = src.val.hi;
+            cell.val.qualifications = src.val.qualifications;
+        }
+    };
+}
+
+machine hot_bind_callee_sc0(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    sc_cnt: u8,
+    s0_idx: u64,
+    sc0_id: u64,
+    sb: u64,
+    callee_epoch: u32,
+    c_base: u64,
+    c_span: u64
+)
+    requires sb < HOT_MAX_U32_IDX {
+    let sc0_di: u64 = c_base +% sc0_id;
+    match sc_cnt == 1u8 && s0_idx < scalars_mut.length && sb < scalars_mut.length && sc0_id < c_span && sc0_di < dir_mut.length {
+        true -> {
+            hot_write_u64_slot(@mutable scalars_mut[sb], sc0_id, scalars_mut[s0_idx].val.lo);
+            cur.s_count = 1u64;
+            cur.s_max = sc0_id;
+            cur.scalar_top = sb + 1u64;
+            dir_mut[sc0_di].scalar.epoch = callee_epoch;
+            dir_mut[sc0_di].scalar.slot = (sb as u32) | HOT_U64_SLOT_BIT;
+        },
+        false -> {
+            cur.s_count = 0u64;
+            cur.s_max = 0u64;
+        }
+    };
+}
+
+machine hot_bind_callee_st01(
+    places_mut: @mutable [|st|::PlaceSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    st_cnt: u8,
+    a0_slot: u64,
+    a1_slot: u64,
+    sig: @|st|::MachineParamSig,
+    pb: u64,
+    callee_epoch: u32,
+    c_base: u64,
+    c_span: u64
+)
+    requires pb < HOT_MAX_U32_IDX - 4u64 {
+    let st0_di: u64 = c_base +% sig.st0_place;
+    let st1_di: u64 = c_base +% sig.st1_place;
+    let bind0: bool8 = st_cnt >= 1u8 && sig.st0_place < c_span && st0_di < dir_mut.length;
+    let bind1: bool8 = bind0 && st_cnt == 2u8 && sig.st1_place < c_span && st1_di < dir_mut.length;
+    match bind0 {
+        true -> {
+            _ = hot_bind_fast_place_copy(places_mut, a0_slot, pb, sig.st0_place, sig.st0_type, sig.st0_acc);
+            dir_mut[st0_di].place.epoch = callee_epoch;
+            dir_mut[st0_di].place.slot = pb as u32;
+        },
+        false -> {}
+    };
+    match bind1 {
+        true -> {
+            let p1: u64 = pb + 1u64;
+            _ = hot_bind_fast_place_copy(places_mut, a1_slot, p1, sig.st1_place, sig.st1_type, sig.st1_acc);
+            dir_mut[st1_di].place.epoch = callee_epoch;
+            dir_mut[st1_di].place.slot = p1 as u32;
+        },
+        false -> {}
+    };
+    let p_cnt: u64 = match bind1 {
+        true -> 2u64,
+        false ->
+            match bind0 {
+                true -> 1u64,
+                false -> 0u64
+            }
+    };
+    let max01: u64 = match sig.st1_place > sig.st0_place {
+        true -> sig.st1_place,
+        false -> sig.st0_place
+    };
+    cur.p_count = p_cnt;
+    cur.p_max = match bind1 {
+        true -> max01,
+        false ->
+            match bind0 {
+                true -> sig.st0_place,
+                false -> 0u64
+            }
+    };
+    cur.place_top = pb + p_cnt;
+}
+
+machine hot_store_u64_pair_no_work(
+    scalars_mut: @mutable [|st|::ScalarSlot],
+    dir_mut: @mutable [|st|::FrameDirPair],
+    cur: @mutable HotCursor,
+    id0: u64,
+    v0: u64,
+    id1: u64,
+    v1: u64
+) -> bool8 {
+    let ok0: bool8 = match cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.dir_epoch != 0u32 {
+        true -> hot_store_u64_val_no_work(scalars_mut, dir_mut, cur, id0, v0),
+        false -> false
+    };
+    match ok0 && cur.scalar_top < scalars_mut.length && cur.scalar_top < HOT_MAX_U32_IDX && cur.dir_epoch != 0u32 {
+        true -> hot_store_u64_val_no_work(scalars_mut, dir_mut, cur, id1, v1),
+        false -> false
+    }
+}
+
+machine hot_take_pair_cmp_branch(
+    blocks_ro: @[|st|::IndexedBlock],
+    cur: @mutable HotCursor,
+    op_tag: u8,
+    order_mode: u8,
+    v0: u64,
+    v1: u64,
+    tslot_a: u64,
+    tslot_b: u64,
+    wc: u64
+) -> u8 {
+    match cur.work_left >= wc {
+        false -> 255u8,
+        true -> {
+            let lo0: u64 = match order_mode == 1u8 {
+                true -> v0,
+                false -> v1
+            };
+            let lo1: u64 = match order_mode == 1u8 {
+                true -> v1,
+                false -> v0
+            };
+            let take_t: bool8 = hot_eval_u64_cmp(op_tag, lo0, lo1) != 0u64;
+            hot_take_cmp_branch(blocks_ro, cur, take_t, tslot_a, tslot_b, wc)
+        }
+    }
 }
 
 machine hot_struct_read_root(
@@ -4478,6 +4734,162 @@ machine hot_loop(
                     },
                 fk_op >= 19u8 ->
                     match fk_op {
+                        |st|::FAST_OP_LIT_DIRECT_CALL -> {
+                            let next_fidx: u64 = cur.fidx +% 1u64;
+                            let sc_cnt: u8 = fast.aux_a;
+                            let lit_id: u64 = fast.a;
+                            let lit_di: u64 = cur.dir_base +% lit_id;
+                            let callee_m: u64 = fast.e;
+                            match cur.work_left >= 2u64 && cur.ops_remaining >= 2u64 && fast.d != 0u64 && lit_id < cur.dir_span && lit_di < dir_mut.length
+                                    && dir_mut[lit_di].place.epoch != cur.dir_epoch && callee_m < spans_ro.length && cur.fidx < frames_mut.length
+                                    && next_fidx < frames_mut.length && next_fidx < HOT_MAX_U32_IDX && cur.next_dir_epoch < HOT_MAX_DIR_EPOCH
+                                    && cur.block_slot < HOT_MAX_U32_IDX && cur.scalar_top <= scalars_mut.length && 2u64 <= scalars_mut.length - cur.scalar_top
+                                    && cur.scalar_top < HOT_MAX_U32_IDX - 4u64 && cur.place_top <= places_mut.length && 4u64 <= places_mut.length - cur.place_top
+                                    && cur.place_top < HOT_MAX_U32_IDX - 4u64 && spans_ro[callee_m].sig.status == |st|::SIG_STATUS_FAST && spans_ro[callee_m].sig.scalar_count == sc_cnt
+                                    && spans_ro[callee_m].sig.struct_count == 2u8 {
+                                false -> 255u8,
+                                true -> {
+                                    let sig: @|st|::MachineParamSig = @spans_ro[callee_m].sig;
+                                    let entry_slot: u64 = sig.entry_block_slot as u64;
+                                    let s0_idx: u64 = match sc_cnt == 1u8 {
+                                        true -> hot_u64_slot(@dir_mut[..], cur, fast.f, scalars_mut.length),
+                                        false -> scalars_mut.length
+                                    };
+                                    let s0_ok: bool8 = sc_cnt == 0u8 || (s0_idx < scalars_mut.length && sig.sc0_is_u64);
+                                    let a0_slot: u64 = hot_place_slot(@dir_mut[..], cur, fast.g, places_mut.length);
+                                    let a0_ok: bool8 = a0_slot < places_mut.length && hot_struct_arg_fast_ok(
+                                        @places_mut[a0_slot],
+                                        fast.g,
+                                        fast.aux_b,
+                                        sig.st0_type,
+                                        sig.st0_mult,
+                                        sig.st0_acc
+                                    ) && (places_mut[a0_slot].binding.kind == |st|::PLACE_BYTES_SEMANTIC || (places_mut[a0_slot].binding.kind == |st|::PLACE_HOME
+                                        && places_mut[a0_slot].binding.path.len == 0u8));
+                                    let acc1: u8 = fast.aux_c;
+                                    let a1_ok: bool8 = fast.d == sig.st1_type && acc1 == sig.st1_acc && (acc1 == |tags|::ACCESS_OWNED || acc1 == |tags|::ACCESS_SHARED_BORROW
+                                        || acc1 == |tags|::ACCESS_MUTABLE_BORROW);
+                                    let c_win: bool8 = next_fidx < 32u64 && (next_fidx + 1u64) * HOT_DIR_WIN_SIZE <= dir_mut.length && (sc_cnt == 0u8
+                                        || sig.sc0_id < HOT_DIR_WIN_SIZE) && sig.st0_place < HOT_DIR_WIN_SIZE && sig.st1_place < HOT_DIR_WIN_SIZE;
+                                    let c_base: u64 = next_fidx *% HOT_DIR_WIN_SIZE;
+                                    let st0_di: u64 = c_base +% sig.st0_place;
+                                    let st1_di: u64 = c_base +% sig.st1_place;
+                                    let lit_slot: u64 = cur.place_top;
+                                    let pb: u64 = lit_slot +% 1u64;
+                                    let p1: u64 = lit_slot +% 2u64;
+                                    match c_win && s0_ok && a0_ok && a1_ok && entry_slot < blocks_ro.length && lit_slot < places_mut.length && p1 < places_mut.length
+                                            && lit_slot < HOT_MAX_U32_IDX - 4u64 && c_base < HOT_MAX_U32_IDX && st0_di < dir_mut.length && st1_di < dir_mut.length {
+                                        false -> 255u8,
+                                        true -> {
+                                            let caller_fidx: u64 = cur.fidx;
+                                            let callee_epoch: u32 = cur.next_dir_epoch + 1u32;
+                                            let c_enc: u32 = (c_base + 1u64) as u32;
+                                            let new_p_max: u64 = match lit_id > cur.p_max {
+                                                true -> lit_id,
+                                                false -> cur.p_max
+                                            };
+                                            hot_write_literal_place(@mutable places_mut[lit_slot], lit_id, fast.d, fast.b, fast.c);
+                                            dir_mut[lit_di].place.epoch = cur.dir_epoch;
+                                            dir_mut[lit_di].place.slot = lit_slot as u32;
+                                            cur.next_dir_epoch = callee_epoch;
+                                            cur.work_left = cur.work_left - 2u64;
+                                            hot_save_caller_frame_void2(@mutable frames_mut[caller_fidx], cur, cur.p_count +% 1u64, new_p_max);
+                                            cur.place_top = pb;
+                                            hot_init_callee_frame(@mutable frames_mut[next_fidx], cur, callee_m, callee_epoch, c_enc);
+                                            let em: @|st|::BlockMeta = @blocks_ro[entry_slot].meta;
+                                            cur.fidx = next_fidx;
+                                            cur.frame_depth = next_fidx + 1u64;
+                                            cur.machine_idx = callee_m;
+                                            cur.block_slot = entry_slot;
+                                            cur.op_index = em.op_start as u64;
+                                            cur.ops_remaining = em.op_count as u64;
+                                            let sb: u64 = cur.scalar_top;
+                                            cur.s_base = sb;
+                                            cur.p_base = pb;
+                                            cur.dir_epoch = callee_epoch;
+                                            cur.dir_base = c_base;
+                                            cur.dir_span = HOT_DIR_WIN_SIZE;
+                                            hot_bind_callee_sc0(
+                                                scalars_mut,
+                                                dir_mut,
+                                                cur,
+                                                sc_cnt,
+                                                s0_idx,
+                                                sig.sc0_id,
+                                                sb,
+                                                callee_epoch,
+                                                c_base,
+                                                HOT_DIR_WIN_SIZE
+                                            );
+                                            _ = hot_bind_fast_place_copy(places_mut, a0_slot, pb, sig.st0_place, sig.st0_type, sig.st0_acc);
+                                            hot_write_literal_place_acc(@mutable places_mut[p1], sig.st1_place, fast.d, fast.b, fast.c, sig.st1_acc);
+                                            dir_mut[st0_di].place.epoch = callee_epoch;
+                                            dir_mut[st0_di].place.slot = pb as u32;
+                                            dir_mut[st1_di].place.epoch = callee_epoch;
+                                            dir_mut[st1_di].place.slot = p1 as u32;
+                                            cur.p_count = 2u64;
+                                            cur.p_max = match sig.st1_place > sig.st0_place {
+                                                true -> sig.st1_place,
+                                                false -> sig.st0_place
+                                            };
+                                            cur.place_top = lit_slot + 3u64;
+                                            0u8
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |st|::FAST_OP_ARRAY_PAIR_CMP_BRANCH -> {
+                            let wc: u64 = fast.aux_a as u64;
+                            let ps: u64 = hot_place_slot(@dir_mut[..], cur, fast.c, places_mut.length);
+                            let idx_s: u64 = hot_u64_slot(@dir_mut[..], cur, fast.d, scalars_mut.length);
+                            let root: u64 = match ps < places_mut.length {
+                                true -> hot_array_read_root(@places_mut[ps], fast.c),
+                                false -> 0u64
+                            };
+                            let k_off: u64 = fast.e;
+                            match root != 0u64 && idx_s < scalars_mut.length && scalars_mut[idx_s].val.lo <= HOT_MAX_U64 - k_off && cur.work_left >= wc
+                                    && cur.scalar_top <= scalars_mut.length && 2u64 <= scalars_mut.length - cur.scalar_top && cur.scalar_top < HOT_MAX_U32_IDX - 2u64 {
+                                false -> 255u8,
+                                true -> {
+                                    let e0: u64 = scalars_mut[idx_s].val.lo;
+                                    let e1: u64 = e0 + k_off;
+                                    let h0: u64 = cur.last_arr_base +% e0;
+                                    let h1: u64 = h0 +% k_off;
+                                    let c0: u64 = match cur.last_arr_root == root && h0 < cur.cell_count && h0 < cells_mut.length && hot_cell_matches_index(
+                                            @cells_mut[h0],
+                                            root,
+                                            e0
+                                        ) {
+                                        true -> h0,
+                                        false -> hot_lookup_array_cell_idx(@cells_mut[..], cur, root, e0)
+                                    };
+                                    let c1: u64 = match cur.last_arr_root == root && h1 < cur.cell_count && h1 < cells_mut.length && hot_cell_matches_index(
+                                            @cells_mut[h1],
+                                            root,
+                                            e1
+                                        ) {
+                                        true -> h1,
+                                        false -> hot_lookup_array_cell_idx(@cells_mut[..], cur, root, e1)
+                                    };
+                                    let c0_ok: bool8 = c0 < cells_mut.length && cells_mut[c0].opaque_identity == 0u64 && cells_mut[c0].val.tag == |vals|::VAL_INT
+                                        && cells_mut[c0].val.sign == |places|::INT_WIRE_UNSIGNED && cells_mut[c0].val.width_bits == 64u16 && cells_mut[c0].val.qualifications == 0u64;
+                                    let c1_ok: bool8 = c1 < cells_mut.length && cells_mut[c1].opaque_identity == 0u64 && cells_mut[c1].val.tag == |vals|::VAL_INT
+                                        && cells_mut[c1].val.sign == |places|::INT_WIRE_UNSIGNED && cells_mut[c1].val.width_bits == 64u16 && cells_mut[c1].val.qualifications == 0u64;
+                                    match c0_ok && c1_ok {
+                                        false -> 255u8,
+                                        true -> {
+                                            let v0: u64 = cells_mut[c0].val.lo;
+                                            let v1: u64 = cells_mut[c1].val.lo;
+                                            match hot_store_u64_pair_no_work(scalars_mut, dir_mut, cur, fast.a, v0, fast.b, v1) {
+                                                false -> 255u8,
+                                                true -> hot_take_pair_cmp_branch(blocks_ro, cur, fast.op_tag, fast.aux_b, v0, v1, fast.f, fast.g, wc)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         |st|::FAST_OP_CMP_BRANCH -> {
                             let mode: u8 = fast.aux_a;
                             let wc: u64 = fast.aux_b as u64;
@@ -5359,6 +5771,12 @@ machine resume_fast_frame(
                     }
                 },
                 false -> {
+                    match |st|::opt_len::<|st|::FrameDirPair>(@vm.top_frame_dir) < 1024u64 {
+                        true -> {
+                            _ = |st|::opt_ensure_len_with_cap::<|st|::FrameDirPair>(@mutable vm.top_frame_dir, 1024u64, 1024u64);
+                        },
+                        false -> {}
+                    };
                     run_hoisted_hot_burst(machines, stypes, vm, fidx0);
                     let frames_after: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
                     transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_after.length {
