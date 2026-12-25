@@ -668,8 +668,9 @@ machine resume_supplier(
     transition {
         entry == 0 || entry != execution.published_entry || written == 0 || written > artifact.length || written != execution.published_length ->
             |receiver|::Invocation::InvalidPublication { reason: 43u8 },
+        range.first >= range.end || range.end > inventory.length -> |receiver|::Invocation::MissingQueryProduct,
         _ ->
-            match |query_pages|::captured(bytes, inventory, range) {
+            match |query_pages|::captured(bytes, range) {
                 |query_pages|::Pinned::Unavailable -> |receiver|::Invocation::MissingQueryProduct,
                 |query_pages|::Pinned::Verified { directory } -> {
                     mutable additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
@@ -704,6 +705,8 @@ machine resume_supplier(
                         inputs,
                         slabs,
                         directory,
+                        bytes,
+                        @inventory[range.first..range.end],
                         execution,
                         vm,
                         session_buffers,

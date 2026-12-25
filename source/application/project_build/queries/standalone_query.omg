@@ -96,7 +96,7 @@ public data Progress [copy] {
 }
 
 // Alpha owns fixed storage. Exhaustion must leave no usable paused call.
-public machine answer_captured<'bytes, 'members>(
+public machine answer_captured(
     paused: |receiver|::Invocation,
     entry: u64,
     artifact: @[u8],
@@ -104,7 +104,9 @@ public machine answer_captured<'bytes, 'members>(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_slabs: @|slabs|::PageSlabs,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -125,6 +127,8 @@ public machine answer_captured<'bytes, 'members>(
             inputs,
             input_slabs,
             directory,
+            directory_bytes,
+            directory_files,
             execution,
             vm,
             session_buffers,
@@ -137,7 +141,7 @@ public machine answer_captured<'bytes, 'members>(
     }
 }
 
-public machine drive<'bytes, 'members>(
+public machine drive(
     paused: |receiver|::Invocation,
     entry: u64,
     artifact: @[u8],
@@ -145,7 +149,9 @@ public machine drive<'bytes, 'members>(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_slabs: @|slabs|::PageSlabs,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -158,7 +164,24 @@ public machine drive<'bytes, 'members>(
     crashes? Trap {
     transition paused {
         |receiver|::Invocation::Query { activation as owner, serial, variant, length } -> {
-            transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, vm, work, work_slabs) {
+            transition select_query(
+                    owner,
+                    serial,
+                    variant,
+                    length,
+                    entry,
+                    publication,
+                    roots,
+                    inputs,
+                    input_slabs,
+                    directory,
+                    directory_bytes,
+                    directory_files,
+                    execution,
+                    vm,
+                    work,
+                    work_slabs
+                ) {
                 Selection::Failed { reason } -> Progress::Finished { result: stop(execution, vm, session_buffers, reason) },
                 Selection::Reused { query } -> {
                     let next: |receiver|::Invocation = reply_checked(
@@ -176,7 +199,24 @@ public machine drive<'bytes, 'members>(
                         work_slabs,
                         product
                     );
-                    drive(next, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, vm, session_buffers, work, work_slabs, product)
+                    drive(
+                        next,
+                        entry,
+                        artifact,
+                        publication,
+                        roots,
+                        inputs,
+                        input_slabs,
+                        directory,
+                        directory_bytes,
+                        directory_files,
+                        execution,
+                        vm,
+                        session_buffers,
+                        work,
+                        work_slabs,
+                        product
+                    )
                 },
                 Selection::Selected { query } -> {
                     let name: |custody|::TextSpan = query.name;
@@ -186,10 +226,20 @@ public machine drive<'bytes, 'members>(
                                 result: stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
                             },
                         _ -> {
-                            let all_decls_attempt: Attempt = check_once(directory, query.member, query.used, "", work, work_slabs, product);
+                            let all_decls_attempt: Attempt = check_once(
+                                directory,
+                                directory_bytes,
+                                directory_files,
+                                query.member,
+                                query.used,
+                                "",
+                                work,
+                                work_slabs,
+                                product
+                            );
                             let checked_attempt: Attempt = match all_decls_attempt {
                                 Attempt::Complete -> {
-                                    record_retained_query(directory, query, work, @work_slabs.product_pool[..]);
+                                    record_retained_query(directory, directory_bytes, directory_files, query, work, @work_slabs.product_pool[..]);
                                     Attempt::Complete
                                 },
                                 Attempt::Capacity -> Attempt::Capacity,
@@ -197,6 +247,8 @@ public machine drive<'bytes, 'members>(
                                     work.retained_query_valid = false;
                                     check_once(
                                         directory,
+                                        directory_bytes,
+                                        directory_files,
                                         query.member,
                                         query.used,
                                         @input_slabs.product_pool[name.start..name.start + name.len],
@@ -237,6 +289,8 @@ public machine drive<'bytes, 'members>(
                                         inputs,
                                         input_slabs,
                                         directory,
+                                        directory_bytes,
+                                        directory_files,
                                         execution,
                                         vm,
                                         session_buffers,
@@ -277,8 +331,10 @@ machine copy_retained_path(
     }
 }
 
-machine record_retained_query<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+machine record_retained_query(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     query: Query,
     work: @mutable Workspace,
     work_pool: @[u8]
@@ -289,7 +345,7 @@ machine record_retained_query<'bytes, 'members>(
         false -> {},
         true -> {
             let target_path: @[u8] = @work_pool[path.start..path.start + path.len];
-            match |members|::file(directory.bytes, directory.files, target_path) {
+            match |members|::file(directory_bytes, directory_files, target_path) {
                 |members|::FileLookup::Found { file } -> {
                     copy_retained_path(@mutable work.retained_query_path[..], target_path, 0u64);
                     work.retained_query_path_len = path.len;
@@ -308,8 +364,10 @@ machine record_retained_query<'bytes, 'members>(
     }
 }
 
-machine find_retained_discovered<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+machine find_retained_discovered(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     work: @Workspace,
     work_pool: @[u8],
     target_path: @[u8],
@@ -326,20 +384,20 @@ machine find_retained_discovered<'bytes, 'members>(
             let s: |custody|::TextSpan = candidate.source;
             transition {
                 candidate.origin != |custody|::SOURCE_ORIGIN_USER || candidate.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || candidate.resolution_stratum != |custody|::STRATUM_BASE ->
-                    find_retained_discovered(directory, work, work_pool, target_path, index + 1u64, limit),
+                    find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 candidate.source_id.index != index || !candidate.has_package_identity || !|provenance|::package_key_eq(candidate.package_identity, directory.owner) ->
-                    find_retained_discovered(directory, work, work_pool, target_path, index + 1u64, limit),
+                    find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 p.len != target_path.length || p.start > work_pool.length || p.len > work_pool.length - p.start ->
-                    find_retained_discovered(directory, work, work_pool, target_path, index + 1u64, limit),
+                    find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 s.start > work_pool.length || s.len > work_pool.length - s.start ->
-                    find_retained_discovered(directory, work, work_pool, target_path, index + 1u64, limit),
+                    find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 !|views|::view_bytes_equal(work_pool, |views|::FieldSpan { offset: p.start, length: p.len }, target_path) ->
-                    find_retained_discovered(directory, work, work_pool, target_path, index + 1u64, limit),
+                    find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, index + 1u64, limit),
                 _ ->
-                    match |members|::file(directory.bytes, directory.files, target_path) {
+                    match |members|::file(directory_bytes, directory_files, target_path) {
                         |members|::FileLookup::Found { file } ->
-                            match file.body <= file.limit && file.limit <= directory.bytes.length && (file.limit - file.body) == s.len && |views|::view_bytes_equal(
-                                    directory.bytes,
+                            match file.body <= file.limit && file.limit <= directory_bytes.length && (file.limit - file.body) == s.len && |views|::view_bytes_equal(
+                                    directory_bytes,
                                     |views|::FieldSpan { offset: file.body, length: s.len },
                                     @work_pool[s.start..s.start + s.len]
                                 ) {
@@ -353,8 +411,10 @@ machine find_retained_discovered<'bytes, 'members>(
     }
 }
 
-machine find_retained_query<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+machine find_retained_query(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     id: u64,
     work: @Workspace,
     work_pool: @[u8],
@@ -377,7 +437,7 @@ machine find_retained_query<'bytes, 'members>(
             );
             transition matches_root {
                 true ->
-                    match |members|::file(directory.bytes, directory.files, @work.retained_query_path[..work.retained_query_path_len]) {
+                    match |members|::file(directory_bytes, directory_files, @work.retained_query_path[..work.retained_query_path_len]) {
                         |members|::FileLookup::Found { file } ->
                             match file.body == work.retained_query_body && file.limit == work.retained_query_limit {
                                 true -> 0u64,
@@ -387,7 +447,7 @@ machine find_retained_query<'bytes, 'members>(
                     },
                 false ->
                     match scratch_count >= 2u64 && limit > 1u64 {
-                        true -> find_retained_discovered(directory, work, work_pool, target_path, 1u64, limit),
+                        true -> find_retained_discovered(directory, directory_bytes, directory_files, work, work_pool, target_path, 1u64, limit),
                         false -> limit
                     }
             }
@@ -395,20 +455,22 @@ machine find_retained_query<'bytes, 'members>(
     }
 }
 
-machine select_query_local<'bytes, 'members>(
+machine select_query_local(
     id: u64,
     owner_name: |custody|::TextSpan,
     variant: u8,
     length: u64,
     inputs: @|sources|::Workspace,
     input_slabs: @|slabs|::PageSlabs,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     execution: @|activation|::InterpreterWorkspace,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs
 ) -> Selection
     requires id < inputs.files.length && length <= execution.dependencies.query_name.length {
-    let reused_index: u64 = find_retained_query(directory, id, work, @work_slabs.product_pool[..], work_slabs.scratch.length);
+    let reused_index: u64 = find_retained_query(directory, directory_bytes, directory_files, id, work, @work_slabs.product_pool[..], work_slabs.scratch.length);
     transition reused_index < work.inputs.prepared.file_count && reused_index < work.inputs.files.length {
         true ->
             match reused_index == 0u64 {
@@ -439,6 +501,8 @@ machine select_query_local<'bytes, 'members>(
             work.retained_query_valid = false;
             let joined: |pages|::Pages = |pages|::join_pages(
                 directory,
+                directory_bytes,
+                directory_files,
                 variant,
                 @execution.dependencies.query_name[..length],
                 @work.selected,
@@ -466,7 +530,7 @@ machine select_query_local<'bytes, 'members>(
     }
 }
 
-machine select_query<'bytes, 'members>(
+machine select_query(
     owner: u64,
     serial: u64,
     variant: u8,
@@ -476,7 +540,9 @@ machine select_query<'bytes, 'members>(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_slabs: @|slabs|::PageSlabs,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     execution: @|activation|::InterpreterWorkspace,
     vm: @|storage|::InterpreterState,
     work: @mutable Workspace,
@@ -505,7 +571,21 @@ machine select_query<'bytes, 'members>(
                 |lookup|::Request::Local { serial as issued, source_id as id, owner_name,.. } ->
                     match serial == issued && id < inputs.files.length {
                         false -> invalid,
-                        true -> select_query_local(id, owner_name, variant, length, inputs, input_slabs, directory, execution, work, work_slabs)
+                        true ->
+                            select_query_local(
+                                id,
+                                owner_name,
+                                variant,
+                                length,
+                                inputs,
+                                input_slabs,
+                                directory,
+                                directory_bytes,
+                                directory_files,
+                                execution,
+                                work,
+                                work_slabs
+                            )
                     },
                 _ -> invalid
             }
@@ -895,8 +975,10 @@ machine reset_query_request_headers(
 // Reuse the selected issuer/member pair. Any further local import must
 // come from the same verified directory. The installed suffix is supplied
 // separately by the compiler's Product import selection.
-public machine check_once<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+public machine check_once(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     file: |custody|::SourceFile,
     used: u64,
     name: @[u8],
@@ -953,8 +1035,8 @@ public machine check_once<'bytes, 'members>(
                         true -> Attempt::Refused,
                         false ->
                             match discover(
-                                    directory.bytes,
-                                    directory.files,
+                                    directory_bytes,
+                                    directory_files,
                                     directory.owner,
                                     use_deps,
                                     @work.dep_packages,
@@ -1008,8 +1090,10 @@ public machine check_once<'bytes, 'members>(
     }
 }
 
-machine check_batch_loaded<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+machine check_batch_loaded(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     target_members: @[|members|::Entry],
     target_count: u64,
     entry_path: @[u8],
@@ -1044,7 +1128,7 @@ machine check_batch_loaded<'bytes, 'members>(
     let private_count: u64 = target_count - 1u64;
     transition {
         !|local_sources|::begin(entry_path, @mutable work.inputs.requests) -> Attempt::Refused,
-        !queue_private_targets(directory.bytes, target_members, 1u64, target_count, @mutable work.inputs.requests) -> Attempt::Refused,
+        !queue_private_targets(directory_bytes, target_members, 1u64, target_count, @mutable work.inputs.requests) -> Attempt::Refused,
         !(|syntax|::parse_page(@work_slabs.product_pool[0u64..body_len], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> Attempt::Refused,
         _ -> {
             let entry_imports_ok: bool8 = match use_deps {
@@ -1075,8 +1159,8 @@ machine check_batch_loaded<'bytes, 'members>(
                 true -> Attempt::Refused,
                 false ->
                     match discover(
-                            directory.bytes,
-                            directory.files,
+                            directory_bytes,
+                            directory_files,
                             directory.owner,
                             use_deps,
                             @work.dep_packages,
@@ -1126,8 +1210,10 @@ machine check_batch_loaded<'bytes, 'members>(
 // directory in one Stage 01-03 pass. Target 0 becomes file 0; targets 1..N-1
 // are registered as private_count roots before scanning imports so shared
 // transitive imports are parsed, resolved, and typechecked only once.
-public machine check_batch<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+public machine check_batch(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
     target_members: @[|members|::Entry],
     target_count: u64,
     work: @mutable Workspace,
@@ -1146,11 +1232,11 @@ public machine check_batch<'bytes, 'members>(
             let body_start: u64 = target_members[0].body;
             let body_end: u64 = target_members[0].limit;
             transition {
-                target_members[0].directory || path_start >= path_end || path_end > directory.bytes.length || body_start > body_end || body_end > directory.bytes.length ->
+                target_members[0].directory || path_start >= path_end || path_end > directory_bytes.length || body_start > body_end || body_end > directory_bytes.length ->
                     Attempt::Refused,
                 _ -> {
-                    let entry_path: @[u8] = @directory.bytes[path_start..path_end];
-                    let entry_body: @[u8] = @directory.bytes[body_start..body_end];
+                    let entry_path: @[u8] = @directory_bytes[path_start..path_end];
+                    let entry_body: @[u8] = @directory_bytes[body_start..body_end];
                     let body_len: u64 = entry_body.length;
                     let path_len: u64 = entry_path.length;
                     transition {
@@ -1164,6 +1250,8 @@ public machine check_batch<'bytes, 'members>(
                                 false ->
                                     check_batch_loaded(
                                         directory,
+                                        directory_bytes,
+                                        directory_files,
                                         target_members,
                                         target_count,
                                         entry_path,

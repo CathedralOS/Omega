@@ -52,8 +52,8 @@ public machine answer_in_workspace(
         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
         false ->
             match |hosted_pages|::installed(library, library_bytes, index, slot) {
-                |pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
-                |pages|::Pinned::Verified { directory } -> {
+                |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
+                |hosted_pages|::Pinned::Verified { directory } -> {
                     transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
@@ -159,8 +159,8 @@ machine answer_with_product(
         slots.length == 0 -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
         _ ->
             match |hosted_pages|::installed(library, library_bytes, index, slot) {
-                |pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
-                |pages|::Pinned::Verified { directory } -> {
+                |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
+                |hosted_pages|::Pinned::Verified { directory } -> {
                     transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 42u8 }),
                         false ->
@@ -194,7 +194,7 @@ machine populate_deps<'bytes, 'members>(
     library: @|bundle|::Workspace,
     library_bytes: @[u8],
     host: @|requests|::Host,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |hosted_pages|::Directory<'bytes, 'members>,
     work: @mutable |core|::Workspace
 ) -> bool8 {
     |packages|::reset(@mutable work.dep_packages);
@@ -209,8 +209,8 @@ machine populate_deps<'bytes, 'members>(
                     match entries <= library.audit.records.length && used != 0 && used <= library_bytes.length {
                         false -> false,
                         true -> {
-                            let issuer_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: directory.owner.digest };
-                            let issuer_dir: u64 = match directory.receiver {
+                            let issuer_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: directory.binding.owner.digest };
+                            let issuer_dir: u64 = match directory.binding.receiver {
                                 |pages|::Receiver::Installed { directory as row,.. } -> row.start,
                                 _ -> 0
                             };
@@ -509,7 +509,7 @@ machine hosted<'bytes, 'members>(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_slabs: @|slabs|::PageSlabs,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |hosted_pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -529,7 +529,9 @@ machine hosted<'bytes, 'members>(
             roots,
             inputs,
             input_slabs,
-            directory,
+            directory.binding,
+            directory.bytes,
+            directory.files,
             execution,
             interp_vm,
             session_buffers,
@@ -569,7 +571,7 @@ machine expanded_reply<'bytes, 'members>(
     roots: @|parser|::ParsedRootItems,
     inputs: @|sources|::Workspace,
     input_slabs: @|slabs|::PageSlabs,
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |hosted_pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
     interp_vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers,
@@ -604,7 +606,9 @@ machine expanded_reply<'bytes, 'members>(
                         roots,
                         inputs,
                         input_slabs,
-                        directory,
+                        directory.binding,
+                        directory.bytes,
+                        directory.files,
                         execution,
                         interp_vm,
                         session_buffers,
@@ -669,12 +673,21 @@ public machine check_batch(
         index >= library.batch.sources.length -> CheckedPages::Refused,
         _ ->
             match |hosted_pages|::installed(library, library_bytes, index, library.batch.sources[index].slot) {
-                |pages|::Pinned::Unavailable -> CheckedPages::Refused,
-                |pages|::Pinned::Verified { directory } -> {
+                |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
+                |hosted_pages|::Pinned::Verified { directory } -> {
                     transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> CheckedPages::Refused,
                         false ->
-                            match |core|::check_batch(directory, target_members, target_count, work, work_slabs, product) {
+                            match |core|::check_batch(
+                                    directory.binding,
+                                    directory.bytes,
+                                    directory.files,
+                                    target_members,
+                                    target_count,
+                                    work,
+                                    work_slabs,
+                                    product
+                                ) {
                                 |core|::Attempt::Complete -> CheckedPages::Ready,
                                 |core|::Attempt::Refused -> CheckedPages::Refused,
                                 |core|::Attempt::Capacity ->
@@ -694,7 +707,7 @@ public machine check_batch(
 }
 
 machine expand_batch<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |hosted_pages|::Directory<'bytes, 'members>,
     target_members: @[|member|::Entry],
     target_count: u64,
     work: @mutable |core|::Workspace,
@@ -720,7 +733,16 @@ machine expand_batch<'bytes, 'members>(
                             crash Trap;
                         }
                     };
-                    let outcome: |core|::Attempt = |core|::check_batch(directory, target_members, target_count, work, @mutable scaled, product);
+                    let outcome: |core|::Attempt = |core|::check_batch(
+                        directory.binding,
+                        directory.bytes,
+                        directory.files,
+                        target_members,
+                        target_count,
+                        work,
+                        @mutable scaled,
+                        product
+                    );
                     match outcome {
                         |core|::Attempt::Complete -> CheckedPages::Expanded { storage: move storage },
                         |core|::Attempt::Refused -> {
@@ -760,12 +782,12 @@ public machine check_entry(
         index >= library.batch.sources.length -> CheckedPages::Refused,
         _ ->
             match |hosted_pages|::installed(library, library_bytes, index, library.batch.sources[index].slot) {
-                |pages|::Pinned::Unavailable -> CheckedPages::Refused,
-                |pages|::Pinned::Verified { directory } -> {
+                |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
+                |hosted_pages|::Pinned::Verified { directory } -> {
                     transition !populate_deps(library, library_bytes, @execution.dependencies.host, directory, work) {
                         true -> CheckedPages::Refused,
                         false ->
-                            match |core|::check_once(directory, file, used, name, work, work_slabs, product) {
+                            match |core|::check_once(directory.binding, directory.bytes, directory.files, file, used, name, work, work_slabs, product) {
                                 |core|::Attempt::Complete -> CheckedPages::Ready,
                                 |core|::Attempt::Refused -> CheckedPages::Refused,
                                 |core|::Attempt::Capacity ->
@@ -788,7 +810,7 @@ public machine check_entry(
 // Retry only the pinned Product. The suspended Build and its issuing page
 // stay live until the caller consumes the checked pages and releases them.
 machine expand<'bytes, 'members>(
-    directory: |pages|::Directory<'bytes, 'members>,
+    directory: |hosted_pages|::Directory<'bytes, 'members>,
     file: |custody|::SourceFile,
     used: u64,
     name: @[u8],
@@ -815,7 +837,17 @@ machine expand<'bytes, 'members>(
                             crash Trap;
                         }
                     };
-                    let outcome: |core|::Attempt = |core|::check_once(directory, file, used, name, work, @mutable scaled, product);
+                    let outcome: |core|::Attempt = |core|::check_once(
+                        directory.binding,
+                        directory.bytes,
+                        directory.files,
+                        file,
+                        used,
+                        name,
+                        work,
+                        @mutable scaled,
+                        product
+                    );
                     match outcome {
                         |core|::Attempt::Complete -> CheckedPages::Expanded { storage: move storage },
                         |core|::Attempt::Refused -> {

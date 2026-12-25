@@ -8,40 +8,59 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 
+use {pm_bundled_build_store}/member.omg;
+
+// Hosted retries keep a borrow into the installed catalog. Captured Alpha
+// requests instead lend their checked inventory range directly to the core.
+public data Directory<'bytes, 'members> [copy] {
+    bytes: @'bytes [u8];
+    files: @'members [|member|::Entry];
+    binding: |pages|::Directory;
+}
+
+public data Pinned<'library> [copy] {
+    case Unavailable;
+    case Verified(directory: Directory<'library, 'library>);
+}
+
 public machine installed<'library>(
     workspace: @'library |bundled|::Workspace,
     library_bytes: @'library [u8],
     index: u64,
     slot: u64
-) -> |pages|::Pinned<'library, 'library> {
+) -> Pinned<'library> {
     let count: u64 = workspace.batch.count;
     let end: u64 = workspace.batch.used;
     transition {
-        !workspace.opened || index >= count || count > workspace.batch.sources.length || end > workspace.batch.members.length -> |pages|::Pinned::Unavailable,
+        !workspace.opened || index >= count || count > workspace.batch.sources.length || end > workspace.batch.members.length -> Pinned::Unavailable,
         _ -> {
             let row: |bundled|::Source = workspace.batch.sources[index];
             let first: u64 = row.first;
             transition {
-                row.slot != slot || first > end || row.count == 0 || row.count > end - first -> |pages|::Pinned::Unavailable,
+                row.slot != slot || first > end || row.count == 0 || row.count > end - first -> Pinned::Unavailable,
                 _ ->
                     match workspace.library {
                         |snapshot|::Snapshot::Verified { count as entries, used, identity as digest } ->
                             match row.directory < entries && entries <= workspace.audit.records.length && used != 0 && used <= library_bytes.length {
-                                false -> |pages|::Pinned::Unavailable,
-                                true ->
-                                    |pages|::Pinned::Verified {
-                                        directory: |pages|::Directory {
+                                false -> Pinned::Unavailable,
+                                true -> {
+                                    let receiver: |pages|::Receiver = |pages|::Receiver::Installed {
+                                        library: digest,
+                                        directory: workspace.audit.records[row.directory]
+                                    };
+                                    Pinned::Verified {
+                                        directory: Directory {
                                             bytes: @library_bytes[..used],
                                             files: @workspace.batch.members[first..first + row.count],
-                                            owner: |provenance|::PackageKeyIdentity { digest: row.package_key },
-                                            receiver: |pages|::Receiver::Installed {
-                                                library: digest,
-                                                directory: workspace.audit.records[row.directory]
+                                            binding: |pages|::Directory {
+                                                owner: |provenance|::PackageKeyIdentity { digest: row.package_key },
+                                                receiver: receiver
                                             }
                                         }
                                     }
+                                }
                             },
-                        _ -> |pages|::Pinned::Unavailable
+                        _ -> Pinned::Unavailable
                     }
             }
         }
@@ -62,10 +81,11 @@ public machine join(
     scratch: @mutable |local|::Captured
 ) -> |pages|::Pages {
     transition installed(workspace, library_bytes, index, slot) {
-        |pages|::Pinned::Unavailable -> {
+        Pinned::Unavailable -> {
             scratch.used = 0;
             |pages|::Pages::Refused
         },
-        |pages|::Pinned::Verified { directory } -> |pages|::join_pages(directory, variant, name, selected, author, inputs, pool, scratch)
+        Pinned::Verified { directory } ->
+            |pages|::join_pages(directory.binding, directory.bytes, directory.files, variant, name, selected, author, inputs, pool, scratch)
     }
 }
