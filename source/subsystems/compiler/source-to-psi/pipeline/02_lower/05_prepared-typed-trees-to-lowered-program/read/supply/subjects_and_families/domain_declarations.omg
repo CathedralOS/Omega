@@ -119,21 +119,26 @@ machine validate_alias_header(
         false ->
             match depth.constituent_len == 0u64 {
                 true -> 4u64,
+                false -> validate_alias_obligations(depth)
+            }
+    }
+}
+
+machine validate_alias_obligations(
+    depth: DomainDef
+) -> u64 {
+    match depth.has_cleanup {
+        true -> 5u64,
+        false ->
+            match depth.obligation_mask != 0u64 {
+                true -> 6u64,
                 false ->
-                    match depth.has_cleanup {
-                        true -> 5u64,
+                    match (depth.type_param_count > 0u64) || (depth.index_arg_count > 0u64) {
+                        true -> 7u64,
                         false ->
-                            match depth.obligation_mask != 0u64 {
-                                true -> 6u64,
-                                false ->
-                                    match (depth.type_param_count > 0u64) || (depth.index_arg_count > 0u64) {
-                                        true -> 7u64,
-                                        false ->
-                                            match depth.value_type_ok {
-                                                false -> 8u64,
-                                                true -> 0u64
-                                            }
-                                    }
+                            match depth.value_type_ok {
+                                false -> 8u64,
+                                true -> 0u64
                             }
                     }
             }
@@ -162,6 +167,590 @@ data PushConstituentsSliceResult [copy] {
     sp: u64;
 }
 
+machine hash_domain_symbol(
+    symbol: u64
+) -> u64 {
+    let mixed: u64 = (symbol *| 11400714819323198485u64) ^ (symbol >> 32u64);
+    mixed ^ (mixed >> 16u64)
+}
+
+machine clear_u64_slice(
+    table: @mutable [u64],
+    index: u64
+)
+    requires index <= table.length
+    terminates by table.length - index {
+    transition index < table.length {
+        false -> {},
+        true -> {
+            table[index] = 0u64;
+            clear_u64_slice(table, index + 1u64)
+        }
+    }
+}
+
+machine insert_domain_slot(
+    domains: @[DomainDef],
+    symbol_index: @mutable [u64],
+    domain_pos: u64,
+    symbol: u64,
+    slot: u64,
+    probes_left: u64
+) -> bool8
+    requires domain_pos < domains.length && symbol_index.length > 0u64 && slot < symbol_index.length
+    terminates by probes_left {
+    transition probes_left == 0u64 {
+        true -> false,
+        false -> {
+            let entry: u64 = symbol_index[slot];
+            transition entry == 0u64 {
+                true -> {
+                    symbol_index[slot] = domain_pos + 1u64;
+                    true
+                },
+                false -> {
+                    let existing_pos: u64 = entry - 1u64;
+                    transition existing_pos < domains.length && domains[existing_pos].symbol == symbol {
+                        true -> true,
+                        false -> {
+                            let next_slot: u64 = match slot + 1u64 < symbol_index.length {
+                                true -> slot + 1u64,
+                                false -> 0u64
+                            };
+                            insert_domain_slot(domains, symbol_index, domain_pos, symbol, next_slot, probes_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_domain_symbol_index(
+    domains: @[DomainDef],
+    symbol_index: @mutable [u64],
+    index: u64
+) -> bool8
+    requires symbol_index.length > 0u64 && index <= domains.length
+    terminates by domains.length - index {
+    transition index < domains.length {
+        false -> true,
+        true -> {
+            let sym: u64 = domains[index].symbol;
+            transition sym == 0u64 {
+                true -> build_domain_symbol_index(domains, symbol_index, index + 1u64),
+                false -> {
+                    let slot: u64 = hash_domain_symbol(sym) % symbol_index.length;
+                    transition insert_domain_slot(domains, symbol_index, index, sym, slot, symbol_index.length) {
+                        false -> false,
+                        true -> build_domain_symbol_index(domains, symbol_index, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_domain_indexed(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    symbol: u64,
+    slot: u64,
+    probes_left: u64
+) -> u64
+    requires symbol_index.length > 0u64 && slot < symbol_index.length
+    ensures result <= domains.length
+    terminates by probes_left {
+    transition probes_left == 0u64 {
+        true -> domains.length,
+        false -> {
+            let entry: u64 = symbol_index[slot];
+            transition entry == 0u64 {
+                true -> domains.length,
+                false -> {
+                    let pos: u64 = entry - 1u64;
+                    transition pos < domains.length && domains[pos].symbol == symbol {
+                        true -> pos,
+                        false -> {
+                            let next_slot: u64 = match slot + 1u64 < symbol_index.length {
+                                true -> slot + 1u64,
+                                false -> 0u64
+                            };
+                            lookup_domain_indexed(domains, symbol_index, symbol, next_slot, probes_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_domain_linear(
+    domains: @[DomainDef],
+    symbol: u64,
+    index: u64
+) -> u64
+    requires index <= domains.length
+    ensures result <= domains.length
+    terminates by domains.length - index {
+    match symbol == 0u64 || index >= domains.length {
+        true -> domains.length,
+        false ->
+            match domains[index].symbol == symbol {
+                true -> index,
+                false -> find_domain_linear(domains, symbol, index + 1u64)
+            }
+    }
+}
+
+machine find_domain_pos(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    symbol: u64
+) -> u64
+    ensures result <= domains.length {
+    match symbol == 0u64 {
+        true -> domains.length,
+        false ->
+            match symbol_index.length > 0u64 {
+                true -> {
+                    let slot: u64 = hash_domain_symbol(symbol) % symbol_index.length;
+                    lookup_domain_indexed(domains, symbol_index, symbol, slot, symbol_index.length)
+                },
+                false -> find_domain_linear(domains, symbol, 0u64)
+            }
+    }
+}
+
+machine lookup_schema_slice(
+    schemas: @[DomainSchemaRow],
+    target_pos: u64,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires low_index <= schemas.length && remaining_span <= schemas.length - low_index
+    terminates by remaining_span {
+    match remaining_span == 0u64 {
+        true -> 0u64,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span < remaining_span && half_span < schemas.length - low_index {
+                false -> 0u64,
+                true -> lookup_schema_mid(schemas, target_pos, low_index, remaining_span, half_span)
+            }
+        }
+    }
+}
+
+machine lookup_schema_mid(
+    schemas: @[DomainSchemaRow],
+    target_pos: u64,
+    low_index: u64,
+    remaining_span: u64,
+    half_span: u64
+) -> u64
+    requires low_index <= schemas.length
+    requires remaining_span <= schemas.length - low_index
+    requires half_span < remaining_span && half_span < schemas.length - low_index {
+    let mid: u64 = low_index + half_span;
+    let row: DomainSchemaRow = schemas[mid];
+    match row.domain_position == target_pos {
+        true -> row.schema_id,
+        false ->
+            match row.domain_position < target_pos {
+                false -> lookup_schema_slice(schemas, target_pos, low_index, half_span),
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    let next_span: u64 = remaining_span - half_span - 1u64;
+                    match next_low <= schemas.length && next_span <= schemas.length - next_low && next_span < remaining_span {
+                        true -> lookup_schema_slice(schemas, target_pos, next_low, next_span),
+                        false -> 0u64
+                    }
+                }
+            }
+    }
+}
+
+machine check_non_alias(
+    domains: @[DomainDef],
+    schemas: @[DomainSchemaRow],
+    forms: @mutable [DomainFormEntry],
+    admitted: @mutable [bool8],
+    counters: @mutable DomainWorldCounters,
+    index: u64
+) -> u64
+    requires index < domains.length && domains.length <= forms.length && domains.length <= admitted.length {
+    let depth: DomainDef = domains[index];
+    match depth.judged_where_used {
+        false -> 15u64,
+        true ->
+            match depth.schema_ok {
+                false -> 16u64,
+                true -> {
+                    let schema_id: u64 = match depth.type_param_count == 0u64 || schemas.length == 0u64 {
+                        true -> 0u64,
+                        false -> lookup_schema_slice(schemas, index, 0u64, schemas.length)
+                    };
+                    counters.last_schema_id = schema_id;
+                    admitted[index] = true;
+                    forms[index] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
+                    0u64
+                }
+            }
+    }
+}
+
+machine check_constituent_application(
+    domain: DomainDef,
+    member: DomainDef,
+    count: AliasConstituent,
+    counters: @mutable DomainWorldCounters
+) -> u64 {
+    let needs_app: bool8 = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
+    match needs_app {
+        false -> 0u64,
+        true ->
+            match count.has_applied_carrier {
+                false -> 11u64,
+                true ->
+                    match member.has_generic_carrier && !member.has_index_params && (count.applied_carrier == domain.unconstrained_target_type) {
+                        false -> 12u64,
+                        true -> {
+                            counters.declared_instances = counters.declared_instances +| 1u64;
+                            counters.declared_predicates = counters.declared_predicates +| 1u64;
+                            0u64
+                        }
+                    }
+            }
+    }
+}
+
+machine check_constituent_carriers(
+    count: AliasConstituent,
+    member_idx: u64,
+    invalid_idx: u64
+) -> ConstituentOutcome {
+    match count.carrier_compatible {
+        true -> ConstituentOutcome { status: 0u64, member_index: member_idx },
+        false ->
+            match count.carriers_known {
+                false -> ConstituentOutcome { status: 13u64, member_index: invalid_idx },
+                true -> ConstituentOutcome { status: 14u64, member_index: invalid_idx }
+            }
+    }
+}
+
+machine check_one_constituent(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    counters: @mutable DomainWorldCounters,
+    domain_idx: u64,
+    const_idx: u64
+) -> ConstituentOutcome
+    requires domain_idx < domains.length && const_idx < constituents.length {
+    let domain: DomainDef = domains[domain_idx];
+    let count: AliasConstituent = constituents[const_idx];
+    let member_idx: u64 = find_domain_pos(domains, symbol_index, count.domain_symbol);
+    match member_idx < domains.length {
+        false -> ConstituentOutcome { status: 9u64, member_index: domains.length },
+        true -> {
+            let member: DomainDef = domains[member_idx];
+            match domain.is_public && !member.is_public {
+                true -> ConstituentOutcome { status: 10u64, member_index: domains.length },
+                false -> {
+                    let app_status: u64 = check_constituent_application(domain, member, count, counters);
+                    match app_status != 0u64 {
+                        true -> ConstituentOutcome { status: app_status, member_index: domains.length },
+                        false -> check_constituent_carriers(count, member_idx, domains.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_constituents_slice(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    counters: @mutable DomainWorldCounters,
+    stack: @mutable [DomainWorkItem],
+    sp: u64,
+    domain_idx: u64,
+    start: u64,
+    end: u64
+) -> PushConstituentsSliceResult
+    requires domain_idx < domains.length && sp <= stack.length
+    requires start <= end && end <= constituents.length
+    ensures result.sp <= stack.length
+    terminates by end - start {
+    match start >= end {
+        true -> PushConstituentsSliceResult { status: 0u64, sp: sp },
+        false -> {
+            let const_idx: u64 = end - 1u64;
+            let outcome: ConstituentOutcome = check_one_constituent(domains, symbol_index, constituents, counters, domain_idx, const_idx);
+            match outcome.status != 0u64 {
+                true -> PushConstituentsSliceResult { status: outcome.status, sp: sp },
+                false ->
+                    match sp < stack.length && outcome.member_index < domains.length {
+                        false -> PushConstituentsSliceResult { status: 17u64, sp: sp },
+                        true -> {
+                            stack[sp] = DomainWorkItem {
+                                kind: 0u64,
+                                domain_index: outcome.member_index,
+                                symbol: domains[outcome.member_index].symbol
+                            };
+                            push_constituents_slice(domains, symbol_index, constituents, counters, stack, sp + 1u64, domain_idx, start, const_idx)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+data StepOutcome [copy] {
+    status: u64;
+    next_sp: u64;
+}
+
+machine resolve_work_item_index(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    item: DomainWorkItem
+) -> u64
+    ensures result <= domains.length {
+    match item.domain_index < domains.length && item.symbol != 0u64 && domains[item.domain_index].symbol == item.symbol {
+        true -> item.domain_index,
+        false -> find_domain_pos(domains, symbol_index, item.symbol)
+    }
+}
+
+machine step_alias_item(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    forms: @mutable [DomainFormEntry],
+    stack: @mutable [DomainWorkItem],
+    counters: @mutable DomainWorldCounters,
+    root_symbol: u64,
+    top_idx: u64,
+    index: u64,
+    depth: DomainDef,
+    form: DomainFormEntry
+) -> StepOutcome
+    requires index < domains.length && domains.length <= forms.length && top_idx < stack.length
+    ensures result.next_sp <= stack.length {
+    let hdr: u64 = validate_alias_header(depth, form, root_symbol);
+    match hdr != 0u64 {
+        true -> StepOutcome { status: hdr, next_sp: top_idx },
+        false ->
+            match depth.constituent_start <= constituents.length && depth.constituent_len <= constituents.length - depth.constituent_start {
+                false -> StepOutcome { status: 9u64, next_sp: top_idx },
+                true -> {
+                    forms[index] = DomainFormEntry { state: 1u64, visiting_root: root_symbol };
+                    stack[top_idx] = DomainWorkItem { kind: 1u64, domain_index: index, symbol: depth.symbol };
+                    let pushed: PushConstituentsSliceResult = push_constituents_slice(
+                        domains,
+                        symbol_index,
+                        constituents,
+                        counters,
+                        stack,
+                        top_idx + 1u64,
+                        index,
+                        depth.constituent_start,
+                        depth.constituent_start + depth.constituent_len
+                    );
+                    StepOutcome { status: pushed.status, next_sp: pushed.sp }
+                }
+            }
+    }
+}
+
+machine step_read_item(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    schemas: @[DomainSchemaRow],
+    forms: @mutable [DomainFormEntry],
+    admitted: @mutable [bool8],
+    stack: @mutable [DomainWorkItem],
+    counters: @mutable DomainWorldCounters,
+    root_symbol: u64,
+    top_idx: u64,
+    item: DomainWorkItem
+) -> StepOutcome
+    requires domains.length <= forms.length && domains.length <= admitted.length && top_idx < stack.length
+    ensures result.next_sp <= stack.length {
+    let index: u64 = resolve_work_item_index(domains, symbol_index, item);
+    match index < domains.length {
+        false -> StepOutcome { status: 1u64, next_sp: top_idx },
+        true -> {
+            let form: DomainFormEntry = forms[index];
+            match form.state == 2u64 {
+                true -> StepOutcome { status: 0u64, next_sp: top_idx },
+                false -> {
+                    let depth: DomainDef = domains[index];
+                    match depth.served_ok {
+                        false -> StepOutcome { status: 2u64, next_sp: top_idx },
+                        true ->
+                            match depth.has_alias {
+                                false -> {
+                                    let st: u64 = check_non_alias(domains, schemas, forms, admitted, counters, index);
+                                    StepOutcome { status: st, next_sp: top_idx }
+                                },
+                                true -> step_alias_item(domains, symbol_index, constituents, forms, stack, counters, root_symbol, top_idx, index, depth, form)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visit_slices(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    schemas: @[DomainSchemaRow],
+    forms: @mutable [DomainFormEntry],
+    admitted: @mutable [bool8],
+    stack: @mutable [DomainWorkItem],
+    counters: @mutable DomainWorldCounters,
+    root_symbol: u64,
+    sp: u64,
+    steps_left: u64
+) -> u64
+    requires domains.length <= forms.length && domains.length <= admitted.length && sp <= stack.length
+    terminates by steps_left {
+    match sp == 0u64 {
+        true -> 0u64,
+        false ->
+            match steps_left == 0u64 {
+                true -> 17u64,
+                false -> {
+                    let top_idx: u64 = sp - 1u64;
+                    let item: DomainWorkItem = stack[top_idx];
+                    match item.kind == 1u64 {
+                        true ->
+                            match item.domain_index < domains.length {
+                                false -> 1u64,
+                                true -> {
+                                    forms[item.domain_index] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
+                                    admitted[item.domain_index] = true;
+                                    visit_slices(
+                                        domains,
+                                        symbol_index,
+                                        constituents,
+                                        schemas,
+                                        forms,
+                                        admitted,
+                                        stack,
+                                        counters,
+                                        root_symbol,
+                                        top_idx,
+                                        steps_left - 1u64
+                                    )
+                                }
+                            },
+                        false -> {
+                            let step: StepOutcome = step_read_item(
+                                domains,
+                                symbol_index,
+                                constituents,
+                                schemas,
+                                forms,
+                                admitted,
+                                stack,
+                                counters,
+                                root_symbol,
+                                top_idx,
+                                item
+                            );
+                            match step.status != 0u64 {
+                                true -> step.status,
+                                false ->
+                                    visit_slices(
+                                        domains,
+                                        symbol_index,
+                                        constituents,
+                                        schemas,
+                                        forms,
+                                        admitted,
+                                        stack,
+                                        counters,
+                                        root_symbol,
+                                        step.next_sp,
+                                        steps_left - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine subject_domain_core(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    schemas: @[DomainSchemaRow],
+    forms: @mutable [DomainFormEntry],
+    admitted: @mutable [bool8],
+    stack: @mutable [DomainWorkItem],
+    counters: @mutable DomainWorldCounters,
+    root_symbol: u64
+) -> u64 {
+    match domains.length <= forms.length && domains.length <= admitted.length {
+        false -> 17u64,
+        true -> {
+            let root_idx: u64 = find_domain_pos(domains, symbol_index, root_symbol);
+            match root_idx < domains.length {
+                false -> 1u64,
+                true ->
+                    match forms[root_idx].state == 2u64 {
+                        true -> 0u64,
+                        false -> check_root_domain(domains, symbol_index, constituents, schemas, forms, admitted, stack, counters, root_idx, root_symbol)
+                    }
+            }
+        }
+    }
+}
+
+machine check_root_domain(
+    domains: @[DomainDef],
+    symbol_index: @[u64],
+    constituents: @[AliasConstituent],
+    schemas: @[DomainSchemaRow],
+    forms: @mutable [DomainFormEntry],
+    admitted: @mutable [bool8],
+    stack: @mutable [DomainWorkItem],
+    counters: @mutable DomainWorldCounters,
+    root_idx: u64,
+    root_symbol: u64
+) -> u64
+    requires root_idx < domains.length && domains.length <= forms.length && domains.length <= admitted.length {
+    let root_def: DomainDef = domains[root_idx];
+    match root_def.has_alias {
+        false ->
+            match root_def.served_ok {
+                false -> 2u64,
+                true -> check_non_alias(domains, schemas, forms, admitted, counters, root_idx)
+            },
+        true ->
+            match stack.length >= 1u64 {
+                false -> 17u64,
+                true -> {
+                    counters.stack_allocations = counters.stack_allocations +| 1u64;
+                    stack[0u64] = DomainWorkItem { kind: 0u64, domain_index: root_idx, symbol: root_symbol };
+                    let step_budget: u64 = 1u64 +| (domains.length *| 2u64) +| constituents.length;
+                    visit_slices(domains, symbol_index, constituents, schemas, forms, admitted, stack, counters, root_symbol, 1u64, step_budget)
+                }
+            }
+    }
+}
+
 // Unbounded slice-backed subject-domain check. Preserves the non-alias O(1)
 // fast path without touching `stack` and fails closed (`17u64`) if
 // `forms`/`admitted` are undersized or `stack` overflows.
@@ -175,348 +764,33 @@ public machine subject_domain_with_slices(
     counters: @mutable DomainWorldCounters,
     root_symbol: u64
 ) -> u64 {
-    match domains.length <= forms.length && domains.length <= admitted.length {
+    let empty_index: [u64; 0] = [];
+    subject_domain_core(domains, @empty_index[..], constituents, schemas, forms, admitted, stack, counters, root_symbol)
+}
+
+// O(D + C) hash-indexed subject-domain check. Populates `symbol_index`
+// (caller-sized with strictly more slots than `domains.length`) and resolves
+// root and constituent symbols in O(1) expected time. Fails closed (`17u64`)
+// when `symbol_index` is too small.
+public machine subject_domain_indexed(
+    domains: @[DomainDef],
+    constituents: @[AliasConstituent],
+    schemas: @[DomainSchemaRow],
+    forms: @mutable [DomainFormEntry],
+    admitted: @mutable [bool8],
+    stack: @mutable [DomainWorkItem],
+    symbol_index: @mutable [u64],
+    counters: @mutable DomainWorldCounters,
+    root_symbol: u64
+) -> u64 {
+    match symbol_index.length > domains.length {
         false -> 17u64,
         true -> {
-            let root_idx: u64 = find_domain_pos(domains, root_symbol, 0u64);
-            match root_idx < domains.length {
-                false -> 1u64,
-                true ->
-                    match forms[root_idx].state == 2u64 {
-                        true -> 0u64,
-                        false -> {
-                            let root_def: DomainDef = domains[root_idx];
-                            match root_def.has_alias {
-                                false ->
-                                    match root_def.served_ok {
-                                        false -> 2u64,
-                                        true -> check_non_alias(domains, schemas, forms, admitted, counters, root_idx)
-                                    },
-                                true ->
-                                    match stack.length >= 1u64 {
-                                        false -> 17u64,
-                                        true -> {
-                                            counters.stack_allocations = counters.stack_allocations +| 1u64;
-                                            stack[0u64] = DomainWorkItem { kind: 0u64, domain_index: root_idx, symbol: root_symbol };
-                                            let step_budget: u64 = 1u64 +| (domains.length *| 2u64) +| constituents.length;
-                                            visit_slices(domains, constituents, schemas, forms, admitted, stack, counters, root_symbol, 1u64, step_budget)
-                                        }
-                                    }
-                            }
-                        }
-                    }
+            clear_u64_slice(symbol_index, 0u64);
+            match build_domain_symbol_index(domains, symbol_index, 0u64) {
+                false -> 17u64,
+                true -> subject_domain_core(domains, @symbol_index[..], constituents, schemas, forms, admitted, stack, counters, root_symbol)
             }
-        }
-    }
-
-    machine find_domain_pos(
-        domains: @[DomainDef],
-        symbol: u64,
-        index: u64
-    ) -> u64
-        requires index <= domains.length
-        ensures result <= domains.length
-        terminates by domains.length - index {
-        match symbol == 0u64 || index >= domains.length {
-            true -> domains.length,
-            false ->
-                match domains[index].symbol == symbol {
-                    true -> index,
-                    false -> find_domain_pos(domains, symbol, index + 1u64)
-                }
-        }
-    }
-
-    machine lookup_schema_slice(
-        schemas: @[DomainSchemaRow],
-        target_pos: u64,
-        low_index: u64,
-        remaining_span: u64
-    ) -> u64
-        requires low_index <= schemas.length && remaining_span <= schemas.length - low_index
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
-            true -> 0u64,
-            false -> {
-                let half_span: u64 = remaining_span / 2u64;
-                match half_span < remaining_span && half_span < schemas.length - low_index {
-                    false -> 0u64,
-                    true -> {
-                        let mid: u64 = low_index + half_span;
-                        let row: DomainSchemaRow = schemas[mid];
-                        match row.domain_position == target_pos {
-                            true -> row.schema_id,
-                            false ->
-                                match row.domain_position < target_pos {
-                                    true -> {
-                                        let next_low: u64 = mid + 1u64;
-                                        let next_span: u64 = remaining_span - half_span - 1u64;
-                                        match next_low <= schemas.length && next_span <= schemas.length - next_low && next_span < remaining_span {
-                                            true -> lookup_schema_slice(schemas, target_pos, next_low, next_span),
-                                            false -> 0u64
-                                        }
-                                    },
-                                    false -> lookup_schema_slice(schemas, target_pos, low_index, half_span)
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine check_non_alias(
-        domains: @[DomainDef],
-        schemas: @[DomainSchemaRow],
-        forms: @mutable [DomainFormEntry],
-        admitted: @mutable [bool8],
-        counters: @mutable DomainWorldCounters,
-        index: u64
-    ) -> u64
-        requires index < domains.length && domains.length <= forms.length && domains.length <= admitted.length {
-        let depth: DomainDef = domains[index];
-        match depth.judged_where_used {
-            false -> 15u64,
-            true ->
-                match depth.schema_ok {
-                    false -> 16u64,
-                    true -> {
-                        let schema_id: u64 = match depth.type_param_count == 0u64 || schemas.length == 0u64 {
-                            true -> 0u64,
-                            false -> lookup_schema_slice(schemas, index, 0u64, schemas.length)
-                        };
-                        counters.last_schema_id = schema_id;
-                        admitted[index] = true;
-                        forms[index] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
-                        0u64
-                    }
-                }
-        }
-    }
-
-    machine check_one_constituent(
-        domains: @[DomainDef],
-        constituents: @[AliasConstituent],
-        counters: @mutable DomainWorldCounters,
-        domain_idx: u64,
-        const_idx: u64
-    ) -> ConstituentOutcome
-        requires domain_idx < domains.length && const_idx < constituents.length {
-        let domain: DomainDef = domains[domain_idx];
-        let count: AliasConstituent = constituents[const_idx];
-        let member_idx: u64 = find_domain_pos(domains, count.domain_symbol, 0u64);
-        match member_idx < domains.length {
-            false -> ConstituentOutcome { status: 9u64, member_index: domains.length },
-            true -> {
-                let member: DomainDef = domains[member_idx];
-                match domain.is_public && !member.is_public {
-                    true -> ConstituentOutcome { status: 10u64, member_index: domains.length },
-                    false -> {
-                        let needs_app: bool8 = (member.type_param_count > 0u64) || (member.index_arg_count > 0u64);
-                        let app_status: u64 = match needs_app {
-                            false -> 0u64,
-                            true ->
-                                match count.has_applied_carrier {
-                                    false -> 11u64,
-                                    true ->
-                                        match member.has_generic_carrier && !member.has_index_params && (count.applied_carrier == domain.unconstrained_target_type) {
-                                            false -> 12u64,
-                                            true -> {
-                                                counters.declared_instances = counters.declared_instances +| 1u64;
-                                                counters.declared_predicates = counters.declared_predicates +| 1u64;
-                                                0u64
-                                            }
-                                        }
-                                }
-                        };
-                        match app_status != 0u64 {
-                            true -> ConstituentOutcome { status: app_status, member_index: domains.length },
-                            false ->
-                                match count.carrier_compatible {
-                                    true -> ConstituentOutcome { status: 0u64, member_index: member_idx },
-                                    false ->
-                                        match count.carriers_known {
-                                            false -> ConstituentOutcome { status: 13u64, member_index: domains.length },
-                                            true -> ConstituentOutcome { status: 14u64, member_index: domains.length }
-                                        }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine push_constituents_slice(
-        domains: @[DomainDef],
-        constituents: @[AliasConstituent],
-        counters: @mutable DomainWorldCounters,
-        stack: @mutable [DomainWorkItem],
-        sp: u64,
-        domain_idx: u64,
-        start: u64,
-        end: u64
-    ) -> PushConstituentsSliceResult
-        requires domain_idx < domains.length && sp <= stack.length
-        requires start <= end && end <= constituents.length
-        ensures result.sp <= stack.length
-        terminates by end - start {
-        match start >= end {
-            true -> PushConstituentsSliceResult { status: 0u64, sp: sp },
-            false -> {
-                let const_idx: u64 = end - 1u64;
-                let outcome: ConstituentOutcome = check_one_constituent(domains, constituents, counters, domain_idx, const_idx);
-                match outcome.status != 0u64 {
-                    true -> PushConstituentsSliceResult { status: outcome.status, sp: sp },
-                    false ->
-                        match sp < stack.length && outcome.member_index < domains.length {
-                            false -> PushConstituentsSliceResult { status: 17u64, sp: sp },
-                            true -> {
-                                stack[sp] = DomainWorkItem {
-                                    kind: 0u64,
-                                    domain_index: outcome.member_index,
-                                    symbol: domains[outcome.member_index].symbol
-                                };
-                                push_constituents_slice(domains, constituents, counters, stack, sp + 1u64, domain_idx, start, const_idx)
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine visit_slices(
-        domains: @[DomainDef],
-        constituents: @[AliasConstituent],
-        schemas: @[DomainSchemaRow],
-        forms: @mutable [DomainFormEntry],
-        admitted: @mutable [bool8],
-        stack: @mutable [DomainWorkItem],
-        counters: @mutable DomainWorldCounters,
-        root_symbol: u64,
-        sp: u64,
-        steps_left: u64
-    ) -> u64
-        requires domains.length <= forms.length && domains.length <= admitted.length && sp <= stack.length
-        terminates by steps_left {
-        match sp == 0u64 {
-            true -> 0u64,
-            false ->
-                match steps_left == 0u64 {
-                    true -> 17u64,
-                    false -> {
-                        let top_idx: u64 = sp - 1u64;
-                        let item: DomainWorkItem = stack[top_idx];
-                        match item.kind == 1u64 {
-                            true -> {
-                                match item.domain_index < domains.length {
-                                    true -> {
-                                        forms[item.domain_index] = DomainFormEntry { state: 2u64, visiting_root: 0u64 };
-                                        admitted[item.domain_index] = true;
-                                    },
-                                    false -> {}
-                                };
-                                visit_slices(domains, constituents, schemas, forms, admitted, stack, counters, root_symbol, top_idx, steps_left - 1u64)
-                            },
-                            false -> {
-                                let index: u64 = find_domain_pos(domains, item.symbol, 0u64);
-                                match index < domains.length {
-                                    false -> 1u64,
-                                    true -> {
-                                        let form: DomainFormEntry = forms[index];
-                                        match form.state == 2u64 {
-                                            true ->
-                                                visit_slices(
-                                                    domains,
-                                                    constituents,
-                                                    schemas,
-                                                    forms,
-                                                    admitted,
-                                                    stack,
-                                                    counters,
-                                                    root_symbol,
-                                                    top_idx,
-                                                    steps_left - 1u64
-                                                ),
-                                            false -> {
-                                                let depth: DomainDef = domains[index];
-                                                match depth.served_ok {
-                                                    false -> 2u64,
-                                                    true ->
-                                                        match depth.has_alias {
-                                                            false -> {
-                                                                let st: u64 = check_non_alias(domains, schemas, forms, admitted, counters, index);
-                                                                match st != 0u64 {
-                                                                    true -> st,
-                                                                    false ->
-                                                                        visit_slices(
-                                                                            domains,
-                                                                            constituents,
-                                                                            schemas,
-                                                                            forms,
-                                                                            admitted,
-                                                                            stack,
-                                                                            counters,
-                                                                            root_symbol,
-                                                                            top_idx,
-                                                                            steps_left - 1u64
-                                                                        )
-                                                                }
-                                                            },
-                                                            true -> {
-                                                                let hdr: u64 = validate_alias_header(depth, form, root_symbol);
-                                                                match hdr != 0u64 {
-                                                                    true -> hdr,
-                                                                    false ->
-                                                                        match depth.constituent_start <= constituents.length && depth.constituent_len <= constituents.length - depth.constituent_start {
-                                                                            false -> 9u64,
-                                                                            true -> {
-                                                                                forms[index] = DomainFormEntry { state: 1u64, visiting_root: root_symbol };
-                                                                                stack[top_idx] = DomainWorkItem {
-                                                                                    kind: 1u64,
-                                                                                    domain_index: index,
-                                                                                    symbol: depth.symbol
-                                                                                };
-                                                                                let pushed: PushConstituentsSliceResult = push_constituents_slice(
-                                                                                    domains,
-                                                                                    constituents,
-                                                                                    counters,
-                                                                                    stack,
-                                                                                    top_idx + 1u64,
-                                                                                    index,
-                                                                                    depth.constituent_start,
-                                                                                    depth.constituent_start + depth.constituent_len
-                                                                                );
-                                                                                match pushed.status != 0u64 {
-                                                                                    true -> pushed.status,
-                                                                                    false ->
-                                                                                        visit_slices(
-                                                                                            domains,
-                                                                                            constituents,
-                                                                                            schemas,
-                                                                                            forms,
-                                                                                            admitted,
-                                                                                            stack,
-                                                                                            counters,
-                                                                                            root_symbol,
-                                                                                            pushed.sp,
-                                                                                            steps_left - 1u64
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
         }
     }
 }
