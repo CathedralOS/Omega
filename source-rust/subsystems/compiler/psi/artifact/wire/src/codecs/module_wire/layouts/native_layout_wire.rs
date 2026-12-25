@@ -24,14 +24,16 @@ impl Field<NativeLayoutCatalog> for Catalog {
             Index::write(writer, &record.data_identity)?;
             Index::write(writer, &record.policy_identity)?;
             Index::write(writer, &record.semantic_identity)?;
-            let fields = value.fields(record).map_err(CodecError::NativeLayout)?;
+            let fields = value
+                .fields(record)
+                .map_err(|error| CodecError::NativeLayout(error.into()))?;
             writer.len("native nominal fields", fields.len())?;
             for field in fields {
                 NominalField::write(writer, field)?;
             }
             let realizations = value
                 .realizations(record)
-                .map_err(CodecError::NativeLayout)?;
+                .map_err(|error| CodecError::NativeLayout(error.into()))?;
             writer.len("native layout realizations", realizations.len())?;
             for realization in realizations {
                 Realization::write(writer, realization)?;

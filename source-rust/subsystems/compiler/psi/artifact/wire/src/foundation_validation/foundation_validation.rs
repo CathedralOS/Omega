@@ -353,7 +353,7 @@ pub(crate) fn validate_structural_foundation(
     )
     .map_err(|error| CodecError::MalformedCallableResult {
         machine: error.machine,
-        reason: error.detail.into(),
+        reason: error.detail,
     })?;
     terminal_semantics::nominal_cleanup::validate_selections(module)
         .map_err(CodecError::MalformedStructuralFoundation)?;
@@ -740,7 +740,7 @@ fn validate_portable_entry(module: &TerminalModule) -> Result<(), CodecError> {
         _ => return malformed("portable entry has no retained executable machine"),
     }
     terminal_semantics::borrowed_storage::validate_write_frames(module)
-        .map_err(|error| CodecError::MalformedWriteFrame(error.to_string()))?;
+        .map_err(|error| CodecError::MalformedWriteFrame(error.to_string().into()))?;
     Ok(())
 }
 

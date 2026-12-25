@@ -258,12 +258,12 @@ pub(crate) fn operation_foundation_error(
     CodecError::MalformedOperationFoundation {
         machine: declaration
             .and_then(|declaration| module.identities.text(declaration.machine.identity()))
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("{:?}", machine.id)),
+            .map(Box::<str>::from)
+            .unwrap_or_else(|| format!("{:?}", machine.id).into()),
         state: declaration
             .and_then(|declaration| module.identities.text(declaration.state.identity()))
             .unwrap_or("synthetic")
-            .to_owned(),
+            .into(),
         block,
         operation: operation.id,
         reason,

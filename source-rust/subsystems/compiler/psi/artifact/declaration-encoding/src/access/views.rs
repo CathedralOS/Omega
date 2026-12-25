@@ -170,7 +170,7 @@ impl Field<ValidatedPlacement> for ValidatedLayout {
         for _ in 0..service_count {
             services.push(
                 BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
-                    .map_err(|error| CodecError::AccessPlan(error.to_string()))?,
+                    .map_err(|error| CodecError::AccessPlan(error.to_string().into()))?,
             );
         }
         PlacementSnapshot {
@@ -179,7 +179,7 @@ impl Field<ValidatedPlacement> for ValidatedLayout {
             reach: BoundaryReach::from_services(services),
         }
         .validate()
-        .map_err(|error| CodecError::AccessPlan(error.to_string()))
+        .map_err(|error| CodecError::AccessPlan(error.to_string().into()))
     }
 }
 

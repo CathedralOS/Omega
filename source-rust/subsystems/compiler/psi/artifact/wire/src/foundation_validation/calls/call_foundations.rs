@@ -584,7 +584,7 @@ pub(crate) fn validate_call_structural(
                 })
                 .collect::<Vec<_>>();
             return Err(CodecError::MalformedStructuralOperation {
-                machine: format!("{:?}", machine.id),
+                machine: format!("{:?}", machine.id).into(),
                 operation: operation.id,
                 reason: format!(
                     "structural call adds an unpreserved caller membership: callee {:?} {:?}, extra {unpreserved:?}, declared {:?}, preserved {preserved:?}",
@@ -593,7 +593,8 @@ pub(crate) fn validate_call_structural(
                         .identities
                         .text(declaration.machine.identity())),
                     expected_result.projected_qualifications,
-                ),
+                )
+                .into(),
             });
         }
     }

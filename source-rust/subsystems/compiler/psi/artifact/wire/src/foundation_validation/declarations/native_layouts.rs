@@ -16,7 +16,7 @@ fn slot_identity_matches(
 }
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
-    let fail = |reason: &str| CodecError::NativeLayout(reason.to_owned());
+    let fail = |reason: &str| CodecError::NativeLayout(reason.into());
     let mut expected = module.types.structural_types.iter().filter_map(|row| {
         matches!(row.shape, StructuralTypeShape::Record { .. }).then_some(row.id)
     });
@@ -61,7 +61,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             .layouts
             .native_layouts
             .fields(native)
-            .map_err(CodecError::NativeLayout)?;
+            .map_err(|error| CodecError::NativeLayout(error.into()))?;
         if nominal_fields.len() != fields.len()
             || nominal_fields.iter().zip(fields).any(|(nominal, field)| {
                 nominal.field != field.id
@@ -79,7 +79,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             .layouts
             .native_layouts
             .realizations(native)
-            .map_err(CodecError::NativeLayout)?;
+            .map_err(|error| CodecError::NativeLayout(error.into()))?;
         if native.policy_identity.is_absent() {
             if !realizations.is_empty()
                 || matches!(storage, StructuralRecordStorage::TargetLayout(_))
@@ -195,7 +195,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             for slot in slots {
                 slot.slot_application
                     .validate_identity_encoding()
-                    .map_err(CodecError::NativeLayout)?;
+                    .map_err(|error| CodecError::NativeLayout(error.into()))?;
                 if semantic_identity.is_empty()
                     || !slot_identity_matches(
                         &slot.slot_identity,

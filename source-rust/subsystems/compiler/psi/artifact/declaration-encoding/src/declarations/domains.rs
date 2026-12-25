@@ -141,7 +141,7 @@ impl Field<Policy> for DomainAccess {
         let image_len = crate::wire::bounded_count(reader, 1)?;
         let image = reader.take(image_len)?;
         let schema = schema_reflection::SemanticSchemaGraph::from_runtime_image(image)
-            .map_err(CodecError::AccessPlan)?;
+            .map_err(|error| CodecError::AccessPlan(error.into()))?;
         let issuance = <Optional<List<DomainCaller>> as Field<_>>::read(reader)?;
         let mut rules = || {
             crate::wire::decode_counted(reader, |reader| {
@@ -174,7 +174,7 @@ impl Field<Policy> for DomainAccess {
                     access_vocabulary::BoundaryServiceReachId::from_normalized_identity(
                         raw_identity,
                     )
-                    .map_err(|error| CodecError::AccessPlan(error.to_string()))?,
+                    .map_err(|error| CodecError::AccessPlan(error.to_string().into()))?,
                 );
             }
         }

@@ -18,7 +18,7 @@ fn receive_catalog(
     mut kernel: Option<&mut Budget>,
 ) -> Result<Option<crate::DecodedMathematicalProofEvidence>, CodecError> {
     let catalog = &module.types.identity_formations;
-    let fail = |reason: &str| CodecError::InvalidIdentityFormation(reason.to_owned());
+    let fail = |reason: &str| CodecError::InvalidIdentityFormation(reason.into());
     if catalog.rows.is_empty() {
         return if catalog.proof_evidence.is_empty() {
             Ok(None)
@@ -134,7 +134,7 @@ pub fn verify_identity_formations(
     expected: &ExpectedIdentityFormations,
     budget: &mut Budget,
 ) -> Result<(), CodecError> {
-    let fail = |reason: &str| CodecError::InvalidIdentityFormation(reason.to_owned());
+    let fail = |reason: &str| CodecError::InvalidIdentityFormation(reason.into());
     if module.types.identity_formations.rows.len() != expected.rows.len() {
         return Err(fail("Id formation source roster differs from the receiver"));
     }

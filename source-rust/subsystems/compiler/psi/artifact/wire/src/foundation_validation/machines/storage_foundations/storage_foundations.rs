@@ -230,7 +230,7 @@ pub(crate) fn validate_establish_access_reference(
     if let Err(reason) =
         access_reference_correspondence(module, source_type, result.structural_type, source.access)
     {
-        return Err(CodecError::AccessRamCorrespondence(reason));
+        return Err(CodecError::AccessRamCorrespondence(reason.into()));
     }
     Ok(())
 }

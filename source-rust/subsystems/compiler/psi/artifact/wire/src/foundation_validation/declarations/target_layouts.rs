@@ -490,10 +490,13 @@ fn schema_storage_layout(
     .with_record_storage(SchemaStorage { module, target })
     .layout(identity)
     .map_err(|error| {
-        CodecError::NativeLayout(format!(
-            "schema {identity:?} under target {} has no represented geometry: {error:?}",
-            target.target,
-        ))
+        CodecError::NativeLayout(
+            format!(
+                "schema {identity:?} under target {} has no represented geometry: {error:?}",
+                target.target,
+            )
+            .into(),
+        )
     })
 }
 
@@ -550,9 +553,9 @@ fn schema_layout_source(
         Err(terminal_semantics::StorageGeometryError::UnresolvedLayout(_)) => {
             malformed("layout schema explicit child has no matching issuer target")
         }
-        Err(error) => Err(CodecError::NativeLayout(format!(
-            "layout schema geometry source: {error}"
-        ))),
+        Err(error) => Err(CodecError::NativeLayout(
+            format!("layout schema geometry source: {error}").into(),
+        )),
     }
 }
 
