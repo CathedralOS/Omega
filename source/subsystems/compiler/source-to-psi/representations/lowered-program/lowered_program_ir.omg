@@ -621,12 +621,36 @@ public data ResultUpperBound [copy] {
 
 public const MAX_RESULT_SUM_BOUNDS: u64 = 1024u64;
 
-// Exact unsigned sum postcondition: `result == base_local + add_local[.length]`.
+// Unsigned sum postcondition: `result == base_local + add_local[.length]` (when `!is_upper`)
+// or `result <= base_local + add_local[.length]` (when `is_upper`).
 public data ResultSumBound [copy] {
     owner: u64;
     base_local: u32;
     add_local: u32;
     add_is_length: bool8;
+    is_upper: bool8;
+}
+
+public const MAX_RESULT_CONST_SETS: u64 = 512u64;
+
+// Finite unsigned constant-set postcondition: `result == c0 || result == c1 || ...`.
+public data ResultConstSet [copy] {
+    owner: u64;
+    carrier: u32;
+    count: u8;
+    values: [u64; 8];
+}
+
+public const MAX_ENTRY_COND_ORDERS: u64 = 512u64;
+
+// Conditional entry ordering guard: `requires (!flag || lower <= upper)` (or `flag || ...`).
+public data EntryCondOrder [copy] {
+    owner: u64;
+    flag_local: u32;
+    flag_value: bool8;
+    lower: GuardSubject;
+    upper: GuardSubject;
+    strict: bool8;
 }
 
 public const MAX_RESULT_LOWER_BOUNDS: u64 = 1024u64;
@@ -1200,6 +1224,10 @@ public data LoweredProgram {
     result_upper_bound_count: u64;
     result_sum_bounds: [ResultSumBound; MAX_RESULT_SUM_BOUNDS];
     result_sum_bound_count: u64;
+    result_const_sets: [ResultConstSet; MAX_RESULT_CONST_SETS];
+    result_const_set_count: u64;
+    entry_cond_orders: [EntryCondOrder; MAX_ENTRY_COND_ORDERS];
+    entry_cond_order_count: u64;
     result_bool_guards: [ResultBoolGuard; MAX_RESULT_BOOL_GUARDS];
     result_bool_guard_count: u64;
     result_lower_bounds: [ResultLowerBound; MAX_RESULT_LOWER_BOUNDS];
@@ -1772,6 +1800,8 @@ machine clear_result_upper_param(
     program.result_upper_param_is_length = zero_value::<[bool8; MAX_LOWERED_MACHINES]>();
     program.result_upper_bound_count = 0u64;
     program.result_sum_bound_count = 0u64;
+    program.result_const_set_count = 0u64;
+    program.entry_cond_order_count = 0u64;
     program.result_bool_guard_count = 0u64;
 }
 
@@ -2407,6 +2437,8 @@ machine init_lowered_program_with_extents(
     program.result_field_identity_count = 0u64;
     program.result_upper_bound_count = 0u64;
     program.result_sum_bound_count = 0u64;
+    program.result_const_set_count = 0u64;
+    program.entry_cond_order_count = 0u64;
     program.result_bool_guard_count = 0u64;
     program.result_lower_bound_count = 0u64;
     program.boundary_result_range_indexed_count = 0u64;
@@ -5956,6 +5988,17 @@ public machine append_result_sum_bound(
     add_local: u32,
     add_is_length: bool8
 ) -> bool8 {
+    append_result_sum_bound_ext(program, owner, base_local, add_local, add_is_length, false)
+}
+
+public machine append_result_sum_bound_ext(
+    program: @mutable LoweredProgram,
+    owner: u64,
+    base_local: u32,
+    add_local: u32,
+    add_is_length: bool8,
+    is_upper: bool8
+) -> bool8 {
     let slot: u64 = program.result_sum_bound_count;
     transition owner >= MAX_LOWERED_MACHINES || base_local == 0u32 || add_local == 0u32 || slot >= MAX_RESULT_SUM_BOUNDS {
         true -> false,
@@ -5964,9 +6007,40 @@ public machine append_result_sum_bound(
                 owner: owner,
                 base_local: base_local,
                 add_local: add_local,
-                add_is_length: add_is_length
+                add_is_length: add_is_length,
+                is_upper: is_upper
             };
             program.result_sum_bound_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_result_const_set(
+    program: @mutable LoweredProgram,
+    row: ResultConstSet
+) -> bool8 {
+    let slot: u64 = program.result_const_set_count;
+    transition row.owner >= MAX_LOWERED_MACHINES || row.count < 2u8 || row.count > 8u8 || slot >= MAX_RESULT_CONST_SETS {
+        true -> false,
+        false -> {
+            program.result_const_sets[slot] = row;
+            program.result_const_set_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_entry_cond_order(
+    program: @mutable LoweredProgram,
+    row: EntryCondOrder
+) -> bool8 {
+    let slot: u64 = program.entry_cond_order_count;
+    transition row.owner >= MAX_LOWERED_MACHINES || row.flag_local == 0u32 || row.lower.local == 0u32 || row.upper.local == 0u32 || slot >= MAX_ENTRY_COND_ORDERS {
+        true -> false,
+        false -> {
+            program.entry_cond_orders[slot] = row;
+            program.entry_cond_order_count = slot + 1u64;
             true
         }
     }

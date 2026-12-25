@@ -730,8 +730,10 @@ public machine retain_result_upper_param(
         !is_res -> false,
         resolved_target.param_local == |ir|::LOCAL_NONE ->
             match is_eq && !strict {
-                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program),
-                false -> !strict && try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
+                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, false, program),
+                false ->
+                    !strict && (try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
+                        || try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, true, program))
             },
         strict && resolved_target.offset != 0u64 -> false,
         resolved_target.field_offset != 0u32 ->
@@ -797,6 +799,7 @@ public machine retain_result_upper_param(
         carrier: u32,
         generation: u32,
         handle: |rel|::PageHandle,
+        is_upper: bool8,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
         let idx: u64 = handle.arena_index as u64;
@@ -818,11 +821,11 @@ public machine retain_result_upper_param(
                         };
                         match {
                             left_base != |ir|::LOCAL_NONE && right_base != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound(program, owner, left_base, right_base, false),
+                                |ir|::append_result_sum_bound_ext(program, owner, left_base, right_base, false, is_upper),
                             left_base != |ir|::LOCAL_NONE && right_len != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound(program, owner, left_base, right_len, true),
+                                |ir|::append_result_sum_bound_ext(program, owner, left_base, right_len, true, is_upper),
                             right_base != |ir|::LOCAL_NONE && left_len != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound(program, owner, right_base, left_len, true),
+                                |ir|::append_result_sum_bound_ext(program, owner, right_base, left_len, true, is_upper),
                             _ -> false
                         }
                     },
@@ -1068,10 +1071,85 @@ public machine retain_result_sentinel_or_upper(
                 false -> match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, right_id)
             };
             transition {
-                left_sent.valid -> match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, right_id, left_sent.value, program),
+                left_sent.valid ->
+                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, right_id, left_sent.value, program)
+                        || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
                 right_sent.valid ->
-                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent.value, program),
+                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent.value, program)
+                        || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
                 _ -> false
+            }
+        }
+    }
+
+    machine try_retain_result_const_set(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        owner: u64,
+        carrier: u32,
+        generation: u32,
+        left_id: u64,
+        right_id: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        mutable row: |ir|::ResultConstSet = |ir|::ResultConstSet { owner: owner, carrier: carrier, .. };
+        let ok: bool8 = collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, left_id, @mutable row, 16u64) && collect_eq_consts(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            target,
+            carrier,
+            generation,
+            right_id,
+            @mutable row,
+            16u64
+        );
+        ok && row.count >= 2u8 && |ir|::append_result_const_set(program, row)
+    }
+
+    machine collect_eq_consts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        expr_slot: u64,
+        row: @mutable |ir|::ResultConstSet,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u64 || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || typed.call_targets[expr_slot] != 0u32 {
+            true -> false,
+            false -> {
+                let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expr_slot);
+                transition single.valid {
+                    true -> {
+                        let cnt: u64 = row.count as u64;
+                        transition cnt >= row.values.length {
+                            true -> false,
+                            false -> {
+                                row.values[cnt] = single.value;
+                                row.count = (cnt + 1u64) as u8;
+                                true
+                            }
+                        }
+                    },
+                    false -> {
+                        let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, expr_slot);
+                        transition pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or {
+                            true ->
+                                collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, pair.left, row, fuel - 1u64)
+                                    && collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, pair.right, row, fuel - 1u64),
+                            false -> false
+                        }
+                    }
+                }
             }
         }
     }
