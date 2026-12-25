@@ -91,19 +91,66 @@ machine metadata(
     }
 }
 
-public machine list(
+const LIST_NAMES_SMALL: u64 = 16u64;
+const LIST_NAMES_MEDIUM: u64 = 128u64;
+
+machine list_in(
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    names: @mutable [|discovery|::Name]
+) -> bool8
+    reaches |process|::StandardError + |process|::StandardOutput {
+    transition |profiles|::inspect(|profiles|::Command::List, path, source, page, names) {
+        |profiles|::Catalog::Refused -> false,
+        |profiles|::Catalog::Ready { count } -> {
+            |out|::Console::write_line("default");
+            emit(source, @names[..], 0, count)
+        }
+    }
+}
+
+machine list_small(
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page
+) -> bool8
+    reaches |process|::StandardError + |process|::StandardOutput {
+    mutable names: [|discovery|::Name; LIST_NAMES_SMALL];
+    list_in(path, source, page, @mutable names[..])
+}
+
+machine list_medium(
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page
+) -> bool8
+    reaches |process|::StandardError + |process|::StandardOutput {
+    mutable names: [|discovery|::Name; LIST_NAMES_MEDIUM];
+    list_in(path, source, page, @mutable names[..])
+}
+
+machine list_large(
     path: @[u8],
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput {
     mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
-    transition |profiles|::inspect(|profiles|::Command::List, path, source, page, @mutable names[..]) {
-        |profiles|::Catalog::Refused -> false,
-        |profiles|::Catalog::Ready { count } -> {
-            |out|::Console::write_line("default");
-            emit(source, @names[..], 0, count)
-        }
+    list_in(path, source, page, @mutable names[..])
+}
+
+public machine list(
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page
+) -> bool8
+    reaches |process|::StandardError + |process|::StandardOutput {
+    let count: u64 = page.count;
+    transition {
+        count <= LIST_NAMES_SMALL -> list_small(path, source, page),
+        count <= LIST_NAMES_MEDIUM -> list_medium(path, source, page),
+        _ -> list_large(path, source, page)
     }
 }
 

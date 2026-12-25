@@ -53,37 +53,119 @@ machine encode(
     |encoding|::append(@mutable path[..], @mutable local, member);
     transition {
         !local.ok || local.length > path.length -> false,
+        _ -> encode_callable_tiered(file, @path[..local.length], label, parameters, parent, child, output, writer)
+    }
+}
+
+const NOMINAL_SMALL: u64 = 512u64;
+const CALLABLE_SMALL: u64 = 1024u64;
+const NOMINAL_MEDIUM: u64 = 2048u64;
+const CALLABLE_MEDIUM: u64 = 4096u64;
+
+machine encode_callable_in(
+    file: @|custody|::SourceFile,
+    local_path: @[u8],
+    label: @[u8],
+    parameters: @[u8],
+    parent: @mutable |answers|::Declaration,
+    child: @mutable |answers|::Declaration,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    nominal: @mutable [u8],
+    callable: @mutable [u8]
+) -> bool8 {
+    mutable item: |encoding|::Writer = |encoding|::start();
+    |encoding|::nominal(nominal, @mutable item, @file.package_identity.digest, local_path);
+    transition {
+        !item.ok || item.length > nominal.length -> false,
         _ -> {
-            mutable nominal: [u8; 8448];
-            mutable item: |encoding|::Writer = |encoding|::start();
-            |encoding|::nominal(@mutable nominal[..], @mutable item, @file.package_identity.digest, @path[..local.length]);
+            mutable key: |encoding|::Writer = |encoding|::start();
+            |encoding|::named_callable(callable, @mutable key, @nominal[..item.length], parameters, "");
             transition {
-                !item.ok || item.length > nominal.length -> false,
+                !key.ok || key.length > callable.length -> false,
                 _ -> {
-                    mutable callable: [u8; 16384];
-                    mutable key: |encoding|::Writer = |encoding|::start();
-                    |encoding|::named_callable(@mutable callable[..], @mutable key, @nominal[..item.length], parameters, "");
-                    transition {
-                        !key.ok || key.length > callable.length -> false,
-                        _ -> {
-                            let start: u64 = writer.length;
-                            prefix(output, writer, file);
-                            |encoding|::append(output, writer, @path[..local.length]);
-                            |encoding|::append(output, writer, "::");
-                            |encoding|::append(output, writer, label);
-                            child.identity = |records|::ByteSpan { start: start, len: writer.length -| start };
-                            let base: u64 = writer.length;
-                            prefix(output, writer, file);
-                            |encoding|::callable_declaration_path(output, writer, @path[..local.length], @callable[..key.length]);
-                            parent.identity = |records|::ByteSpan { start: base, len: writer.length -| base };
-                            // The declaration grammar embeds the callable verbatim before its closing parenthesis.
-                            parent.application = |records|::ByteSpan { start: writer.length -| 1 -| key.length, len: key.length };
-                            writer.ok
-                        }
-                    }
+                    let start: u64 = writer.length;
+                    prefix(output, writer, file);
+                    |encoding|::append(output, writer, local_path);
+                    |encoding|::append(output, writer, "::");
+                    |encoding|::append(output, writer, label);
+                    child.identity = |records|::ByteSpan { start: start, len: writer.length -| start };
+                    let base: u64 = writer.length;
+                    prefix(output, writer, file);
+                    |encoding|::callable_declaration_path(output, writer, local_path, @callable[..key.length]);
+                    parent.identity = |records|::ByteSpan { start: base, len: writer.length -| base };
+                    // The declaration grammar embeds the callable verbatim before its closing parenthesis.
+                    parent.application = |records|::ByteSpan { start: writer.length -| 1 -| key.length, len: key.length };
+                    writer.ok
                 }
             }
         }
+    }
+}
+
+machine encode_callable_small(
+    file: @|custody|::SourceFile,
+    local_path: @[u8],
+    label: @[u8],
+    parameters: @[u8],
+    parent: @mutable |answers|::Declaration,
+    child: @mutable |answers|::Declaration,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8 {
+    mutable nominal: [u8; NOMINAL_SMALL];
+    mutable callable: [u8; CALLABLE_SMALL];
+    encode_callable_in(file, local_path, label, parameters, parent, child, output, writer, @mutable nominal[..], @mutable callable[..])
+}
+
+machine encode_callable_medium(
+    file: @|custody|::SourceFile,
+    local_path: @[u8],
+    label: @[u8],
+    parameters: @[u8],
+    parent: @mutable |answers|::Declaration,
+    child: @mutable |answers|::Declaration,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8 {
+    mutable nominal: [u8; NOMINAL_MEDIUM];
+    mutable callable: [u8; CALLABLE_MEDIUM];
+    encode_callable_in(file, local_path, label, parameters, parent, child, output, writer, @mutable nominal[..], @mutable callable[..])
+}
+
+machine encode_callable_large(
+    file: @|custody|::SourceFile,
+    local_path: @[u8],
+    label: @[u8],
+    parameters: @[u8],
+    parent: @mutable |answers|::Declaration,
+    child: @mutable |answers|::Declaration,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8 {
+    mutable nominal: [u8; 8448];
+    mutable callable: [u8; 16384];
+    encode_callable_in(file, local_path, label, parameters, parent, child, output, writer, @mutable nominal[..], @mutable callable[..])
+}
+
+machine encode_callable_tiered(
+    file: @|custody|::SourceFile,
+    local_path: @[u8],
+    label: @[u8],
+    parameters: @[u8],
+    parent: @mutable |answers|::Declaration,
+    child: @mutable |answers|::Declaration,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool8 {
+    let nominal_bound: u64 = local_path.length +| 128u64;
+    let callable_bound: u64 = nominal_bound +| parameters.length +| 32u64;
+    transition {
+        nominal_bound <= NOMINAL_SMALL && callable_bound <= CALLABLE_SMALL ->
+            encode_callable_small(file, local_path, label, parameters, parent, child, output, writer),
+        nominal_bound <= NOMINAL_MEDIUM && callable_bound <= CALLABLE_MEDIUM ->
+            encode_callable_medium(file, local_path, label, parameters, parent, child, output, writer),
+        _ -> encode_callable_large(file, local_path, label, parameters, parent, child, output, writer)
     }
 }
 
@@ -203,7 +285,8 @@ machine signature_parameters(
     transition {
         !writer.ok || remaining > span.count -> 1u8,
         remaining == 0 -> 0u8,
-        at >= (parameters.used as u64) || at > 4294967295u64 || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length -> 2u8,
+        at >= (parameters.used as u64) || at > 4294967295u64 || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length ->
+            2u8,
         _ -> {
             let parameter: |machines|::StateParameterNode = |machines|::param_items_get(parameters, at);
             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(product, requirement, at as u32, |symbols|::KIND_PARAMETER);
@@ -344,7 +427,8 @@ public machine prepare_reason(
                     let header: u32 = |typing|::sym_types_get(typed, index);
                     transition {
                         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> 10u8,
-                        |symbols|::find_child_by_decl_and_kind(product, owner, |symbols|::symbol_decl_index_get(product, index), |symbols|::KIND_STATE) != requirement -> 11u8,
+                        |symbols|::find_child_by_decl_and_kind(product, owner, |symbols|::symbol_decl_index_get(product, index), |symbols|::KIND_STATE) != requirement ->
+                            11u8,
                         product.active_module == 0 || |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) || |symbols|::symbol_parent_get(product, outer) != product.active_module || |symbols|::symbol_is_public_get(product, outer) != definition.is_public ->
                             12u8,
                         |symbols|::type_parameters_get(product, outer).count != 0 || |symbols|::generic_binders_get(product, outer).lifetimes != 0 || !|identities|::authored(definition.name, file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, outer)) ->
@@ -368,7 +452,8 @@ public machine prepare_reason(
                                     17u8,
                                 |symbols|::machine_overloads_get(product, index).parameters != span.start.arena_index || |symbols|::machine_overloads_get(product, index).parameter_count != span.count ->
                                     18u8,
-                                !|identities|::authored(members[leaf], file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, index)) -> 19u8,
+                                !|identities|::authored(members[leaf], file, source, first.generation, @product.names, |symbols|::symbol_name_get(product, index)) ->
+                                    19u8,
                                 span.start.arena_index == 0 || span.start.generation != first.generation || at < start || at >= start + (span.count as u64) || span.count != |typing|::type_data_b(@typed.pool, header) ->
                                     20u8,
                                 !plain_return(tables, product, typed, signature.return_type, first.generation, |typing|::type_data_c(@typed.pool, header)) ->
@@ -460,7 +545,19 @@ machine finish_prepared_signature(
         name: parameter.name.source_span,
         ..
     };
-    child.qualified_type = parameter_type(file, source, parameter, generation, true, tables, product, typed, |typing|::sym_types_get(typed, slot), output, @mutable writer).span;
+    child.qualified_type = parameter_type(
+        file,
+        source,
+        parameter,
+        generation,
+        true,
+        tables,
+        product,
+        typed,
+        |typing|::sym_types_get(typed, slot),
+        output,
+        @mutable writer
+    ).span;
     transition {
         child.qualified_type.len == 0 -> 24u8,
         !encode(file, source_pool, |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, index)), |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot)), param_names, @mutable parent, @mutable child, output, @mutable writer) ->

@@ -42,16 +42,64 @@ public machine source_error(
     }
 }
 
-public machine report_error(
+const RENDER_SMALL: u64 = 2048u64;
+const RENDER_MEDIUM: u64 = 16384u64;
+
+machine try_report_error_in(
+    message: @[u8],
+    verbose: bool8,
+    rendered: @mutable [u8]
+) -> bool8
+    reaches |process|::StandardError {
+    let size: u64 = |compile|::render_build_error(message, verbose, rendered);
+    transition size > 0 && size <= rendered.length {
+        true -> {
+            |err|::ErrorConsole::write_line(@rendered[..size]);
+            true
+        },
+        false -> false
+    }
+}
+
+machine try_report_error_small(
+    message: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError {
+    mutable rendered: [u8; RENDER_SMALL];
+    try_report_error_in(message, verbose, @mutable rendered[..])
+}
+
+machine try_report_error_medium(
+    message: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError {
+    mutable rendered: [u8; RENDER_MEDIUM];
+    try_report_error_in(message, verbose, @mutable rendered[..])
+}
+
+machine report_error_large(
     message: @[u8],
     verbose: bool8
 )
     reaches |process|::StandardError {
     mutable rendered: [u8; 68608];
-    let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
-    transition size > 0 && size <= rendered.length {
-        true -> |err|::ErrorConsole::write_line(@rendered[..size]),
+    transition try_report_error_in(message, verbose, @mutable rendered[..]) {
+        true -> {},
         false -> |err|::ErrorConsole::write_line("omega: could not render source diagnostic")
+    }
+}
+
+public machine report_error(
+    message: @[u8],
+    verbose: bool8
+)
+    reaches |process|::StandardError {
+    transition {
+        message.length <= 384u64 && try_report_error_small(message, verbose) -> {},
+        message.length <= 3584u64 && try_report_error_medium(message, verbose) -> {},
+        _ -> report_error_large(message, verbose)
     }
 }
 

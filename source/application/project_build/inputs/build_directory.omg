@@ -220,12 +220,17 @@ public machine native_path(
     |output|::build_directory_path("", directory, leaf, windows, destination)
 }
 
-machine install(
+const PUBLISH_PATH_SMALL: u64 = 512u64;
+const PUBLISH_PATH_MEDIUM: u64 = 4096u64;
+
+machine publish_native_in(
     directory: @[u8],
     target: u8,
     image: @[u8],
     wit_length: u64,
-    from_saved: bool8
+    from_saved: bool8,
+    temporary: @mutable [u8],
+    destination: @mutable [u8]
 ) -> bool8
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
@@ -234,10 +239,8 @@ machine install(
     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
     let alpha: bool8 = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
     let module: bool8 = |profile|::profile_is_wasm(target);
-    mutable temporary: [u8; 16896];
-    mutable destination: [u8; 16896];
-    let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, @mutable temporary[..]);
-    let final_name: |names|::WriteNameResult = native_path(directory, target, windows, @mutable destination[..]);
+    let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
+    let final_name: |names|::WriteNameResult = native_path(directory, target, windows, destination);
     transition staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
         false -> false,
         true -> {
@@ -258,6 +261,70 @@ machine install(
             };
             installed
         }
+    }
+}
+
+machine publish_native_small(
+    directory: @[u8],
+    target: u8,
+    image: @[u8],
+    wit_length: u64,
+    from_saved: bool8
+) -> bool8
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable temporary: [u8; PUBLISH_PATH_SMALL];
+    mutable destination: [u8; PUBLISH_PATH_SMALL];
+    blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+}
+
+machine publish_native_medium(
+    directory: @[u8],
+    target: u8,
+    image: @[u8],
+    wit_length: u64,
+    from_saved: bool8
+) -> bool8
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
+    mutable destination: [u8; PUBLISH_PATH_MEDIUM];
+    blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+}
+
+machine publish_native_large(
+    directory: @[u8],
+    target: u8,
+    image: @[u8],
+    wit_length: u64,
+    from_saved: bool8
+) -> bool8
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable temporary: [u8; 16896];
+    mutable destination: [u8; 16896];
+    blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
+}
+
+machine install(
+    directory: @[u8],
+    target: u8,
+    image: @[u8],
+    wit_length: u64,
+    from_saved: bool8
+) -> bool8
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    // Dispatch on directory length to avoid zeroing 33 KiB on typical paths.
+    let bound: u64 = directory.length +| 64u64;
+    transition {
+        bound <= PUBLISH_PATH_SMALL -> blocks? publish_native_small(directory, target, image, wit_length, from_saved),
+        bound <= PUBLISH_PATH_MEDIUM -> blocks? publish_native_medium(directory, target, image, wit_length, from_saved),
+        _ -> blocks? publish_native_large(directory, target, image, wit_length, from_saved)
     }
 }
 
@@ -357,7 +424,55 @@ machine validate_paths(
     }
 }
 
-machine publish_wit(
+machine publish_wit_in(
+    path: @[u8],
+    wit: @[u8],
+    companion: @mutable [u8],
+    staging: @mutable [u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    let name: |names|::WriteNameResult = |names|::companion_wit_file_name(path, companion);
+    transition name.ok && name.len <= companion.length {
+        false -> false,
+        true -> {
+            let dest: @[u8] = @companion[..name.len];
+            let base: |wire|::WriteResult = |wire|::write_bytes(staging, 0, dest);
+            let end: |wire|::WriteResult = |wire|::write_bytes(staging, base.next_pos, ".pending");
+            transition base.ok && end.ok && end.next_pos <= staging.length {
+                false -> false,
+                true -> blocks? install_companion(@staging[..end.next_pos], dest, wit)
+            }
+        }
+    }
+}
+
+machine publish_wit_small(
+    path: @[u8],
+    wit: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable companion: [u8; PUBLISH_PATH_SMALL];
+    mutable staging: [u8; PUBLISH_PATH_SMALL + 8u64];
+    blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
+}
+
+machine publish_wit_medium(
+    path: @[u8],
+    wit: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable companion: [u8; PUBLISH_PATH_MEDIUM];
+    mutable staging: [u8; PUBLISH_PATH_MEDIUM + 8u64];
+    blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
+}
+
+machine publish_wit_large(
     path: @[u8],
     wit: @[u8]
 ) -> bool8
@@ -366,18 +481,21 @@ machine publish_wit(
     terminates? {
     mutable companion: [u8; 16896];
     mutable staging: [u8; 16904];
-    let name: |names|::WriteNameResult = |names|::companion_wit_file_name(path, @mutable companion[..]);
-    transition name.ok && name.len <= companion.length {
-        false -> false,
-        true -> {
-            let dest: @[u8] = @companion[..name.len];
-            let base: |wire|::WriteResult = |wire|::write_bytes(@mutable staging[..], 0, dest);
-            let end: |wire|::WriteResult = |wire|::write_bytes(@mutable staging[..], base.next_pos, ".pending");
-            transition base.ok && end.ok && end.next_pos <= staging.length {
-                false -> false,
-                true -> blocks? install_companion(@staging[..end.next_pos], dest, wit)
-            }
-        }
+    blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
+}
+
+machine publish_wit(
+    path: @[u8],
+    wit: @[u8]
+) -> bool8
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    let bound: u64 = path.length +| 64u64;
+    transition {
+        bound <= PUBLISH_PATH_SMALL -> blocks? publish_wit_small(path, wit),
+        bound <= PUBLISH_PATH_MEDIUM -> blocks? publish_wit_medium(path, wit),
+        _ -> blocks? publish_wit_large(path, wit)
     }
 }
 

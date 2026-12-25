@@ -18,17 +18,20 @@ public data Catalog [copy] {
     case Refused;
 }
 
-public machine inspect(
+const PROFILES_SMALL: u64 = 16u64;
+const PROFILES_MEDIUM: u64 = 128u64;
+
+machine inspect_in(
     command: Command,
     path: @[u8],
     source: @[u8],
     page: @|declarations|::Page,
+    machines: @mutable [|declarations|::Name],
     names: @mutable [|discovery|::Name]
 ) -> Catalog
     reaches |process|::StandardError {
     mutable catalog: |discovery|::Catalog;
-    mutable machines: [|declarations|::Name; |declarations|::NAME_CAPACITY];
-    let listed: bool8 = match |declarations|::free_machines(page, @mutable machines[..]) {
+    let listed: bool8 = match |declarations|::free_machines(page, machines) {
         |declarations|::Listing::Invalid -> false,
         |declarations|::Listing::Ready { count } -> count <= machines.length && collect(source, @machines[..count], 0, names, @mutable catalog)
     };
@@ -62,6 +65,58 @@ public machine inspect(
     }
 }
 
+machine inspect_small(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    names: @mutable [|discovery|::Name]
+) -> Catalog
+    reaches |process|::StandardError {
+    mutable machines: [|declarations|::Name; PROFILES_SMALL];
+    inspect_in(command, path, source, page, @mutable machines[..], names)
+}
+
+machine inspect_medium(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    names: @mutable [|discovery|::Name]
+) -> Catalog
+    reaches |process|::StandardError {
+    mutable machines: [|declarations|::Name; PROFILES_MEDIUM];
+    inspect_in(command, path, source, page, @mutable machines[..], names)
+}
+
+machine inspect_large(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    names: @mutable [|discovery|::Name]
+) -> Catalog
+    reaches |process|::StandardError {
+    mutable machines: [|declarations|::Name; |declarations|::NAME_CAPACITY];
+    inspect_in(command, path, source, page, @mutable machines[..], names)
+}
+
+public machine inspect(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    names: @mutable [|discovery|::Name]
+) -> Catalog
+    reaches |process|::StandardError {
+    let count: u64 = page.count;
+    transition {
+        count <= PROFILES_SMALL -> inspect_small(command, path, source, page, names),
+        count <= PROFILES_MEDIUM -> inspect_medium(command, path, source, page, names),
+        _ -> inspect_large(command, path, source, page, names)
+    }
+}
+
 machine collect(
     source: @[u8],
     machines: @[|declarations|::Name],
@@ -83,17 +138,17 @@ machine collect(
     }
 }
 
-public machine select_initial(
+machine select_initial_in(
     command: Command,
     path: @[u8],
     source: @[u8],
     page: @|declarations|::Page,
     requested: @[u8],
+    names: @mutable [|discovery|::Name],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8
     reaches |process|::StandardError {
-    mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
-    transition inspect(command, path, source, page, @mutable names[..]) {
+    transition inspect(command, path, source, page, names) {
         Catalog::Refused -> false,
         Catalog::Ready { count } -> {
             transition {
@@ -112,6 +167,62 @@ public machine select_initial(
                 }
             }
         }
+    }
+}
+
+machine select_initial_small(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    requested: @[u8],
+    entries: @mutable |planner|::EntryDeclarations
+) -> bool8
+    reaches |process|::StandardError {
+    mutable names: [|discovery|::Name; PROFILES_SMALL];
+    select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
+}
+
+machine select_initial_medium(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    requested: @[u8],
+    entries: @mutable |planner|::EntryDeclarations
+) -> bool8
+    reaches |process|::StandardError {
+    mutable names: [|discovery|::Name; PROFILES_MEDIUM];
+    select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
+}
+
+machine select_initial_large(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    requested: @[u8],
+    entries: @mutable |planner|::EntryDeclarations
+) -> bool8
+    reaches |process|::StandardError {
+    mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
+    select_initial_in(command, path, source, page, requested, @mutable names[..], entries)
+}
+
+public machine select_initial(
+    command: Command,
+    path: @[u8],
+    source: @[u8],
+    page: @|declarations|::Page,
+    requested: @[u8],
+    entries: @mutable |planner|::EntryDeclarations
+) -> bool8
+    reaches |process|::StandardError {
+    let count: u64 = page.count;
+    transition {
+        count <= PROFILES_SMALL -> select_initial_small(command, path, source, page, requested, entries),
+        count <= PROFILES_MEDIUM -> select_initial_medium(command, path, source, page, requested, entries),
+        _ -> select_initial_large(command, path, source, page, requested, entries)
     }
 }
 

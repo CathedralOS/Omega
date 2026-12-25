@@ -359,7 +359,47 @@ machine write_count(
     |err|::ErrorConsole::write_byte(48 + ((count % 10) as i32));
 }
 
-machine report_name(
+const TARGET_REFUSAL_SMALL: u64 = 1536u64;
+const TARGET_REFUSAL_MEDIUM: u64 = 5120u64;
+
+machine try_report_name_in(
+    name: @[u8],
+    wild: bool8,
+    verbose: bool8,
+    output: @mutable [u8]
+) -> bool8
+    reaches |process|::StandardError {
+    let written: u64 = |compile|::render_target_refusal(name, wild, verbose, output);
+    transition written > 0 && written <= output.length {
+        true -> {
+            |err|::ErrorConsole::write(@output[..written]);
+            true
+        },
+        false -> false
+    }
+}
+
+machine try_report_name_small(
+    name: @[u8],
+    wild: bool8,
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError {
+    mutable output: [u8; TARGET_REFUSAL_SMALL];
+    try_report_name_in(name, wild, verbose, @mutable output[..])
+}
+
+machine try_report_name_medium(
+    name: @[u8],
+    wild: bool8,
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError {
+    mutable output: [u8; TARGET_REFUSAL_MEDIUM];
+    try_report_name_in(name, wild, verbose, @mutable output[..])
+}
+
+machine report_name_large(
     name: @[u8],
     wild: bool8,
     verbose: bool8
@@ -367,10 +407,22 @@ machine report_name(
     reaches |process|::StandardError {
     // Escaping expands each input byte to at most four output bytes.
     mutable output: [u8; 18432];
-    let written: u64 = |compile|::render_target_refusal(name, wild, verbose, @mutable output[..]);
-    match written > 0 && written <= output.length {
-        true -> |err|::ErrorConsole::write(@output[..written]),
+    transition try_report_name_in(name, wild, verbose, @mutable output[..]) {
+        true -> {},
         false -> |err|::ErrorConsole::write("\n  error: invalid target profile")
+    }
+}
+
+machine report_name(
+    name: @[u8],
+    wild: bool8,
+    verbose: bool8
+)
+    reaches |process|::StandardError {
+    transition {
+        name.length <= 128u64 && try_report_name_small(name, wild, verbose) -> {},
+        name.length <= 1024u64 && try_report_name_medium(name, wild, verbose) -> {},
+        _ -> report_name_large(name, wild, verbose)
     }
 }
 
