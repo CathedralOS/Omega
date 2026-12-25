@@ -31,7 +31,7 @@ pub(crate) struct ReflectedServices {
     /// Product declarations named by a Build that was not supplied their file.
     deferred: Mutex<
         Vec<(
-            String,
+            Arc<str>,
             TerminalStructuralValue,
             Option<EvaluationStorageLease>,
         )>,
@@ -51,7 +51,7 @@ impl ReflectedServices {
             .deferred
             .lock()
             .map_err(|_| refuse("Build service reflection lock poisoned"))?;
-        if let Some((_, marker, _)) = deferred.iter().find(|(issued, ..)| issued == path) {
+        if let Some((_, marker, _)) = deferred.iter().find(|(issued, ..)| &**issued == path) {
             return Ok(marker.clone());
         }
         let index = u64::try_from(deferred.len())
@@ -68,14 +68,14 @@ impl ReflectedServices {
         deferred
             .try_reserve(1)
             .map_err(|_| refuse("cannot retain Build service reflection"))?;
-        deferred.push((path.to_owned(), marker.clone(), lease));
+        deferred.push((Arc::from(path), marker.clone(), lease));
         Ok(marker)
     }
 
     fn deferred_path(
         &self,
         marker: &TerminalStructuralValue,
-    ) -> Result<Option<String>, TerminalEffectRejection> {
+    ) -> Result<Option<Arc<str>>, TerminalEffectRejection> {
         let Some(index) = marker
             .opaque_identity
             .checked_sub(DEFERRED_SERVICE_BASE)
@@ -91,7 +91,7 @@ impl ReflectedServices {
         Ok(deferred
             .get(index)
             .filter(|(_, issued, _)| issued == marker)
-            .map(|(path, ..)| path.clone()))
+            .map(|(path, ..)| Arc::clone(path)))
     }
 
     pub(crate) fn issue(
@@ -135,14 +135,14 @@ impl ReflectedServices {
 }
 struct Service {
     identity_index: TerminalIdentityIndex,
-    identity: String,
+    identity: Arc<str>,
     parents: Vec<usize>,
 }
 enum EdgeOption {
     Service(usize),
-    DeferredService(String),
-    Program(String),
-    DirectoryRemap { from: String, to: String },
+    DeferredService(Arc<str>),
+    Program(Arc<str>),
+    DirectoryRemap { from: Arc<str>, to: Arc<str> },
     Network,
 }
 struct IssuedSet {
@@ -155,8 +155,8 @@ struct IssuedSet {
 #[derive(Default)]
 pub(super) struct RegistrationOptions {
     pub reach: DependencyReach,
-    pub programs: Vec<String>,
-    pub directory_remaps: Vec<(String, String)>,
+    pub programs: Vec<Arc<str>>,
+    pub directory_remaps: Vec<(Arc<str>, Arc<str>)>,
     pub inherit_network: bool,
 }
 
@@ -194,7 +194,7 @@ impl IssuedDependencyOptions {
                 applications.truncate(write);
             }
 
-            let mut entries: Vec<(TerminalIdentityIndex, String, Vec<TerminalIdentityIndex>)> =
+            let mut entries: Vec<(TerminalIdentityIndex, Arc<str>, Vec<TerminalIdentityIndex>)> =
                 Vec::with_capacity(module.interfaces.services.len());
             for row in &module.interfaces.services {
                 let name = module
@@ -207,7 +207,7 @@ impl IssuedDependencyOptions {
                         .map_err(|_| "reflected service has an unknown parent")?;
                     parent_identities.push(applications[pos].1);
                 }
-                entries.push((row.identity, name.to_owned(), parent_identities));
+                entries.push((row.identity, Arc::from(name), parent_identities));
             }
             if entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
                 if !entries.is_sorted_by_key(|(identity_index, ..)| *identity_index) {
@@ -238,7 +238,7 @@ impl IssuedDependencyOptions {
                 }
                 services.push(Service {
                     identity_index: TerminalIdentityIndex(0),
-                    identity: String::new(),
+                    identity: Arc::from(""),
                     parents,
                 });
             }
@@ -306,7 +306,7 @@ impl IssuedDependencyOptions {
             .map_err(TerminalEffectRejection::new)?;
         self.issue(
             Some(prior),
-            EdgeOption::Program(path.to_owned()),
+            EdgeOption::Program(Arc::from(path)),
             ty,
             account,
         )
@@ -327,8 +327,8 @@ impl IssuedDependencyOptions {
         self.issue(
             Some(prior),
             EdgeOption::DirectoryRemap {
-                from: from.to_owned(),
-                to: to.to_owned(),
+                from: Arc::from(from),
+                to: Arc::from(to),
             },
             ty,
             account,
@@ -626,17 +626,17 @@ mod tests {
             services: vec![
                 Service {
                     identity_index: TerminalIdentityIndex(10),
-                    identity: "svc.root".to_owned(),
+                    identity: "svc.root".into(),
                     parents: vec![],
                 },
                 Service {
                     identity_index: TerminalIdentityIndex(20),
-                    identity: "svc.mid".to_owned(),
+                    identity: "svc.mid".into(),
                     parents: vec![0],
                 },
                 Service {
                     identity_index: TerminalIdentityIndex(30),
-                    identity: "svc.leaf".to_owned(),
+                    identity: "svc.leaf".into(),
                     parents: vec![1, 0],
                 },
             ],
@@ -666,10 +666,13 @@ mod tests {
 
         let resolved = options.get(&s2).unwrap();
         assert!(resolved.inherit_network);
-        assert_eq!(resolved.programs, vec!["/tools/first", "/tools/second"]);
+        assert_eq!(
+            resolved.programs,
+            vec![Arc::<str>::from("/tools/first"), Arc::from("/tools/second")]
+        );
         assert_eq!(
             resolved.directory_remaps,
-            vec![("/child/in".to_owned(), "/parent/in".to_owned())]
+            vec![(Arc::<str>::from("/child/in"), Arc::from("/parent/in"))]
         );
         assert_eq!(
             resolved.reach,

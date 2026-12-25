@@ -290,7 +290,7 @@ pub(in crate::encoding::recovery) fn request(
         1 => PackagePolicyRestrictedBuildOperation::UnscopedFilesystemExecution,
         2 => PackagePolicyRestrictedBuildOperation::ProgramLaunch(Box::new(
             build_consent::RestrictedProgramLaunch {
-                logical_path: reader.string()?,
+                logical_path: reader.string()?.into(),
                 image_sha256: reader.digest()?,
                 readable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,
                 writable: reader.sequence(REQUIRED_OUTPUT_MINIMUM_BYTES, Reader::bytes)?,

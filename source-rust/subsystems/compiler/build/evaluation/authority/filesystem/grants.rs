@@ -113,7 +113,7 @@ impl FilesystemGrantRootIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilesystemGrantRoot {
     pub(crate) identity: FilesystemGrantRootIdentity,
-    pub(crate) path: std::path::PathBuf,
+    pub(crate) path: std::sync::Arc<std::path::Path>,
     pub(crate) canonical_metadata: Option<CanonicalFilesystemMetadataIndex>,
 }
 
@@ -121,7 +121,7 @@ impl FilesystemGrantRoot {
     pub fn new(identity: FilesystemGrantRootIdentity, path: impl Into<std::path::PathBuf>) -> Self {
         Self {
             identity,
-            path: path.into(),
+            path: std::sync::Arc::from(path.into()),
             canonical_metadata: None,
         }
     }

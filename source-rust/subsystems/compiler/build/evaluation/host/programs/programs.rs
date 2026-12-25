@@ -27,7 +27,11 @@ use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, IntegerSign, IntegerType, IntegerValue, ScalarType,
     StructuralCaseId, StructuralFieldId, StructuralTypeId,
 };
-use std::{path::PathBuf, sync::Mutex, time::Duration};
+use std::{
+    path::Path as FsPath,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use terminal_interpreter::{
     TerminalAggregateValue, TerminalBoundaryStorageBuffer, TerminalEffectResult,
     TerminalScalarValue, TerminalStorageContents,
@@ -38,9 +42,9 @@ mod files;
 
 #[derive(Default)]
 pub(crate) struct ProgramInstallation {
-    entry_name: String,
-    worker: Option<PathBuf>, // Host supervisor binary path (required on Linux when `table` is non-empty).
-    table: ProgramLaunchTable, // Admitted grants keyed by canonical logical program path.
+    entry_name: Arc<str>,
+    worker: Option<Arc<FsPath>>, // Host supervisor binary path (required on Linux when `table` is non-empty).
+    table: ProgramLaunchTable,   // Admitted grants keyed by canonical logical program path.
     runtime_cases: Option<ResultShape>, // Populated when `reaches_launch` is true.
     launched: Mutex<ProgramLaunchTable>, // Subset of `table` actually executed during this activation.
     reaches_launch: bool,
@@ -101,8 +105,8 @@ impl ProgramInstallation {
     /// apply child directory remaps, and forward the parent's file bindings.
     pub(crate) fn delegate(
         &self,
-        requested_paths: &[String],
-        remaps: &[(String, String)],
+        requested_paths: &[Arc<str>],
+        remaps: &[(Arc<str>, Arc<str>)],
         filesystem: &std::sync::Arc<super::filesystem::TerminalBuildFilesystemHost>,
     ) -> Result<ProgramLaunchTable, String> {
         if requested_paths.is_empty() {

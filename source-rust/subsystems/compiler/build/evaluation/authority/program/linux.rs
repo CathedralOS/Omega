@@ -206,7 +206,9 @@ pub(super) fn supervise(dir: &Path) -> io::Result<()> {
         outputs: request.outputs,
     };
     let mut command = Command::new(dir.join("image"));
-    command.args(&request.arguments).env_clear();
+    command
+        .args(request.arguments.iter().map(|arg| &**arg))
+        .env_clear();
     let mut child = BoundedProcessPrepared::new(command, limits(), "bound Build program")?;
     let purpose = if request.admission_probe {
         bounded_process::PrivateFilesystemPurpose::ProgramAdmissionProbe

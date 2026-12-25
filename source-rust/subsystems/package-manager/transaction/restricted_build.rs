@@ -164,7 +164,7 @@ pub(crate) fn dependency_subject(
     };
     Ok(package_compilation::RestrictedBuildSubject::Dependency {
         digest: digest.finalize().into(),
-        description,
+        description: description.into(),
     })
 }
 
@@ -284,7 +284,7 @@ fn describe(
         match &site.subject {
             Some(package_compilation::RestrictedBuildSubject::Dependency {
                 description, ..
-            }) => description.as_str(),
+            }) => description.as_ref(),
             _ => "root",
         },
         site.entry,

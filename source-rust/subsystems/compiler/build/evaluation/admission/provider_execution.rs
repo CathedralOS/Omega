@@ -15,7 +15,7 @@ pub(crate) struct BuildProviderScope {
 pub(crate) struct AdmittedDatagram {
     pub(crate) access: DatagramAccess,
     pub(crate) boundary: semantic_vocabulary::BoundaryMachineId,
-    pub(crate) call_path: String,
+    pub(crate) call_path: std::sync::Arc<str>,
 }
 
 fn datagram_access(action: Action) -> Option<DatagramAccess> {
@@ -84,7 +84,7 @@ impl AdmittedDatagram {
         Ok(Self {
             access,
             boundary,
-            call_path: path,
+            call_path: path.into(),
         })
     }
 }

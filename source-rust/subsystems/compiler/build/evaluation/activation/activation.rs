@@ -325,7 +325,7 @@ fn summary_receiver_for(
 }
 
 pub struct TerminalBuildHost {
-    arguments: Arc<[String]>,
+    arguments: Arc<[Arc<str>]>,
     original_sources: Option<Arc<OriginalBuildSources>>,
     produced: Arc<ProducedTerminalProgram>,
     accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
@@ -361,7 +361,7 @@ impl TerminalBuildHost {
         default_source: bool,
         default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
         original_sources: Option<Arc<OriginalBuildSources>>,
-        arguments: Arc<[String]>,
+        arguments: Arc<[Arc<str>]>,
         resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
     ) -> Result<Arc<Self>, String> {
         let artifact = produced.view();

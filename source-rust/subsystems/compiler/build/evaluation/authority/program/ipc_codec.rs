@@ -2,6 +2,7 @@
 
 use super::RunStatus;
 use std::io;
+use std::sync::Arc;
 use wire::{codec_bytes, cursor::Cursor};
 
 // @Volatile: wire framing shared between the host launcher and the Linux
@@ -13,7 +14,7 @@ const IPC_VERSION: u32 = 1;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct SupervisorRequest {
-    pub(super) arguments: Vec<String>,
+    pub(super) arguments: Vec<Arc<str>>,
     pub(super) inputs: Vec<Vec<u8>>,
     pub(super) outputs: Vec<Vec<u8>>,
     pub(super) observation_socket: i32, // Inherited fd passed from the sponsor across `unshare`; must be >= 3 in the worker.
@@ -90,7 +91,7 @@ where
 #[cfg(test)]
 pub(super) fn encode_request(request: &SupervisorRequest) -> Vec<u8> {
     encode_request_parts(
-        request.arguments.iter().map(String::as_bytes),
+        request.arguments.iter().map(|arg| arg.as_bytes()),
         request.inputs.iter().map(Vec::as_slice),
         request.outputs.iter().map(Vec::as_slice),
         request.observation_socket,
@@ -126,7 +127,7 @@ pub(super) fn decode_request(bytes: &[u8]) -> io::Result<SupervisorRequest> {
         let raw = read_slice(&mut cursor)?;
         let text =
             std::str::from_utf8(raw).map_err(|_| invalid_ipc("invalid UTF-8 in IPC argument"))?;
-        arguments.push(text.to_owned());
+        arguments.push(Arc::from(text));
     }
     let input_count = cursor
         .counted(4)

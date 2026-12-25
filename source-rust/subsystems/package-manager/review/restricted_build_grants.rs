@@ -302,7 +302,7 @@ mod tests {
     fn udp_request(access: DatagramAccess, host: TargetProfile) -> RestrictedBuildRequest {
         RestrictedBuildRequest::for_udp(
             access,
-            "Build::configure".to_owned(),
+            "Build::configure".into(),
             RestrictedBuildBounds::from_retained(None, None, Vec::new(), false),
             Some(host),
         )
@@ -470,7 +470,7 @@ mod tests {
         let site = RestrictedBuildSite {
             subject: None,
             program: [0x22u8; 32],
-            entry: "Build::configure".to_owned(),
+            entry: "Build::configure".into(),
         };
 
         // Cross-target Build dependency must resolve against `(Build, host, Some(host))`.

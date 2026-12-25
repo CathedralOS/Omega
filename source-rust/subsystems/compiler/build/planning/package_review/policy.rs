@@ -296,7 +296,7 @@ pub(super) fn project(
         PackagePolicyBaseline,
         ReviewedUnsafeAuthority,
         ReviewedNativeExecution,
-        String,
+        std::sync::Arc<str>,
     ),
     Vec<Diagnostic>,
 > {
