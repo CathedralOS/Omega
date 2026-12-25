@@ -947,7 +947,7 @@ pub(super) fn authorize_data_field_access(
         PolicyRegion::Field {
             owner: rule_owner,
             field,
-        } => *rule_owner == owner_raw && field == field_name,
+        } => *rule_owner == owner_raw && field.as_ref() == field_name,
     };
     let needs_read = matches!(mode, DataAccessMode::Read | DataAccessMode::ReadWrite);
     let needs_write = matches!(mode, DataAccessMode::WriteOnly | DataAccessMode::ReadWrite);

@@ -18,9 +18,6 @@
 28 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/program.rs
 7 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/contracts.rs
 2 source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/mod.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/constant_reads.rs
-8 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/side_table.rs
-1 source-rust/subsystems/compiler/source-to-psi/representations/prepared-source/view_policies.rs
 3 source-rust/subsystems/compiler/source-to-psi/representations/source-files/custody/src/lib.rs
 1 source-rust/subsystems/compiler/source-to-psi/representations/source-files/source_files.rs
 13 source-rust/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/declarations/declaration_selection/product.rs

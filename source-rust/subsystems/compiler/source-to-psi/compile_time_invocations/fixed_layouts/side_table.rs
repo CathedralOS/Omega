@@ -369,7 +369,8 @@ fn side_table_type_geometry_and_source(
     String,
 > {
     if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
-        entry.layout_storage_type == type_id.raw() && entry.target_name == target.profile.as_ref()
+        entry.layout_storage_type == type_id.raw()
+            && entry.target_name.as_ref() == target.profile.as_ref()
     }) {
         return Ok((
             StorageGeometry {
@@ -709,7 +710,7 @@ fn side_table_type_geometry_inner(
         TypeKind::GenericInstance => {
             if let Some(entry) = context.prepared.fixed_layouts.iter().find(|entry| {
                 entry.layout_storage_type == type_id.raw()
-                    && entry.target_name == target.profile.as_ref()
+                    && entry.target_name.as_ref() == target.profile.as_ref()
             }) {
                 return Ok((
                     StorageGeometry {
@@ -1086,14 +1087,14 @@ fn validate_to_prepared_entry(
         value_symbol_id,
         policy_symbol_id,
         policy_const_args,
-        target_name: target.profile.to_string(),
+        target_name: Box::from(target.profile.as_ref()),
         pointer_size: target.pointer_size,
         pointer_alignment: target.pointer_alignment,
         case_tag_size: target.case_tag_size,
         case_tag_alignment: target.case_tag_alignment,
         little_endian: target.little_endian,
-        policy_identity,
-        plan_identity,
+        policy_identity: policy_identity.into_boxed_str(),
+        plan_identity: plan_identity.into_boxed_str(),
         schema_fields: layout_schema.fields.clone(),
         retired_field_identities: layout_schema.retired.clone(),
         byte_size: evaluated.byte_size,
@@ -1819,7 +1820,7 @@ fn settle_one_layout_storage_type(
     if policy_const_overrides.is_empty()
         && prepared.fixed_layouts.iter().any(|entry| {
             entry.layout_storage_type == layout_type_id.raw()
-                && entry.target_name == target.profile.as_ref()
+                && entry.target_name.as_ref() == target.profile.as_ref()
         })
     {
         return Ok(());
@@ -2002,7 +2003,7 @@ fn settle_one_layout_storage_type(
         entry.value_symbol_id == value_symbol_id
             && entry.policy_symbol_id == policy_symbol_id
             && entry.policy_const_args == policy_const_args
-            && entry.target_name == target.profile.as_ref()
+            && entry.target_name.as_ref() == target.profile.as_ref()
     }) {
         visiting.pop();
         return Ok(());

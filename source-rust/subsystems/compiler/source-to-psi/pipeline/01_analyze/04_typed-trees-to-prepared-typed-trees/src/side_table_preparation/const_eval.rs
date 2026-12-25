@@ -523,7 +523,7 @@ pub(super) fn evaluate_const_expression_inner(
                 let field_id =
                     evaluate_const_expression_in_env(inputs, prepared, field.value, context)?;
                 evaluated_fields.push((
-                    field.name.as_str(syntax).to_owned(),
+                    Box::from(field.name.as_str(syntax)),
                     prepared.const_value(field_id)?,
                 ));
             }
@@ -534,7 +534,7 @@ pub(super) fn evaluate_const_expression_inner(
                 application: typed
                     .expression_type(expression_slot)
                     .filter(|ty| typed.type_pool.kind(*ty) == Some(TypeKind::GenericInstance)),
-                name: literal.constructor_name.as_str(syntax).to_owned(),
+                name: Box::from(literal.constructor_name.as_str(syntax)),
                 fields: evaluated_fields.into(),
             });
             if spec_const_env.is_empty() {

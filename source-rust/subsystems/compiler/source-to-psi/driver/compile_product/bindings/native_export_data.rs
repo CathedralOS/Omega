@@ -715,7 +715,7 @@ pub fn materialize_exported_data_objects_from_side_tables(
             _ => (None, None),
         };
         let layout_entry = prepared.fixed_layouts.iter().find(|entry| {
-            entry.target_name == target_name
+            entry.target_name.as_ref() == target_name.as_str()
                 && (const_type.is_some_and(|raw| entry.layout_storage_type == raw)
                     || (value_sym == Some(entry.value_symbol_id)
                         && (policy_sym.is_none() || policy_sym == Some(entry.policy_symbol_id))))
@@ -1116,7 +1116,7 @@ fn encode_field_value(
         }
         BuildTimeValue::Struct { .. } => {
             let nested = prepared.fixed_layouts.iter().find(|entry| {
-                entry.target_name == target_name
+                entry.target_name.as_ref() == target_name
                     && field_type_raw != 0
                     && entry.layout_storage_type == field_type_raw
             });

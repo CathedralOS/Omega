@@ -1,7 +1,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyRegion {
     Subject,
-    Field { owner: u32, field: String },
+    Field { owner: u32, field: Box<str> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

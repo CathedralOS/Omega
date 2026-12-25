@@ -1343,7 +1343,7 @@ fn publish_access_lifecycles(
                     plans.push(TerminalAccessLifecyclePlan {
                         boundary: lifecycle.boundary,
                         target: Some(terminal_psi::TargetLayoutInput {
-                            target: layout_entry.target_name.as_str().into(),
+                            target: layout_entry.target_name.as_ref().into(),
                             pointer_size: layout_entry.pointer_size,
                             pointer_alignment: layout_entry.pointer_alignment,
                             case_tag_size: layout_entry.case_tag_size,

@@ -1887,7 +1887,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if metadata.owner?.raw() != owner.arena_index() {
                         return None;
                     }
-                } else if definition.identity.as_ref() != name.as_str() {
+                } else if definition.identity.as_ref() != name.as_ref() {
                     return None;
                 }
                 let mut lowered = Vec::with_capacity(fields.len());
@@ -1895,7 +1895,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let ordinal = metadata
                         .field_names
                         .iter()
-                        .position(|known| known.as_ref() == field.as_str())?;
+                        .position(|known| known.as_ref() == field.as_ref())?;
                     if lowered.iter().any(|(prior, _)| *prior == ordinal) {
                         return None;
                     }

@@ -304,12 +304,12 @@ pub enum PreparedPayload {
     Record {
         owner: Option<symbols::SymbolHandle>,
         application: Option<typed_trees::side_table::TypeId>,
-        name: String,
-        fields: Box<[(String, PreparedConstValue)]>,
+        name: Box<str>,
+        fields: Box<[(Box<str>, PreparedConstValue)]>,
     },
     Case {
-        variant: String,
-        fields: Box<[(String, PreparedConstValue)]>,
+        variant: Box<str>,
+        fields: Box<[(Box<str>, PreparedConstValue)]>,
     },
 }
 
@@ -717,14 +717,14 @@ pub struct PreparedFixedLayoutEntry {
     /// Resolved `u64` const arguments applied to the policy conformance (in declaration order).
     pub policy_const_args: Vec<u64>,
     /// Target profile name this realization was evaluated for.
-    pub target_name: String,
+    pub target_name: Box<str>,
     pub pointer_size: u64,
     pub pointer_alignment: u64,
     pub case_tag_size: u64,
     pub case_tag_alignment: u64,
     pub little_endian: bool,
-    pub policy_identity: String,
-    pub plan_identity: String,
+    pub policy_identity: Box<str>,
+    pub plan_identity: Box<str>,
     pub schema_fields: Vec<typed_trees::PlanLaidSchemaField>,
     pub retired_field_identities: Vec<u64>,
     pub byte_size: u64,
@@ -833,7 +833,7 @@ pub struct PreparedSideTable {
     /// Fail-closed Stage 04 preparation refusals in insertion order.
     pub prepare_refusals: Vec<PrepareRefusal>,
     /// Details captured while the offending static arguments are in scope.
-    refusal_details: Vec<(usize, String)>,
+    refusal_details: Vec<(usize, Box<str>)>,
     /// Work-trigger counters for `--stats` reporting.
     pub metrics: PreparedMetrics,
 }
@@ -1148,7 +1148,9 @@ impl PreparedSideTable {
         let PreparedPayload::Record { fields, .. } = self.payload(index)? else {
             return None;
         };
-        let mut matching = fields.iter().filter(|(field, _)| field == field_name);
+        let mut matching = fields
+            .iter()
+            .filter(|(field, _)| field.as_ref() == field_name);
         let (_, value) = matching.next()?;
         matching.next().is_none().then_some(*value)
     }
@@ -2020,7 +2022,7 @@ impl PreparedSideTable {
     /// instantiated arguments leave scope.
     pub fn record_detailed_refusal(&mut self, refusal: PrepareRefusal, detail: String) {
         self.refusal_details
-            .push((self.prepare_refusals.len(), detail));
+            .push((self.prepare_refusals.len(), detail.into_boxed_str()));
         self.record_refusal(refusal);
     }
 

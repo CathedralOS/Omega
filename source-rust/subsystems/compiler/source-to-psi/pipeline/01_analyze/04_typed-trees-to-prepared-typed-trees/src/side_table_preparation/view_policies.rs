@@ -145,7 +145,7 @@ fn bind_fields(
             return None;
         }
         let slot = members.iter().position(|member| {
-            matches!(member, DataMember::Field(declaration) if declaration.name.as_str(syntax) == field)
+            matches!(member, DataMember::Field(declaration) if declaration.name.as_str(syntax) == field.as_ref())
         })?;
         let mask = 1u64 << slot;
         if seen & mask != 0 {
@@ -185,21 +185,19 @@ impl<'ctx> Plan<'ctx> {
             .iter()
             .find_map(|&(field, owner)| (field == symbol).then_some(owner.raw()))?;
         let field = match path {
-            [_, member] => member.as_str(syntax).to_owned(),
+            [_, member] => Box::from(member.as_str(syntax)),
             [alias, _, member]
                 if semantic_vocabulary::SourceLocator::alias_component(alias.as_str(syntax))
                     .is_some() =>
             {
-                member.as_str(syntax).to_owned()
+                Box::from(member.as_str(syntax))
             }
             [_, case_name, member] => {
-                format!("{}::{}", case_name.as_str(syntax), member.as_str(syntax))
+                format!("{}::{}", case_name.as_str(syntax), member.as_str(syntax)).into_boxed_str()
             }
-            [qualified] => {
-                semantic_vocabulary::SourceLocator::qualified_member(qualified.as_str(syntax))?
-                    .1
-                    .to_owned()
-            }
+            [qualified] => Box::from(
+                semantic_vocabulary::SourceLocator::qualified_member(qualified.as_str(syntax))?.1,
+            ),
             _ => return None,
         };
         Some(PolicyRegion::Field { owner, field })
@@ -915,7 +913,7 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
                             (
                                 PolicyRegion::Field {
                                     owner,
-                                    field: (*field).to_owned(),
+                                    field: (*field).into(),
                                 },
                                 None,
                             )
