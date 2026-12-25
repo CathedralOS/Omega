@@ -6,7 +6,9 @@ use {compiler_facade}/publication/installed_publication.omg as publication_api;
 
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {compiler_facade}/publication/native_image.omg as native;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use application_image.omg as application;
+use direct_native_bridge.omg as direct_bridge;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -21,32 +23,53 @@ use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 
-public data SourceToNativeTestBuffers {
+public data SourceToNativeTestBuffers [linear] {
     frontend: |frontend|::Stage06Workspace;
     application_workspace: |application|::Workspace;
+    installed_policy: |installed|::InstalledProjection;
     retained: |application|::SharedPsi;
     artifact_buf: [u8; |application|::MAX_ARTIFACT_BYTES];
     retained_bytes: [u8; |application|::MAX_ARTIFACT_BYTES];
     image_output: [u8; 65536];
 }
 
-public data SourceToNativeTestFn = machine(buffers: @mutable SourceToNativeTestBuffers) crashes? Trap;
+public data SourceToNativeTestFn = machine(buffers: @mutable SourceToNativeTestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable buffers: SourceToNativeTestBuffers;
-    Test(@mutable buffers);
+    match |installed|::installed_projection_create() {
+        |installed|::InstalledProjectionCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |installed|::InstalledProjectionCreateOutcome::Ok { projection as policy } -> {
+            mutable buffers: SourceToNativeTestBuffers = SourceToNativeTestBuffers { installed_policy: move policy, .. };
+            Test(@mutable buffers);
+            let {
+                frontend as _,
+                application_workspace as _,
+                installed_policy as done_policy,
+                retained as _,
+                artifact_buf as _,
+                retained_bytes as _,
+                image_output as _
+            } = move buffers;
+            |installed|::installed_projection_release(move done_policy);
+        }
+    }
 }
 
 public trait SourceToNativeTests {
     machine portable_batch(
         buffers: @mutable SourceToNativeTestBuffers
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 
     machine run(
         buffers: @mutable SourceToNativeTestBuffers
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -105,6 +128,7 @@ public machine test_source_to_all_four_native_executables(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "const BASE: u64 = 10u64;\nconst BONUS: u64 = 32u64;\npublic machine main() -> u64 {\n    let total: u64 = BASE + BONUS;\n    total\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
@@ -152,6 +176,7 @@ public machine test_source_with_scalar_operations_to_native(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
@@ -170,6 +195,7 @@ public machine test_refuses_invalid_source_before_native_codegen(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let bad_type_source: @[u8] = "public machine main() -> u64 {\n    true\n}\n";
     let bad_type_res: |frontend|::CanonicalPsiartResult = publish_source(bad_type_source, buffers);
@@ -184,6 +210,7 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    42u64\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
@@ -212,7 +239,7 @@ machine prepare_saved_targets(
     require_ok(checked.ok && checked.entry_machine_id == 1);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
-    mutable candidates: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let primary: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
@@ -230,14 +257,14 @@ machine prepare_saved_targets(
         primary,
         @mutable buffers.application_workspace.policy_sources,
         1,
-        @mutable candidates,
+        @mutable buffers.installed_policy,
         |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)
     ));
     require_ok(|installed|::append_installed_target(
         windows,
         @mutable buffers.application_workspace.policy_sources,
         1,
-        @mutable candidates,
+        @mutable buffers.installed_policy,
         |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)
     ));
     require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schema_count == 2);
@@ -276,7 +303,7 @@ machine prepare_saved_targets(
         primary,
         @mutable buffers.application_workspace.policy_sources,
         1,
-        @mutable candidates,
+        @mutable buffers.installed_policy,
         |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)
     ));
     require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).name_len == name_length && |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entry_count == 2);
@@ -290,11 +317,12 @@ public machine test_hosted_policy_identities(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(prepare_saved_targets(buffers, "machine main() {}") == 1);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
-    mutable candidates: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let profiles: [u8; 4] = [
         |target_profile_mod|::PROFILE_LINUX_ARM64,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
@@ -314,7 +342,7 @@ public machine test_hosted_policy_identities(
     append_remaining(
         profiles,
         @mutable buffers.application_workspace.policy_sources,
-        @mutable candidates,
+        @mutable buffers.installed_policy,
         |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication),
         0
     );
@@ -474,6 +502,7 @@ public machine test_checked_saved_application_refusals(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let entry_machine_id: u64 = prepare_saved_targets(buffers, "machine main() {}");
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
@@ -543,6 +572,7 @@ public trait SavedIdentityTests {
     machine run(
         buffers: @mutable SourceToNativeTestBuffers
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -552,8 +582,9 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine main() {} machine chosen() {} machine last() {}";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -563,7 +594,7 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
         "chosen",
         1,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -574,7 +605,7 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
             "chosen",
             2,
             false,
-            @mutable installed_policy,
+            @mutable buffers.installed_policy,
             @mutable buffers.application_workspace,
             @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..]
@@ -592,8 +623,9 @@ public machine test_saved_binding_retains_the_selected_machine(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine main() {} machine chosen() {} machine last() {}";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -603,7 +635,7 @@ public machine test_saved_binding_retains_the_selected_machine(
         "chosen",
         1,
         true,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..0]
@@ -614,7 +646,7 @@ public machine test_saved_binding_retains_the_selected_machine(
             "chosen",
             2,
             true,
-            @mutable installed_policy,
+            @mutable buffers.installed_policy,
             @mutable buffers.application_workspace,
             @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..0]
@@ -655,6 +687,7 @@ public machine test_saved_identity_workspace(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedIdentityTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
@@ -692,6 +725,7 @@ public machine test_checked_saved_application_inspection(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     retain_saved_targets(buffers, "machine main() {}");
     let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
@@ -713,6 +747,7 @@ public trait SavedLocalStorageTests {
     machine run(
         buffers: @mutable SourceToNativeTestBuffers
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -725,6 +760,7 @@ public machine test_local_case_requires_named_host_policy(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedLocalStorageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let entry: u64 = prepare_saved_targets(buffers, local_case_source());
     require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
@@ -749,6 +785,7 @@ public machine test_checked_saved_application_with_local_case(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedLocalStorageTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     retain_saved_targets(buffers, local_case_source());
@@ -767,6 +804,7 @@ public machine test_checked_saved_application_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     retain_saved_targets(buffers, "machine main() {}");
     let bytes: @[u8] = retained_bytes(@buffers.retained, @buffers.retained_bytes[..]);
@@ -792,15 +830,16 @@ public machine test_default_portable_application_retains_the_checked_installed_p
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     match |application|::emit_default_application(
             @buffers.frontend,
             linux,
             true,
-            @mutable installed_policy,
+            @mutable buffers.installed_policy,
             @mutable buffers.application_workspace,
             @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..0]
@@ -843,8 +882,9 @@ public machine test_checked_application_batch_and_entry_refusals(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -897,7 +937,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -907,7 +947,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         @buffers.frontend,
         windows,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -917,7 +957,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
@@ -926,7 +966,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         @buffers.frontend,
         windows,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
@@ -939,7 +979,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -949,7 +989,7 @@ public machine test_checked_application_batch_and_entry_refusals(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -960,15 +1000,16 @@ machine require_signed_publication(
     source: @[u8],
     buffers: @mutable SourceToNativeTestBuffers
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(|application|::emit_default_application(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -979,6 +1020,7 @@ public machine test_checked_signed_wrapping_shifts(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_signed_publication(
         "machine main() crashes? Trap { mutable value: i8 = 64i8; value = value <<% 1u8; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
@@ -1008,6 +1050,7 @@ public machine test_checked_signed_integer_operations(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_signed_publication(
         "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
@@ -1051,8 +1094,9 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let source: @[u8] = "machine below(value: i8, limit: u64) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 0i8; value = value -% 1i8; transition below(value, 18446744073709551615u64) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let x86: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
@@ -1061,7 +1105,7 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
         @buffers.frontend,
         x86,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1070,7 +1114,7 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
         @buffers.frontend,
         arm,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1081,8 +1125,9 @@ public machine test_checked_signed_order_after_wrapping_update(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine below(value: i8, limit: i16) -> bool8 { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1090,7 +1135,7 @@ public machine test_checked_signed_order_after_wrapping_update(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1103,8 +1148,9 @@ public machine test_checked_local_store_reaches_native_publication(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine main() crashes? Trap { mutable value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1112,7 +1158,7 @@ public machine test_checked_local_store_reaches_native_publication(
         @buffers.frontend,
         linux,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1129,6 +1175,7 @@ public machine test_portable_batch_compares_the_complete_written_prefix(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::portable_batch
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(buffers.artifact_buf.length > 134217728 && buffers.retained_bytes.length == buffers.artifact_buf.length);
     let manifest: [u8; 32] = buffers.retained.manifest;
@@ -1158,6 +1205,7 @@ public machine test_published_program_reaches_each_native_stage(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
@@ -1192,6 +1240,7 @@ public machine test_published_call_and_match_all_six_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "machine add_pair(left: u64, right: u64) -> u64 {\n    left +% right\n}\npublic machine main() -> u64 {\n    let sum: u64 = add_pair(19u64, 23u64);\n    match sum == 42u64 {\n        true -> sum,\n        false -> 0u64\n    }\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
@@ -1231,8 +1280,9 @@ public machine test_checked_alpha_application(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(|application|::check_default_application(@buffers.frontend, slot));
@@ -1241,7 +1291,7 @@ public machine test_checked_alpha_application(
         @buffers.frontend,
         slot,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
@@ -1251,7 +1301,7 @@ public machine test_checked_alpha_application(
             @buffers.frontend,
             slot,
             false,
-            @mutable installed_policy,
+            @mutable buffers.installed_policy,
             @mutable buffers.application_workspace,
             @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..]
@@ -1270,7 +1320,7 @@ public machine test_checked_alpha_application(
         @buffers.frontend,
         slot,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1286,8 +1336,9 @@ public machine test_alpha_saturating_arithmetic(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     let narrow: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(narrow, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1295,7 +1346,7 @@ public machine test_alpha_saturating_arithmetic(
         @buffers.frontend,
         slot,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1306,7 +1357,7 @@ public machine test_alpha_saturating_arithmetic(
         @buffers.frontend,
         slot,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..]
@@ -1317,8 +1368,9 @@ public machine test_alpha_bitwise_and_publication(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable installed_policy: |installed|::InstalledProjection;
+    buffers.installed_policy.initialized = false;
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     let source: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value & 3i8; transition value == 2i8 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1329,7 +1381,7 @@ public machine test_alpha_bitwise_and_publication(
         @buffers.frontend,
         slot,
         false,
-        @mutable installed_policy,
+        @mutable buffers.installed_policy,
         @mutable buffers.application_workspace,
         @mutable buffers.artifact_buf[..],
         @mutable buffers.image_output[..1]
@@ -1339,7 +1391,7 @@ public machine test_alpha_bitwise_and_publication(
             @buffers.frontend,
             slot,
             false,
-            @mutable installed_policy,
+            @mutable buffers.installed_policy,
             @mutable buffers.application_workspace,
             @mutable buffers.artifact_buf[..],
             @mutable buffers.image_output[..]
@@ -1354,6 +1406,7 @@ public machine test_unbound_saved_psi_has_no_alpha_entry(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     retain_saved_targets(buffers, "machine main() {}");
@@ -1438,4 +1491,26 @@ public machine native_refusal_preserves_stage_code_and_site()
             }
         }
     }
+}
+
+public machine direct_bridge_can_stage_positive_and_negative()
+    satisfies NativeDiagnosticTests::run
+    crashes? Trap {
+    mutable empty_input: |publisher|::CanonicalPublishInput;
+    // Negative: empty program (machine_count == 0) and exhausted flag must fail closed.
+    require_ok(!|direct_bridge|::can_stage_direct(@empty_input, 1u64));
+    empty_input.machine_count = 1u64;
+    empty_input.machines[0].id = 1u64;
+    // Positive: valid 1-machine scalar input with in-range entry id is admissible.
+    require_ok(|direct_bridge|::can_stage_direct(@empty_input, 1u64));
+    // Negative: entry_machine_id == 0 or out of range must fail closed.
+    require_ok(!|direct_bridge|::can_stage_direct(@empty_input, 0u64));
+    require_ok(!|direct_bridge|::can_stage_direct(@empty_input, 2u64));
+    // Negative: machine with attachment must fail closed to wire publication.
+    empty_input.machines[0].has_attachment = true;
+    require_ok(!|direct_bridge|::can_stage_direct(@empty_input, 1u64));
+    empty_input.machines[0].has_attachment = false;
+    // Negative: exhausted input must fail closed.
+    empty_input.exhausted = true;
+    require_ok(!|direct_bridge|::can_stage_direct(@empty_input, 1u64));
 }
